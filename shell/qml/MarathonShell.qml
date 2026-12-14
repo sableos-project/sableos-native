@@ -199,6 +199,15 @@ Item {
         pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 1;
     }
 
+    // The BlackBerry key: home on SableOS; else the menu of the app in front,
+    // or home without one.
+    function handleMenuKey() {
+        if (SessionStore.isLocked)
+            return;
+        if (SableLook.on || !UIStore.appWindowOpen || !Tasks.handleSystemMenu())
+            handleHomeKeyPress();
+    }
+
     // A hardware home key does nothing on the lock screen.
     function handleHomeKeyPress() {
         if (SessionStore.isLocked)
@@ -315,6 +324,13 @@ Item {
             break;
         case "clipboard":
             UIStore.openClipboardManager();
+            break;
+        // The Sym key alone, while typing: emoji, the keyboard's own page.
+        case "emoji":
+            if (compositor && compositor.focusedTextInputEnabled())
+                virtualKeyboard.toggleEmoji();
+            else
+                return;
             break;
         }
         HapticManager.light();
@@ -451,6 +467,7 @@ Item {
         if (compositor) {
             compositor.systemBackTriggered.connect(handleBackKey);
             compositor.systemHomeTriggered.connect(handleHomeKeyPress);
+            compositor.systemMenuTriggered.connect(handleMenuKey);
             compositor.systemCallTriggered.connect(handleCallKey);
             compositor.systemEndTriggered.connect(handleEndKey);
             compositor.systemSwitcherTriggered.connect(handleSwitcherKey);
@@ -1262,6 +1279,12 @@ Item {
     Connections {
         function onSystemBackUnhandled() {
             shell.backOutOfApp();
+        }
+
+        // The BlackBerry key in an app with no menu goes home.
+        function onSystemMenuUnhandled() {
+            if (!SessionStore.isLocked)
+                shell.handleHomeKey();
         }
         target: Tasks
     }
@@ -4105,6 +4128,34 @@ Item {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
         property: "speed"
         value: SettingsManagerCpp.trackpadSpeed
+    }
+
+    // On the home screen the trackpad moves a selection over the apps, and
+    // its press opens one, as a BlackBerry's did.
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "navigation"
+        value: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && pageView.trackpadNavigates && SettingsManagerCpp.trackpadMode === "gesture"
+    }
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "androidArrows"
+        value: SettingsManagerCpp.trackpadAndroidArrows
+    }
+    Connections {
+        function onStep(dx, dy) {
+            pageView.trackpadStep(dx, dy);
+        }
+        function onActivated() {
+            pageView.trackpadActivate();
+        }
+        // The first touch shows where the selection is.
+        function onActiveChanged() {
+            if (TrackpadInput.active && TrackpadInput.navigation)
+                pageView.trackpadStep(0, 0);
+        }
+
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
     }
 
     // The trackpad combination: strokes while locked unlock as the PIN does,

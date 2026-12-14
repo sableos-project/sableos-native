@@ -521,6 +521,20 @@ TestCase {
         Settings.trackpadSpeed = 3;
     }
 
+    function test_trackpadAndroidArrows() {
+        Settings.trackpadMode = "gesture";
+        const s = open("trackpad");
+        const arrows = child(s.page, "trackpadAndroidArrows");
+        verify(arrows.visible);
+        verify(!arrows.checked);
+        arrows.clicked(null);
+        verify(Settings.trackpadAndroidArrows);
+        Settings.trackpadMode = "mouse";
+        verify(!arrows.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadAndroidArrows = false;
+    }
+
     function test_navigationBarSwitch() {
         const s = open("display");
         const bar = child(s.page, "navigationBarSwitch");
