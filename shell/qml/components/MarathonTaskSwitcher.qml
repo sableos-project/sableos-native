@@ -168,7 +168,7 @@ Item {
         if (next !== selected) {
             selected = next;
             taskGrid.showPage(Math.floor(Math.floor(next / 2) / taskGrid.pageRows));
-            HapticManager.tick();
+            HapticManager.light();
         }
         return 0;
     }
