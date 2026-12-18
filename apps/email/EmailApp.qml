@@ -136,7 +136,8 @@ ApplicationWindow {
         });
     }
 
-    // "compose" with a to and a subject. A draft being written is saved first.
+    // A notification's message, or "compose" with a to and a subject. A draft
+    // being written is saved first.
     function openRoute(name, paramsJson) {
         if (name === "compose") {
             let given = {};
@@ -149,7 +150,19 @@ ApplicationWindow {
                 defaultSubject: String(given.subject || "")
             });
         }
-        return null;
+        if (name !== "message")
+            return null;
+        const ref = Logic.routedMessage(paramsJson);
+        saveDraft();
+        const id = ref ? mail.findMessage(ref.accountId, ref.folder, ref.uid, ref.validity) : "";
+        if (id === "") {
+            Notices.show(qsTr("That message is no longer here"));
+            return null;
+        }
+        if (mail.currentAccountId !== ref.accountId)
+            mail.currentAccountId = ref.accountId;
+        showInbox();
+        return openMessage(id);
     }
 
     function saveDraft() {

@@ -3,6 +3,7 @@ import QtTest
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import MarathonOS.Services
+import "../MailLogic.js" as Logic
 import ".."
 
 TestCase {
@@ -347,6 +348,35 @@ TestCase {
         compare(MailService.called("moveToArchive")[0].args, ["1"]);
     }
 
+    readonly property string notified: JSON.stringify({
+        messageId: "2",
+        accountId: "1",
+        folder: "INBOX",
+        uid: "42",
+        validity: "7"
+    })
+
+    function test_routeOpensTheNotifiedMessage() {
+        withMessages();
+        MailService.located = {
+            "1/INBOX/42/7": "2"
+        };
+        const app = makeApp();
+        app.openRoute("message", notified);
+        const page = pushed(app, 2);
+        compare(page.messageId, "2");
+        compare(MailService.called("findMessage")[0].args, ["1", "INBOX", "42", "7"]);
+    }
+
+    function test_routeToAGoneMessageStaysInTheInbox() {
+        withMessages();
+        const app = makeApp();
+        compare(app.openRoute("message", notified), null);
+        compare(app.openRoute("message", "{not json"), null);
+        compare(app.openRoute("other", notified), null);
+        compare(app.pageStack.depth, 1);
+    }
+
     // From Command: "email ana lunch".
     function test_routeComposes() {
         withMessages();
@@ -358,6 +388,23 @@ TestCase {
         const compose = pushed(app, 2);
         compare(findChild(compose, "subjectField").text, "lunch");
         compare(compose.defaultTo, "ana@example.com");
+    }
+
+    function test_routeSavesTheDraftBeingWritten() {
+        withMessages();
+        MailService.located = {
+            "1/INBOX/42/7": "3"
+        };
+        const app = makeApp();
+        const compose = app.compose({
+            draftKey: "new-1"
+        });
+        pushed(app, 2);
+        findChild(compose, "subjectField").text = "Half written";
+        verify(compose.edited);
+        app.openRoute("message", notified);
+        tryVerify(() => app.pageStack.currentPage.messageId === "3");
+        compare(Logic.parseDrafts(app.draftStore.value)["new-1"].subject, "Half written");
     }
 
     function test_deleteFromMessagePage() {
