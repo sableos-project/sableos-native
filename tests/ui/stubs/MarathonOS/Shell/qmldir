@@ -90,3 +90,4 @@ SableSplat 1.0 ../../../../../sable/shell/qml/SableSplat.qml
 SableHub 1.0 ../../../../../sable/shell/qml/SableHub.qml
 SableLock 1.0 ../../../../../sable/shell/qml/SableLock.qml
 MediaPlaybackManager 1.0 ../../../../../shell/qml/components/MediaPlaybackManager.qml
+singleton CalendarEventsClient 1.0 CalendarEventsClient.qml

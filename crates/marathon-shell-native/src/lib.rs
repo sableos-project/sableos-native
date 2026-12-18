@@ -28,6 +28,7 @@ pub mod bluetooth;
 mod bluetooth_codecs;
 mod boost;
 mod bus_proxy;
+pub mod calendar_events;
 mod call_rules;
 mod cgroup;
 pub mod clipboard;
