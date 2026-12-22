@@ -27,6 +27,7 @@ Page {
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         Column {
             id: column
@@ -38,19 +39,26 @@ Page {
             }
 
             Slider {
+                id: mediaVolume
+
                 objectName: "volumeSlider"
                 width: parent.width
                 label: qsTr("Media volume")
                 minimumValue: 0
                 maximumValue: 100
                 stepSize: 1
-                value: Logic.percent(Audio.volume)
                 valueText: Audio.muted ? qsTr("Muted") : qsTr("%1%").arg(Math.round(sliderValue))
                 onValueChanged: {
                     if (down)
                         page.setVolume(value);
                 }
                 onReleased: page.setVolume(value)
+
+                Binding on value {
+                    value: Logic.percent(Audio.volume)
+                    when: !mediaVolume.down
+                    restoreMode: Binding.RestoreNone
+                }
             }
             TextSwitch {
                 objectName: "muteSwitch"
@@ -106,6 +114,12 @@ Page {
                 value: Settings.formatSoundName(Settings.alarmSound)
                 onClicked: page.pickSound("alarm")
             }
+            ValueButton {
+                objectName: "timerSoundButton"
+                label: qsTr("Timer sound")
+                value: Settings.formatSoundName(Settings.timerSound)
+                onClicked: page.pickSound("timer")
+            }
             Slider {
                 objectName: "alarmVolumeSlider"
                 width: parent.width
@@ -156,6 +170,7 @@ Page {
                         Slider {
                             id: slider
 
+                            objectName: "streamVolumeSlider"
                             anchors {
                                 left: parent.left
                                 right: mute.left
@@ -165,13 +180,18 @@ Page {
                             minimumValue: 0
                             maximumValue: 100
                             stepSize: 1
-                            value: Logic.percent(stream.model.volume)
                             valueText: stream.model.muted ? qsTr("Muted") : qsTr("%1%").arg(Math.round(sliderValue))
                             onValueChanged: {
                                 if (down)
                                     Audio.setStreamVolume(stream.model.streamId, value / 100);
                             }
                             onReleased: Audio.setStreamVolume(stream.model.streamId, value / 100)
+
+                            Binding on value {
+                                value: Logic.percent(stream.model.volume)
+                                when: !slider.down
+                                restoreMode: Binding.RestoreNone
+                            }
                         }
                         IconButton {
                             id: mute

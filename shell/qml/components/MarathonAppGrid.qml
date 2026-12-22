@@ -13,8 +13,8 @@ Item {
     property int pageIndex: 0
     // The window's size, which is the screen's on a phone; LauncherGrid's
     // pager uses the same.
-    property int columns: LauncherGrid.columns(Window.width > 0 ? Window.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns)
-    property int rows: LauncherGrid.rows(Window.height > 0 ? Window.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+    property int columns: LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns)
+    property int rows: LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
     property int itemsPerPage: columns * rows
     property real searchPullProgress: 0
     property bool searchGestureActive: false
@@ -25,6 +25,8 @@ Item {
     property bool editing: false
     // Apps being uninstalled, by id; their icons stay hidden until they go.
     property var removing: ({})
+    // The trackpad's selection on this page, -1 for none.
+    property int selectedIndex: -1
     readonly property int startIndex: pageIndex * itemsPerPage
     readonly property int pageItemCount: {
         if (!appModel)
@@ -56,6 +58,13 @@ Item {
     signal editRequested
     signal editDone
     signal uninstallConfirmed(var app)
+
+    // Opens the app in cell `index` of this page, as a tap does.
+    function launchAt(index) {
+        const cell = iconRepeater.itemAt(index) as IconCell;
+        if (cell && cell.appData)
+            cell.launch();
+    }
 
     // The icons rise in one after another, as setup hands over.
     function playEntrance() {
@@ -120,14 +129,14 @@ Item {
             id: settle
 
             PauseAnimation {
-                duration: MMotion.reduceMotion || !appGrid.editing ? 0 : iconCell.index * MMotion.staggerMicro
+                duration: appGrid.editing ? MMotion.stagger(iconCell.index, MMotion.staggerMicro) : 0
             }
             NumberAnimation {
                 target: iconCell
                 property: "edit"
                 to: appGrid.editing ? 1 : 0
                 duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
-                easing.type: appGrid.editing ? Easing.OutBack : Easing.OutCubic
+                easing.type: Easing.OutCubic
             }
         }
 
@@ -174,7 +183,7 @@ Item {
                 value: 0
             }
             PauseAnimation {
-                duration: MMotion.reduceMotion ? 0 : iconCell.index * MMotion.staggerHome
+                duration: MMotion.stagger(iconCell.index, MMotion.staggerHome)
             }
             NumberAnimation {
                 target: iconCell
@@ -182,6 +191,39 @@ Item {
                 to: 1
                 duration: MMotion.durationFor("entrance")
                 easing.type: Easing.OutCubic
+            }
+        }
+
+        // The trackpad's selection: the cell lit behind its icon and name.
+        Rectangle {
+            objectName: "selection"
+            readonly property bool shown: appGrid.selectedIndex === iconCell.index && iconCell.appData !== null && !appGrid.editing
+
+            anchors.centerIn: contentColumn
+            width: Math.min(iconCell.width - Silica.Theme.paddingSmall, contentColumn.width + 2 * Silica.Theme.paddingMedium)
+            height: contentColumn.height + 2 * Silica.Theme.paddingMedium
+            radius: Silica.Theme.paddingLarge
+            color: Silica.Theme.rgba(Silica.Theme.highlightBackgroundColor, Silica.Theme.highlightBackgroundOpacity)
+            border.width: 2
+            border.color: Silica.Theme.highlightColor
+            opacity: shown ? 1 : 0
+            scale: shown ? 1 : 0.92
+
+            Behavior on opacity {
+                enabled: Constants.enableAnimations
+
+                NumberAnimation {
+                    duration: MMotion.durationFor("microPress")
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on scale {
+                enabled: Constants.enableAnimations
+
+                NumberAnimation {
+                    duration: MMotion.durationFor("microPress")
+                    easing.type: Easing.OutCubic
+                }
             }
         }
 
@@ -220,7 +262,7 @@ Item {
 
                 NumberAnimation {
                     duration: MMotion.durationFor("nav")
-                    easing.type: Easing.InCubic
+                    easing.type: Easing.OutCubic
                 }
             }
 
@@ -297,13 +339,19 @@ Item {
         MouseArea {
             id: iconMouseArea
 
-            readonly property bool pressShown: pressed && !tapTimeout.running
+            // A tap shorter than the tap timeout still shows the press.
+            readonly property bool pressShown: (pressed && !tapTimeout.running) || tapFlash.running
 
             Timer {
                 id: tapTimeout
 
                 interval: MMotion.tapTimeout
                 running: iconMouseArea.pressed
+            }
+            Timer {
+                id: tapFlash
+
+                interval: Silica.Theme.minimumPressHighlightTime
             }
 
             property real pressX: 0
@@ -335,9 +383,9 @@ Item {
                 var deltaX = Math.abs(mouse.x - pressX);
                 var deltaY = mouse.y - pressY;
                 dragDistance = deltaY;
-                if (Math.max(deltaX, Math.abs(deltaY)) > Qt.styleHints.startDragDistance)
+                if (Math.max(deltaX, Math.abs(deltaY)) > Application.styleHints.startDragDistance)
                     moved = true;
-                if (!isSearchGesture && deltaY > Qt.styleHints.startDragDistance) {
+                if (!isSearchGesture && deltaY > Application.styleHints.startDragDistance) {
                     if (Math.abs(deltaY) > Math.abs(deltaX) * 3 && deltaY > 0)
                         isSearchGesture = true;
                 }
@@ -358,6 +406,7 @@ Item {
                 }
                 // A tap: a swipe the pager did not take still moved the finger.
                 if (!isSearchGesture && !held && !moved) {
+                    tapFlash.restart();
                     if (iconCell.appData && appGrid.editing) {
                         iconCell.showInfo();
                         HapticManager.light();
@@ -366,6 +415,11 @@ Item {
                         HapticManager.medium();
                     }
                 }
+                isSearchGesture = false;
+            }
+            // The pager took the touch: a part-pulled search goes back.
+            onCanceled: {
+                appGrid.searchGestureActive = false;
                 isSearchGesture = false;
             }
             onPressAndHold: {
@@ -552,7 +606,7 @@ Item {
         id: confirmCard
 
         property bool shown: false
-        property Item cell: null
+        property IconCell cell: null
         readonly property var app: cell ? cell.appData : null
         readonly property real cellY: cell ? cell.mapToItem(confirmCard, 0, 0).y : 0
         readonly property string kind: !app ? "" : app.id.indexOf("deckard.") === 0 ? qsTr("Android app") : app.type === "flatpak" ? qsTr("Flatpak app") : qsTr("Marathon app")
@@ -605,12 +659,13 @@ Item {
             Behavior on opacity {
                 NumberAnimation {
                     duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
+                    easing.type: Easing.OutCubic
                 }
             }
             Behavior on scale {
                 NumberAnimation {
                     duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
-                    easing.type: Easing.OutBack
+                    easing.type: Easing.OutCubic
                 }
             }
 
@@ -741,6 +796,7 @@ Item {
             Behavior on opacity {
                 NumberAnimation {
                     duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
+                    easing.type: Easing.OutCubic
                 }
             }
         }
@@ -794,13 +850,17 @@ Item {
             }
             isDownwardSwipe = false;
         }
+        onCanceled: {
+            appGrid.searchGestureActive = false;
+            isDownwardSwipe = false;
+        }
     }
 
     Behavior on searchPullProgress {
         enabled: !appGrid.searchGestureActive && appGrid.searchPullProgress > 0.01 && !UIStore.searchOpen
 
         NumberAnimation {
-            duration: 200
+            duration: MMotion.ms(200)
             easing.type: Easing.OutCubic
             onRunningChanged: {
                 if (!running && appGrid.searchPullProgress < 0.02)

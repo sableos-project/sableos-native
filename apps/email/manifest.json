@@ -2,10 +2,12 @@
   "manifestVersion": 1,
   "id": "email",
   "name": "Mail",
+  "description": "Read, search and write email",
   "version": "1.0.0",
   "entryPoint": "EmailApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
+  "dbus": { "talk": ["org.marathonos.Mail"] },
   "permissions": ["network", "storage", "secret-service"],
   "permissionReasons": {
     "storage": "Saves attachments to Downloads",
@@ -31,7 +33,8 @@
   ],
   "deepLinks": {},
   "backgroundCapabilities": ["download", "periodic-sync"],
-  "requiresQtModules": [],
+  "webEngine": "webkit",
+  "environment": { "QSG_RHI_BACKEND": "opengl" },
   "testedOn": { "widths": [540], "inputModes": ["touch"] },
   "dataLifecycle": { "appData": "remove", "cache": "remove", "secrets": "remove", "userFiles": "preserve" }
 }

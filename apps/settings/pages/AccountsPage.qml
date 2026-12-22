@@ -123,7 +123,7 @@ Page {
                 bottomPadding: Theme.paddingLarge
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 text: qsTr("Contacts sync into the device's address book. Google needs OAuth2 and isn't supported yet; use Nextcloud, Fastmail, an iCloud app password or Mailbox.org.")
             }
         }
@@ -154,16 +154,18 @@ Page {
             objectName: "account-" + modelData.id
             contentHeight: Theme.itemSizeMedium
             Accessible.name: modelData.displayName + ", " + modelData.username
-            menu: ContextMenu {
-                MenuItem {
-                    objectName: "enableItem"
-                    text: item.syncOff ? qsTr("Turn on sync") : qsTr("Turn off sync")
-                    onClicked: page.dav.enableAccount(item.modelData.id, item.syncOff)
-                }
-                MenuItem {
-                    objectName: "removeItem"
-                    text: qsTr("Remove")
-                    onClicked: item.remorseDelete(() => page.dav.removeAccount(item.modelData.id))
+            menu: Component {
+                ContextMenu {
+                    MenuItem {
+                        objectName: "enableItem"
+                        text: item.syncOff ? qsTr("Turn on sync") : qsTr("Turn off sync")
+                        onClicked: page.dav.enableAccount(item.modelData.id, item.syncOff)
+                    }
+                    MenuItem {
+                        objectName: "removeItem"
+                        text: qsTr("Remove")
+                        onClicked: item.remorseDelete(() => page.dav.removeAccount(item.modelData.id))
+                    }
                 }
             }
             onClicked: openMenu()

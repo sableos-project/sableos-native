@@ -4,6 +4,7 @@
 # resolve here (tests/lint/check-icon-map.sh).
 about info
 accept check
+adblock shield
 add plus
 add-to-grid dots-nine
 airplane-mode airplane
@@ -69,7 +70,7 @@ downloads download-simple
 edit pencil-simple
 education graduation-cap
 email envelope
-end-call phone-x
+end-call phone-disconnect
 enter arrow-elbow-down-left
 enter-accept check
 enter-close x
@@ -104,6 +105,7 @@ file-vcard identification-card
 file-video file-video
 filled-warning warning
 filter funnel
+fingerprint fingerprint
 flash lightning
 flash-off lightning-slash
 folder folder
@@ -204,6 +206,7 @@ navigate compass
 new plus
 next skip-forward
 next-song skip-forward
+nfc contactless-payment
 note note
 office briefcase
 notifications bell

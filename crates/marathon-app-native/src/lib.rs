@@ -14,6 +14,7 @@
 #[macro_use]
 extern crate marathon_rt;
 
+pub mod adblock;
 pub mod alarms;
 pub mod android;
 pub mod apps;
@@ -25,6 +26,7 @@ mod confine;
 pub mod contacts;
 pub mod dav;
 pub mod display;
+pub mod files;
 pub mod haptics;
 pub mod history;
 pub mod keel;
@@ -39,7 +41,10 @@ pub mod music;
 pub mod navigation;
 pub mod network;
 pub mod notifications;
+pub mod performance;
 pub mod permissions;
+pub mod pilot;
+pub mod portal_permissions;
 pub mod power;
 mod rt;
 pub mod runner;

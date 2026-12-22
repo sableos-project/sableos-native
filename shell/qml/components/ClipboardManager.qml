@@ -10,7 +10,7 @@ Rectangle {
     id: clipboardManager
 
     anchors.fill: parent
-    color: Silica.Theme.rgba("black", 0.85)
+    color: MColors.badge
     visible: UIStore.clipboardManagerOpen
     z: 2650
     opacity: visible ? 1 : 0
@@ -23,7 +23,7 @@ Rectangle {
     Item {
         anchors.fill: parent
         anchors.topMargin: Constants.statusBarHeight
-        anchors.bottomMargin: Constants.navBarHeight
+        anchors.bottomMargin: Constants.safeAreaBottom
 
         Silica.SilicaListView {
             id: clipList
@@ -52,11 +52,12 @@ Rectangle {
                 required property int index
                 required property var modelData
 
+                objectName: "clipEntry"
                 width: ListView.view.width
                 height: Math.max(Silica.Theme.itemSizeMedium, clipText.height + Silica.Theme.paddingMedium * 2)
                 onClicked: {
                     Logger.info("ClipboardManager", "Selected item: " + clipItem.modelData.text.substring(0, 30));
-                    ClipboardManagerCpp.copyToClipboard(clipItem.modelData.text);
+                    Silica.Clipboard.text = clipItem.modelData.text;
                     HapticManager.light();
                     UIStore.closeClipboardManager();
                 }
@@ -120,7 +121,7 @@ Rectangle {
 
     Behavior on opacity {
         NumberAnimation {
-            duration: 200
+            duration: MMotion.ms(200)
             easing.type: Easing.OutCubic
         }
     }

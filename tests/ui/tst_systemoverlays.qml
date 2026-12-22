@@ -100,6 +100,29 @@ TestCase {
         verify(!alarm.visible);
     }
 
+    function test_alarmGivesUpAndSaysSo() {
+        NotificationService.sent = [];
+        alarm.ringLimit = 50;
+        alarm.show({
+            "id": "a1",
+            "label": "Work"
+        });
+        tryCompare(alarm, "visible", false);
+        alarm.ringLimit = 600000;
+        compare(AlarmManagerCpp.dismissed, ["a1"]);
+        compare(NotificationService.sent.length, 1);
+        compare(NotificationService.sent[0].title, "Missed alarm");
+    }
+
+    function test_alarmDismissedElsewhereLeavesTheScreen() {
+        alarm.show({
+            "id": "a1",
+            "label": "Work"
+        });
+        AlarmManagerCpp.activeAlarms = [];
+        verify(!alarm.visible);
+    }
+
     function test_alarmHidesSnoozeWhenDisabled() {
         AlarmManagerCpp.activeAlarms = [
             {
@@ -133,7 +156,7 @@ TestCase {
         call.show("+14155550142", "");
         Modem.callState = "incoming";
         verify(call.visible);
-        call.answeredHere = true;
+        call.answered = true;
         Modem.answer();
         call.hide();
         verify(SessionStore.isLocked);
@@ -150,7 +173,7 @@ TestCase {
     function test_answerWhileUnlockedLeavesToThePhoneApp() {
         call.show("+14155550142", "");
         verify(call.visible);
-        call.answeredHere = true;
+        call.answered = true;
         Modem.answer();
         call.hide();
         verify(!call.inCall);

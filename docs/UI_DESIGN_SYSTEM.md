@@ -52,12 +52,12 @@ how Marathon expresses it.
 |---|---|---|
 | **Spring physics over ease curves** | iOS rubber-banding, M3 Expressive's 4-rung stiffness ladder, OneUI 7 micro-springs | `MMotion.stiffness{High,Medium,Low,VeryLow}` + spatial/effects damping split. `MMotion.roles` table tags every microinteraction with a role, not a duration |
 | **Predictive gestures** | Android predictive-back, iOS edge-swipe with parallax | `MarathonNavBar.backProgress` drives `appWindowContainer.scale 1.0→0.9` + opacity fade past `MMotion.backFadeThreshold` (0.35). Pill left-drag is the primary back affordance |
-| **Glass / blur with discipline** | iOS 26 Liquid Glass, M3 Expressive's tinted scrim, OneUI 7's translucent shade | `MGlass` primitive: `ShaderEffectSource + MultiEffect` blur of the live framebuffer behind the chrome. `MBlur` role map (`chrome=lg`, `sheet=lg`, `dropdown=sm`, `halo=sm`, `hairline=xxs`). Always opt-out via `MMotion.reduceBlur` |
+| **Flat materials, live frost behind the shade** | M3 Expressive's tinted scrim, iOS's live material | Flat fills on one plane (no glass, bevels or borders); content on the ambience; Quick Settings and the Hub frost what is live behind them (`FrostedBackdrop`); Keel dialogs dim the live app. |
 | **Restraint at the edge** | iOS's "everything is the same color but slightly different temperature", BB10's near-black palette | OLED-first dark theme, `#040404` floor, six elevation steps up to `#353536`. Teal accent (`#1de9b6` bright) appears only on the active path: focused control, current tab, primary action |
 | **Microcoherence (sub-frame)** | Apple's app-open animation that paints chrome + app body as one surface; impossible on multi-process compositors | In-process scenegraph means a status-bar reveal, a navbar pill morph, and an app-window scale can land in one frame with zero IPC. We design for this — see §7 |
 | **Live activities / persistent surfaces** | Dynamic Island, iOS Live Activities, Android persistent notifications | NowBar (planned): an always-visible micro-surface for active calls, media, navigation, timers. One canonical promotion target, not per-feature widgets |
 | **Tactile coupling** | iOS Taptic Engine, OneUI 7 micro-rumbles on every flick | `MHaptics` singleton; every gesture threshold + state-change has a haptic tier (`light/medium/heavy/selection/success/error`). Springs and haptics fire together, never apart |
-| **Accessibility as primitive** | iOS Reduce Motion + Reduce Transparency (separate toggles), Android Talkback-tested per release | `MMotion.reduceMotion` + `MMotion.reduceBlur` + `MMotion.translucencyLevel` (0..1 slider). Every component routes through `dur()`/`ease()`/blur token APIs so the toggles are uniform |
+| **Accessibility as primitive** | iOS Reduce Motion + Reduce Transparency (separate toggles), Android Talkback-tested per release | `MMotion.reduceMotion` + `MMotion.reduceBlur`. Every component routes through `dur()`/`ease()`/blur token APIs so the toggles are uniform |
 | **Density that scales with palm size** | iOS Display Zoom, Android display density | `Constants.scaleFactor` multiplies `MSpacing`, `MRadius`, `MTypography` from a single DPI signal. Breakpoint helpers in `MBreakpoints`/`MResponsive` for phone/tablet/desktop split |
 
 The non-obvious shared idea: **the best mobile OSes feel alive without
@@ -91,23 +91,22 @@ Numeric access via `MElevation.getSurface(0..5)`, `getBorderOuter(level)`,
 reach for `MElevation` when a component takes an `elevation:` prop and
 needs to interpolate (`MCard`, `MLayer`, `MSettingsListItem`).
 
-**Accent (teal ladder):**
+**Accent.** The accent is the ambience's highlight, `Silica.Theme.highlightColor`
+(`MColors.accent`, `marathonTeal`, `marathonTealBright` follow it), so it
+changes with the ambience. Tinted overlays come from `Silica.Theme.rgba()`
+or the named `MColors` overlays, never an inline hex.
 
-| Token | Hex | Role |
+**Colour roles.** One colour must not do every job:
+
+| Role | Colour | Examples |
 |---|---|---|
-| `marathonTealDarkest` | `#006b5d` | Pressed accent surfaces |
-| `marathonTealDark` | `#00897b` | Disabled accent state |
-| `marathonTeal` / `accent` | `#00bfa5` | Default accent (icons, indicators) |
-| `marathonTealBright` / `accentBright` | `#1de9b6` | **Primary brand mark, focus glow** |
-| `marathonTealGlow` | `#5dffdc` | Halo / pulse highlights |
+| Can be acted on | highlight | a value a row changes, a link, an on control's glow, page titles |
+| Content | primary | body text, detail values, notification titles |
+| Quiet | secondary | section headers, detail labels, explanations and hints |
+| Status | `MColors.error`, `MColors.warning` | failures, warnings |
 
-Plus tinted overlays (`marathonTealHover/Press/Glow*`, border tints
-35-40%) — never inline `Qt.rgba()` with the teal; reach for the named
-overlay token.
-
-**Status colors** (mailbox indicators, toast banners, validation):
-`success #10B981`, `warning #F59E0B`, `error #EF4444`, `info #3B82F6`
-(each with a `*Dim` sibling for borders/secondary fills).
+A paragraph that explains is secondary, even when Sailfish set it in the
+highlight; titles, names and statuses keep theirs.
 
 **Text ladder:**
 `textPrimary #f5f5f5` → `textSecondary #9a9a9a` → `textTertiary #8a8a8a`
@@ -118,8 +117,10 @@ disabled controls only (exempt from contrast minimums).
 
 ### 2.2 Typography
 
-- **Slate** — UI sans (variable weight, geometric, condensed for status
-  chrome). Aliased as `MTypography.fontFamily`.
+- **Source Sans 3** — UI sans, as Silica's theme names it ("Sail Sans
+  Pro Light", aliased by `marathon-fonts`): Light for text, ExtraLight
+  for display. `MTypography.fontFamily` is `Theme.fontFamily`. Sora ships
+  only for the boot hand-over text.
 - **JetBrains Mono** — monospace, code/timestamps/PIN/secret reveal.
   `fontFamilyMono` / `fontMonospace`.
 
@@ -127,10 +128,11 @@ Scale (base px, multiplied by `scaleFactor`):
 `XSmall 12 · Small 14 · Body 16 · Large 18 · XLarge 24 · XXLarge 32 ·
 Display 40 · Huge 48 · Gigantic 96`.
 
-Weights map to `Font.*` (`Light`, `Regular`, `Medium`, `DemiBold`,
-`Bold`, `Black`). Heading hierarchy uses DemiBold/Bold; body always
-Regular; chrome (clock, badges) uses Medium for the small-but-legible
-sweet spot.
+Weights stay light by decision: body and headings in Source Sans 3
+**Light**, display in ExtraLight, icons in **Phosphor Thin**. Emphasis
+comes from colour and the few DemiBold places that already exist (an
+unread notification's title), not from heavier text. Changing a family,
+weight or size is a design decision for the owner, not a refactor.
 
 ### 2.3 Geometry
 
@@ -160,35 +162,56 @@ say in the column count — they get `MPage`, which enforces it.
 
 ## 3. Surfaces & depth
 
-Depth comes from **two borders and a delta in surface lightness**, not
-from drop shadows. FBO-based shadows (`FastBlur` + `OpacityMask`) are
-banned on the etnaviv GLES2 path — they collapse the L5 to 2 fps. (See
-the `MARATHON_LAYER_SAMPLES` env / Etnaviv MSAA trap memory.)
+Marathon evolves Sailfish and BB10 rather than borrowing another system's
+look: the ambience tints everything, Silica's glow marks what is on, corners
+stay crisp, and type stays light.
 
-The canonical depth recipe:
+**Composition rules** (design a view whole, before its components):
 
-```qml
-Rectangle {
-    color: MElevation.getSurface(elevation)
-    border.color: MElevation.getBorderOuter(elevation); border.width: 1
-    Rectangle {                                  // inner highlight
-        anchors.fill: parent; anchors.margins: 1
-        color: "transparent"
-        border.color: MElevation.getBorderInner(elevation); border.width: 1
-    }
-}
-```
+1. Content sits on the ambience, as in Sailfish: no cards or panels around
+   notifications, media rows or choices.
+2. Materials are flat, on one plane: no glass, bevels, edge light, borders
+   or shadows. Controls are flat discs and pills; surfaces (switcher frames,
+   sheets) are flat fills.
+3. One shape family per view.
+4. A resting control is filled with `MColors.controlFill` (white at 8%, as
+   Keel's `Button`), an on or suggested one with `MColors.accentFill`.
+5. Toggles are BB10 rows: a disc with the glyph left; what it is over how
+   it stands right. As Silica's `Switch`, the disc is lit when on, a ring
+   when off and faded when unavailable. A tap switches it; holding it opens
+   its settings page.
 
-Two 1 px borders, two SDF-friendly draws, zero shaders. Reads as depth
-on OLED because the outer border crushes to absolute black while the
-inner highlight catches the panel's micro-emission.
+Built this way: Quick Settings (switches as many across as fit two touch
+targets and their widest name: three on a square screen, four on a tall phone,
+in sideways pages of two rows on a square screen and all on one page on a tall
+one; cards three across; cards, switches, sliders and now playing share one
+disc, one label and status size and one row height, a section's gap apart;
+shortcuts on the cards' three columns; §7.5), the Hub (notifications on the
+ambience: flat tinted avatar, unread dot), the power menu and keypads (flat
+discs), the switcher (flat frames). Flat controls: `MCircularIconButton`,
+Keel `Button` (a pill), Keel `Keypad` (discs), the pressed row
+(`BackgroundItem`, or `MPressHighlight` where a row can't be one: a rounded
+inset highlight that fades).
 
-**`MultiEffect` exception.** Qt 6.5+'s `MultiEffect` (one shader pass,
-not the chained-FBO `QtGraphicalEffects` of Qt 5) is permitted only for
-*transient* surfaces that mount and unmount inside ~300 ms: `MModal`,
-`MSheet`, `MConfirmDialog`, `MComboBox`/`MDropdown` menus. Never on
-persistent chrome, cards, list rows, or status bar — those use `MGlass`
-(see §7) or the dual-border recipe.
+The Sailfish glow idioms that remain are deliberate: the `Switch` glow and
+the page-stack indicator.
+
+**Live frost, only behind the shade and the Hub.** Quick Settings and the
+Hub frost what is behind them as it is drawn: the open app, the home
+screen, or the lock screen (`FrostedBackdrop`). The layers are captured at
+half size over the surface's region and blurred with the dual filter (four
+halvings, three doublings, `frostdown`/`frostup.frag`); `frost.frag` draws
+it at full size, sampling by screen position so the frost stays put while
+the shade grows or the Hub slides, tones it as the ambience does, rolls
+bright content (a white page) off so text keeps its contrast, and adds half
+a step of noise so it does not band, which never lifts an OLED's black.
+Each step redraws only when the one before it changes, and nothing is
+captured while the surface is hidden. Where `DeviceProfile.liveBlur` is off
+(etnaviv, lima), on e-paper and in software rendering they lie on the
+ambience (`KeelAmbienceBackground`, one cached opaque image). The sheets lie
+on the ambience; the lock screen on its wallpaper; Keel dialogs dim the live
+app. Other FBO effects on persistent surfaces are banned: on the Librem 5's
+etnaviv a 4× layer drew at 2 fps.
 
 ---
 
@@ -219,10 +242,13 @@ editing the table, not 200 call sites.
 | `breathe` | Ambient status loops (charging): calm, never asks for attention | 4000 ms | Low | Critical |
 
 **Two-family damping.** Each role splits its physics across spatial
-(position, size, rotation) and effects (color, opacity). Spatial
-damping is underdamped (springy "alive" feel). Effects damping is
-always `dampingCritical` — a button background that overshoots to a
-darker shade looks broken.
+(position, size, rotation) and effects (color, opacity). Everyday UI
+settles without overshoot: overshoot is kept for gestures that carry
+momentum (a fling, a thrown card) and the odd celebration (charging).
+Qt's `damping` is not a damping ratio, and higher only means slower:
+the role values were measured to settle without overshoot (see the
+note in `MMotion.qml`); stiffness 1.0 at damping 1.0 takes over 2 s, so
+fade opacity on a duration rather than a low-stiffness spring.
 
 ```qml
 SpringAnimation {
@@ -280,11 +306,8 @@ freehand `NumberAnimation { duration: 300 }` — the audit catches them.
 
 ### 4.5 Reduce blur / translucency level
 
-Companion to reduce-motion. `MMotion.reduceBlur` switches `MGlass` to
-an opaque chrome rendering. `MMotion.translucencyLevel` (0..1) is the
-soft knob Apple shipped as the iOS 27 translucency slider — multiplies
-blur radius + tint opacity proportionally. At 0.0 it collapses to
-reduce-blur; at 1.0 the chrome gets full effect.
+Companion to reduce-motion. `MMotion.reduceBlur` drops the Keel dialog
+layer's blurred backdrop for an opaque one.
 
 ---
 
@@ -297,8 +320,8 @@ for system navigation**. Its semantic surface area:
 |---|---|
 | Tap | (nothing — it's a status affordance, not a button) |
 | Touch and hold (still, ~0.55 s) | Ask Pilot, when installed: the pill lights, the screen's edges glow, Pilot's overlay comes up over the app |
-| Short swipe up | Dismiss keyboard, else go home (out of an app or settings) |
-| Long swipe up | Dismiss keyboard, else Active Frames (an open app minimizes onto its card) |
+| Short swipe up | Go home (out of an app or settings); an open keyboard goes with it |
+| Long swipe up | Active Frames (an open app minimizes onto its card); an open keyboard goes down as the app shrinks |
 | Pull down | Quick settings |
 | Long-press in left zone (< 15% from left) | Toggle search |
 | Long-press in right zone (> 85%) | Toggle keyboard |
@@ -326,25 +349,13 @@ Springs and haptics fire together — never one without the other.
 
 ## 6. Materials & effects
 
-### 6.1 `MGlass`
+### 6.1 Surfaces
 
-The chrome material. A `ShaderEffectSource` samples the live
-framebuffer behind the surface, a `MultiEffect` runs a single-pass blur
-+ tint, and the result is the lightly translucent panel the user sees
-for the status bar, top bar, nav bar, dock, NowBar, QS shade, modals,
-sheets, dropdowns.
-
-Reads `MMotion.reduceBlur` and `MMotion.translucencyLevel` automatically.
-Caller picks blur radius via `MBlur.blurFor(role)` — never an inline
-number:
-
-| Role | `MBlur.blurFor` | Use |
-|---|---|---|
-| `chrome` | 24 px | status bar, top bar, nav bar, dock, NowBar |
-| `sheet` | 24 px | modal sheets, full-bleed sheets, QS shade |
-| `dropdown` | 8 px | combo dropdowns, autocomplete popovers |
-| `halo` | 8 px | focus halos / glows |
-| `hairline` | 2 px | sub-1px glass tint on flat surfaces |
+Controls and surfaces are flat fills (§3). Bands and sheets
+(toasts, the share sheet, the file picker, Pilot's sheet, the Quick
+Settings shade) are the ambience edge to edge, lit along one edge by
+`MGlowLine`, Sailfish's glow line. Only the Quick Settings shade and the
+Hub frost what is behind them (§3).
 
 ### 6.2 In-process compositor as material moat
 
@@ -381,8 +392,7 @@ process boundaries here.
 
 ### 7.1 Status bar
 
-Top 50 px (scaled). Glass material at `MBlur.blurFor("chrome")` with
-`MColors.glassTitlebar` tint. Left cluster: battery + percent. Centre:
+Top 50 px (scaled), a flat `MColors.glassTitlebar` tint. Left cluster: battery + percent. Centre:
 lock icon (lockscreen only) or `time`. Right cluster: signal · LTE ·
 wifi · bluetooth.
 
@@ -393,6 +403,18 @@ Each cluster's glyphs take the tone of the frame behind them: black over
 a light backdrop, white over a dark one (`BackdropProbe`, a GPU readback
 of the cluster's top and bottom pixel rows at most 4×/s, fading over the
 `hover` role).
+
+Around a centre notch (`DISPLAY_CUTOUT`) the clock and the modes
+(headphones, airplane, DnD, privacy switch, Bluetooth) sit left of it,
+the radios and the battery right; each side drops what does not fit.
+
+The battery is one glyph (`BatteryGlyph`): the fill is the level, a bolt
+is charging, and the fill's colour is the power mode. Battery saver is
+amber, `MColors.batterySaver` (= `MColors.warning`): a deliberate,
+user-approved exception to the neutrals-and-teal rule, because amber is
+the colour people already read as low-power mode. Performance is
+`MColors.batteryPerformance` (the accent), 15 % or less is
+`MColors.error`.
 
 ### 7.2 Top bar (`MTopBar`)
 
@@ -432,13 +454,48 @@ the `hover` role.
 
 ### 7.5 Quick Settings shade
 
-Pulled down from the top by the status bar's vertical gesture (or
-swiped down on the nav-bar pill — that path is shared between QS dismiss
-and minimize, disambiguated by start-Y). Two-stage shade: condensed
-"split-shade" (brightness slider + 4 toggles) above 50% pull;
-full-page chips + media controls below. Inspired by OneUI 7's
-split-shade pattern — premium feel without the chrome cost of two
-separate panels.
+Pulled down from the top by the status bar's vertical gesture (or swiped
+down on the nav-bar pill — that path is shared between QS dismiss and
+minimize, disambiguated by start-Y). The shade follows the finger and
+springs open or shut from the release velocity (`GestureTracker`).
+
+- **One surface, the whole screen.** Open, the shade frosts everything
+  below the status bar and under it (the status bar's cutout band fades
+  out), so it has no edge mid-screen; `MGlowLine` lights its foot while
+  it is pulled. Its content fades in over the first part of the pull.
+- **Discs say what a tap does.** Lit (`accentFill`): on, or playing. Ring:
+  a switch that is off. Flat (`controlFill`): an action or a link. A
+  switch crossfades between lit and ring (`tap`) and its disc presses in
+  (`microPress`).
+- **Cards** (Wi-Fi, mobile, Bluetooth, alarm, next event, battery): the
+  disc column is the switch, at least `touchTargetMinimum` wide; the rest
+  of the card, chevron included, opens the page. A switch card's chevron
+  is centred in its own column behind a hairline, clear of the edge. Alarm and event are links
+  (flat disc, no chevron); battery switches the saver.
+- **Switches** sit as many across as fit two touch targets and their
+  widest name (three on a square phone, four on a tall one, up to five);
+  a longer translation drops a column rather than cutting a name. The
+  cards, the info row and the shortcuts stay three across; the grids share
+  their outer edges.
+- **Sliders** are Silica's `Slider` on a card row: the glyph on the discs'
+  centre line, the line from where the cards' names start, the value a
+  large padding in; a haptic tick at either end. Brightness carries
+  automatic brightness on its glyph's disc (lit: Auto; ring: Manual), so
+  it is not a switch of its own.
+- **Now playing** appears and leaves with an `entrance` reveal. Tall
+  screens get the full card (art or the source app's icon, title, artist,
+  the app and "Paused", a seekable scrubber, a centred transport); square
+  ones a row with a progress line along its foot. Play/pause is lit while
+  playing. Transport and header buttons are `MCircularIconButton`s whose
+  hit areas reach `touchTargetMinimum` (7 mm on the device).
+- **Insets:** content keeps the cards' inset everywhere: the header's date
+  and buttons, the cards' discs, the sliders' glyphs; values, the compact
+  transport and the rich card's text end a large padding in.
+- **Radii:** discs are round; cards, the now-playing card and artwork take
+  Silica's `paddingMedium` (artwork inside a card `paddingSmall`); sliders
+  keep Silica's own.
+- **E-paper:** no frost or dim; lit discs are ink, rings are outlines and
+  Silica's slider draws its light in ink.
 
 ### 7.6 Home grid: app management
 
@@ -535,10 +592,9 @@ These are *primitives*, not features.
 - **`MMotion.reduceMotion`** — bound to Settings → Display → Reduce
   Motion. Every animation routes through `dur()`/`ease()`
   or `MMotion.roles` accessors.
-- **`MMotion.reduceBlur`** + **`MMotion.translucencyLevel`** — bound
-  from `org.gnome.desktop.a11y reduce-transparency`. `MGlass`
-  collapses to opaque chrome when reduce-blur is on; otherwise scales
-  blur+tint linearly by translucencyLevel.
+- **`MMotion.reduceBlur`** — bound
+  from `org.gnome.desktop.a11y reduce-transparency`. Reduce-blur
+  drops the Keel dialog layer's blur for an opaque backdrop.
 - **Touch-target floor** — `MSpacing.touchTargetMin 44 px` (scaled).
   Even status-bar taps respect this — never less.
 - **Typography scaling** — every type token multiplies by
@@ -566,7 +622,8 @@ runs anywhere. These are the rules the rendering pipeline depends on:
    look".
 2. **No `layer.enabled`** except for SVG colourisation in `Icon.qml`.
    No `FastBlur` / `GaussianBlur` anywhere. `MultiEffect` permitted
-   only on transient popups (§3).
+   only on transient popups; live frost only through `FrostedBackdrop`,
+   gated on `DeviceProfile.liveBlur` (§3).
 3. **No `clip: true` unless overflow is real.** Stencil ops are
    expensive on Mali/Broadcom/etnaviv.
 4. **No infinite animations on hidden items.** Gate `running` on
@@ -728,9 +785,6 @@ not a vague aspiration:
   call/media/nav/timer (§7.6). Needs a NotificationModel-side
   "ongoing + progress" field and a shell-side mount slot above the
   nav-bar.
-- **Glass-architecture lensing** — let `MGlass` sample not just the
-  flat backdrop but a refracted lens view (iOS 26 Liquid Glass
-  pattern). Shader work; gates on `MMotion.reduceBlur`.
 - **Live recents thumbnails** — task switcher cards show a live
   framebuffer of the running app (in-process compositor moat).
 - **Predictive-forward** — the opposite of predictive-back; a

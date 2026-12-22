@@ -48,13 +48,35 @@ function endsNextDay(event) {
     return !event.allDay && !!event.endTime && String(event.endTime) < String(event.time);
 }
 
+// A synced event's end on a later day than its start, other than the next
+// day's early hours that endsNextDay covers.
+function endsLater(event) {
+    if (event.allDay || !event.endDate || event.endDate <= event.date)
+        return false;
+    const next = parseDate(event.date);
+    next.setDate(next.getDate() + 1);
+    return !(endsNextDay(event) && event.endDate === dateKey(next));
+}
+
+// The last day a synced event covers; its end, all day or at midnight, is
+// exclusive.
+function lastDay(event) {
+    if (!event.endDate || event.endDate <= event.date)
+        return event.date;
+    if (!event.allDay && event.endTime !== "00:00")
+        return event.endDate;
+    const last = parseDate(event.endDate);
+    last.setDate(last.getDate() - 1);
+    return dateKey(last);
+}
+
 function dayNumber(d) {
     return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
 }
 
 function occursOn(event, date) {
     const key = dateKey(date);
-    if (event.date === key)
+    if (event.date === key || (key > event.date && key <= lastDay(event)))
         return true;
     const base = parseDate(event.date);
     if (isNaN(base.getTime()) || key < event.date)
@@ -79,6 +101,14 @@ function byTime(a, b) {
 
 function eventsOn(events, date) {
     return (events || []).filter(e => occursOn(e, date)).sort(byTime);
+}
+
+// What the person sees for a day, for Pilot: the day, then each event.
+function contextText(dayLabel, events) {
+    const list = events || [];
+    if (list.length === 0)
+        return dayLabel + ": no events.";
+    return dayLabel + ":\n" + list.map(e => [e.allDay ? "All day" : String(e.time || ""), String(e.title || ""), e.location ? "(" + e.location + ")" : ""].filter(v => v !== "").join(" ")).join("\n");
 }
 
 function sorted(events) {

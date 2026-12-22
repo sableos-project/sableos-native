@@ -4,10 +4,10 @@
 //! The person's language and region: what the Pilot app tells pilotd
 //! (`SetLocale`, from the app's own locale, which follows Settings >
 //! Language), else pilotd's environment (`LC_ALL`, `LC_MESSAGES`, `LANG`),
-//! else English. It decides the language Pilot is asked to answer in, the
-//! weather's units and the language of place names and dates.
+//! else English. It decides the language Pilot is asked to answer in and
+//! the language of place names and dates.
 
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 /// A POSIX or Qt locale name, parsed: "de_DE.UTF-8" -> de, DE.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,11 +97,6 @@ impl Locale {
         })
     }
 
-    /// Fahrenheit, mph and inches: the United States, Liberia and Myanmar.
-    pub fn imperial(&self) -> bool {
-        matches!(self.region.as_str(), "US" | "LR" | "MM")
-    }
-
     /// The language for a web service's `language=` parameter ("de"; the
     /// Norwegian variants as "nb").
     pub fn service_language(&self) -> &str {
@@ -154,10 +149,142 @@ pub fn prompt_line(l: &Locale) -> String {
     )
 }
 
+/// Told, in the message's language and in English, when a question to
+/// answer in words is in a language the phone's model cannot read: LFM2.5
+/// called "Dia duit" Dutch and answered Irish questions in made-up Irish.
+const NOT_READ: &[(lingua::Language, &str)] = &[(
+    lingua::Language::Irish,
+    "Tá brón orm, níl Gaeilge ag Pilot ar an bhfón seo fós. Scríobh chugam i mBéarla, le \
+     do thoil.\n(Sorry, Pilot on this phone can't read Irish yet: please write in English.)",
+)];
+
+/// The languages told apart: the phone's model's that Pilot is used in,
+/// and those of `NOT_READ`.
+static DETECTOR: LazyLock<lingua::LanguageDetector> = LazyLock::new(|| {
+    use lingua::Language::{English, French, German, Irish, Spanish};
+    lingua::LanguageDetectorBuilder::from_languages(&[English, French, German, Irish, Spanish])
+        .build()
+});
+
+/// Below this, or under three words, a message is not taken for one in a
+/// language the phone's model cannot read: an Irish name or place in
+/// English ("call Seán Ó Briain", "directions to Dún Laoghaire") scored
+/// 0.8 to 0.9 as Irish, and "Anna" alone 0.96.
+const NOT_READ_FROM: f64 = 0.95;
+
+/// What to answer, without the phone's model, to `text` in a language it
+/// cannot read.
+pub fn not_read_by_phone_model(text: &str) -> Option<&'static str> {
+    if text.split_whitespace().count() < 3 {
+        return None;
+    }
+    NOT_READ.iter().find_map(|(language, reply)| {
+        (DETECTOR.compute_language_confidence(text, *language) >= NOT_READ_FROM).then_some(*reply)
+    })
+}
+
+/// The languages the phone's model is told a message is written in.
+static READ: LazyLock<lingua::LanguageDetector> = LazyLock::new(|| {
+    use lingua::Language::{English, French, German, Spanish};
+    lingua::LanguageDetectorBuilder::from_languages(&[English, French, German, Spanish]).build()
+});
+
+/// How sure, and how far ahead of the next language, a message's language
+/// must be to be named to the model. Single words are not: "hello" scored
+/// 0.49 as Spanish, "hola" 0.49 and "merci" 0.47 as Spanish too.
+const WRITTEN_IN_FROM: f64 = 0.5;
+const WRITTEN_IN_AHEAD: f64 = 0.25;
+
+/// The language `text` is written in, when the detector is sure of it.
+pub fn written_in(text: &str) -> Option<Locale> {
+    let values = READ.compute_language_confidence_values(text);
+    let (language, p) = values.first()?;
+    let next = values.get(1).map_or(0.0, |(_, p)| *p);
+    (*p >= WRITTEN_IN_FROM && p - next >= WRITTEN_IN_AHEAD).then(|| Locale {
+        language: language.iso_code_639_1().to_string(),
+        region: String::new(),
+    })
+}
+
+/// The last line of a prompt the phone's model answers in words: the
+/// reply's language. Told it in the middle of the prompt, LFM2.5 answered
+/// in English ("hola": "Hello! How can I help you today?"); told it last,
+/// by name when the detector is sure of it, in the person's.
+pub fn reply_language_line(text: &str, phone: &Locale) -> String {
+    match written_in(text) {
+        Some(w) if w.language != phone.language => {
+            let name = w.language_name().unwrap_or("their language");
+            format!(" Reply in {name}.")
+        }
+        _ => format!(
+            " Write your reply in the same language as their latest message, whatever \
+             language this prompt is in.{}",
+            prompt_line(phone)
+        ),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn irish_is_not_read_by_the_phone_model() {
+        assert!(not_read_by_phone_model("Cad é príomhchathair na hAstráile?").is_some());
+        assert!(not_read_by_phone_model(
+            "Cad atá le déanamh i nGaillimh ag an deireadh seachtaine?"
+        )
+        .is_some());
+        assert!(not_read_by_phone_model("go raibh maith agat").is_some());
+        for read in [
+            "hey",
+            "what's the capital of Australia?",
+            "Hallo, wie geht's?",
+            "¿Cuál es la capital de Australia?",
+            "Schalte das WLAN aus",
+            "thanks, that's all",
+            "Apaga el wifi y luego activa el modo avión",
+            "ok",
+            "Anna",
+            "call Seán Ó Briain",
+            "directions to Dún Laoghaire",
+        ] {
+            assert_eq!(not_read_by_phone_model(read), None, "{read}");
+        }
+    }
+
+    #[test]
+    fn the_reply_is_in_the_language_the_detector_is_sure_of() {
+        let en = Locale::default();
+        for (text, name) in [
+            ("¿Qué hora es ahora?", "Spanish"),
+            ("Quel jour sommes-nous aujourd'hui ?", "French"),
+            ("Wie viel Uhr haben wir?", "German"),
+        ] {
+            assert_eq!(reply_language_line(text, &en), format!(" Reply in {name}."));
+        }
+        for text in [
+            "hello",
+            "hola",
+            "merci",
+            "Anna",
+            "what time",
+            "Text <CONTACT_1> I quit",
+        ] {
+            let line = reply_language_line(text, &en);
+            assert!(
+                line.contains("same language as their latest message"),
+                "{text}: {line}"
+            );
+        }
+        let de = Locale::parse("de_DE").unwrap();
+        assert_eq!(
+            reply_language_line("what's the weather like?", &de),
+            " Reply in English."
+        );
+        assert!(reply_language_line("Wie viel Uhr haben wir?", &de).contains("answer in German"));
+    }
 
     #[test]
     fn names_parse() {
@@ -174,12 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn units_and_prompt() {
-        assert!(Locale::parse("en_US").unwrap().imperial());
-        assert!(Locale::parse("en_LR").unwrap().imperial());
-        assert!(Locale::parse("my_MM").unwrap().imperial());
-        assert!(!Locale::parse("en_GB").unwrap().imperial());
-        assert!(!Locale::parse("en_CA").unwrap().imperial());
+    fn prompt() {
         assert_eq!(prompt_line(&Locale::parse("en_IE").unwrap()), "");
         let de = prompt_line(&Locale::parse("de_AT").unwrap());
         assert!(de.contains("answer in German"), "{de}");

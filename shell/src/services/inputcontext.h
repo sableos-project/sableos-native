@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QRectF>
 #include <QString>
 #include <qqml.h>
 
@@ -23,6 +24,12 @@ class InputContext : public QObject {
     Q_PROPERTY(bool shouldAutoCorrect READ shouldAutoCorrect NOTIFY inputModeChanged)
     Q_PROPERTY(bool shouldShowPredictions READ shouldShowPredictions NOTIFY inputModeChanged)
     Q_PROPERTY(bool hasActiveFocus READ hasActiveFocus NOTIFY hasActiveFocusChanged)
+    // The keyboard's rect in its window, empty while it is down.
+    Q_PROPERTY(QRectF keyboardRectangle READ keyboardRectangle WRITE setKeyboardRectangle NOTIFY
+                   keyboardRectangleChanged)
+    // The app in front makes room for the keyboard itself, so hears its rect.
+    Q_PROPERTY(bool appsGetKeyboardRectangle READ appsGetKeyboardRectangle WRITE
+                   setAppsGetKeyboardRectangle NOTIFY appsGetKeyboardRectangleChanged)
 
   public:
     explicit InputContext(QObject *parent = nullptr);
@@ -48,6 +55,10 @@ class InputContext : public QObject {
     bool                shouldAutoCorrect() const;
     bool                shouldShowPredictions() const;
     bool                hasActiveFocus() const;
+    QRectF              keyboardRectangle() const;
+    bool                appsGetKeyboardRectangle() const;
+    void                setAppsGetKeyboardRectangle(bool tell);
+    void                setKeyboardRectangle(const QRectF &rect);
 
     Q_INVOKABLE void    insertText(const QString &text);
     Q_INVOKABLE void    handleBackspace();
@@ -59,12 +70,19 @@ class InputContext : public QObject {
     Q_INVOKABLE bool    atSentenceStart() const;
     Q_INVOKABLE bool    isWordText(const QString &text) const;
     Q_INVOKABLE QString getCurrentWord() const;
-    Q_INVOKABLE void    detectInputMode();
+    // The last `count` words before the cursor and the spaces after them, as
+    // deleting them would take them; "" when the field doesn't tell.
+    Q_INVOKABLE QString wordsBeforeCursor(int count) const;
+    // Deletes `text` when it is exactly what sits before the cursor.
+    Q_INVOKABLE bool deleteBeforeCursor(const QString &text);
+    Q_INVOKABLE void detectInputMode();
 
   signals:
     void keyboardChanged();
     void inputModeChanged();
     void hasActiveFocusChanged();
+    void keyboardRectangleChanged();
+    void appsGetKeyboardRectangleChanged();
     void textInserted(const QString &text);
     void backspacePressed();
     void enterPressed();
@@ -76,7 +94,10 @@ class InputContext : public QObject {
     QObject      *m_keyboard              = nullptr;
     QInputMethod *m_inputMethod           = nullptr;
     QString       m_inputMode             = QStringLiteral("text");
+    bool          m_prefersLowercase      = false;
     bool          m_autoCapitalizeEnabled = true;
     bool          m_autoCorrectEnabled    = true;
     bool          m_predictionsEnabled    = true;
+    QRectF        m_keyboardRectangle;
+    bool          m_appsGetKeyboardRectangle = false;
 };

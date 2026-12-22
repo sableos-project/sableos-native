@@ -1,13 +1,33 @@
 # ModemManager with MediaTek CCCI support, for the Zinwa Q25 only: Alpine's
 # community/modemmanager at the same snapshot plus the Moto G06 (lagos)
 # postmarketOS port's 0100 (ccci_node AT ports) and 0101 (mtk-ccci plugin),
-# and Marathon's 0102 (mtk-ccci attach-PDN reuse).
+# and Marathon's 0102 (mtk-ccci attach-PDN reuse), 0103 (incoming calls),
+# 0104 (PDN state from +EIF events, no polling), 0105 (low power), 0106
+# (reuse the LTE attach PDN beside IMS's), 0107 (+CHUP for a call not yet
+# up), 0108 (NetAgent for the modem's own PDNs, IMS), 0109 (the plugin
+# starts IMS; renumbered IMS PDNs), 0110 (VoLTE calls in +CLCC), 0111 (IMS
+# call progress reports are not command replies), 0112 (nor are IMS state
+# reports), 0116-0118 (MIPC ports, and incoming calls and the call list over
+# MIPC on NR modems), 0119 (back to LTE after a call that fell back to 2G),
+# 0120 (+CIEV with a space after the comma, MediaTek's form, is no command
+# reply), 0121 (a PDN found by its context when the network renamed its
+# APN), 0122 (registration reports with a two-digit AcT), 0123 (text before
+# the OK of ATD or ATA does not fail the call), 0124 (ATH when +CHUP fails),
+# 0125 (calls the modem lists and nothing tracks get a call object), 0126
+# (+ESIMS and +EIF mtu reports are no command reply), 0127 (an answered
+# incoming call does not time out), 0129 (a +CMTI waits for a busy SMS
+# storage instead of being lost), 0130 (USSD on MediaTek modems), 0131 (a
+# multipart SMS still receiving has the text of its parts so far), 0132 (a
+# SIM inserted or removed while running is picked up), 0133 (messages are
+# read once the modem's SMS service is up, on +EIND: 1), 0134 (a text mode
+# listing releases the storage it locked), 0135 (and reports a part it
+# couldn't add instead of reading a NULL error).
 # It provides modemmanager, so installing it (q25-modem depends on it)
 # replaces Alpine's daemon; nothing else pulls it in. libmm-glib stays
 # Alpine's. Keep pkgver and _commit in sync with Alpine's modemmanager.
 pkgname=modemmanager-mtk-ccci
 pkgver=1.25.95_git20261005
-pkgrel=1
+pkgrel=27
 _commit=7f0bf17ab518cd78925cf7e53cc0d5c42f88b41a
 pkgdesc="ModemManager with MediaTek CCCI (SoC modem) support"
 url="https://www.freedesktop.org/wiki/Software/ModemManager"
@@ -34,6 +54,39 @@ source="https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$
 	0100-support-mediatek-ccci-at-ports.patch
 	0101-plugins-new-mtk-ccci-plugin.patch
 	0102-mtk-ccci-reuse-attach-pdn.patch
+	0103-mtk-ccci-allow-incoming-calls.patch
+	0104-mtk-ccci-pdn-down-events.patch
+	0105-mtk-ccci-low-power.patch
+	0106-mtk-ccci-reuse-the-attach-pdn.patch
+	0107-call-at-hangup-with-chup.patch
+	0108-mtk-ccci-netagent.patch
+	0109-mtk-ccci-ims-config-and-renumbering.patch
+	0110-mtk-ccci-volte-calls.patch
+	0111-mtk-ccci-ims-call-progress-reports.patch
+	0112-mtk-ccci-ims-state-reports.patch
+	0113-plugin-manager-shared-load-order.patch
+	0114-mtk-ccci-tolerate-atz-error.patch
+	0115-mtk-ccci-nr17-attach-apn.patch
+	0116-port-probe-mipc-ports.patch
+	0117-kerneldevice-ccci-mipc-ports.patch
+	0118-mtk-ccci-mipc-call-control.patch
+	0119-mtk-ccci-lte-after-csfb.patch
+	0120-modem-helpers-ciev-whitespace.patch
+	0121-mtk-ccci-pdn-by-context.patch
+	0122-modem-helpers-creg-multidigit-act.patch
+	0123-call-at-dial-reply-text.patch
+	0124-call-at-ath-fallback.patch
+	0125-iface-modem-voice-adopt-calls.patch
+	0126-mtk-ccci-idle-reports.patch
+	0127-base-call-an-answered-incoming-call-no-longer-times-.patch
+	0128-mtk-ccci-define-a-context-for-a-custom-apn.patch
+	0129-broadband-modem-wait-for-a-busy-sms-storage.patch
+	0130-mtk-ccci-ussd-on-mediatek.patch
+	0131-base-sms-text-of-the-parts-so-far.patch
+	0132-mtk-ccci-sim-hot-swap.patch
+	0133-mtk-ccci-read-messages-once-sms-is-up.patch
+	0134-broadband-modem-release-mem1-after-text-mode-listing.patch
+	0135-broadband-modem-report-a-text-mode-part-that-cant-be-added.patch
 	"
 builddir="$srcdir"/ModemManager-$_commit
 
@@ -70,4 +123,37 @@ f06e9b89acab5b61c5965658d62551b0f168066384674f7c4dd56feb6f811c82c640470e634e32d8
 feb658c7ab1c03e4d9048f9f684a027a699cfd4326a0af3884149d759e4a03bb16f182e8de0df969c7b315a832331b6778df9988532facc35272f4fa653ff55c  0100-support-mediatek-ccci-at-ports.patch
 a819cb4eb8d21fdbf7e393cdfea05d2d71958933d43eac3d4413ae16368f7bd06e4c4c3a6218fca42fd355e770cc162891b58ef49c3f576fc113d15834d8bcd4  0101-plugins-new-mtk-ccci-plugin.patch
 38217ae80822774fa6dfe657672e42b20c0896261bff48f966e79b83cd4944a7473e8ce63d557aec3baaf584a84f49fe3441d2aa5a69e163e9ed8939fc61a500  0102-mtk-ccci-reuse-attach-pdn.patch
+c7cb4fd59e456b5b971b55733040323660127ba37153cb127ee80327f561669eb74ddd1480f972f53e69d5d45cd4230b603d2ed40bd55e0d874e3f483dc7f398  0103-mtk-ccci-allow-incoming-calls.patch
+edfd4c4d418a7c61f8ac52e0ba01e6fd2e58de0d55b5383fd193af0fbf6b6e54744ea51b543ad67d5c0368e97fa1f81c4c5a330920fcba581bb01507640e7a22  0104-mtk-ccci-pdn-down-events.patch
+c74b8d1d01d26e9a6560a94a2218421e3660a2fee0b68f78150f1aa05399bc588e911aa68979da2804edab1bd678a2863333f812a15b0e279961ab8c96370d26  0105-mtk-ccci-low-power.patch
+9dd4a4ccf0d10063274ccbf8077755e822993a2296c2f0424b190b805d3799b21f18fc232058f34a2c767f578546d68c1031bdd43c47e7e9321a9a868b37135e  0106-mtk-ccci-reuse-the-attach-pdn.patch
+6756b33c74c2ec2a170a42e351934d13c184bfe67bcc67410e66883a2c91413be7ad623ff4efc08bf4b3bcf8915010762802ac48c87bc925832cad7a68b43508  0107-call-at-hangup-with-chup.patch
+66cb4d10f0139200577837f2e1ffcc1092427c27717e00a4d902c62c771a45a34019fdc22fc1dca4286183d675a0a13bf36c73c0f1da08cc33654d7b6dbaa2ec  0108-mtk-ccci-netagent.patch
+bc6b2648bd4f5f35db80d17f250455c5a5a383ea5e74cfc92b8cb15fc6ec0e801ad0f48604cdf0b37117c277155e1941d1bbad5caa50f7086a25b8483e44eca2  0109-mtk-ccci-ims-config-and-renumbering.patch
+068c049639b3e68bd03ec812c3217d59f97110c3cced064afd7d80123e611d0a2367a1fc9918f75895b71edbb5c00f4f1c69703a8f91aaf2c5f65c2da82b8af7  0110-mtk-ccci-volte-calls.patch
+38507b63856bedfe54838b1cf364b3a9d964191d838d948f6630db106b9bd1fe4186265b4461e10b919559637000b1af3d40d62a41b42be2422d3f80d1e53283  0111-mtk-ccci-ims-call-progress-reports.patch
+b98a79cd94f3143f81e22a622249b68fd49a6ed3cfdf8f8aa33299367467850edd9f65ebec679f3a7be89a5efce7f6aaa79680c7f873e6075d4ea98cf19967ac  0112-mtk-ccci-ims-state-reports.patch
+f911e0fc542c8442b6b461e69eda529b3a873c7e66356579f765dac1bef9b450b43d8b11b1657b04c2e86de28cc0061cd09634a74ed5395d38407067296bd5b4  0113-plugin-manager-shared-load-order.patch
+21e54ad3d14b473d7a024d5fef28540b2189bd61e50889023cb20c4ec68f8135bc6322d63e5c8be55a8620d04b9bf1f62ab93a91f6c94261bed03f53a4be4121  0114-mtk-ccci-tolerate-atz-error.patch
+df6d55bb0579b53498d27a4ca4fa5a8bb5e4c4f2e94e51e2a519afd02216145cf45e119f6da07bce0ae6c0b751a8bffa625b6c682ce5caf1a78e553d1ef20f47  0115-mtk-ccci-nr17-attach-apn.patch
+8e77d341f580b77a0e379f7132f4095a8567f19e1d8d9a643bc8c784bd61b8bd8232d01b9eb4df1c66a7b2eb1c6957015260967a55f55219f52a27a7665f341b  0116-port-probe-mipc-ports.patch
+e84e0ddf2b308a61ffd71a7453fe756a02154c98f6ee8385a993764c4547c1e3e2b611551c83e1a189284e82c3b9d0ff10e2508110700ed66284556f86e7fbd4  0117-kerneldevice-ccci-mipc-ports.patch
+f284d6554056092430413320389cf0f3602198d663821c18211069b5ce604d67acf9852510a2887df488ffffa325c313a0aaf455d131a73a11245d18bea1fabe  0118-mtk-ccci-mipc-call-control.patch
+2b6a2f1b2eff0997e5ff881d15f2a389db272f14c23ccd86a79b3ea996555a76efbb65f812e82643085ef1aad7a20f37070b38278732f801c6b9e419fb2c8d06  0119-mtk-ccci-lte-after-csfb.patch
+46631c9ca2d10007dc4c6a0b0b3171d604959deee4a3d432c3c8cc63c1d5ca2cbdaeda80ccc7263257a5b383f8ed95dcde055a36c8587cc03f699fa1349202f1  0120-modem-helpers-ciev-whitespace.patch
+1ee694455ab3979308113ef3275bb368ed7f99557365bcdc059adc55081b3f7fcd66d1b1904e77b66c175bcccb99ce8defce889b3a0bd23201391f7ab761d97e  0121-mtk-ccci-pdn-by-context.patch
+9317addaa75e051992dd261bff66cecf61b06ad839119607e93c439055470d5d5e255e689e926588a03a03e90e1265f472f80736052508cccc1d79b2dcbac574  0122-modem-helpers-creg-multidigit-act.patch
+9c6f5ffdaf584e67c55b600cf2ee94a29f32e910dce894b2ff7babc1b35577c9e32f5b0f0ce179ba46f542f88cd5303b2d7960839dcb62eeb7af43ecbfe82ab5  0123-call-at-dial-reply-text.patch
+8898038402da748d2caaf8d4401f16dc584cf0434968ef744ce78e0417a48b023161dfd07d99bd48541128ca42964a3fe1cd8c23963d829f95131aafc4afd26a  0124-call-at-ath-fallback.patch
+08a166087e1d0553aa8ebdf6c67a0daac9b991bba7849cef2a068268d2eedf0c90f4c9ee974a201666f2fefc8d27f434a4885b149feb5233a385304ac7439b4c  0125-iface-modem-voice-adopt-calls.patch
+dd8f0ca8f7ad2b1af4d1a8412b00020426cfc9d968d9e7e8f91b1607934248baca62cbeef86f2346b3d8966d5da557c0b8d02137b609823fdaee6eb4b23b5354  0126-mtk-ccci-idle-reports.patch
+07e0c0ba17a5e05407d9a54ca4995471a4c20d410d877afc9c2ab9832ad0755e549cb6c030e9d3312da0a7169395232aac632abe416c0d7911958ac927977619  0127-base-call-an-answered-incoming-call-no-longer-times-.patch
+57dfbeda60e2065de935c156f599ff415c021e1e93c7f9882fed08ae8492b3b605d4691377741a88fca3dee71179175e886d560efabdad36c0b59df41f79396f  0128-mtk-ccci-define-a-context-for-a-custom-apn.patch
+9b99e64c83c70b14bfe636fab2d85ccf8ea5e4bb0426a0822802bad08f66500ab1ee3ed671644b1285857dafba24a6af2e141e96a387a4a6f29068c091313c8f  0129-broadband-modem-wait-for-a-busy-sms-storage.patch
+778f74d10fe774a53379e7dd5a9f94a892e5d585e7e501b30af363d33ab5026b95e82b4db17e120bd846ffcbb6b1ca652b4a87b6344afa5d7e4dfcfa2311d407  0130-mtk-ccci-ussd-on-mediatek.patch
+220090b3525ef6a15e2f09bee474b010f84105cd2de9e6fa863fc9dc9f00d7ffe7cfd82aa0b4f79f1a60e2d42f6ea5ac090f2beaf6f4ae7940cd8bd35696acbb  0131-base-sms-text-of-the-parts-so-far.patch
+ec4ce7935ca26954b668cc8c87dc12901dc0740116d347df1de65f84df277c1833d299eda3639b29fed030ceda308512e044ef6d3414547ab52a61cbae74dbcb  0132-mtk-ccci-sim-hot-swap.patch
+d80b6292175cb36e0939b02d53fa487c1da5d39c1afc1c6f3fc55839681737ba0e5399e3a70588cb333615d58369b39d5f81a2f31a37f43b067a109b6566394f  0133-mtk-ccci-read-messages-once-sms-is-up.patch
+fe40e65cbed192a6a2fd7f8d36f8c93d7c636bf3a927897a919a170b7b911363f6c4999331747c1a39e4ad537324a23127f0e4d5b2d09ffe230664144a900fea  0134-broadband-modem-release-mem1-after-text-mode-listing.patch
+1c9edbe309316c87eb68f0527e0a925600e6b6613bd28efa02718ec0eb8eeba6b9ac2209d990f416d893921d298d6881fd0e7b84ec2f38c81619d731b0b56c75  0135-broadband-modem-report-a-text-mode-part-that-cant-be-added.patch
 "

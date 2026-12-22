@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use cxx_qt_lib::QString;
@@ -12,7 +13,7 @@ use serde::Serialize;
 use zbus::fdo;
 use zbus::message::Header;
 use zbus::proxy::{CacheProperties, MethodFlags};
-use zbus::{DynamicType, OwnedVariant as OwnedValue, Variant as Value};
+use zbus::{DynamicType, Variant as Value};
 
 use super::{q, Qt, Tasks};
 use crate::{apps, gate, io, ipc, log};
@@ -27,8 +28,15 @@ pub(super) fn foreground_changed(app_id: &str) {
     ipc::signal("Navigation", "ForegroundAppChanged", (app_id.to_owned(),));
 }
 
+pub(super) fn switcher_changed(app_id: &str) {
+    ipc::signal("Navigation", "SwitcherAppChanged", (app_id.to_owned(),));
+}
+
+/// To the app's runner only: the parameters can carry a secret, such as a
+/// Wi-Fi join code's password.
 pub(super) fn deep_link(app_id: &str, route: &str, params: &str) {
-    ipc::signal(
+    ipc::signal_to(
+        Some(runner_name(app_id)),
         "Navigation",
         "DeepLinkRequested",
         (app_id.to_owned(), route.to_owned(), params.to_owned()),
@@ -72,6 +80,7 @@ async fn service(h: &Header<'_>) -> fdo::Result<()> {
     ))
 }
 
+#[derive(Clone)]
 struct Navigation1 {
     qt: Qt,
 }
@@ -107,12 +116,27 @@ impl Navigation1 {
             return Err(fdo::Error::InvalidArgs("Expected an Android app ID".into()));
         }
         ipc::on_gui(&self.qt, move |obj| {
-            if obj.locked || !obj.can_launch(&q(&app_id)) {
+            if !obj.can_launch(&q(&app_id)) {
                 return false;
             }
             obj.show_android_app(&app_id)
         })
         .await
+    }
+
+    /// Closes the app as its card's close does. Not for apps, which could
+    /// otherwise close one another: the person's own tools (app-push) and
+    /// session services may.
+    async fn close_app(&self, app_id: String, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        not_empty(&app_id)?;
+        if ipc::caller(&h)
+            .await
+            .is_some_and(|c| !c.starts_with("service:"))
+        {
+            return Err(fdo::Error::AccessDenied("An app may not close apps".into()));
+        }
+        let id = q(&app_id);
+        ipc::on_gui(&self.qt, move |obj| obj.close_app(&id, false)).await
     }
 
     /// Starts the app without bringing it to the front (Pilot's overlay).
@@ -163,6 +187,68 @@ impl Navigation1 {
         Ok(ok)
     }
 
+    /// What a sandboxed app's `xdg-open` asks (marathon-xdg-open): a web,
+    /// mail or phone link, or a file of its storage, opened through the portal's
+    /// `OpenURI` in the app that takes it. An app cannot reach the portal
+    /// or start another app itself.
+    async fn open_uri(&self, uri: String, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        const PORTAL: &str = "org.freedesktop.portal.Desktop";
+        const PATH: &str = "/org/freedesktop/portal/desktop";
+        const OPEN_URI: &str = "org.freedesktop.portal.OpenURI";
+        let none = HashMap::<&str, Value<'_>>::new();
+        let bus = io::session_bus().await?;
+        if ["https://", "http://", "mailto:", "tel:"]
+            .iter()
+            .any(|scheme| uri.starts_with(scheme))
+        {
+            known_caller(&h).await?;
+            bus.call_method(
+                Some(PORTAL),
+                PATH,
+                Some(OPEN_URI),
+                "OpenURI",
+                &("", uri, none),
+            )
+            .await?;
+            return Ok(());
+        }
+        ipc::admit(&h, "Navigation", &["storage"]).await?;
+        let path = url::Url::parse(&uri)
+            .ok()
+            .filter(|u| u.scheme() == "file")
+            .and_then(|u| u.to_file_path().ok())
+            .or_else(|| uri.starts_with('/').then(|| uri.clone().into()))
+            .and_then(|p| crate::sandbox::storage_file(&p, &crate::sandbox::storage_paths()))
+            .ok_or_else(|| {
+                fdo::Error::AccessDenied("Only a link or a file in the app's storage".into())
+            })?;
+        // Marathon's own apps have no desktop files for the portal to find:
+        // a picture goes to Gallery.
+        if mime_guess::from_path(&path)
+            .first()
+            .is_some_and(|m| m.type_() == mime_guess::mime::IMAGE)
+        {
+            let params = serde_json::json!({ "path": path }).to_string();
+            let ok = ipc::on_gui(&self.qt, move |obj| {
+                obj.launch_app_with_route(&q("gallery"), &q("/image"), &q(&params))
+            })
+            .await?;
+            launched("gallery", "gallery", ok);
+            return Ok(());
+        }
+        let file = std::fs::File::open(&path).map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let fd = zbus::Fd::from(std::os::fd::OwnedFd::from(file));
+        bus.call_method(
+            Some(PORTAL),
+            PATH,
+            Some(OPEN_URI),
+            "OpenFile",
+            &("", fd, none),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Services only: an app could otherwise list what else runs.
     async fn app_id_for_pid(&self, pid: u32, #[zbus(header)] h: Header<'_>) -> fdo::Result<String> {
         service(&h).await?;
@@ -172,6 +258,11 @@ impl Navigation1 {
     /// "" on the home screen, the switcher or the lock screen.
     async fn get_foreground_app(&self) -> fdo::Result<String> {
         ipc::on_gui(&self.qt, |obj| obj.foreground_app_id().to_string()).await
+    }
+
+    /// The Android app the switcher shows just minimised, else "".
+    async fn get_switcher_app(&self) -> fdo::Result<String> {
+        ipc::on_gui(&self.qt, |obj| obj.switcher_app.clone()).await
     }
 
     /// Services only (Deckard): the app's window comes in front now, or
@@ -228,6 +319,41 @@ pub(super) async fn android_session_owned() -> Option<bool> {
     dbus.name_has_owner(name).await.ok()
 }
 
+/// Whether `names` all came free on `bus` within `limit`: a killed
+/// runner's connections close as it dies, not as it is killed.
+pub(super) async fn names_released(
+    bus: &zbus::Connection,
+    names: &[String],
+    limit: Duration,
+) -> zbus::Result<bool> {
+    let dbus = fdo::DBusProxy::new(bus).await?;
+    let mut changes = dbus.receive_name_owner_changed().await?;
+    let mut held = Vec::new();
+    for name in names {
+        if dbus.name_has_owner(name.as_str().try_into()?).await? {
+            held.push(name.as_str());
+        }
+    }
+    let released = async {
+        while !held.is_empty() {
+            let Some(change) = changes.next().await else {
+                return false;
+            };
+            if let Ok(args) = change.args() {
+                if args.new_owner().is_none() {
+                    held.retain(|n| *n != args.name().as_str());
+                }
+            }
+        }
+        true
+    };
+    let timeout = async {
+        async_io::Timer::after(limit).await;
+        false
+    };
+    Ok(future::or(released, timeout).await)
+}
+
 impl Navigation1 {
     async fn quick_settings(&self, mode: i32) -> fdo::Result<bool> {
         ipc::on_gui(&self.qt, move |obj| obj.quick_settings_requested(mode)).await?;
@@ -235,6 +361,7 @@ impl Navigation1 {
     }
 }
 
+#[derive(Clone)]
 struct AppLifecycle1 {
     qt: Qt,
 }
@@ -265,7 +392,7 @@ impl AppLifecycle1 {
                 "Category '{category}' not declared in manifest"
             )));
         }
-        ipc::on_gui(&self.qt, move |obj| obj.begin_claim(&app_id, &category)).await
+        ipc::on_gui(&self.qt, move |obj| obj.begin_claim(&app_id, &category)).await?
     }
 
     async fn end_background_task(
@@ -285,6 +412,7 @@ impl AppLifecycle1 {
     }
 }
 
+#[derive(Clone)]
 struct AppStore1;
 
 async fn system(h: &Header<'_>) -> fdo::Result<()> {
@@ -363,7 +491,7 @@ pub(crate) fn uninstalled(app_id: &str, error: &str) {
 }
 
 /// The runner's bus name, as it sanitises it.
-fn runner_name(app_id: &str) -> String {
+pub(crate) fn runner_name(app_id: &str) -> String {
     let id: String = app_id
         .chars()
         .map(|c| {
@@ -403,6 +531,43 @@ where
     });
 }
 
+/// Per app: whether its runner was last told its cover is shown, and a
+/// count of changes, so a delayed hide knows it is still the latest.
+static COVERS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> = LazyLock::new(Mutex::default);
+
+fn covers() -> MutexGuard<'static, HashMap<String, (bool, u64)>> {
+    COVERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the cover is on screen, for the runner. A hide is sent only if it
+/// still holds a moment later: the switcher hides and shows its cards again
+/// as a window lands on one, and that Inactive/Active pair made every app
+/// redraw its cover just after it appeared.
+pub(super) fn cover_visible(app_id: &str, visible: bool) {
+    let (show, seq) = {
+        let mut covers = covers();
+        let (shown, seq) = covers.entry(app_id.to_owned()).or_default();
+        *seq += 1;
+        let show = visible && !*shown;
+        *shown |= visible;
+        (show, *seq)
+    };
+    if show {
+        runner(app_id, "SetCoverStatus", (1,));
+    } else if !visible {
+        let id = app_id.to_owned();
+        io::spawn(async move {
+            async_io::Timer::after(Duration::from_millis(250)).await;
+            let hide = covers()
+                .get_mut(&id)
+                .is_some_and(|(shown, at)| *at == seq && std::mem::take(shown));
+            if hide {
+                call_runner(&id, "SetCoverStatus", &(0,)).await.ok();
+            }
+        });
+    }
+}
+
 /// The runner pops its own stack, or says it has nothing to pop.
 pub(super) fn runner_back(qt: Qt, app_id: String) {
     io::spawn(async move {
@@ -414,6 +579,48 @@ pub(super) fn runner_back(qt: Qt, app_id: String) {
         if !handled {
             qt.queue(move |obj| obj.runner_back_unhandled(&app_id)).ok();
         }
+    });
+}
+
+/// The runner opens the page's menu, or says it has none.
+pub(super) fn runner_menu(qt: Qt, app_id: String) {
+    io::spawn(async move {
+        let opened = call_runner(&app_id, "Menu", &())
+            .await
+            .ok()
+            .and_then(|m| m.body().deserialize::<bool>().ok())
+            .unwrap_or(false);
+        if !opened {
+            qt.queue(move |obj| obj.runner_menu_unhandled(&app_id)).ok();
+        }
+    });
+}
+
+/// A trackpad step: an app that cannot answer has moved nothing.
+pub(super) fn runner_step(qt: Qt, app_id: String, dx: i32, dy: i32) {
+    io::spawn(async move {
+        let result = call_runner(&app_id, "Step", &(dx, dy))
+            .await
+            .ok()
+            .and_then(|m| m.body().deserialize::<i32>().ok())
+            .unwrap_or(0);
+        qt.queue(move |obj| obj.runner_step_answered(&app_id, dx, dy, result))
+            .ok();
+    });
+}
+
+/// A Keel host's cover action strip: its height when the cover has actions.
+pub(super) fn cover_action_strip(qt: Qt, app_id: String) {
+    io::spawn(async move {
+        let Ok(reply) = call_runner(&app_id, "CoverActionStrip", &()).await else {
+            return;
+        };
+        let height = match reply.body().deserialize::<(i32, i32)>() {
+            Ok((count, height)) if count > 0 => height,
+            _ => 0,
+        };
+        qt.queue(move |obj| obj.set_cover_action_strip(&app_id, height))
+            .ok();
     });
 }
 
@@ -465,55 +672,6 @@ pub(super) async fn activate(app_id: &str) -> bool {
     call.await.is_ok()
 }
 
-#[zbus::proxy(
-    interface = "org.marathonos.Deckard1",
-    default_service = "org.marathonos.Deckard",
-    default_path = "/org/marathonos/Deckard"
-)]
-trait Deckard {
-    fn get_runtime(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
-    #[zbus(signal)]
-    fn runtime_changed(&self, runtime: HashMap<String, OwnedValue>) -> zbus::Result<()>;
-}
-
-fn running(runtime: &HashMap<String, OwnedValue>) -> bool {
-    runtime
-        .get("state")
-        .and_then(|v| <&str>::try_from(&**v).ok())
-        == Some("running")
-}
-
-/// Until deckard-bridge says Android runs. Without the bridge, or after
-/// 90 s, it waits no more.
-pub(super) async fn wait_for_android() {
-    let wait = async {
-        let bus = io::session_bus().await?;
-        if !fdo::DBusProxy::new(&bus)
-            .await?
-            .name_has_owner("org.marathonos.Deckard".try_into()?)
-            .await?
-        {
-            return Ok(());
-        }
-        let deckard = DeckardProxy::new(&bus).await?;
-        let mut changes = deckard.receive_runtime_changed().await?;
-        if running(&deckard.get_runtime().await?) {
-            return Ok(());
-        }
-        while let Some(change) = changes.next().await {
-            if change.args().is_ok_and(|a| running(&a.runtime)) {
-                break;
-            }
-        }
-        zbus::Result::Ok(())
-    };
-    let timeout = async {
-        async_io::Timer::after(Duration::from_secs(90)).await;
-        Ok(())
-    };
-    future::or(wait, timeout).await.ok();
-}
-
 /// MPRIS's playing player is an app's: by its bus name's process, else by
 /// its desktop entry (a flatpak's player reaches the bus through
 /// xdg-dbus-proxy, whose process is not the app's).
@@ -544,4 +702,84 @@ async fn player_pid(bus_name: &str) -> Option<u32> {
         .get_connection_unix_process_id(bus_name.try_into().ok()?)
         .await
         .ok()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use std::process::{Child, Command};
+    use std::time::Duration;
+
+    use super::names_released;
+
+    struct Daemon(Child);
+
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            self.0.kill().ok();
+            self.0.wait().ok();
+        }
+    }
+
+    #[test]
+    fn a_replacement_waits_for_the_old_runners_names() {
+        let found = std::env::var_os("PATH")
+            .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("dbus-daemon").is_file()));
+        if !found {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("bus");
+        let address = format!("unix:path={}", socket.display());
+        let _daemon = Daemon(
+            Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--nopidfile"])
+                .arg(format!("--address={address}"))
+                .spawn()
+                .unwrap(),
+        );
+        for _ in 0..100 {
+            if socket.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let names = vec![
+            "org.marathonos.AppRunner.music".to_owned(),
+            "org.marathonos.music".to_owned(),
+        ];
+        async_io::block_on(async {
+            let shell = zbus::connection::Builder::address(address.as_str())
+                .build()
+                .await
+                .unwrap();
+            assert!(names_released(&shell, &names, Duration::ZERO)
+                .await
+                .unwrap());
+
+            let old = zbus::connection::Builder::address(address.as_str())
+                .name("org.marathonos.music")
+                .build()
+                .await
+                .unwrap();
+            assert!(
+                !names_released(&shell, &names, Duration::from_millis(200))
+                    .await
+                    .unwrap(),
+                "held by the old runner"
+            );
+
+            let dies = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(old);
+            });
+            assert!(
+                names_released(&shell, &names, Duration::from_secs(5))
+                    .await
+                    .unwrap(),
+                "free once its connection closes"
+            );
+            dies.join().unwrap();
+        });
+    }
 }

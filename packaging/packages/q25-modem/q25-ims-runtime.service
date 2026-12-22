@@ -1,0 +1,10 @@
+[Unit]
+Description=Q25 IMS: the stock IMS runtime, from its copy on the carrier
+Wants=q25-stock-copy.service
+After=q25-stock-copy.service local-fs.target
+PartOf=q25-modem.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/q25-modem/q25-ims-runtime prepare

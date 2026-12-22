@@ -103,6 +103,10 @@ pub trait JevClient: Send + Sync {
     async fn decide(&self, req: &DecideRequest, purpose: &str) -> Result<Answers, RemoteError>;
     /// Provider name for the egress log and settings.
     fn provider(&self) -> &str;
+    /// Its questions never leave this machine.
+    fn on_device(&self) -> bool {
+        false
+    }
 }
 
 fn bad(provider: &str, message: impl Into<String>) -> RemoteError {
@@ -282,6 +286,8 @@ pub struct LocalJev {
     pub embed_url: String,
     /// Options' embeddings: their descriptions rarely change.
     pub cache: std::sync::Mutex<std::collections::HashMap<String, Vec<f32>>>,
+    /// The last request's embedding: each question of a turn ranks it.
+    pub last_query: std::sync::Mutex<Option<(String, Vec<f32>)>>,
 }
 
 impl LocalJev {
@@ -332,39 +338,74 @@ impl LocalJev {
         options: &[String],
         descriptions: &[String],
     ) -> Result<Answer, RemoteError> {
-        let passages: Vec<String> = options
+        // An option described in lines is each line on its own, scored by
+        // its best: an app's every action, not one blur of all of them.
+        let lines: Vec<Vec<String>> = options
             .iter()
             .enumerate()
             .map(|(i, o)| {
                 let d = descriptions.get(i).map_or("", String::as_str);
-                format!("passage: {} {d}", o.replace(['.', '_'], " "))
-                    .chars()
-                    .take(1500)
-                    .collect()
+                let name = o.replace(['.', '_'], " ");
+                d.lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| format!("passage: {name} {l}").chars().take(1500).collect())
+                    .collect::<Vec<String>>()
             })
+            .map(|v: Vec<String>| if v.is_empty() { vec![String::new()] } else { v })
             .collect();
+        let passages: Vec<String> = lines.iter().flatten().cloned().collect();
         let missing: Vec<String> = {
             let cache = self
                 .cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            passages
+            let mut m: Vec<String> = passages
                 .iter()
-                .filter(|p| !cache.contains_key(*p))
+                .filter(|p| !p.is_empty() && !cache.contains_key(*p))
                 .cloned()
-                .collect()
+                .collect();
+            m.sort();
+            m.dedup();
+            m
         };
-        let mut texts = vec![format!("query: {utterance}")];
-        texts.extend(missing.iter().cloned());
-        let mut vectors = self.embed("decide", &texts).await?.into_iter();
-        let query = vectors.next().unwrap_or_default();
+        // The query, then the new passages a few dozen at a time (the
+        // first turn after a start has every app's actions to embed).
+        let last = self
+            .last_query
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .filter(|(u, _)| u == utterance);
+        let query = if let Some((_, v)) = last {
+            v
+        } else {
+            let v = self
+                .embed("decide", &[format!("query: {utterance}")])
+                .await?
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            *self
+                .last_query
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((utterance.to_owned(), v.clone()));
+            v
+        };
+        let mut fresh = Vec::with_capacity(missing.len());
+        for chunk in missing.chunks(32) {
+            fresh.extend(
+                chunk
+                    .iter()
+                    .cloned()
+                    .zip(self.embed("decide", chunk).await?),
+            );
+        }
         let mut cache = self
             .cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (p, v) in missing.into_iter().zip(vectors) {
-            cache.insert(p, v);
-        }
+        cache.extend(fresh);
         let cosine = |a: &[f32], b: &[f32]| {
             let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
             let norm = |v: &[f32]| {
@@ -377,27 +418,30 @@ impl LocalJev {
             f64::from(dot / (norm(a) * norm(b)))
         };
         // e5's similarities sit close together: sharpened, and the words
-        // the request shares with an option added (hybrid retrieval).
+        // the request shares with an option added (hybrid retrieval), at
+        // most LEXICAL_MOST: a tie-breaker, as an app's many action lines
+        // share stray words with anything ("How do rainbows form", forms).
         let words = lexical(utterance, options, descriptions);
-        let scores: Vec<f64> = passages
+        let scores: Vec<f64> = lines
             .iter()
             .zip(words)
-            .map(|(p, w)| cache.get(p).map_or(0.0, |v| cosine(&query, v)) / 0.02 + w)
+            .map(|(ps, w)| {
+                ps.iter()
+                    .map(|p| cache.get(p).map_or(0.0, |v| cosine(&query, v)))
+                    .fold(0.0, f64::max)
+                    / SHARPEN
+                    + w * LEXICAL_MOST
+            })
             .collect();
         Ok(distribution(options, &scores))
     }
 }
 
-/// Words of `text`, lowercased, stemmed a little, without the commonest.
+/// Words of `text`, lowercased, stemmed a little.
 fn words(text: &str) -> Vec<String> {
-    const STOP: &[&str] = &[
-        "a", "an", "the", "to", "of", "in", "on", "for", "and", "or", "is", "it", "me", "my", "i",
-        "you", "what", "can", "do", "does", "please", "with", "at", "this", "that", "be", "are",
-        "how", "app",
-    ];
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 1 && !STOP.contains(w))
+        .filter(|w| w.len() > 1)
         .map(|w| {
             let w = w.strip_suffix("ing").filter(|r| r.len() > 2).unwrap_or(w);
             let w = w.strip_suffix("es").filter(|r| r.len() > 2).unwrap_or(w);
@@ -409,13 +453,19 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The options most like `utterance`, most likely first, by [`lexical`].
+/// The options most like `utterance`, most likely first, by [`lexical`]
+/// alone: its share read as a similarity, on the embeddings' scale, so a
+/// clear match still reaches the phone's 0.6 for an app.
 fn rank(utterance: &str, options: &[String], descriptions: &[String]) -> Answer {
-    distribution(options, &lexical(utterance, options, descriptions))
+    let scores: Vec<f64> = lexical(utterance, options, descriptions)
+        .iter()
+        .map(|w| w / SHARPEN)
+        .collect();
+    distribution(options, &scores)
 }
 
-/// Each request word an option shares counts the more, the fewer options
-/// have it.
+/// The share of the request (0 to 1) each option's words cover; a word
+/// counts the more, the fewer options have it.
 fn lexical(utterance: &str, options: &[String], descriptions: &[String]) -> Vec<f64> {
     let asked = words(utterance);
     let texts: Vec<Vec<String>> = options
@@ -430,21 +480,41 @@ fn lexical(utterance: &str, options: &[String], descriptions: &[String]) -> Vec<
         .collect();
     #[allow(clippy::cast_precision_loss, reason = "a handful of options")]
     let n = texts.len().max(1) as f64;
+    // How rare each asked word is among the options (one no option has
+    // counts as rarest): one every option has weighs nothing, so "the",
+    // "der" or "de" need no list in any language.
+    let weight = |w: &String| {
+        #[allow(clippy::cast_precision_loss, reason = "a handful of options")]
+        let with = texts.iter().filter(|x| x.contains(w)).count().max(1) as f64;
+        (n / with).ln()
+    };
+    let all: f64 = asked.iter().map(weight).sum();
     texts
         .iter()
         .map(|t| {
+            if all <= 0.0 {
+                return 0.0;
+            }
             asked
                 .iter()
                 .filter(|w| t.contains(w))
-                .map(|w| {
-                    #[allow(clippy::cast_precision_loss, reason = "a handful of options")]
-                    let with = texts.iter().filter(|x| x.contains(w)).count() as f64;
-                    (n / with).ln() + 1.0
-                })
-                .sum()
+                .map(weight)
+                .sum::<f64>()
+                / all
         })
         .collect()
 }
+
+/// e5's cosine similarities are divided by this.
+const SHARPEN: f64 = 0.02;
+
+/// The most the words a request shares with an option add to its meaning
+/// score.
+const LEXICAL_MOST: f64 = 2.0;
+
+/// A runner-up intent this likely by meaning is a second thing asked: half
+/// of what the pipeline's sure intent (0.6) leaves to all the others.
+const ALSO_FROM: f64 = 0.2;
 
 /// Options most likely first, from scores (softmax).
 fn distribution(options: &[String], scores: &[f64]) -> Answer {
@@ -463,43 +533,246 @@ fn distribution(options: &[String], scores: &[f64]) -> Answer {
     }
 }
 
-/// Facts that change: the web, before the model answers.
-fn needs_web(utterance: &str) -> bool {
-    const WORDS: &[&str] = &[
+/// The yes-or-no questions the phone's router answers by meaning, from
+/// their own examples, when each has examples of both answers close to
+/// what is asked.
+const BY_EXAMPLES: &[&str] = &[
+    "several",
+    "emergency",
+    "recall",
+    "dated",
+    "followup",
+    "refers",
+];
+
+/// Their yes counts from this likely: below it the request was as like a
+/// no as a yes, or alike only in a word.
+const BY_EXAMPLES_FROM: f64 = 0.8;
+
+/// Requests the phone's router tells apart by meaning, as options of its
+/// own beside the intents, each by examples in several languages: news
+/// and recipes (searched first), a trip (guides searched first), whether a setting
+/// is on and the time or date (answered by the phone). e5 could not
+/// answer them as yes-or-no questions: "set a timer" was news at 0.9
+/// (Pilot's evaluation).
+const LOCAL_INTENTS: &[(&str, &[&str])] = &[
+    (
         "news",
-        "latest",
-        "today",
-        "tonight",
-        "current",
-        "price",
-        "prices",
-        "cost",
-        "score",
-        "scores",
-        "result",
-        "results",
-        "won",
-        "match",
-        "release",
-        "version",
-        "stock",
-        "election",
-        "recent",
-        "yesterday",
-    ];
-    const PHRASES: &[&str] = &["who is", "opening hours", "this week", "right now"];
-    let lower = utterance.to_lowercase();
-    !lower.contains("weather")
-        && (lower
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| WORDS.contains(&w))
-            || PHRASES.iter().any(|p| lower.contains(p)))
-}
+        &[
+            "What's in the news today?",
+            "Latest headlines.",
+            "Was gibt es Neues?",
+            "Cad é an nuacht?",
+            "¿Qué noticias hay hoy?",
+            "Who won the match last night?",
+            "What's the share price of a company right now?",
+            "Are prices going up this year?",
+            "When does a shop or market open on Saturday?",
+            "¿Qué ha pasado en el mundo esta semana?",
+            "Was ist heute in der Welt passiert?",
+            "How do I make brown bread?",
+            "A recipe for a dish.",
+            "Wie backe ich einen Apfelkuchen?",
+            "¿Cómo se hace una tortilla de patatas?",
+            "Conas a dhéanaim arán donn?",
+        ],
+    ),
+    (
+        "trip",
+        &[
+            "Plan a trip to a place.",
+            "Things to do in a town this weekend.",
+            "Where to stay on holiday.",
+            "Was kann man in einer Stadt unternehmen?",
+            "Cad atá le déanamh sa bhaile?",
+            "¿Qué hacer en una ciudad el fin de semana?",
+            "A day out with the kids.",
+            "Plan a three-day trip.",
+            "Ideas for a weekend away in the west.",
+            "Cad atá le déanamh i gCorcaigh ag an deireadh seachtaine?",
+        ],
+    ),
+    (
+        "setting_status",
+        &[
+            "Is Wi-Fi on?",
+            "Is Bluetooth switched on?",
+            "Am I in airplane mode?",
+            "Ist das WLAN an?",
+            "An bhfuil Bluetooth ar siúl?",
+            "¿Está activado el modo avión?",
+            "Check whether mobile data is on.",
+        ],
+    ),
+    (
+        "clock",
+        &[
+            "What time is it?",
+            "What's the time now?",
+            "What day is it today?",
+            "What's today's date?",
+            "Wie spät ist es?",
+            "Welcher Tag ist heute?",
+            "¿Qué hora es?",
+            "¿Qué día es hoy?",
+            "Quelle heure est-il ?",
+            "Cén t-am é?",
+            "Do you know what the time is?",
+            "Pourriez-vous me dire l'heure ?",
+            "Können Sie mir sagen, wie spät es ist?",
+        ],
+    ),
+];
+
+/// More examples for some intents, in several languages, so the options
+/// above do not take requests by having more lines than they do. A
+/// contact is a placeholder by the time the router sees it.
+const LOCAL_EXAMPLES: &[(&str, &[&str])] = &[
+    (
+        "timer",
+        &[
+            "Time ten minutes for me.",
+            "Can you time twenty minutes?",
+            "Count down five minutes.",
+            "Stell einen Timer auf zehn Minuten.",
+            "Pon un temporizador de diez minutos.",
+            "Cuir amadóir ar siúl ar feadh deich nóiméad.",
+        ],
+    ),
+    (
+        "settings_page",
+        &[
+            "Where can I see how much storage is left?",
+            "My phone is full, where do I free up space?",
+            "Where do I check the battery health?",
+            "Open the display settings.",
+            "Where do I change the ringtone?",
+            "Wo sehe ich, wie viel Speicher frei ist?",
+            "¿Dónde veo el almacenamiento del teléfono?",
+        ],
+    ),
+    (
+        "device_toggle",
+        &[
+            "Turn off Wi-Fi.",
+            "Put the phone in airplane mode.",
+            "Schalte das WLAN aus.",
+            "Apaga el wifi.",
+            "Múch an wifi.",
+            "Schalte den Flugmodus ein.",
+            "Activa el modo avión.",
+        ],
+    ),
+    (
+        "open_ended",
+        &[
+            "What's the capital of France?",
+            "Was ist die Hauptstadt von Frankreich?",
+            "¿Cuál es la capital de Francia?",
+            "Cad é príomhchathair na Fraince?",
+            "Explain why the sky is blue.",
+            "How long do I boil an egg?",
+            "Who wrote this book?",
+            "Give me an idea for dinner.",
+            "Thanks, that's all.",
+            "What are you able to help with?",
+            "Wer hat dieses Buch geschrieben?",
+            "¿Por qué el cielo es azul?",
+            "How far away is the moon?",
+            "Hi, how are you?",
+            "Hallo, wie geht's?",
+            "Hola, ¿qué tal?",
+            "Dia duit.",
+            "Why did you say that?",
+        ],
+    ),
+    (
+        "calculate",
+        &[
+            "How many grams is half a pound of flour?",
+            "What's 12 times 14?",
+            "What's 15% of 80?",
+            "How many cups is 500 ml?",
+            "Convert 5 miles to kilometres.",
+            "Wie viel sind 20 Prozent von 150?",
+            "¿Cuántos gramos son 8 onzas?",
+            "Cé mhéad é 12 faoi 14?",
+        ],
+    ),
+    (
+        "note",
+        &[
+            "Make a note: the code is 4471.",
+            "Note down that the boiler is due a service in May.",
+            "Make a note: the spare key is under the mat.",
+            "Jot down that the gate code changed.",
+            "Mach eine Notiz: Milch kaufen.",
+            "Notiere, dass das Auto im April zur Inspektion muss.",
+            "Toma nota: comprar leche.",
+            "Apunta que la llave está debajo del felpudo.",
+            "Scríobh nóta: tá an eochair faoin mata.",
+        ],
+    ),
+    (
+        "message",
+        &[
+            "Text <CONTACT_1> that I'm on my way.",
+            "Text <CONTACT_1> that I'm running late.",
+            "Schreib <CONTACT_1>, dass ich später komme.",
+            "Manda un mensaje a <CONTACT_1> diciendo que llego tarde.",
+            "Seol téacs chuig <CONTACT_1>.",
+        ],
+    ),
+    (
+        "email",
+        &[
+            "Email <EMAIL_1> about the invoice.",
+            "Draft an e-mail to <CONTACT_1> asking about Friday.",
+            "Schreib eine E-Mail an <CONTACT_1>.",
+            "Escribe un correo a <EMAIL_1>.",
+            "Seol ríomhphost chuig <CONTACT_1>.",
+        ],
+    ),
+    (
+        "call",
+        &[
+            "Call <CONTACT_1>.",
+            "Ruf <CONTACT_1> an.",
+            "Llama a <CONTACT_1>.",
+            "Cuir glao ar <CONTACT_1>.",
+        ],
+    ),
+    (
+        "weather",
+        &[
+            "What's the weather this weekend?",
+            "Wie wird das Wetter morgen?",
+            "¿Qué tiempo hará el fin de semana?",
+            "Cén chaoi a mbeidh an aimsir amárach?",
+            "Will it rain later?",
+            "Should I bring an umbrella?",
+            "Is it cold out?",
+            "Brauche ich heute eine Jacke?",
+            "¿Necesito abrigo esta tarde?",
+        ],
+    ),
+];
+
+/// The least share of the meaning a local option needs to count.
+const LOCAL_INTENT_FROM: f64 = 0.5;
+
+/// A handler's intent by meaning alone counts from this likely, when its
+/// details parse from the words: then it is as sure as the words.
+const DETERMINISTIC_BY_MEANING: f64 = 0.55;
 
 #[async_trait]
 impl JevClient for LocalJev {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each question's answer, one after another"
+    )]
     async fn decide(&self, req: &DecideRequest, purpose: &str) -> Result<Answers, RemoteError> {
-        if purpose != "decide" && purpose != "decide-action" {
+        if purpose != "decide" {
             return Err(RemoteError::Offline);
         }
         let utterance = req
@@ -507,19 +780,166 @@ impl JevClient for LocalJev {
             .get("utterance")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let parsed = crate::intents::local_intent(utterance).map(|(intent, _)| intent);
-        let (intent, confidence, generation) = match parsed {
-            Some(intent) => (intent, 1.0, 0.0),
-            None => ("open_ended", 0.5, 1.0),
+        let mut parsed = crate::intents::local_intent(utterance).map(|(intent, _)| intent);
+        // What was asked, by meaning: every intent, not only the ones with
+        // a handler ("Make a note to buy milk and eggs" is a note, not a
+        // question).
+        // With the phone's own options beside the intents (news, a trip,
+        // whether a setting is on): one of those on top is the request,
+        // when sure enough and not against a handler the words found ("what's
+        // on today?" is the calendar); else an intent's share is among the
+        // intents alone, as the phone's options took some of it ("call
+        // Anna" went below the router's sure).
+        let own = |o: &str| LOCAL_INTENTS.iter().any(|(n, _)| *n == o);
+        let (meaning, next, local) = match req.questions.get("intent") {
+            Some(Question::Choice {
+                options,
+                descriptions,
+                ..
+            }) => {
+                let mut options = options.clone();
+                let mut descriptions: Vec<String> = options
+                    .iter()
+                    .enumerate()
+                    .map(|(i, o)| {
+                        let more = LOCAL_EXAMPLES.iter().find(|(n, _)| n == o);
+                        let d = descriptions.get(i).map_or("", String::as_str);
+                        more.map_or_else(|| d.to_owned(), |(_, l)| format!("{d}\n{}", l.join("\n")))
+                    })
+                    .collect();
+                for (name, lines) in LOCAL_INTENTS {
+                    options.push((*name).to_owned());
+                    descriptions.push(lines.join("\n"));
+                }
+                match self
+                    .rank_by_meaning(utterance, &options, &descriptions)
+                    .await
+                {
+                    Ok(Answer::Choice { distribution, .. })
+                        if distribution.first().is_some_and(|(o, _)| own(o)) =>
+                    {
+                        let local = distribution
+                            .first()
+                            .filter(|(_, p)| parsed.is_none() && *p >= LOCAL_INTENT_FROM)
+                            .map(|(o, _)| o.clone());
+                        (None, None, local)
+                    }
+                    Ok(Answer::Choice { distribution, .. }) => {
+                        let share: f64 = distribution
+                            .iter()
+                            .filter(|(o, _)| !own(o))
+                            .map(|(_, p)| p)
+                            .sum();
+                        let mut intents = distribution
+                            .into_iter()
+                            .filter(|(o, _)| !own(o))
+                            .map(|(o, p)| (o, p / share.max(f64::EPSILON)));
+                        (intents.next(), intents.next(), None)
+                    }
+                    _ => (None, None, None),
+                }
+            }
+            _ => (None, None, None),
         };
+        // The words found a handler; the meaning may say another thing was
+        // asked ("put the dentist in my calendar" is not a calendar query).
+        if let (Some(intent), Some((top, _))) = (parsed, &meaning) {
+            if top != intent && top != "open_ended" {
+                log::debug!("words said {intent}, meaning {top}: to the model");
+                parsed = None;
+            }
+        }
+        let (intent, confidence, generation) = match (parsed, &meaning) {
+            (Some(intent), _) => (intent.to_owned(), 1.0, 0.0),
+            // Not one with a handler (the words decide those) nor the
+            // camera: they act without the model.
+            (None, Some((top, p)))
+                if top != "open_ended"
+                    && top != "camera_vision"
+                    && !crate::intents::DETERMINISTIC.contains(&top.as_str()) =>
+            {
+                (top.clone(), *p, 0.0)
+            }
+            // A handler's request by meaning, with every detail it needs in
+            // the words: "can you time half an hour for me" said no timer
+            // word, and the model without its tools said it had no timer.
+            (None, Some((top, p)))
+                if *p >= DETERMINISTIC_BY_MEANING
+                    && crate::intents::DETERMINISTIC.contains(&top.as_str())
+                    && crate::intents::slots_for(top, utterance).is_ok() =>
+            {
+                (top.clone(), 1.0, 0.0)
+            }
+            // Reading the calendar changes nothing, so the meaning alone may
+            // ask for it: "am I free tomorrow" names no calendar, and the
+            // model without its tools said it had no access to one.
+            (None, Some((top, p))) if top == "calendar_query" && *p >= 0.4 => {
+                (top.clone(), *p, 0.0)
+            }
+            _ => ("open_ended".to_owned(), 0.5, 1.0),
+        };
+        log::debug!("intent {intent} at {confidence:.2}, next {next:?}");
+        // Something else asked as well ("turn off Bluetooth and open the
+        // display settings"): not one sure action for the pipeline.
+        let also =
+            next.filter(|(_, p)| parsed.is_none() && intent != "open_ended" && *p >= ALSO_FROM);
         let mut out = BTreeMap::new();
         for (name, q) in &req.questions {
             let answer = match (name.as_str(), q) {
                 ("intent", _) => Answer::Choice {
-                    distribution: vec![(intent.to_owned(), confidence)],
+                    distribution: std::iter::once((intent.clone(), confidence))
+                        .chain(also.clone())
+                        .collect(),
                     confidence,
                 },
                 ("needs_generation", _) => Answer::Noul { p: generation },
+                ("needs_web", _) => Answer::Noul {
+                    p: if local.as_deref() == Some("news") {
+                        0.9
+                    } else {
+                        0.0
+                    },
+                },
+                ("place_plan", _) => Answer::Noul {
+                    p: if local.as_deref() == Some("trip") {
+                        0.9
+                    } else {
+                        0.0
+                    },
+                },
+                ("clock", _) => Answer::Noul {
+                    p: if local.as_deref() == Some("clock") {
+                        0.9
+                    } else {
+                        0.0
+                    },
+                },
+                // Which setting, only when the request asks whether one is on.
+                (
+                    "status",
+                    Question::Choice {
+                        options,
+                        descriptions,
+                        ..
+                    },
+                ) => {
+                    let asked = local.as_deref() == Some("setting_status");
+                    let ranked = if asked {
+                        let (o, d): (Vec<String>, Vec<String>) = options
+                            .iter()
+                            .cloned()
+                            .zip(descriptions.iter().cloned())
+                            .filter(|(o, _)| o != "none")
+                            .unzip();
+                        self.rank_by_meaning(utterance, &o, &d).await.ok()
+                    } else {
+                        None
+                    };
+                    ranked.unwrap_or_else(|| Answer::Choice {
+                        distribution: vec![("none".into(), 1.0)],
+                        confidence: 1.0,
+                    })
+                }
                 (
                     _,
                     Question::Choice {
@@ -534,9 +954,30 @@ impl JevClient for LocalJev {
                         rank(utterance, options, descriptions)
                     }
                 },
-                ("needs_web", _) => Answer::Noul {
-                    p: if needs_web(utterance) { 0.9 } else { 0.0 },
-                },
+                // These by meaning, the request against their yes and no
+                // examples, each on its own: as options beside the intents
+                // they took the intents' share ("will I need a coat today?"
+                // was weather at 0.30 and the date at 0.29).
+                (name, Question::Noul { yes, no, .. }) if BY_EXAMPLES.contains(&name) => {
+                    let options = ["yes".to_owned(), "no".to_owned()];
+                    match self
+                        .rank_by_meaning(utterance, &options, &[yes.clone(), no.clone()])
+                        .await
+                    {
+                        Ok(Answer::Choice { distribution, .. }) => {
+                            let p = distribution
+                                .iter()
+                                .find(|(o, _)| o == "yes")
+                                .map_or(0.0, |(_, p)| *p);
+                            Answer::Noul {
+                                p: if p >= BY_EXAMPLES_FROM { p } else { 0.0 },
+                            }
+                        }
+                        _ => Answer::Noul { p: 0.0 },
+                    }
+                }
+                // The rest e5 cannot answer as yes or no (thinking first, a
+                // reply that says it is done): no.
                 (_, Question::Noul { .. }) => Answer::Noul { p: 0.0 },
                 (_, Question::Score { .. }) => Answer::Score {
                     value: 0.0,
@@ -551,6 +992,22 @@ impl JevClient for LocalJev {
     fn provider(&self) -> &'static str {
         "local"
     }
+
+    fn on_device(&self) -> bool {
+        loopback(&self.embed_url)
+    }
+}
+
+/// Whether `url` is served on this machine.
+fn loopback(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.host_str().is_some_and(|h| {
+            h == "localhost"
+                || h.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|a| a.is_loopback())
+        })
+    })
 }
 
 /// A label the scorer model can answer with, and its token id in that
@@ -723,7 +1180,61 @@ impl JevClient for ScoreJev {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
 mod tests {
+
+    #[test]
+    fn one_stray_shared_word_is_a_tie_breaker() {
+        let options = ["general".to_owned(), "pacific".to_owned()];
+        let descriptions = [
+            "A question answered from knowledge.\nAn explanation: why or how something happens."
+                .to_owned(),
+            "Send a form on a page.\nFill in a field on a page.".to_owned(),
+        ];
+        let w = lexical("How do rainbows form", &options, &descriptions);
+        assert!(w[1] <= 0.5, "{w:?}");
+        assert!(w.iter().all(|x| *x <= 1.0), "{w:?}");
+    }
+
+    #[test]
+    fn embeddings_on_this_machine_only() {
+        assert!(loopback("http://127.0.0.1:8091/v1/embeddings"));
+        assert!(loopback("http://[::1]:8091/v1/embeddings"));
+        assert!(loopback("http://localhost:8091/v1/embeddings"));
+        assert!(!loopback("https://embed.example.com/v1/embeddings"));
+        assert!(!loopback("not a url"));
+    }
+
+    #[test]
+    fn ranking_by_words_alone_can_be_sure() {
+        let mut options: Vec<String> = (0..24).map(|i| format!("org.example.app{i}")).collect();
+        let mut descriptions: Vec<String> = (0..24).map(|i| format!("Open page {i}.")).collect();
+        options.push("org.example.notes".into());
+        descriptions.push("Make a note.\nSearch notes for text.".into());
+        let Answer::Choice {
+            distribution,
+            confidence,
+        } = rank("search my notes for the cabin", &options, &descriptions)
+        else {
+            panic!("a choice")
+        };
+        assert_eq!(distribution[0].0, "org.example.notes");
+        assert!(confidence >= 0.6, "{confidence}");
+    }
+
     use super::*;
+
+    #[test]
+    fn words_most_options_have_weigh_little_in_any_language() {
+        let options = ["alarm", "music", "note", "weather"].map(str::to_owned);
+        let descriptions = [
+            "alarma de la mañana",
+            "música de la radio",
+            "nota de la compra",
+            "tiempo",
+        ]
+        .map(str::to_owned);
+        let w = lexical("tiempo de la semana", &options, &descriptions);
+        assert!(w[3] > w[0] * 2.0, "{w:?}");
+    }
 
     fn req() -> DecideRequest {
         let mut q = BTreeMap::new();

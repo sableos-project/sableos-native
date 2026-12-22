@@ -6,7 +6,9 @@
 #
 # Usage: build-aport-apk.sh <pkgname>, or APORT=<pkgname> in the env.
 # NO_DEPS=1 installs only makedepends=, for meta-packages and aports whose
-# depends are other local packages.
+# depends are other local packages. JOBS=<n> caps abuild's make jobs, which
+# default to every CPU. MARATHON_CCACHE_DIR=<dir> keeps a compiler cache
+# there (CI keeps it between runs).
 set -euo pipefail
 
 PKG="${1:-${APORT:?usage: $0 <pkgname> (or APORT=<pkgname>)}}"
@@ -30,12 +32,17 @@ if [ -n "${MARATHON_APK_WORK_DIR:-}" ]; then
     mkdir -p "$MARATHON_APK_WORK_DIR/tmp" "$MARATHON_APK_WORK_DIR/distfiles"
     WORK_MOUNT_ARGS=(-v "$MARATHON_APK_WORK_DIR:/work:z" -e TMPDIR=/work/tmp -e SRCDEST=/work/distfiles)
 fi
+if [ -n "${MARATHON_CCACHE_DIR:-}" ]; then
+    mkdir -p "$MARATHON_CCACHE_DIR"
+    WORK_MOUNT_ARGS+=(-v "$MARATHON_CCACHE_DIR:/ccache:z" -e CCACHE_DIR=/ccache -e USE_CCACHE=1)
+fi
 
 podman run --rm -i \
     "${WORK_MOUNT_ARGS[@]}" \
     -e PKG="$PKG" \
     -e DEPS_FLAG="$([ "${NO_DEPS:-0}" = 1 ] && echo -d || echo -r)" \
     -e WPE_BUILD_JOBS="${WPE_BUILD_JOBS:-}" \
+    -e JOBS="${JOBS:-}" \
     -v "$APORTS_SRC:/aports-src:z,ro" \
     -v "$PMOS_KEY:/etc/apk/keys/build.postmarketos.org.rsa.pub:z,ro" \
     -v "$MKOSI_PKG_DIR:/out:z" \
@@ -49,9 +56,15 @@ abuild-keygen -a -n -q
 KEY_PRIV=$(ls /root/.abuild/*.rsa | head -1)
 cp "${KEY_PRIV}.pub" /etc/apk/keys/
 printf 'PACKAGER_PRIVKEY=%s\nREPODEST=/root/packages\n' "$KEY_PRIV" > /etc/abuild.conf
+if [ -n "${USE_CCACHE:-}" ]; then
+    apk add --no-cache --quiet ccache
+    echo USE_CCACHE=1 >> /etc/abuild.conf
+fi
 
+# All of them: an aport may take sources from a sibling (linux-minimal-mp01
+# takes the MT6789 series from linux-zinwa-q25).
 mkdir -p /work/aports
-rsync -a --checksum --no-times "/aports-src/$PKG/" "/work/aports/$PKG/"
+rsync -a --checksum --no-times /aports-src/ /work/aports/
 cd "/work/aports/$PKG"
 abuild -F checksum >/dev/null
 # abuild -d installs nothing; the compilers and makedepends still have to be there.

@@ -9,6 +9,8 @@ Rectangle {
     id: appWindow
 
     property string appId: ""
+    // The app that opened this one, taken as it closes: closing clears callers.
+    property string returnTo: ""
     property string appName: ""
     property string appIcon: ""
     property string appType: "marathon"
@@ -111,9 +113,14 @@ Rectangle {
 
     function show(id, name, icon, type, surface, sid) {
         // A close still animating must not hide or close the app shown now.
+        // Stopping skips its onFinished, so its scale and fade are undone
+        // here: left part-way, the app showed inset (an Android app
+        // relaunched after its process was killed stayed at 0.97).
         if (slideOut.running) {
             isClosing = false;
             slideOut.stop();
+            appWindow.scale = 1.0;
+            appWindow.opacity = 1.0;
         }
         var hasSurface = (surface !== null && surface !== undefined && sid >= 0);
         if (appWindow.appId === id && hasSurface && appWindow.appContainer && appContentLoader.status === Loader.Ready && appWindow.appContainer["appInstance"] && appWindow.appContainer["appInstance"].visible) {
@@ -150,6 +157,13 @@ Rectangle {
             Logger.info("AppWindow", "Surface arrived for " + id + " (surfaceId: " + sid + ") - creating native window");
             appWindow.waylandSurface = surface;
             appWindow.surfaceId = sid;
+            // A running app shown again after a splash keeps its window: a
+            // second one beside its minimized original showed a frozen frame.
+            var runningInstance = AppInstances.get(id);
+            if (runningInstance) {
+                _reuseInstance(runningInstance, id, surface, sid);
+                return;
+            }
             // isLoadingComponent stays true until revealReady — the surface
             // object existing is not the app having rendered.
             var surfComponent = Qt.createComponent("../apps/native/NativeAppWindow.qml", Component.Asynchronous);
@@ -186,27 +200,7 @@ Rectangle {
         if (hasSurface) {
             var existingNativeInstance = AppInstances.get(id);
             if (existingNativeInstance) {
-                Logger.info("AppWindow", "Reusing existing app instance: " + id);
-                // An instance closed from the switcher while minimized is kept
-                // with its dead surface; a relaunch must not show that.
-                _rebindSurface(existingNativeInstance, id, surface, sid);
-                existingNativeInstance.visible = true;
-                // Going home minimized it, which locks its buffer; left set,
-                // the restored window showed no new frames.
-                _unminimize(existingNativeInstance);
-                // A backgrounded app sits in a frozen cgroup. The switcher
-                // thaws it through restoreApp(), but a restore that arrives
-                // here (home-screen tap, LaunchApp) drew the app's last frame
-                // over a process that could not respond to input.
-                Tasks.bringToForeground(id);
-                appWindow.pendingAppInstance = existingNativeInstance;
-                if (appContentLoader.status === Loader.Ready && appWindow.appContainer) {
-                    appWindow.appContainer["adoptPendingApp"]();
-                } else {
-                    suppressSplash = true;
-                    appContentLoader.sourceComponent = undefined;
-                    appContentLoader.sourceComponent = appInstanceContainer;
-                }
+                _reuseInstance(existingNativeInstance, id, surface, sid);
             } else {
                 Logger.info("AppWindow", "Creating app window with surface for: " + id + " (surfaceId: " + sid + ")");
                 appWindow.isLoadingComponent = true;
@@ -237,7 +231,7 @@ Rectangle {
     }
 
     function detachCurrentApp() {
-        Logger.warn("AppWindow", "Detaching current app instance");
+        Logger.info("AppWindow", "Detaching current app instance");
         if (appWindow.appContainer && appWindow.appContainer["children"].length > 0) {
             var app = appWindow.appContainer["children"][0];
             if (app) {
@@ -282,6 +276,7 @@ Rectangle {
             }
             activeDialogs = [];
         }
+        returnTo = Tasks.takeCaller(targetAppId);
         UIStore.closeApp();
         appContentLoader.source = "";
         isClosing = true;
@@ -292,7 +287,11 @@ Rectangle {
     function startZoom() {
         var origin = WindowOrigins.takeLaunch();
         var r = origin && parent && width > 0 ? parent.mapFromItem(null, origin.rect.x, origin.rect.y, origin.rect.width, origin.rect.height) : null;
-        if (r && r.width > 0) {
+        if (MMotion.reduceMotion) {
+            zoomScaleFrom = 1;
+            zoomXFrom = 0;
+            zoomYFrom = 0;
+        } else if (r && r.width > 0) {
             zoomScaleFrom = r.width / width;
             zoomXFrom = r.x - x;
             // A card shows the app's top; an icon is the middle of the window it becomes.
@@ -308,6 +307,35 @@ Rectangle {
     function _unminimize(instance) {
         if (instance.isMinimized !== undefined)
             instance.isMinimized = false;
+    }
+
+    // An app has one window: its instance comes back with this surface.
+    function _reuseInstance(instance, id, surface, sid) {
+        Logger.info("AppWindow", "Reusing existing app instance: " + id);
+        // An instance closed from the switcher while minimized is kept
+        // with its dead surface; a relaunch must not show that.
+        _rebindSurface(instance, id, surface, sid);
+        instance.visible = true;
+        // Going home minimized it, which locks its buffer; left set,
+        // the restored window showed no new frames.
+        _unminimize(instance);
+        // A backgrounded app sits in a frozen cgroup. The switcher
+        // thaws it through restoreApp(), but a restore that arrives
+        // here (home-screen tap, LaunchApp) drew the app's last frame
+        // over a process that could not respond to input.
+        Tasks.bringToForeground(id);
+        // Its new surface may have painted before this show(): no
+        // revealReady edge would come to lift the splash.
+        if (instance.revealReady === true)
+            appWindow.isLoadingComponent = false;
+        appWindow.pendingAppInstance = instance;
+        if (appContentLoader.status === Loader.Ready && appWindow.appContainer) {
+            appWindow.appContainer["adoptPendingApp"]();
+        } else {
+            suppressSplash = true;
+            appContentLoader.sourceComponent = undefined;
+            appContentLoader.sourceComponent = appInstanceContainer;
+        }
     }
 
     function _rebindSurface(instance, id, surface, sid) {
@@ -364,8 +392,8 @@ Rectangle {
         }
     }
 
-    // Watchdog (the time Android takes to boot not counted): if the splash
-    // sits for 20 s without a surface arriving
+    // Watchdog (the time Deckard's launcher spends starting Android not
+    // counted): if the splash sits for 20 s without a surface arriving
     // (X11-only app on a Wayland-only stack, runner crash before
     // attaching, missing flatpak runtime, etc.), surface the error
     // state so the user isn't trapped on a forever-loading screen.
@@ -377,6 +405,7 @@ Rectangle {
         running: appWindow.isLoadingComponent && !appWindow.hasError && !Tasks.androidStarting
         onTriggered: {
             Logger.warn("AppWindow", "Launch timeout for " + appWindow.appId + " — no surface after 20 s");
+            Tasks.launchAbandoned(appWindow.appId);
             appWindow.isLoadingComponent = false;
             appWindow.hasError = true;
             appWindow.loadError = qsTr("It didn't respond in time.");
@@ -440,6 +469,15 @@ Rectangle {
                 size: Silica.BusyIndicatorSize.Small
                 running: loadingSplash.showing && slowLaunch.fired
                 opacity: running ? 1 : 0
+            }
+
+            Silica.Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                //: Under an Android app's launch splash while Android boots
+                text: qsTr("Starting Android…")
+                color: Silica.Theme.secondaryColor
+                font.pixelSize: Silica.Theme.fontSizeSmall
+                opacity: loadingSplash.showing && slowLaunch.fired && Tasks.androidStarting ? 1 : 0
             }
         }
 
@@ -562,7 +600,7 @@ Rectangle {
             property: "opacity"
             from: 0
             to: 1
-            duration: MMotion.dur(MMotion.slow) / 2
+            duration: MMotion.reduceMotion ? MMotion.reducedFade : MMotion.dur(MMotion.slow) / 2
             easing.type: Easing.OutQuad
         }
     }
@@ -576,15 +614,15 @@ Rectangle {
             from: 1
             to: 0
             duration: MMotion.durationFor("nav")
-            easing.type: Easing.InQuad
+            easing.type: Easing.OutQuad
         }
         NumberAnimation {
             target: appWindow
             property: "scale"
             from: 1.0
-            to: 0.96
+            to: MMotion.startScale(0.96)
             duration: MMotion.durationFor("nav")
-            easing.type: Easing.InCubic
+            easing.type: Easing.OutCubic
         }
         onFinished: {
             appWindow.visible = false;
@@ -709,7 +747,7 @@ Rectangle {
 
         Behavior on opacity {
             NumberAnimation {
-                duration: 300
+                duration: MMotion.ms(300)
                 easing.type: Easing.OutCubic
             }
         }

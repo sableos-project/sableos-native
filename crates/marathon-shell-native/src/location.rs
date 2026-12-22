@@ -11,7 +11,7 @@
 //! holds a `Start`, until it calls `Stop` or leaves the bus.
 
 use crate::i18n::fl;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -19,7 +19,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use async_io::Timer;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QString, QStringList};
 use futures_lite::{stream, StreamExt};
 use zbus::fdo::{self, DBusProxy};
 use zbus::message::Header;
@@ -27,19 +27,23 @@ use zbus::names::BusName;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue};
 
 use crate::ipc::{self, value, State};
-use crate::{io, log, permissions};
+use crate::{io, log, permissions, privacy};
 
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
         #[qobject]
         #[qproperty(bool, available, READ, NOTIFY)]
         #[qproperty(bool, active, READ, NOTIFY)]
+        /// The apps holding a fix: app ids, else process names.
+        #[qproperty(QStringList, users, READ, NOTIFY)]
         /// The system's location switch.
         #[qproperty(bool, enabled, READ, WRITE = set_enabled, NOTIFY)]
         #[qproperty(f64, latitude, READ, NOTIFY = location_changed)]
@@ -71,6 +75,7 @@ use qobject::Location;
 pub struct LocationRust {
     available: bool,
     active: bool,
+    users: QStringList,
     enabled: bool,
     latitude: f64,
     longitude: f64,
@@ -87,6 +92,7 @@ impl Default for LocationRust {
         Self {
             available: false,
             active: false,
+            users: QStringList::default(),
             enabled: true,
             latitude: 0.0,
             longitude: 0.0,
@@ -117,7 +123,10 @@ struct Fix {
 impl cxx_qt::Initialize for Location {
     fn initialize(mut self: Pin<&mut Self>) {
         let (tx, rx) = async_channel::bounded(8);
-        io::spawn(run(self.qt_thread(), rx));
+        let qt = self.qt_thread();
+        let (left, gone) = async_channel::bounded(16);
+        io::each_session_bus(move |session| follow_left(session, left.clone()));
+        io::each_system_bus(move |_| run(qt.clone(), rx.clone(), gone.clone()));
         self.as_mut().rust_mut().actor = Some(tx.clone());
         self.as_mut()
             .on_location_changed(|obj| ipc::signal("Location", "LocationChanged", (fix(&obj),)))
@@ -147,6 +156,7 @@ fn fix(location: &Location) -> State {
     ])
 }
 
+#[derive(Clone)]
 struct Location1 {
     qt: cxx_qt::CxxQtThread<Location>,
     actor: Sender<Ask>,
@@ -209,19 +219,8 @@ impl Location {
             actor.try_send(Ask::Enabled(enabled)).ok();
         }
         io::spawn(async {
-            let Ok(bus) = io::system_bus().await else {
-                return;
-            };
-            let Ok(agent) = bus.object_server().interface::<_, Agent>(AGENT).await else {
-                return;
-            };
-            let changed = agent
-                .get()
-                .await
-                .max_accuracy_level_changed(agent.signal_emitter())
-                .await;
-            if let Err(e) = changed {
-                log::warn("location", format_args!("MaxAccuracyLevel: {e}"));
+            if let Ok(bus) = io::system_bus().await {
+                announce_level(&bus).await;
             }
         });
     }
@@ -333,11 +332,29 @@ enum Event {
     GiveUp(u32),
 }
 
+/// The apps that leave the session bus, and with it their hold on the
+/// location.
+pub(crate) async fn follow_left(session: zbus::Connection, left: Sender<String>) {
+    let Ok(dbus) = DBusProxy::new(&session).await else {
+        return;
+    };
+    let Ok(mut changes) = dbus.receive_name_owner_changed().await else {
+        return;
+    };
+    while let Some(change) = changes.next().await {
+        let Ok(args) = change.args() else { continue };
+        let name = args.name().to_string();
+        if args.new_owner().is_none() && name.starts_with(':') {
+            left.try_send(name).ok();
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "the GeoClue connection and event-loop state belong to one actor task"
 )]
-async fn run(qt: Qt, asks: Receiver<Ask>) {
+async fn run(qt: Qt, asks: Receiver<Ask>, left: Receiver<String>) {
     let bus = match io::system_bus().await {
         Ok(bus) => bus,
         Err(e) => return log::warn("location", format_args!("no system bus: {e}")),
@@ -375,36 +392,19 @@ async fn run(qt: Qt, asks: Receiver<Ask>) {
             .boxed(),
         Err(_) => stream::empty().boxed(),
     };
-    let session = match io::session_bus().await {
-        Ok(session) => DBusProxy::new(&session).await.ok(),
-        Err(_) => None,
-    };
-    let left = match &session {
-        Some(session) => match session.receive_name_owner_changed().await {
-            Ok(s) => s
-                .filter_map(|s| {
-                    let args = s.args().ok()?;
-                    let name = args.name().to_string();
-                    (args.new_owner().is_none() && name.starts_with(':'))
-                        .then_some(Event::Left(name))
-                })
-                .boxed(),
-            Err(_) => stream::empty().boxed(),
-        },
-        None => stream::empty().boxed(),
-    };
     let (new_fixes, fixes) = async_channel::bounded(8);
     let (give_up, rounds_over) = async_channel::bounded(1);
     let events = stream::once(Event::Relocate)
         .chain(asks.map(Event::Ask))
         .chain(stream::once(Event::Closed))
         .or(owners)
-        .or(left)
+        .or(left.map(Event::Left))
         .or(fixes.map(Event::Updated))
         .or(Timer::interval(RELOCATE).map(|_| Event::Relocate))
         .or(rounds_over.map(Event::GiveUp));
     let mut events = std::pin::pin!(events);
-    let mut holders = HashSet::new();
+    // Bus name to app.
+    let mut holders: HashMap<String, String> = HashMap::new();
     // The shell's own fix, while it waits for one.
     let (mut own, mut rounds) = (None, 0u32);
     let mut level = 0;
@@ -422,10 +422,21 @@ async fn run(qt: Qt, asks: Receiver<Ask>) {
                 }
             }
             Event::Ask(Ask::Hold(name)) => {
-                holders.insert(name);
+                let pid = async {
+                    let bus_name = BusName::try_from(name.as_str()).ok()?;
+                    let session = DBusProxy::new(&io::session_bus().await.ok()?).await.ok()?;
+                    session.get_connection_unix_process_id(bus_name).await.ok()
+                }
+                .await;
+                let app = pid.map_or_default(privacy::name);
+                if holders.insert(name, app).is_none() {
+                    users(&qt, &holders);
+                }
             }
             Event::Ask(Ask::Release(name)) | Event::Left(name) => {
-                holders.remove(&name);
+                if holders.remove(&name).is_some() {
+                    users(&qt, &holders);
+                }
             }
             Event::Restarted(true) => agent = add_agent(&bus).await,
             Event::Restarted(false) => {
@@ -472,16 +483,20 @@ async fn run(qt: Qt, asks: Receiver<Ask>) {
             }
         }
         if wanted > 0 && level == 0 {
-            let started = async {
-                c.set_requested_accuracy_level(wanted).await?;
-                c.start().await
-            };
-            match started.await {
+            let mut started = start(c, wanted).await;
+            if started.as_ref().is_err_and(denied) && ENABLED.load(Ordering::Relaxed) {
+                // GeoClue read our level as none: tell it again, then retry.
+                announce_level(&bus).await;
+                started = start(c, wanted).await;
+            }
+            match started {
                 Ok(()) => level = wanted,
                 Err(e) => {
                     log::warn("location", format_args!("start: {e}"));
                     qt.queue(|obj| obj.error(&QString::from(fl!("location-start-failed"))))
                         .ok();
+                    // Retried at the next fix or app, not at every bus name that leaves.
+                    own = None;
                 }
             }
         }
@@ -489,6 +504,18 @@ async fn run(qt: Qt, asks: Receiver<Ask>) {
         qt.queue(move |mut obj| set!(obj, active, active_changed, active))
             .ok();
     }
+}
+
+fn users(qt: &Qt, holders: &HashMap<String, String>) {
+    let mut names: Vec<&String> = holders.values().filter(|n| !n.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    let mut users = QStringList::default();
+    for n in names {
+        users.append(QString::from(n.as_str()));
+    }
+    qt.queue(move |mut obj| set!(obj, users, users_changed, users))
+        .ok();
 }
 
 /// Starts a round of the shell's own fix, given up after `GIVE_UP`.
@@ -513,10 +540,48 @@ async fn add_agent(bus: &zbus::Connection) -> bool {
             .add_agent("marathon-shell")
             .await
     };
-    added
+    let added = added
         .await
         .map_err(|e| log::warn("location", format_args!("AddAgent: {e}")))
-        .is_ok()
+        .is_ok();
+    // GeoClue reads MaxAccuracyLevel once, while AddAgent runs, and reads a
+    // reply that never came as none; the signal sets it in GeoClue's copy.
+    if added {
+        announce_level(bus).await;
+    }
+    added
+}
+
+/// Signals the agent's `MaxAccuracyLevel` to `GeoClue`.
+async fn announce_level(bus: &zbus::Connection) {
+    let Ok(agent) = bus.object_server().interface::<_, Agent>(AGENT).await else {
+        return;
+    };
+    let changed = agent
+        .get()
+        .await
+        .max_accuracy_level_changed(agent.signal_emitter())
+        .await;
+    if let Err(e) = changed {
+        log::warn("location", format_args!("MaxAccuracyLevel: {e}"));
+    }
+}
+
+async fn start(client: &ClientProxy<'static>, level: u32) -> zbus::Result<()> {
+    client.set_requested_accuracy_level(level).await?;
+    client.start().await
+}
+
+/// `GeoClue`'s refusal, which is also how it reads an agent whose
+/// `MaxAccuracyLevel` it doesn't have.
+fn denied(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::FDO(e) => matches!(**e, fdo::Error::AccessDenied(_)),
+        zbus::Error::MethodError(name, _, _) => {
+            name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"
+        }
+        _ => false,
+    }
 }
 
 /// A client for the shell, its fixes forwarded to `updates`.

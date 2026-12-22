@@ -1,22 +1,30 @@
 #include "src/wayland/waylandcompositor.h"
+#include "src/wayland/keyboardmodifiers.h"
 #include "src/wayland/keyrouting.h"
 #include "src/wayland/keelcover.h"
 #include "src/wayland/nativeback.h"
 #include "marathon-shell-native/src/apps.cxxqt.h"
 #include "src/wayland/committimingv1.h"
 #include "src/wayland/fifov1.h"
+#include "src/wayland/framewatchdog.h"
 #include "src/wayland/linuxdmabufv1.h"
 #include "src/wayland/wldrm.h"
 #include "src/wayland/nativeclientscale.h"
 #include "src/wayland/popupplacement.h"
 #include "src/wayland/securitycontextv1.h"
+#include "src/wayland/sharedclipboard.h"
 #include "src/wayland/xdgactivationv1.h"
 #include "src/wayland/marathonsurfacev1.h"
 #include "src/wayland/toplevelconfigure.h"
 #include "marathon-surface-v1-server.h"
 #include "src/components/windowtextureitem.h"
+#include "src/wayland/idleinhibit.h"
+#include "src/wayland/eventtimetouch.h"
 #include "marathon-shell-native/src/device.cxxqt.h"
+#include "marathon-shell-native/src/eink.cxxqt.h"
+#include "src/services/inputitemgeometry.h"
 #include "src/services/processtree.h"
+#include "src/services/sceneturn.h"
 #include "marathon-shell-native/src/desktop.cxxqt.h"
 #include <QDebug>
 #include <QTimer>
@@ -27,6 +35,7 @@
 #include <QFileInfo>
 #include <QTextStream>
 #include <QCoreApplication>
+#include <QWaylandXdgDecorationManagerV1>
 #include <QWaylandXdgToplevel>
 #include <QWaylandXdgSurface>
 #include <QWaylandXdgPopup>
@@ -42,8 +51,13 @@
 #include <QScreen>
 #include <QGuiApplication>
 #include <qpa/qplatformnativeinterface.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include <drm_fourcc.h>
+#include <sys/mman.h>
+#include <csignal>
 #include <cstring>
 #include <wayland-server-core.h>
 
@@ -51,6 +65,10 @@
 #include <private/qwaylandpresentationtime_p.h>
 #endif
 #include <QtWaylandCompositor/private/qwaylandxdgshell_p.h>
+#include <QtWaylandCompositor/private/qwaylandkeyboard_p.h>
+#include <QtGui/private/qxkbcommon_p.h>
+#include <QtWaylandCompositor/private/qwaylandoutput_p.h>
+#include <wayland-server-protocol.h>
 
 #include "diag/frametiming.h"
 #include "androidappid.h"
@@ -91,16 +109,63 @@ static bool appLogsAllEnabled() {
     return envBool("MARATHON_APP_LOGS_ALL", false);
 }
 
+namespace {
+    // wl_output 4 names the output: xwayland-satellite unwraps that name. Qt
+    // sends nothing past version 2, so a client's v4 output hears it here, as
+    // it is created and before Qt's bind sends done.
+    struct OutputNamer {
+        wl_listener created{};
+        wl_listener destroyed{};
+    };
+    QByteArray g_outputName;
+
+    void       nameOutput(wl_listener *, void *data) {
+        auto *resource = static_cast<wl_resource *>(data);
+        if (qstrcmp(wl_resource_get_class(resource), "wl_output") != 0 ||
+            wl_resource_get_version(resource) < WL_OUTPUT_NAME_SINCE_VERSION)
+            return;
+        wl_output_send_name(resource, g_outputName.constData());
+        wl_output_send_description(resource, "Marathon display");
+    }
+
+    void forgetClient(wl_listener *listener, void *) {
+        OutputNamer *namer = wl_container_of(listener, namer, destroyed);
+        wl_list_remove(&namer->created.link);
+        wl_list_remove(&namer->destroyed.link);
+        delete namer;
+    }
+
+    void watchClient(wl_listener *, void *data) {
+        auto *client            = static_cast<wl_client *>(data);
+        auto *namer             = new OutputNamer;
+        namer->created.notify   = nameOutput;
+        namer->destroyed.notify = forgetClient;
+        wl_client_add_resource_created_listener(client, &namer->created);
+        wl_client_add_destroy_listener(client, &namer->destroyed);
+    }
+
+    wl_listener g_clientCreated{{}, watchClient};
+} // namespace
+
 WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     : m_window(window)
     , m_nextSurfaceId(1)
-    , m_output(nullptr)
-    , m_hasIdleInhibitor(false) {
+    , m_output(nullptr) {
 
     const QByteArray socketNameEnv = qgetenv("MARATHON_WL_SOCKET_NAME").trimmed();
     const QByteArray socketNameBytes =
         socketNameEnv.isEmpty() ? QByteArrayLiteral("marathon-wayland-0") : socketNameEnv;
     setSocketName(socketNameBytes);
+    m_symControl.historyRequested = [this] { emit systemShortcut(QStringLiteral("clipboard")); };
+    m_symControl.tapped           = [this] { emit systemShortcut(QStringLiteral("emoji")); };
+    m_menuHoldTimer.setSingleShot(true);
+    m_menuHoldTimer.setInterval(450);
+    connect(&m_menuHoldTimer, &QTimer::timeout, this, [this] {
+        if (!m_menuDown)
+            return;
+        m_menuHeld = true;
+        emit systemHomeTriggered();
+    });
 
     QList<QWaylandCompositor::ShmFormat> shmFormats;
     shmFormats << QWaylandCompositor::ShmFormat_ARGB8888;
@@ -108,8 +173,20 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     setAdditionalShmFormats(shmFormats);
 
     create();
+    // A client frozen by the lifecycle freezer reads nothing: its events queue
+    // here, and past libwayland's 4 KiB default it is disconnected. Buffers
+    // grow only as needed, up to KWin's 1 MiB.
+    wl_display_set_default_max_buffer_size(static_cast<wl_display *>(display()),
+                                           size_t{1024} * 1024);
 
     m_xdgShell = new QWaylandXdgShell(this);
+    // Apps that draw a title bar (Electron's, Qt's) drop it when asked to
+    // leave decorations to the compositor; Marathon's windows have none.
+    auto *decorations = new QWaylandXdgDecorationManagerV1;
+    decorations->setParent(this);
+    decorations->setExtensionContainer(this);
+    decorations->initialize();
+    decorations->setPreferredMode(QWaylandXdgToplevel::ServerSideDecoration);
 #ifdef HAVE_WAYLAND_PRIVATE
     // Qt's xdg-shell activates the toplevel with keyboard focus (and resends
     // on every focus loss). A client the shell did not launch keeps the state
@@ -120,12 +197,40 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     QMetaObject::invokeMethod(
         this,
         [this]() {
+            // Qt advertises xdg_wm_base 1; xwayland-satellite (X11 apps) needs
+            // 2, which adds only the tiled states. Version 1 is hidden.
+            QWaylandXdgShellPrivate::get(m_xdgShell)->init(static_cast<wl_display *>(display()), 2);
+            m_xdgShellV2 = true;
+            g_outputName = m_output && m_output->window() && m_output->window()->screen() ?
+                m_output->window()->screen()->name().toUtf8() :
+                QByteArray();
+            if (g_outputName.isEmpty())
+                g_outputName = QByteArrayLiteral("Marathon-1");
+            wl_display_add_client_created_listener(static_cast<wl_display *>(display()),
+                                                   &g_clientCreated);
+            m_popupGrabLogger = wl_display_add_protocol_logger(
+                static_cast<wl_display *>(display()),
+                [](void *data, wl_protocol_logger_type type,
+                   const wl_protocol_logger_message *message) {
+                    if (type == WL_PROTOCOL_LOGGER_REQUEST &&
+                        qstrcmp(message->message->name, "grab") == 0 &&
+                        qstrcmp(wl_resource_get_class(message->resource), "xdg_popup") == 0)
+                        static_cast<WaylandCompositor *>(data)->notePopupGrab(message->resource);
+                },
+                this);
+            if (m_output) {
+                QWaylandOutputPrivate::get(m_output)->init(static_cast<wl_display *>(display()), 4);
+                m_outputV4 = true;
+            }
             if (!disconnect(defaultSeat(),
                             SIGNAL(keyboardFocusChanged(QWaylandSurface *, QWaylandSurface *)),
                             m_xdgShell, nullptr))
                 qWarning() << "[WaylandCompositor] xdg-shell focus handling not replaced";
             connect(defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
-                    [this](QWaylandSurface *newFocus, QWaylandSurface *oldFocus) {
+                    [this](QWaylandSurface *newFocus, QWaylandSurface *) {
+                        // Qt's old focus can already be freed.
+                        QWaylandSurface *oldFocus = m_activeFocus;
+                        m_activeFocus             = newFocus;
                         for (QWaylandSurface *surface : {newFocus, oldFocus}) {
                             if (!surface || surface->property("foreignClient").toBool())
                                 continue;
@@ -221,11 +326,14 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
             QMetaObject::invokeMethod(
                 this,
                 [this]() {
-                    timespec ts{};
-                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                    emit m_presentationTime->presented(++m_presentSequence, quint64(ts.tv_sec),
-                                                       quint32(ts.tv_nsec),
-                                                       quint32(1e9 / m_refreshHz));
+                    // Shown at the vblank its flip completed on; Android
+                    // phases its vsync by it.
+                    qint64 shown = lastVblankUs();
+                    if (shown < 0)
+                        shown = monotonicUs();
+                    emit m_presentationTime->presented(
+                        ++m_presentSequence, quint64(shown / 1000000),
+                        quint32(shown % 1000000 * 1000), quint32(1e9 / m_refreshHz));
                 },
                 Qt::QueuedConnection);
         },
@@ -248,6 +356,8 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     // names /dev/dri/renderD128 + advertises PRIME so Mesa renders on etnaviv
     // while buffers still import through Qt's v3 dmabuf. See wldrm.h.
     m_wlDrmManager = new WlDrmManager(this);
+
+    m_sharedClipboard = new SharedClipboard(this);
 
     m_xdgActivation = new XdgActivationV1(this);
     connect(m_xdgActivation, &XdgActivationV1::activated, this,
@@ -324,6 +434,20 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
 
     setDefaultOutput(m_output);
 
+    // A panel mounted turned (the MP01's landscape scanout in a portrait
+    // phone): the scene stands upright and the wl_output says so, as on
+    // weston and mutter. Queued: QQuickWindow resets the content item's size
+    // on every resize.
+    if (marathon::device::profile().panel_orientation == QLatin1String("kms"))
+        m_baseRotation = panelRotation(window->screen());
+    if (m_baseRotation) {
+        connect(window, &QWindow::widthChanged, this, &WaylandCompositor::applySceneRotation,
+                Qt::QueuedConnection);
+        connect(window, &QWindow::heightChanged, this, &WaylandCompositor::applySceneRotation,
+                Qt::QueuedConnection);
+        applySceneRotation();
+    }
+
     calculateAndSetPhysicalSize();
 
     qInfo() << "[WaylandCompositor] Initialized on socket:" << socketName()
@@ -343,11 +467,6 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     if (m_presentPipeline && m_window && m_output) {
         m_output->setAutomaticFrameCallback(false);
         m_hiddenThrottle = envBool("MARATHON_HIDDEN_THROTTLE", true);
-        m_frameClock.start();
-        m_hiddenFrameTimer.setSingleShot(true);
-        m_hiddenFrameTimer.setInterval(int(m_frameThrottle.interval()));
-        connect(&m_hiddenFrameTimer, &QTimer::timeout, this,
-                [this]() { sendPacedFrameCallbacks(true); });
         // beforeSynchronizing runs on the render thread while the GUI thread
         // is blocked in sync -- the safe point to touch wl_display. Sending
         // the frame callback here (frame START, before our own present) hands
@@ -374,7 +493,7 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
             m_callbackTimer.setSingleShot(true);
             m_callbackTimer.setTimerType(Qt::PreciseTimer);
             connect(&m_callbackTimer, &QTimer::timeout, this,
-                    [this]() { sendPacedFrameCallbacks(false); });
+                    [this]() { sendPacedFrameCallbacks(); });
             connect(
                 m_window, &QQuickWindow::beforeSynchronizing, this,
                 [this]() {
@@ -391,15 +510,39 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
         } else {
             connect(
                 m_window, &QQuickWindow::beforeSynchronizing, this,
-                [this]() { sendPacedFrameCallbacks(false); }, Qt::DirectConnection);
+                [this]() { sendPacedFrameCallbacks(); }, Qt::DirectConnection);
+        }
+        // An update asked for while a frame is in flight runs at its swap:
+        // the GUI thread would block in the sync until the flip, holding
+        // back input for clients, which Android stamps as it arrives.
+        if (m_framePhaseMs == 0) {
+            m_holdUpdates = true;
+            m_heldUpdateTimer.setSingleShot(true);
+            m_heldUpdateTimer.setTimerType(Qt::PreciseTimer);
+            connect(&m_heldUpdateTimer, &QTimer::timeout, this,
+                    &WaylandCompositor::releaseHeldUpdate);
+            connect(
+                m_window, &QQuickWindow::afterSynchronizing, this,
+                [this]() { m_frameBusySince.storeRelaxed(monotonicUs()); }, Qt::DirectConnection);
+            connect(
+                m_window, &QQuickWindow::frameSwapped, this,
+                [this]() {
+                    m_frameBusySince.storeRelaxed(-1);
+                    QMetaObject::invokeMethod(this, &WaylandCompositor::releaseHeldUpdate,
+                                              Qt::QueuedConnection);
+                },
+                Qt::DirectConnection);
         }
         qInfo() << "[WaylandCompositor] Present pipeline ENABLED (early frame callbacks), phase"
                 << m_framePhaseMs;
     }
 
     // Commit-gated free-run (opt out with MARATHON_PRESENT_FREERUN=0): keep
-    // the on-demand render loop awake around active client commits.
-    m_presentFreeRun = m_presentPipeline && envBool("MARATHON_PRESENT_FREERUN", true);
+    // the on-demand render loop awake around active client commits. Not on
+    // e-paper: its tail frames repeat the picture, and the waveform policy
+    // reads them as motion.
+    m_presentFreeRun = m_presentPipeline && envBool("MARATHON_PRESENT_FREERUN", true) &&
+        marathon::device::profile().display_technology != QLatin1String("epaper");
     if (m_presentFreeRun) {
         // While a client is actively committing, free-run the on-demand loop
         // at vsync so its just-committed buffer composites on the very next
@@ -424,6 +567,42 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     if (m_discardFrontBuffer)
         qInfo() << "[WaylandCompositor] Front-buffer discard ENABLED (eager client "
                    "buffer release)";
+
+    // eglfs_kms waits in the swap for the last page flip with no timeout.
+    // While it is stuck, re-commit the CRTC each second: the kernel takes it
+    // only if the flip completed and lost its event, and the new event, keyed
+    // to eglfs_kms's screen, ends the wait. At 5 s stop the shell, releasing
+    // DRM master, and greetd starts a fresh one.
+    if (QGuiApplication::platformName() == QLatin1String("eglfs") && initAtomicDisplay()) {
+        const int      fd       = m_driFd;
+        const uint32_t crtc     = m_crtcId;
+        const uint32_t active   = m_crtcActivePropId;
+        void *const    screen   = m_window->screen()->handle();
+        auto          *watchdog = new FrameWatchdog(
+            1000, 5000,
+            [=] {
+                drmModeAtomicReq *req = drmModeAtomicAlloc();
+                drmModeAtomicAddProperty(req, crtc, active, 1);
+                const int ret =
+                    drmModeAtomicCommit(fd, req,
+                                        DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_ATOMIC_ALLOW_MODESET |
+                                            DRM_MODE_PAGE_FLIP_EVENT,
+                                        screen);
+                drmModeAtomicFree(req);
+                qCritical() << "[WaylandCompositor] frame stuck on a page flip; CRTC re-commit:"
+                            << (ret ? strerror(-ret) : "queued");
+            },
+            [] {
+                qCritical() << "[WaylandCompositor] page flip stuck 5 s; stopping the shell";
+                ::kill(::getpid(), SIGTERM);
+            },
+            this);
+        connect(m_window, &QQuickWindow::afterRendering, watchdog, &FrameWatchdog::arm,
+                Qt::DirectConnection);
+        connect(m_window, &QQuickWindow::afterFrameEnd, watchdog, &FrameWatchdog::disarm,
+                Qt::DirectConnection);
+        watchdog->start();
+    }
 
     if (envBool("MARATHON_FRAME_TIMING", false)) {
         marathon::diag::installFrameTimingTracker(m_window, QStringLiteral("compositor"));
@@ -467,6 +646,8 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
 }
 
 WaylandCompositor::~WaylandCompositor() {
+    if (m_popupGrabLogger)
+        wl_protocol_logger_destroy(m_popupGrabLogger);
     wl_display_set_global_filter(static_cast<wl_display *>(display()), nullptr, nullptr);
     // keyBegin/keyEnd, not keys(): the latter allocates an entire QList
     // just to walk it once, in a destructor.
@@ -484,6 +665,12 @@ WaylandCompositor::~WaylandCompositor() {
 
 bool WaylandCompositor::filterGlobal(const wl_client *client, const wl_global *global, void *data) {
     auto *self = static_cast<WaylandCompositor *>(data);
+    if (self->m_xdgShellV2 && wl_global_get_version(global) == 1 &&
+        qstrcmp(wl_global_get_interface(global)->name, "xdg_wm_base") == 0)
+        return false;
+    if (self->m_outputV4 && wl_global_get_version(global) == 2 &&
+        qstrcmp(wl_global_get_interface(global)->name, "wl_output") == 0)
+        return false;
     return self->m_securityContextManager->allowsGlobal(client, global) &&
         self->m_nativeClientScale->allowsGlobal(client, global) &&
         self->m_marathonSurfaceManager->allowsGlobal(client, global);
@@ -518,6 +705,16 @@ QQmlListProperty<QObject> WaylandCompositor::surfaces() {
 }
 
 void WaylandCompositor::launchApp(const QString &command, const QVariantMap &extraEnv) {
+    launchProcess(command, extraEnv, std::nullopt);
+}
+
+void WaylandCompositor::launchRunner(const QString &command, const QString &program,
+                                     const QStringList &arguments, const QVariantMap &env) {
+    launchProcess(command, env, marathon::ProcessCommand{program, arguments});
+}
+
+void WaylandCompositor::launchProcess(const QString &command, const QVariantMap &extraEnv,
+                                      const std::optional<marathon::ProcessCommand> &runner) {
     if (!command.isEmpty()) {
         qDebug() << "[WaylandCompositor] Launching app:" << command;
         qDebug() << "[WaylandCompositor] Socket name:" << socketName();
@@ -525,19 +722,19 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
     }
 
     QString     actualCommand = command;
-    bool        isFlatpak     = command.startsWith("FLATPAK:");
-    bool        isSnap        = command.startsWith("SNAP:");
+    bool        isFlatpak     = !runner && command.startsWith("FLATPAK:");
+    bool        isSnap        = !runner && command.startsWith("SNAP:");
     QStringList execPartsOverride;
 
     if (isFlatpak) {
         actualCommand = command.mid(8);
-    } else if (command.startsWith("flatpak run")) {
+    } else if (!runner && command.startsWith("flatpak run")) {
         isFlatpak = true;
     }
 
     if (isSnap) {
         actualCommand = command.mid(5);
-    } else if (command.startsWith("snap run")) {
+    } else if (!runner && command.startsWith("snap run")) {
         isSnap = true;
     }
 
@@ -637,7 +834,7 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
         env.remove("QT_WEBENGINE_DISABLE_SANDBOX");
     }
 
-    const bool isRunner = actualCommand.contains("marathon-app-runner");
+    const bool isRunner = runner || actualCommand.contains("marathon-app-runner");
 
     qint64     timestamp   = QDateTime::currentMSecsSinceEpoch();
     uint       commandHash = qHash(actualCommand);
@@ -683,6 +880,10 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
     }
 
     env.insert("WAYLAND_DISPLAY", socketName());
+    // X11 apps (VLC) reach xwayland-satellite; the session sets DISPLAY only
+    // when it is installed.
+    if (const QString x11 = qEnvironmentVariable("DISPLAY"); !x11.isEmpty())
+        env.insert("DISPLAY", x11);
     env.insert("XDG_RUNTIME_DIR", runtimeDir);
     env.insert("QT_QPA_PLATFORM", "wayland");
     env.insert("QT_WAYLAND_SHELL_INTEGRATION", "xdg-shell");
@@ -758,6 +959,9 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
     }
 
     env.insert("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
+    // A hidden window's frame callbacks wait until it is shown; Qt's 100 ms
+    // timeout would unexpose it meanwhile and redraw it on the callback.
+    env.insert("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT", "0");
 
     if (!isFlatpak && !isSnap && !extraEnv.contains("QT_MEDIA_BACKEND"))
         env.insert("QT_MEDIA_BACKEND", "ffmpeg");
@@ -777,6 +981,11 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
     connect(process, &QProcess::errorOccurred, this, &WaylandCompositor::handleProcessError);
 
     process->setProcessChannelMode(QProcess::SeparateChannels);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // Apps must not inherit the compositor's descriptors: a GPU driver dup()s
+    // the shell's DRM render client without O_CLOEXEC.
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
+#endif
     process->setProperty("marathonStdoutTail", QString());
     process->setProperty("marathonStderrTail", QString());
 
@@ -830,7 +1039,9 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
             if (wlVerbose() && !error.trimmed().isEmpty())
                 qDebug() << "[WaylandCompositor] stderr:" << command << "->" << error.trimmed();
 
-            if (appLogsEnabled() && command.contains("marathon-app-runner") &&
+            if (appLogsEnabled() &&
+                (command.contains("marathon-app-runner") ||
+                 command.contains("marathon-keel-host")) &&
                 !error.trimmed().isEmpty()) {
                 const QStringList lines = error.split('\n');
                 int               shown = 0;
@@ -842,7 +1053,7 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
                         if (line.startsWith("libEGL warning") || line.startsWith("MESA-LOADER:"))
                             continue;
                     }
-                    qInfo().noquote() << "[AppRunner stderr]" << logTag << "->" << line;
+                    qWarning().noquote() << "[AppRunner stderr]" << logTag << "->" << line;
                     if (++shown >= 25)
                         break;
                 }
@@ -851,37 +1062,27 @@ void WaylandCompositor::launchApp(const QString &command, const QVariantMap &ext
     });
 
     m_processes[process] = actualCommand;
+    // The command Tasks asked for, which it matches a start or failure by.
+    process->setProperty("marathonCommand", command);
 
     if (wlVerbose()) {
         qDebug() << "[WaylandCompositor] Starting process:" << actualCommand;
     }
 
-    const QStringList parts =
-        execPartsOverride.isEmpty() ? QProcess::splitCommand(actualCommand) : execPartsOverride;
-    const bool        hasParts = !parts.isEmpty();
-    const QString     program  = hasParts ? parts.first() : QString();
-    const QStringList args     = hasParts ? parts.mid(1) : QStringList();
-
-    const bool        needsShell = !hasParts || actualCommand.contains('|') ||
-        actualCommand.contains('&') || actualCommand.contains(';') ||
-        actualCommand.contains("&&") || actualCommand.contains("||") ||
-        actualCommand.contains('>') || actualCommand.contains('<');
+    const marathon::ProcessCommand start =
+        runner ? *runner : marathon::ProcessCommand::desktop(actualCommand, execPartsOverride);
 
     connect(process, &QProcess::started, this, [this, command, process]() {
         const qint64 pid = process ? process->processId() : -1;
         if (pid > 0) {
+            // processId() is 0 again by the time finished() is emitted.
+            process->setProperty("marathonPid", pid);
             qInfo() << "[WaylandCompositor] Started PID" << pid;
             emit appLaunched(command, static_cast<int>(pid));
         }
     });
 
-    if (needsShell) {
-        process->start("/bin/sh", {"-c", actualCommand});
-        return;
-    }
-    process->setProgram(program);
-    process->setArguments(args);
-    process->start();
+    start.start(*process);
 }
 
 void WaylandCompositor::closeWindow(int surfaceId) {
@@ -990,6 +1191,17 @@ QObject *WaylandCompositor::getSurfaceById(int surfaceId) {
     return m_surfaceMap.value(surfaceId, nullptr);
 }
 
+QList<int> WaylandCompositor::toplevelsOf(const QString &appId) const {
+    QList<int> ids;
+    for (auto it = m_xdgSurfaceMap.cbegin(); it != m_xdgSurfaceMap.cend(); ++it) {
+        const QWaylandXdgSurface *xdg = it.value();
+        if (xdg && xdg->toplevel() && xdg->toplevel()->appId() == appId && xdg->surface() &&
+            xdg->surface()->hasContent() && xdg->surface()->property("toplevelMapped").toBool())
+            ids << it.key();
+    }
+    return ids;
+}
+
 QObject *WaylandCompositor::shellSurfaceById(int surfaceId) {
     QObject *xdg = m_xdgSurfaceMap.value(surfaceId, nullptr);
     if (xdg)
@@ -998,13 +1210,6 @@ QObject *WaylandCompositor::shellSurfaceById(int surfaceId) {
 }
 
 namespace {
-
-    // Android sizes its windows itself (persist.waydroid.width/height) and
-    // re-plugs its display on every sized configure; a 0x0 one it takes as
-    // "the compositor defers", so its windows only get those.
-    bool sizesItself(const QWaylandXdgToplevel *toplevel) {
-        return AndroidAppId::isAndroid(toplevel->appId());
-    }
 
     // On screen: one of its views is shown, or drawn by a shown WindowTextureItem.
     bool surfaceShown(const QWaylandSurface *surface) {
@@ -1034,12 +1239,12 @@ void WaylandCompositor::setSecureApps(const QStringList &appIds) {
     m_secureApps = appIds;
 }
 
-// Runs on the render thread in beforeSynchronizing (GUI thread blocked), or
-// on the GUI thread from the idle timer: never both at once.
-void WaylandCompositor::sendPacedFrameCallbacks(bool idleTick) {
-    const qint64                   now  = m_frameClock.elapsed();
-    bool                           held = false;
-    const QList<QWaylandSurface *> all  = QWaylandCompositor::surfaces();
+// Runs on the render thread in beforeSynchronizing (GUI thread blocked).
+// A hidden surface's callbacks wait until it is shown: sent unseen, they
+// only make the client draw again (Qt redraws on each one after its 100 ms
+// callback timeout unexposed the window).
+void WaylandCompositor::sendPacedFrameCallbacks() {
+    const QList<QWaylandSurface *> all = QWaylandCompositor::surfaces();
     for (QWaylandSurface *surface : all) {
         if (!surface->hasContent() || !surface->primaryView())
             continue;
@@ -1047,43 +1252,34 @@ void WaylandCompositor::sendPacedFrameCallbacks(bool idleTick) {
             m_output->surfaceEnter(surface);
             m_enteredSurfaces.insert(surface);
         }
-        const bool shown = !m_hiddenThrottle || surfaceShown(surface);
-        if (idleTick && shown)
+        if (m_hiddenThrottle && !surfaceShown(surface))
             continue;
-        if (!m_frameThrottle.allow(surface, shown, now)) {
-            held = true;
-            continue;
-        }
-        if (idleTick)
-            surface->frameStarted();
         surface->sendFrameCallbacks();
     }
     wl_display_flush_clients(display());
-    if (held)
-        QMetaObject::invokeMethod(
-            this,
-            [this]() {
-                if (!m_hiddenFrameTimer.isActive())
-                    m_hiddenFrameTimer.start();
-            },
-            Qt::QueuedConnection);
 }
 
 void WaylandCompositor::handleSurfaceCreated(QWaylandSurface *surface) {
     if (wlVerbose())
         qDebug() << "[WaylandCompositor] Surface created:" << surface;
 
-    connect(surface, &QObject::destroyed, this, [this, surface]() {
-        m_enteredSurfaces.remove(surface);
-        m_frameThrottle.forget(surface);
-    });
+    connect(surface, &QObject::destroyed, this,
+            [this, surface]() { m_enteredSurfaces.remove(surface); });
 
     connect(surface, &QWaylandSurface::surfaceDestroyed, this,
             &WaylandCompositor::handleSurfaceDestroyed);
-    connect(surface, &QWaylandSurface::inhibitsIdleChanged, this,
-            &WaylandCompositor::checkIdleInhibitors);
-    connect(surface, &QWaylandSurface::hasContentChanged, this,
-            &WaylandCompositor::checkIdleInhibitors);
+
+    // E-paper: how much of the screen a client redrew, so that a spinner or
+    // a caret is not taken for motion (eink.rs).
+    connect(surface, &QWaylandSurface::damaged, this, [this, surface](const QRegion &damage) {
+        if (!marathon::eink::active() || !m_window || m_window->width() <= 0 ||
+            m_window->height() <= 0 || !surfaceShown(surface))
+            return;
+        qreal area = 0;
+        for (const QRect &r : damage.intersected(QRect(QPoint(), surface->destinationSize())))
+            area += qreal(r.width()) * r.height();
+        marathon::eink::damage(float(area / (qreal(m_window->width()) * m_window->height())));
+    });
 
     // Client commit meter (harmless when the 1Hz stats timer isn't running).
     connect(surface, &QWaylandSurface::redraw, this,
@@ -1180,19 +1376,48 @@ void WaylandCompositor::configureCover(QWaylandXdgToplevel *toplevel) const {
                             QList<QWaylandXdgToplevel::State>());
 }
 
+bool WaylandCompositor::laysOutForDesktop(const QString &appId) const {
+    if (appId.isEmpty())
+        return false;
+    const auto it = m_laysOutForDesktop.constFind(appId);
+    if (it != m_laysOutForDesktop.constEnd())
+        return *it;
+    return *m_laysOutForDesktop.insert(appId, marathon::desktop::lays_out_for_desktop(appId));
+}
+
+// A Flatpak's id, from its sandbox: known before its window names itself.
+static QString flatpakAppId(QWaylandClient *client) {
+    QFile info(QStringLiteral("/proc/%1/root/.flatpak-info").arg(client ? client->processId() : 0));
+    if (!client || !info.open(QIODevice::ReadOnly))
+        return {};
+    while (!info.atEnd()) {
+        const QByteArray line = info.readLine().trimmed();
+        if (line.startsWith("name="))
+            return QString::fromUtf8(line.mid(5));
+    }
+    return {};
+}
+
+bool WaylandCompositor::laysOutForDesktop(QWaylandSurface *surface) const {
+    return surface && laysOutForDesktop(flatpakAppId(surface->client()));
+}
+
+qreal WaylandCompositor::configureScale(QWaylandSurface *surface) const {
+    return laysOutForDesktop(surface) ? 1.0 :
+                                        m_nativeClientScale->scaleFor(surface->client()->client());
+}
+
 QSize WaylandCompositor::appConfigureSize(QWaylandSurface *surface) const {
-    const qreal scale = m_nativeClientScale->scaleFor(surface->client()->client());
+    const qreal scale = configureScale(surface);
     if (m_appViewportSize.width() > 0 && m_appViewportSize.height() > 0)
         return NativeClientScale::toLogical(m_appViewportSize, scale);
-    return NativeClientScale::toLogical(
-        (m_output && m_output->window()) ? m_output->window()->size() : QSize(), scale);
+    return NativeClientScale::toLogical((m_output && m_output->window()) ? sceneSize() : QSize(),
+                                        scale);
 }
 
 QSize WaylandCompositor::fullOutputConfigureSize(QWaylandSurface *surface) const {
-    const qreal scale = m_nativeClientScale->scaleFor(surface->client()->client());
-    const QSize physical =
-        (m_output && m_output->window()) ? m_output->window()->size() : m_window->size();
-    return NativeClientScale::toLogical(physical, scale);
+    const qreal scale = configureScale(surface);
+    return NativeClientScale::toLogical(sceneSize(), scale);
 }
 
 QVariantMap WaylandCompositor::marathonSurfaces() const {
@@ -1208,14 +1433,21 @@ qreal WaylandCompositor::nativeScale() const {
     return m_nativeClientScale->scale();
 }
 
-void WaylandCompositor::setNativeScale(qreal scale) {
-    qInfo() << "[WaylandCompositor] Native client scale" << scale;
+void WaylandCompositor::setNativeScale(qreal scale, qreal containerScale) {
+    qInfo() << "[WaylandCompositor] Native client scale" << scale << "container" << containerScale;
     m_nativeClientScale->setScale(scale);
+    m_nativeClientScale->setContainerScale(containerScale);
 }
 
-bool WaylandCompositor::usesNativeScale(QWaylandSurface *surface) const {
+qreal WaylandCompositor::clientScale(QWaylandSurface *surface) const {
+    return surface && surface->client() ?
+        m_nativeClientScale->scaleFor(surface->client()->client()) :
+        1.0;
+}
+
+bool WaylandCompositor::isFirstParty(QWaylandSurface *surface) const {
     return surface && surface->client() &&
-        !m_nativeClientScale->isFirstParty(surface->client()->client());
+        m_nativeClientScale->isFirstParty(surface->client()->client());
 }
 
 void WaylandCompositor::cancelTouch(QQuickItem *item) {
@@ -1237,8 +1469,7 @@ void WaylandCompositor::nudgeSurface(int surfaceId) {
     if (surface->property("foreignClient").toBool())
         return;
     QWaylandXdgSurface *xdg = m_xdgSurfaceMap.value(surfaceId);
-    if (!xdg || !xdg->toplevel() || sizesItself(xdg->toplevel()) ||
-        ToplevelConfigure::repeat(xdg->toplevel()))
+    if (!xdg || !xdg->toplevel() || ToplevelConfigure::repeat(xdg->toplevel()))
         return;
     QWaylandXdgToplevel *top  = xdg->toplevel();
     const QSize          size = appConfigureSize(surface);
@@ -1260,7 +1491,7 @@ void WaylandCompositor::resizeToplevel(QWaylandXdgToplevel *toplevel, const QSiz
         configureToplevelState(toplevel, false, true);
         return;
     }
-    ToplevelConfigure::resize(toplevel, sizesItself(toplevel) ? QSize(0, 0) : size);
+    ToplevelConfigure::resize(toplevel, size);
 }
 
 bool WaylandCompositor::recentUserInput(int ms) const {
@@ -1287,10 +1518,12 @@ void WaylandCompositor::connectTextInputs() {
         const QByteArray cls = ext->metaObject()->className();
         if (cls != "QWaylandTextInput" && cls != "QWaylandTextInputV3")
             continue;
-        connect(ext, SIGNAL(surfaceEnabled(QWaylandSurface *)), this,
-                SLOT(handleTextInputSurfaceEnabled(QWaylandSurface *)), Qt::UniqueConnection);
-        connect(ext, SIGNAL(surfaceDisabled(QWaylandSurface *)), this,
-                SLOT(handleTextInputSurfaceDisabled(QWaylandSurface *)), Qt::UniqueConnection);
+        // clang-format off: Qt normalizes these signatures without spaces
+        connect(ext, SIGNAL(surfaceEnabled(QWaylandSurface*)), this,
+                SLOT(handleTextInputSurfaceEnabled(QWaylandSurface*)), Qt::UniqueConnection);
+        connect(ext, SIGNAL(surfaceDisabled(QWaylandSurface*)), this,
+                SLOT(handleTextInputSurfaceDisabled(QWaylandSurface*)), Qt::UniqueConnection);
+        // clang-format on
         connect(ext, SIGNAL(updateInputMethod(Qt::InputMethodQueries)), this,
                 SLOT(handleTextInputUpdate(Qt::InputMethodQueries)), Qt::UniqueConnection);
     }
@@ -1367,8 +1600,37 @@ void WaylandCompositor::handleTextInputBound(wl_client *client) {
 
 void WaylandCompositor::handleTextInputSurfaceEnabled(QWaylandSurface *surface) {
     m_textInputSurfaces.insert(surface);
+    InputItemGeometry::refresh(m_window);
     if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
         emit nativeTextInputPanelRequested(true);
+}
+
+// The client surface with keyboard focus, if one is on screen: the seat's
+// focus, or the surface item that has focus in the shell's window.
+QWaylandSurface *WaylandCompositor::focusedClientSurface() const {
+    QWaylandSurface *focus = defaultSeat() ? defaultSeat()->keyboardFocus() : nullptr;
+    if (!focus && m_window) {
+        if (auto *item = qobject_cast<QWaylandQuickItem *>(m_window->activeFocusItem()))
+            focus = item->surface();
+    }
+    if (!focus)
+        return nullptr;
+    const QList<QWaylandView *> views = focus->views();
+    const bool shown = std::any_of(views.cbegin(), views.cend(), [](const QWaylandView *view) {
+        const auto *item = qobject_cast<const QQuickItem *>(view->renderObject());
+        return item && WindowTextureItem::isShown(item);
+    });
+    return shown ? focus : nullptr;
+}
+
+int WaylandCompositor::trackpadFocus() const {
+    QWaylandSurface *surface = focusedClientSurface();
+    if (!surface)
+        return TrackpadShell;
+    const QWaylandXdgSurface *xdg = m_xdgSurfaceMap.value(surface->property("surfaceId").toInt());
+    if (xdg && xdg->toplevel() && AndroidAppId::isAndroid(xdg->toplevel()->appId()))
+        return TrackpadAndroid;
+    return TrackpadApp;
 }
 
 bool WaylandCompositor::focusedTextInputEnabled() const {
@@ -1497,9 +1759,8 @@ void WaylandCompositor::mapToplevel(QWaylandXdgToplevel *toplevel, QWaylandXdgSu
         MarathonSurfaceV1 *marathon = m_marathonSurfaceManager->forSurface(surface);
         if (marathon)
             marathon->sendInsets(QMargins(), 0);
-        const bool  ownSize     = sizesItself(toplevel);
-        const QSize initialSize = ownSize ? QSize(0, 0) : appConfigureSize(surface);
-        if (ownSize || (initialSize.width() > 0 && initialSize.height() > 0)) {
+        const QSize initialSize = appConfigureSize(surface);
+        if (initialSize.width() > 0 && initialSize.height() > 0) {
             QList<QWaylandXdgToplevel::State> states{QWaylandXdgToplevel::MaximizedState};
             if ((!marathon || marathon->focusable()) &&
                 !surface->property("mappedInBackground").toBool())
@@ -1595,9 +1856,7 @@ void WaylandCompositor::configureToplevelState(QWaylandXdgToplevel *toplevel, bo
         states << QWaylandXdgToplevel::FullscreenState;
     if (toplevel->activated())
         states << QWaylandXdgToplevel::ActivatedState;
-    const QSize size = sizesItself(toplevel) ? QSize(0, 0) :
-        fullscreen                           ? fullOutputConfigureSize(surface) :
-                                               appConfigureSize(surface);
+    const QSize size = fullscreen ? fullOutputConfigureSize(surface) : appConfigureSize(surface);
     ToplevelConfigure::send(toplevel, size, states);
 }
 
@@ -1659,6 +1918,16 @@ void WaylandCompositor::handleActivation(QWaylandSurface *surface, QObject *laun
 
 QWaylandSurface *WaylandCompositor::coverSurface(const QString &appId) const {
     return m_covers.value(appId).data();
+}
+
+// QtWayland accepts xdg_popup.grab and keeps nothing of it. The grab comes
+// after get_popup, so the popup is tracked by then.
+void WaylandCompositor::notePopupGrab(wl_resource *popupResource) {
+    for (TrackedPopup &entry : m_popups) {
+        if (entry.popup &&
+            QWaylandXdgPopupPrivate::get(entry.popup)->resource()->handle == popupResource)
+            entry.grabbed = true;
+    }
 }
 
 void WaylandCompositor::handleXdgPopupCreated(QWaylandXdgPopup   *popup,
@@ -1780,7 +2049,6 @@ void WaylandCompositor::handleSurfaceDestroyed() {
     m_surfaceMap.remove(surfaceId);
     m_xdgSurfaceMap.remove(surfaceId);
     m_surfaces.removeAll(surface);
-    checkIdleInhibitors();
 
     emit surfacesChanged();
     emit surfaceDestroyed(surface, surfaceId);
@@ -1792,7 +2060,7 @@ void WaylandCompositor::handleProcessFinished(int exitCode, QProcess::ExitStatus
         return;
 
     QString       command       = m_processes.value(process, "unknown");
-    qint64        pid           = process->processId();
+    qint64        pid           = process->property("marathonPid").toLongLong();
     const bool    alreadyClosed = process->property("marathonAppClosedEmitted").toBool();
 
     const QString desktopFile = process->property("marathonDesktopFile").toString();
@@ -1875,7 +2143,7 @@ void WaylandCompositor::calculateAndSetPhysicalSize() {
 
     const QSize windowSize = m_window->size();
     m_output->setAvailableGeometry(
-        QRect(QPoint(0, 0), m_appViewportSize.isValid() ? m_appViewportSize : windowSize));
+        QRect(QPoint(0, 0), m_appViewportSize.isValid() ? m_appViewportSize : sceneSize()));
 
     QSize       physicalSizeMm(0, 0);
     const qreal panelDpi = marathon::device::profile().panel_dpi;
@@ -1985,7 +2253,7 @@ void WaylandCompositor::handleProcessError(QProcess::ProcessError error) {
         qWarning() << "[WaylandCompositor] stderr tail for" << command << ":\n" << err.trimmed();
 
     if (error == QProcess::Crashed) {
-        const qint64 pid = process->processId();
+        const qint64 pid = process->property("marathonPid").toLongLong();
         if (pid > 0 && !process->property("marathonAppClosedEmitted").toBool()) {
             process->setProperty("marathonAppClosedEmitted", true);
             emit appClosed(pid);
@@ -1995,13 +2263,20 @@ void WaylandCompositor::handleProcessError(QProcess::ProcessError error) {
     if (error == QProcess::FailedToStart) {
         m_processes.remove(process);
         process->deleteLater();
+        emit appStartFailed(process->property("marathonCommand").toString());
     }
 }
 
-void WaylandCompositor::setCompositorActive(bool active) {
+void WaylandCompositor::setCompositorActive(bool active, bool keepPicture) {
     if (!m_window)
         return;
     const quint64 seq = ++m_activeSeq;
+    if (!active && m_keepingPicture) {
+        m_keepingPicture = false;
+        setDisplayPowerState(false);
+        return;
+    }
+    m_keepingPicture = false;
 
     // The panel wakes showing the last frame scanned out before it slept,
     // which is still the app under the lock screen: draw one frame first
@@ -2013,7 +2288,11 @@ void WaylandCompositor::setCompositorActive(bool active) {
             ++m_activeSeq;
             suspendCompositor();
         };
-        connect(m_window, &QQuickWindow::frameSwapped, this, suspend, Qt::SingleShotConnection);
+        // frameSwapped is the flip queued, not shown: the doze keeps whatever
+        // is scanned out, so wait two vblanks for the new frame to land.
+        connect(
+            m_window, &QQuickWindow::frameSwapped, this,
+            [this, suspend] { QTimer::singleShot(30, this, suspend); }, Qt::SingleShotConnection);
         QTimer::singleShot(150, this, suspend);
         m_window->update();
         return;
@@ -2054,6 +2333,20 @@ void WaylandCompositor::setCompositorActive(bool active) {
     // eglfs_kms with EINVAL).
     setDisplayPowerState(true);
     if (!m_window->isVisible()) {
+        // The e-paper CPLD comes out of reset diffing against the frames it
+        // first scans: they must be the picture the panel holds, for the 13
+        // vblanks it takes to latch one.
+        if (keepPicture &&
+            marathon::device::profile().display_technology == QLatin1String("epaper")) {
+            m_keepingPicture = true;
+            QTimer::singleShot(250, this, [this, seq] {
+                if (seq != m_activeSeq)
+                    return;
+                m_keepingPicture = false;
+                m_window->setVisible(true);
+            });
+            return;
+        }
         qDebug() << "[WaylandCompositor] Resuming compositor window";
         m_window->setVisible(true);
     }
@@ -2202,7 +2495,7 @@ bool WaylandCompositor::initAtomicDisplay() {
 // before ACTIVE=0, and restored to ACTIVE=1 before render resumes —
 // callers in setCompositorActive guarantee that ordering.
 
-void WaylandCompositor::releaseSimpleDozeState(SimpleDozeState &state) {
+void WaylandCompositor::releaseSimpleDozeState(SimpleDozeState &state) const {
     for (uint32_t fb : std::as_const(state.framebuffers))
         drmModeRmFB(m_driFd, fb);
     if (state.modeBlob)
@@ -2373,6 +2666,11 @@ void WaylandCompositor::setDisplayPowerState(bool on) {
     if (!initAtomicDisplay())
         return;
 
+    // E-paper keeps its picture, and its controller wakes diffing against
+    // the first frame it scans: that must be the picture, not black.
+    if (!on && marathon::device::profile().display_technology != QLatin1String("epaper"))
+        showBlackFrame();
+
     drmModeAtomicReq *req = drmModeAtomicAlloc();
     if (!req)
         return;
@@ -2393,32 +2691,104 @@ void WaylandCompositor::setDisplayPowerState(bool on) {
             << "via CRTC ACTIVE atomic commit";
 }
 
+void WaylandCompositor::showBlackFrame() {
+    auto property = [this](uint32_t object, uint32_t type, const char *name, uint64_t *value) {
+        uint32_t                 id    = 0;
+        drmModeObjectProperties *props = drmModeObjectGetProperties(m_driFd, object, type);
+        for (uint32_t i = 0; props && i < props->count_props && !id; ++i) {
+            drmModePropertyRes *p = drmModeGetProperty(m_driFd, props->props[i]);
+            if (p && qstrcmp(p->name, name) == 0) {
+                id     = p->prop_id;
+                *value = props->prop_values[i];
+            }
+            drmModeFreeProperty(p);
+        }
+        drmModeFreeObjectProperties(props);
+        return id;
+    };
+
+    uint32_t         planeId = 0, fbPropId = 0, fbId = 0;
+    drmModePlaneRes *planes = drmModeGetPlaneResources(m_driFd);
+    for (uint32_t i = 0; planes && i < planes->count_planes && !planeId; ++i) {
+        uint64_t crtc = 0, type = 0, fb = 0;
+        if (property(planes->planes[i], DRM_MODE_OBJECT_PLANE, "CRTC_ID", &crtc) &&
+            crtc == m_crtcId && property(planes->planes[i], DRM_MODE_OBJECT_PLANE, "type", &type) &&
+            type == DRM_PLANE_TYPE_PRIMARY) {
+            planeId  = planes->planes[i];
+            fbPropId = property(planeId, DRM_MODE_OBJECT_PLANE, "FB_ID", &fb);
+            fbId     = static_cast<uint32_t>(fb);
+        }
+    }
+    drmModeFreePlaneResources(planes);
+    if (!planeId || !fbPropId || !fbId)
+        return;
+
+    if (!m_blackFb) {
+        drmModeFB *shown = drmModeGetFB(m_driFd, fbId);
+        if (!shown)
+            return;
+        const uint32_t width = shown->width, height = shown->height;
+        drmModeFreeFB(shown);
+        uint32_t handle = 0, pitch = 0;
+        uint64_t size = 0, offset = 0;
+        if (drmModeCreateDumbBuffer(m_driFd, width, height, 32, 0, &handle, &pitch, &size)) {
+            qWarning() << "[WaylandCompositor] no black framebuffer:" << strerror(errno);
+            return;
+        }
+        bool cleared = false;
+        if (!drmModeMapDumbBuffer(m_driFd, handle, &offset)) {
+            void *pixels = mmap(nullptr, size, PROT_WRITE, MAP_SHARED, m_driFd, offset);
+            if (pixels != MAP_FAILED) {
+                memset(pixels, 0, size);
+                munmap(pixels, size);
+                cleared = true;
+            }
+        }
+        const uint32_t handles[4] = {handle}, pitches[4] = {pitch}, offsets[4] = {};
+        if (!cleared ||
+            drmModeAddFB2(m_driFd, width, height, DRM_FORMAT_XRGB8888, handles, pitches, offsets,
+                          &m_blackFb, 0)) {
+            qWarning() << "[WaylandCompositor] no black framebuffer:" << strerror(errno);
+            m_blackFb = 0;
+        }
+        // The framebuffer holds its own reference to the buffer.
+        drmModeDestroyDumbBuffer(m_driFd, handle);
+        if (!m_blackFb)
+            return;
+    }
+
+    drmModeAtomicReq *req = drmModeAtomicAlloc();
+    if (!req)
+        return;
+    drmModeAtomicAddProperty(req, planeId, fbPropId, m_blackFb);
+    const int ret = drmModeAtomicCommit(m_driFd, req, 0, nullptr);
+    drmModeAtomicFree(req);
+    if (ret != 0)
+        qWarning() << "[WaylandCompositor] black frame before display off failed:" << ret
+                   << strerror(-ret);
+}
+
 void WaylandCompositor::setOutputOrientation(const QString &orientation) {
     if (!m_output || !m_window) {
         qWarning() << "[WaylandCompositor] Cannot set output orientation: missing output or window";
         return;
     }
 
-    QWaylandOutput::Transform transform      = QWaylandOutput::TransformNormal;
-    qreal                     rotation       = 0.0;
-    bool                      swapDimensions = false;
+    QWaylandOutput::Transform transform = QWaylandOutput::TransformNormal;
+    qreal                     rotation  = 0.0;
 
     if (orientation == "portrait") {
-        transform      = QWaylandOutput::TransformNormal;
-        rotation       = 0.0;
-        swapDimensions = false;
+        transform = QWaylandOutput::TransformNormal;
+        rotation  = 0.0;
     } else if (orientation == "landscape") {
-        transform      = QWaylandOutput::Transform90;
-        rotation       = 90.0;
-        swapDimensions = true;
+        transform = QWaylandOutput::Transform90;
+        rotation  = 90.0;
     } else if (orientation == "portrait-inverted") {
-        transform      = QWaylandOutput::Transform180;
-        rotation       = 180.0;
-        swapDimensions = false;
+        transform = QWaylandOutput::Transform180;
+        rotation  = 180.0;
     } else if (orientation == "landscape-inverted") {
-        transform      = QWaylandOutput::Transform270;
-        rotation       = 270.0;
-        swapDimensions = true;
+        transform = QWaylandOutput::Transform270;
+        rotation  = 270.0;
     } else {
         qWarning() << "[WaylandCompositor] Invalid rotation request:" << orientation;
         return;
@@ -2427,54 +2797,99 @@ void WaylandCompositor::setOutputOrientation(const QString &orientation) {
     qInfo() << "[WaylandCompositor] Applying rotation:" << orientation << "(" << rotation
             << "degrees, Transform =" << transform << ")";
 
-    QQuickItem *contentItem = m_window->contentItem();
-    if (contentItem) {
-        qreal W = m_window->width();
-        qreal H = m_window->height();
+    m_userRotation  = static_cast<int>(rotation);
+    m_userTransform = transform;
+    applySceneRotation();
+}
 
-        contentItem->setTransformOrigin(QQuickItem::TopLeft);
-        contentItem->setRotation(rotation);
-
-        if (swapDimensions) {
-            contentItem->setWidth(H);
-            contentItem->setHeight(W);
-        } else {
-            contentItem->setWidth(W);
-            contentItem->setHeight(H);
+static int connectorRotation(int driFd, uint32_t connectorId) {
+    drmModeObjectProperties *props =
+        drmModeObjectGetProperties(driFd, connectorId, DRM_MODE_OBJECT_CONNECTOR);
+    if (!props)
+        return 0;
+    int rotation = 0;
+    for (uint32_t i = 0; i < props->count_props; ++i) {
+        drmModePropertyRes *p = drmModeGetProperty(driFd, props->props[i]);
+        if (!p)
+            continue;
+        if (qstrcmp(p->name, "panel orientation") == 0 &&
+            drm_property_type_is(p, DRM_MODE_PROP_ENUM)) {
+            for (int e = 0; e < p->count_enums; ++e) {
+                if (p->enums[e].value == props->prop_values[i]) {
+                    rotation = marathon::device::panel_rotation(rust::Str(p->enums[e].name));
+                    qInfo() << "[WaylandCompositor] panel orientation" << p->enums[e].name
+                            << "of connector" << connectorId << ": the scene turns" << rotation;
+                }
+            }
         }
-
-        switch (static_cast<int>(rotation)) {
-            case 0:
-                contentItem->setX(0);
-                contentItem->setY(0);
-                break;
-
-            case 90:
-                contentItem->setX(W);
-                contentItem->setY(0);
-                break;
-
-            case 180:
-                contentItem->setX(W);
-                contentItem->setY(H);
-                break;
-
-            case 270:
-                contentItem->setX(0);
-                contentItem->setY(H);
-                break;
-
-            default:
-                qWarning() << "[WaylandCompositor] Unexpected rotation angle:" << rotation
-                           << "(expected 0/90/180/270); leaving content position unchanged";
-                break;
-        }
-    } else {
-        qWarning() << "[WaylandCompositor] No content item to rotate";
+        drmModeFreeProperty(p);
     }
+    drmModeFreeObjectProperties(props);
+    return rotation;
+}
 
+// Headless eglfs (MP01 e-paper direct drive) has no connector: read it from the card the
+// drive loop scans out on, so the offscreen scene turns as the normal scanout does.
+static int directDriveRotation() {
+    if (qgetenv("MARATHON_EPD_DIRECT") != "1")
+        return 0;
+    QByteArray card = qgetenv("MARATHON_EPD_CARD");
+    if (card.isEmpty())
+        card = "/dev/dri/mp01-display";
+    const int fd = ::open(card.constData(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    int         rotation = 0;
+    drmModeRes *res      = drmModeGetResources(fd);
+    for (int i = 0; res && i < res->count_connectors; ++i) {
+        drmModeConnector *c = drmModeGetConnector(fd, res->connectors[i]);
+        if (c && c->connection == DRM_MODE_CONNECTED)
+            rotation = connectorRotation(fd, c->connector_id);
+        drmModeFreeConnector(c);
+        if (rotation)
+            break;
+    }
+    drmModeFreeResources(res);
+    ::close(fd);
+    return rotation;
+}
+
+int WaylandCompositor::panelRotation(QScreen *screen) {
+    // eglfs_kms has them; the software framebuffer fallback has none.
+    QPlatformNativeInterface *ni = QGuiApplication::platformNativeInterface();
+    void                     *fd = ni ? ni->nativeResourceForIntegration("dri_fd") : nullptr;
+    void *connector = ni ? ni->nativeResourceForScreen("dri_connectorid", screen) : nullptr;
+    if (!fd || !connector) {
+        if (const int r = directDriveRotation())
+            return r;
+        qWarning() << "[WaylandCompositor] panel orientation: no DRM connector from the QPA";
+        return 0;
+    }
+    return connectorRotation(static_cast<int>(reinterpret_cast<qintptr>(fd)),
+                             static_cast<uint32_t>(reinterpret_cast<qintptr>(connector)));
+}
+
+void WaylandCompositor::applySceneRotation() {
+    const int rotation = (m_baseRotation + m_userRotation) % 360;
+    turnScene(m_window, rotation);
+
+    // wl_output turns counter-clockwise, Qt Quick clockwise.
+    QWaylandOutput::Transform transform = m_userTransform;
+    if (m_baseRotation) {
+        switch ((360 - rotation) % 360) {
+            case 90: transform = QWaylandOutput::Transform90; break;
+            case 180: transform = QWaylandOutput::Transform180; break;
+            case 270: transform = QWaylandOutput::Transform270; break;
+            default: transform = QWaylandOutput::TransformNormal; break;
+        }
+    }
     m_output->setTransform(transform);
     calculateAndSetPhysicalSize();
+}
+
+QSize WaylandCompositor::sceneSize() const {
+    const QSize size = m_window->size();
+    return m_baseRotation && (m_baseRotation + m_userRotation) % 180 ? size.transposed() : size;
 }
 
 void WaylandCompositor::injectKey(int key, int modifiers, bool pressed) {
@@ -2586,10 +3001,33 @@ void WaylandCompositor::sendNativeForward(int surfaceId, bool keelHosted) {
         sendKeyTo(surface, Qt::Key_Forward, Qt::NoModifier);
 }
 
+void WaylandCompositor::sendNativeMenu(int surfaceId) {
+    QWaylandSurface *surface = m_surfaceMap.value(surfaceId);
+    if (!surface || !surface->client()) {
+        emit nativeMenuUnhandled(surfaceId);
+        return;
+    }
+    QPointer<QWaylandSurface> target(surface);
+    sendKeyTo(surface, Qt::Key_Menu, Qt::NoModifier, [this, target, surfaceId]() {
+        if (target)
+            watchNativeBack(target, surfaceId, {},
+                            [this, surfaceId]() { emit nativeMenuUnhandled(surfaceId); });
+    });
+}
+
+// Ctrl+Home: the top in GTK's scrolled windows and web pages; Android's
+// ScrollView takes it as MOVE_HOME.
+void WaylandCompositor::sendNativeScrollToTop(int surfaceId) {
+    QWaylandSurface *surface = m_surfaceMap.value(surfaceId);
+    if (surface && surface->client())
+        sendKeyTo(surface, Qt::Key_Home, Qt::ControlModifier);
+}
+
 // Wayland has no reply to a key: back counts as handled once the app shows a
 // change, and as unhandled if the watch window passes without one.
 void WaylandCompositor::watchNativeBack(QWaylandSurface *surface, int surfaceId,
-                                        const std::function<void()> &fallback) {
+                                        const std::function<void()> &fallback,
+                                        const std::function<void()> &unhandled) {
     static const int watchMs = [] {
         bool      ok = false;
         const int ms = qEnvironmentVariableIntValue("MARATHON_NATIVE_BACK_MS", &ok);
@@ -2626,7 +3064,8 @@ void WaylandCompositor::watchNativeBack(QWaylandSurface *surface, int surfaceId,
                     });
         }
     }
-    if (auto *toplevel = surface->property("xdgToplevel").value<QWaylandXdgToplevel *>())
+    auto *toplevel = surface->property("xdgToplevel").value<QWaylandXdgToplevel *>();
+    if (toplevel)
         connect(toplevel, &QWaylandXdgToplevel::titleChanged, watch, changed);
     QWaylandClient *client = surface->client();
     for (const QPointer<QWaylandSurface> &other : std::as_const(m_surfaceMap)) {
@@ -2640,16 +3079,39 @@ void WaylandCompositor::watchNativeBack(QWaylandSurface *surface, int surfaceId,
                 if (created->client() == client)
                     changed();
             });
-    QTimer::singleShot(fallback ? std::min(watchMs, 180) : watchMs, watch,
-                       [this, watch, settled, surfaceId, fallback]() {
-                           if (!*settled) {
-                               if (fallback)
-                                   fallback();
-                               else
-                                   emit nativeBackUnhandled(surfaceId);
-                           }
-                           watch->deleteLater();
-                       });
+    const auto verdict = [this, watch, settled, surfaceId, fallback, unhandled]() {
+        if (!*settled) {
+            if (fallback)
+                fallback();
+            else if (unhandled)
+                unhandled();
+            else
+                emit nativeBackUnhandled(surfaceId);
+        }
+        watch->deleteLater();
+    };
+    const int window = fallback ? std::min(watchMs, 180) : watchMs;
+    // The window opens once the app answers a ping sent after the key, so an
+    // app busy for a moment has read the key and had time to act on it. One
+    // that never answers gets the window after kUnresponsiveMs.
+    auto       started = std::make_shared<bool>(false);
+    const auto start   = [watch, window, verdict, started]() {
+        if (*started)
+            return;
+        *started = true;
+        QTimer::singleShot(window, watch, verdict);
+    };
+    // Only a client with an xdg toplevel has the xdg_wm_base a ping needs.
+    const uint ping = toplevel && client ? m_xdgShell->ping(client) : 0;
+    if (!ping) {
+        start();
+        return;
+    }
+    connect(m_xdgShell, &QWaylandXdgShell::pong, watch, [ping, start](uint serial) {
+        if (serial == ping)
+            start();
+    });
+    QTimer::singleShot(NativeBack::kUnresponsiveMs, watch, start);
 }
 
 // The key reaches the app's window even when another holds keyboard focus.
@@ -2688,26 +3150,8 @@ void WaylandCompositor::sendKeyTo(QWaylandSurface *surface, int key,
     QTimer::singleShot(300, wait, once);
 }
 
-bool WaylandCompositor::checkIdleInhibitors() {
-    bool hasInhibitor = false;
-
-    for (auto it = m_surfaceMap.constBegin(); it != m_surfaceMap.constEnd(); ++it) {
-        QWaylandSurface *surface = it.value();
-        // The protocol only honours an inhibitor while its surface is mapped.
-        if (surface && surface->inhibitsIdle() && surface->hasContent()) {
-            qDebug() << "[WaylandCompositor] Surface" << it.key() << "inhibits idle";
-            hasInhibitor = true;
-            break;
-        }
-    }
-
-    if (hasInhibitor != m_hasIdleInhibitor) {
-        m_hasIdleInhibitor = hasInhibitor;
-        emit hasIdleInhibitingSurfaceChanged();
-        qDebug() << "[WaylandCompositor] Idle inhibitor state changed:" << hasInhibitor;
-    }
-
-    return hasInhibitor;
+QString WaylandCompositor::idleInhibitor() const {
+    return IdleInhibit::shownInhibitor(QWaylandCompositor::surfaces());
 }
 
 QString WaylandCompositor::focusedToolkit() const {
@@ -2716,6 +3160,10 @@ QString WaylandCompositor::focusedToolkit() const {
         return {};
     const QString appId = focus->property("appId").toString();
     return appId.isEmpty() ? QString() : m_apps->getApp(appId).value("toolkit").toString();
+}
+
+QWaylandTouch *WaylandCompositor::createTouchDevice(QWaylandSeat *seat) {
+    return new EventTimeTouch(seat);
 }
 
 qint64 WaylandCompositor::monotonicUs() {
@@ -2789,7 +3237,29 @@ void WaylandCompositor::advertiseRefresh() {
     m_output->setCurrentMode(exact);
 }
 
+void WaylandCompositor::releaseHeldUpdate() {
+    if (!std::exchange(m_updateHeld, false))
+        return;
+    m_heldUpdateTimer.stop();
+    QCoreApplication::postEvent(m_window, new QEvent(QEvent::UpdateRequest));
+}
+
 bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_window && event->type() == QEvent::UpdateRequest && m_holdUpdates &&
+        m_softPeriodUs == 0 && m_refreshHz > 0) {
+        // A released update is checked again: if another started a frame
+        // since, a second sync now would block until the next flip.
+        // A frame that rendered nothing never swaps: hold for 1.5 periods at most.
+        const qint64 since = m_frameBusySince.loadRelaxed();
+        const qint64 limit = qint64(1.5e6 / m_refreshHz);
+        const qint64 busy  = since < 0 ? limit : monotonicUs() - since;
+        if (busy < limit) {
+            m_updateHeld = true;
+            if (!m_heldUpdateTimer.isActive())
+                m_heldUpdateTimer.start(int((limit - busy) / 1000) + 1);
+            return true;
+        }
+    }
     if (watched == m_window && m_softPeriodUs > 0 && event->type() == QEvent::UpdateRequest) {
         if (m_passUpdate) {
             m_passUpdate = false;
@@ -2833,9 +3303,12 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                        m_popups.end());
 
         // QtWayland accepts xdg_popup.grab but does not implement its outside
-        // press behavior. Dismiss the topmost popup before the press can fall
-        // through to the app below it. Presses inside the popup keep flowing to
-        // its QWaylandQuickItem normally.
+        // press behavior. Dismiss the topmost grabbing popup before the press
+        // can fall through to the app below it. Presses inside the popup keep
+        // flowing to its QWaylandQuickItem normally. A popup without a grab,
+        // such as GTK's text-selection handle, stays the app's to hide: its
+        // app shows it again at once, so dismissing it took every press,
+        // the shell's gestures too.
         if ((type == QEvent::TouchBegin || type == QEvent::MouseButtonPress) &&
             !m_popups.isEmpty()) {
             QPointF scenePosition;
@@ -2847,6 +3320,8 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                 scenePosition = static_cast<QMouseEvent *>(event)->scenePosition();
             }
             for (auto it = m_popups.crbegin(); it != m_popups.crend(); ++it) {
+                if (!it->grabbed)
+                    continue;
                 QWaylandXdgPopup *popup        = it->popup.data();
                 QWaylandSurface  *popupSurface = it->surface.data();
                 QWaylandView     *view = popupSurface ? popupSurface->primaryView() : nullptr;
@@ -2885,7 +3360,23 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
         }
         if (type == QEvent::KeyPress)
             emit keyPressed();
+        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) && !m_remapping &&
+            remapKey(watched, static_cast<QKeyEvent *>(event)))
+            return true;
 
+        if (type == QEvent::KeyPress &&
+            static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::VoiceCommandScanCode &&
+            !static_cast<QKeyEvent *>(event)->isAutoRepeat()) {
+            const bool typed = !static_cast<QKeyEvent *>(event)->text().isEmpty();
+            if (typed != m_voiceKeyTyped) {
+                m_voiceKeyTyped = typed;
+                emit voiceKeyTypedChanged();
+            }
+        }
+        if (m_keyboardModifiers && m_keyboardModifiers->filter(watched, event, defaultSeat()))
+            return true;
+        if (m_symControl.filter(watched, event, defaultSeat()))
+            return true;
         if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
             static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::SelectScanCode) {
             const auto *select = static_cast<QKeyEvent *>(event);
@@ -2894,6 +3385,68 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                               QStringLiteral("\r"), select->isAutoRepeat(), select->count(),
                               select->device());
             QCoreApplication::sendEvent(watched, &enter);
+            return true;
+        }
+        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
+            const auto *keyEvent = static_cast<QKeyEvent *>(event);
+            const int   key      = keyEvent->key();
+            const bool  super =
+                key == Qt::Key_Super_L || key == Qt::Key_Super_R || key == Qt::Key_Meta;
+            if (!super && (keyEvent->modifiers() & Qt::MetaModifier)) {
+                const QString shortcut = KeyRouting::superShortcut(key);
+                if (!shortcut.isEmpty()) {
+                    m_superShortcut = true;
+                    if (type == QEvent::KeyPress && !keyEvent->isAutoRepeat())
+                        emit systemShortcut(shortcut);
+                    return true;
+                }
+            }
+            // Super alone is home; Super that held a shortcut is not.
+            if (super && type == QEvent::KeyPress && !keyEvent->isAutoRepeat())
+                m_superShortcut = false;
+            if (super && type == QEvent::KeyRelease && m_superShortcut)
+                return true;
+        }
+        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
+            const auto *keyEvent = static_cast<QKeyEvent *>(event);
+            const char  letter   = KeyRouting::speedKeyLetter(keyEvent->key());
+            if (letter && type == QEvent::KeyRelease && letter == m_speedLetterDown) {
+                if (!keyEvent->isAutoRepeat())
+                    m_speedLetterDown = 0;
+                return true;
+            }
+            const bool viaSuper = m_speedKeyModifier == QLatin1String("super") &&
+                (keyEvent->modifiers() & Qt::MetaModifier);
+            // With the convenience key held every letter is a speed key's,
+            // assigned or not; with Super only an assigned one.
+            if (letter && type == QEvent::KeyPress &&
+                (m_speedModifierHeld ||
+                 (viaSuper && m_speedKeyLetters.contains(QLatin1Char(letter))))) {
+                if (!keyEvent->isAutoRepeat()) {
+                    m_speedLetterDown = letter;
+                    m_superShortcut   = m_superShortcut || viaSuper;
+                    emit speedKeyRequested(QString(QLatin1Char(letter)));
+                }
+                return true;
+            }
+        }
+        // The BlackBerry key, as on a BlackBerry: pressed, the menu of the
+        // app in front (systemMenuTriggered; Tasks sends it on); held, home.
+        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
+            static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::MenuScanCode) {
+            const auto *keyEvent = static_cast<QKeyEvent *>(event);
+            if (keyEvent->isAutoRepeat())
+                return true;
+            if (type == QEvent::KeyPress && !m_menuDown) {
+                m_menuDown = true;
+                m_menuHeld = false;
+                m_menuHoldTimer.start();
+            } else if (type == QEvent::KeyRelease && m_menuDown) {
+                m_menuDown = false;
+                m_menuHoldTimer.stop();
+                if (!m_menuHeld)
+                    emit systemMenuTriggered();
+            }
             return true;
         }
         if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
@@ -2909,6 +3462,7 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                         case KeyRouting::End: emit systemEndTriggered(); break;
                         case KeyRouting::Switcher: emit systemSwitcherTriggered(); break;
                         case KeyRouting::Hangup: emit systemHangupTriggered(); break;
+                        case KeyRouting::Screenshot: emit systemScreenshotTriggered(); break;
                         case KeyRouting::None: break;
                     }
                 }
@@ -2918,6 +3472,63 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
     }
 
     return QObject::eventFilter(watched, event);
+}
+
+bool WaylandCompositor::remapKey(QObject *watched, QKeyEvent *event) {
+    const quint32 code  = event->nativeScanCode() > 8 ? event->nativeScanCode() - 8 : 0;
+    const bool    press = event->type() == QEvent::KeyPress;
+    const bool    held  = event->isAutoRepeat();
+    if (!code)
+        return false;
+    if (code == m_capturedDown) {
+        if (!press && !held)
+            m_capturedDown = 0;
+        return true;
+    }
+    if (m_keyCapture && press && !held && KeyRemap::remappable(code)) {
+        m_keyCapture   = false;
+        m_capturedDown = code;
+        emit keyCaptured(int(code));
+        return true;
+    }
+    KeyRemap::Target target;
+    if (const auto down = m_remapDown.constFind(code); down != m_remapDown.constEnd()) {
+        target = *down;
+        if (!press && !held)
+            m_remapDown.remove(code);
+    } else if (press && !held && m_keyRemapsActive && m_keyRemaps.contains(code)) {
+        target = m_keyRemaps.value(code);
+        m_remapDown.insert(code, target);
+    } else {
+        return false;
+    }
+    if (!target.key) {
+        if (press && (!held || KeyRemap::repeats(target.action)))
+            emit keyRemapTriggered(target.action);
+        return true;
+    }
+    // The target key as the seat's keymap types it now: Shift and Alt apply.
+    const quint32     keycode = target.key + 8;
+    xkb_keysym_t      sym     = XKB_KEY_NoSymbol;
+    int               key     = 0;
+    QString           text;
+    QWaylandKeyboard *keyboard = defaultSeat() ? defaultSeat()->keyboard() : nullptr;
+    if (xkb_state *state =
+            keyboard ? QWaylandKeyboardPrivate::get(keyboard)->xkbState() : nullptr) {
+        sym  = xkb_state_key_get_one_sym(state, keycode);
+        key  = QXkbCommon::keysymToQtKey(sym, event->modifiers(), state, keycode);
+        text = QXkbCommon::lookupString(state, keycode);
+    }
+    QKeyEvent mapped(event->type(), key, event->modifiers(), keycode, sym, event->nativeModifiers(),
+                     text, held, event->count(), event->device());
+    m_remapping = true;
+    QCoreApplication::sendEvent(watched, &mapped);
+    m_remapping = false;
+    return true;
+}
+
+void WaylandCompositor::retainedSelectionReceived(QMimeData *data) {
+    m_sharedClipboard->take(data);
 }
 
 void WaylandCompositor::sendSuspendedState(const QString &appId, bool suspended) {
@@ -2964,8 +3575,11 @@ void WaylandCompositor::sendSuspendedState(const QString &appId, bool suspended)
         states << kStateSuspended;
 
     // Keep the size the client already has; a different one would relayout it on every resume.
+    // That is the size it was last configured to: a surface's destination is
+    // its buffer's size without a viewport, and Element's Chromium, at 1.5,
+    // was told 720x633 for 480x422 and drawn half again too wide.
     QWaylandSurface *surface = toplevel->xdgSurface()->surface();
-    QSize            size    = surface->destinationSize();
+    QSize            size    = ToplevelConfigure::lastSize(toplevel);
     if (size.isEmpty())
         size = appConfigureSize(surface);
     toplevel->sendConfigure(size, states);

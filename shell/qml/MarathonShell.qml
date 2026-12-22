@@ -1,5 +1,4 @@
 import "./components" as Comp
-import "./core/BatteryWarning.js" as BatteryWarning
 import MarathonOS.Shell 1.0
 import Nemo.Configuration 1.0
 import QtQuick
@@ -12,7 +11,41 @@ Item {
     property var compositor: null
     property alias appWindowContainer: appWindowContainer
     property bool showPinScreen: false
+    // Whether unlocking skips the PIN. The grace after locking is a clock,
+    // not a property, so it is read again on locking, waking and swiping.
+    property bool sessionOpen: false
     property bool isTransitioningToActiveFrames: false
+    readonly property bool _locked: state === "locked" || state === "pinEntry"
+    // The app last minimised. While the switcher shows it, Deckard pauses an
+    // Android app rather than stopping it: it keeps its window for the card
+    // and opens again without a restart.
+    property string minimizedAppId: ""
+    property string openAppId: ""
+    readonly property string switcherApp: pageView.currentIndex === 1 && !UIStore.appWindowOpen ? minimizedAppId : ""
+    onSwitcherAppChanged: Tasks.setSwitcherApp(switcherApp)
+
+    Connections {
+        function onCurrentIndexChanged() {
+            if (pageView.currentIndex !== 1)
+                shell.minimizedAppId = "";
+        }
+        target: pageView
+    }
+    Connections {
+        function onCurrentAppIdChanged() {
+            if (UIStore.appWindowOpen && UIStore.currentAppId !== "")
+                shell.openAppId = UIStore.currentAppId;
+        }
+        function onAppWindowOpenChanged() {
+            if (UIStore.appWindowOpen) {
+                shell.openAppId = UIStore.currentAppId;
+                shell.minimizedAppId = "";
+            } else {
+                shell.minimizedAppId = shell.openAppId;
+            }
+        }
+        target: UIStore
+    }
     // The lock and PIN screens paint their own full-screen backdrop. While
     // one of them is at rest, the shell wallpaper below is never seen but
     // would still be drawn and blended every frame. It is hidden with
@@ -27,16 +60,29 @@ Item {
     property int currentPage: 0
     property int totalPages: 1
     property var pendingNotification: null
-    property bool pendingHub: false
     property IncomingCallOverlay incomingCallOverlay: null
     property var shellWindow: Window.window
-    readonly property real maxQuickSettingsHeight: shell.height - Constants.statusBarHeight - Constants.navBarHeight
+    // A tall shade opens only as far as its content.
+    readonly property real quickSettingsSpace: shell.height - Constants.statusBarHeight - Constants.safeAreaBottom
+    // The shade frosts the whole screen: no edge part-way down it.
+    readonly property real maxQuickSettingsHeight: quickSettingsSpace
+    // How far the shade covers: the status bar's band gives way to it as the dim comes in.
+    readonly property real quickSettingsCover: Math.min(1, quickSettings.drawnHeight / Math.max(1, quickSettingsThreshold))
+    // Over the shade, which reaches under it.
+    readonly property int statusBarZ: quickSettings.visible ? Constants.zIndexQuickSettings + 1 : Constants.zIndexStatusBarApp
     readonly property real quickSettingsThreshold: maxQuickSettingsHeight * Constants.quickSettingsDismissThreshold
     property var pendingLaunch: null
     property bool volumeUpPressed: false
+    // The convenience key opened a speed key while held: its release is not a press.
+    property bool assistOpenedApp: false
     // Pilot for the assistant key, waiting for the PIN: "pilot" or "pilot-voice".
     property string pendingAssist: ""
     property bool powerButtonPressed: false
+    // Locked with the screen on, a finger on the sensor unlocks: Security
+    // listens until one matches, the PIN is needed, or this goes false.
+    readonly property bool fingerprintListening: fingerprintKey.listening
+    // A Marathon app's permission prompt or a portal's question is up.
+    readonly property bool promptActive: PermissionManager.promptActive || accessDialog.shown
 
     // Closes the topmost shell overlay; false when none was open.
     function closeOverlay() {
@@ -53,7 +99,13 @@ Item {
             confirmDialog.cancel();
             overlayClosed = true;
         } else if (shareSheet.shown) {
-            shareSheet.close(true);
+            if (shareSheet.pickingDevice)
+                shareSheet.pickingDevice = false;
+            else
+                shareSheet.close(true);
+            overlayClosed = true;
+        } else if (appChooser.shown) {
+            appChooser.close(true);
             overlayClosed = true;
         } else if (filePicker.shown) {
             filePicker.cancel();
@@ -71,6 +123,8 @@ Item {
         } else if (UIStore.quickSettingsOpen) {
             UIStore.closeQuickSettings();
             overlayClosed = true;
+        } else if (keelDialogs.back()) {
+            overlayClosed = true;
         } else if (pageView.currentIndex === 0 && pageView.closeHubOverlay()) {
             overlayClosed = true;
         }
@@ -78,7 +132,7 @@ Item {
     }
 
     function handleBackKey() {
-        if (PermissionManager.promptActive) {
+        if (shell.promptActive) {
             denyPermissionPrompt();
             return;
         }
@@ -113,24 +167,26 @@ Item {
     function dismissPermissionPrompt() {
         if (PermissionManager.promptActive)
             PermissionManager.dismissAll();
+        if (accessDialog.shown)
+            accessDialog.dismiss();
     }
 
     // Back on a permission prompt is Deny; on Android's, Android's back.
     function denyPermissionPrompt() {
-        PermissionManager.respondToBack();
+        if (accessDialog.shown)
+            accessDialog.answer(false);
+        else
+            PermissionManager.respondToBack();
     }
 
     function handleHomeKey() {
         dismissPermissionPrompt();
+        pageView.resetSearchPull();
         if (pageView.appEditing) {
             pageView.appEditing = false;
             return;
         }
-        if (virtualKeyboard.active) {
-            HapticManager.light();
-            virtualKeyboard.active = false;
-            return;
-        }
+        virtualKeyboard.active = false;
         if (UIStore.appWindowOpen) {
             Tasks.minimizeForegroundApp();
 
@@ -148,10 +204,35 @@ Item {
         pageView.currentIndex = 1;
     }
 
+    // The BlackBerry key: the menu of the app in front, else home.
+    function handleMenuKey() {
+        if (SessionStore.isLocked)
+            return;
+        if (!UIStore.appWindowOpen || !Tasks.handleSystemMenu())
+            handleHomeKey();
+    }
+
     // A hardware home key does nothing on the lock screen.
     function handleHomeKeyPress() {
         if (!SessionStore.isLocked)
             handleHomeKey();
+    }
+
+    // Opens an app, through the PIN first while locked.
+    function launchUnlocked(appId, name) {
+        if (!SessionStore.isLocked) {
+            Tasks.launchApp(appId);
+        } else if (SessionStore.checkSession()) {
+            SessionStore.unlock();
+            UIStore.openApp(appId, name || appId, "");
+        } else {
+            shell.pendingLaunch = {
+                "appId": appId,
+                "appName": name || appId
+            };
+            shell.showPinScreen = true;
+            pinScreen.show();
+        }
     }
 
     // A phone keyboard's green key: answers a ringing call, else opens Phone.
@@ -189,6 +270,114 @@ Item {
     function handleHangupKey() {
         if (!endCall())
             handleSwitcherKey();
+    }
+
+    // Super shortcuts from an external keyboard.
+    // A letter pressed with the speed key modifier (the convenience key, or
+    // Super), from any app: its speed key's app.
+    function openSpeedKey(letter) {
+        if (compositor && compositor.speedModifierHeld) {
+            shell.assistOpenedApp = true;
+            assistHoldTimer.stop();
+        }
+        const id = speedKey.app(letter);
+        if (id === "" || SessionStore.isLocked)
+            return;
+        const entry = AppModel.findById(id);
+        HapticManager.medium();
+        UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
+    }
+
+    // Settings > Keyboard > Key remapping: a key's app or action.
+    function runKeyRemap(target) {
+        if (target.startsWith("app:")) {
+            const id = target.slice(4);
+            const entry = AppModel.findById(id);
+            HapticManager.medium();
+            UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
+            return;
+        }
+        switch (target.slice(7)) {
+        case "back":
+            handleBackKey();
+            break;
+        case "home":
+            handleHomeKeyPress();
+            break;
+        case "switcher":
+            handleSwitcherKey();
+            break;
+        case "search":
+        case "quicksettings":
+        case "lock":
+            handleShortcut(target.slice(7));
+            break;
+        case "screenshot":
+            handleScreenshotKey();
+            break;
+        case "flashlight":
+            SystemControlStore.toggleFlashlight();
+            HapticManager.light();
+            break;
+        case "silent":
+            SystemControlStore.toggleSilent();
+            HapticManager.light();
+            break;
+        case "brightness-up":
+            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness + 10);
+            break;
+        case "brightness-down":
+            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness - 10);
+            break;
+        }
+    }
+
+    function handleShortcut(name) {
+        if (SessionStore.isLocked)
+            return;
+        switch (name) {
+        case "search":
+            UIStore.toggleSearch();
+            break;
+        case "switcher":
+            handleSwitcherKey();
+            break;
+        case "lock":
+            fingerprintKey.blankAsked();
+            SessionStore.lock();
+            Display.turnScreenOff("keyboard shortcut");
+            break;
+        case "quicksettings":
+            if (UIStore.quickSettingsOpen)
+                UIStore.closeQuickSettings();
+            else
+                UIStore.openQuickSettings();
+            break;
+        case "close":
+            if (UIStore.appWindowOpen)
+                appWindow.closeApp(false);
+            break;
+        case "keyboard":
+            virtualKeyboard.active = !virtualKeyboard.active;
+            break;
+        case "clipboard":
+            UIStore.openClipboardManager();
+            break;
+        // The Sym key alone, while typing: emoji, the keyboard's own page.
+        case "emoji":
+            if (compositor && compositor.focusedTextInputEnabled())
+                virtualKeyboard.toggleEmoji();
+            else
+                return;
+            break;
+        }
+        HapticManager.light();
+    }
+
+    function handleScreenshotKey() {
+        screenshotFlash.trigger();
+        ScreenshotService.captureScreen(shell);
+        HapticManager.medium();
     }
 
     // Active Frames from an app, and between them and the grid.
@@ -255,7 +444,7 @@ Item {
             return;
         }
         if (!Display.screenOn)
-            Display.turnScreenOn();
+            Display.turnScreenOn("assist key");
         HapticManager.medium();
         if (SessionStore.isLocked) {
             if (!SessionStore.checkSession()) {
@@ -312,10 +501,16 @@ Item {
         if (compositor) {
             compositor.systemBackTriggered.connect(handleBackKey);
             compositor.systemHomeTriggered.connect(handleHomeKeyPress);
+            compositor.systemMenuTriggered.connect(handleMenuKey);
             compositor.systemCallTriggered.connect(handleCallKey);
             compositor.systemEndTriggered.connect(handleEndKey);
             compositor.systemSwitcherTriggered.connect(handleSwitcherKey);
             compositor.systemHangupTriggered.connect(handleHangupKey);
+            compositor.systemScreenshotTriggered.connect(handleScreenshotKey);
+            compositor.systemShortcut.connect(handleShortcut);
+            compositor.speedKeyRequested.connect(openSpeedKey);
+            compositor.keyRemapTriggered.connect(runKeyRemap);
+            compositor.keyCaptured.connect(SettingsManagerCpp.keyCaptured);
             // Also reset the idle-screen-off timer when the compositor
             // sees ANY input — without this the timer only resets on
             // events that bubble up to the shell's own cursorTracker
@@ -397,6 +592,73 @@ Item {
     AmbienceController {
         service: AmbienceService
         settings: SettingsManagerCpp
+    }
+
+    // E-paper: the whole frame on the panel's 16 greys, two levels while it
+    // draws with the fast waveform, so the controller never drives a pixel
+    // for a change it cannot show (eink.frag).
+    layer.enabled: MColors.eink
+    // The switch to fast is not a frame of its own: two levels come with
+    // the next frame drawn anyway, so a tap's answer is the controller's
+    // first burst rather than waiting behind a redraw of the same picture.
+    layer.effect: ShaderEffect {
+        id: einkOutput
+
+        property real binary: 0
+        property real nudge: 0
+
+        fragmentShader: "qrc:/marathon/shaders/eink.frag.qsb"
+
+        // A settle back to quality first shows every pixel a level off, so
+        // the pixels the fast frame left in place are driven again.
+        Timer {
+            id: nudgeTimer
+
+            interval: DeviceProfile.einkNudgeMs
+            onTriggered: einkOutput.nudge = 0
+        }
+        Connections {
+            function onRefreshModeChanged() {
+                if (Display.refreshMode !== "fast") {
+                    if (einkOutput.binary > 0 && Display.refreshMode === "quality" && DeviceProfile.einkNudgeMs > 0) {
+                        einkOutput.nudge = 1;
+                        nudgeTimer.restart();
+                    }
+                    einkOutput.binary = 0;
+                }
+            }
+
+            target: Display
+        }
+        Connections {
+            function onAfterAnimating() {
+                einkOutput.binary = Display.refreshMode === "fast" ? 1 : 0;
+            }
+
+            target: einkOutput.Window.window
+        }
+    }
+
+    // Most of the screen changes on a state change: the panel clears its
+    // ghosts once it rests. Not for the PIN pad, which is typed on at once;
+    // unlocking clears.
+    onStateChanged: {
+        if (MColors.eink && state !== "pinEntry")
+            Display.contentReplaced();
+    }
+    on_LockedChanged: if (MColors.eink && !_locked)
+        Display.unlocked()
+    // The PIN pad came up (a swipe, a banner tapped): the lock screen is in use.
+    onShowPinScreenChanged: if (showPinScreen)
+        lockScreen.engaged()
+
+    Connections {
+        function onCurrentAppIdChanged() {
+            Display.contentReplaced();
+        }
+
+        enabled: MColors.eink
+        target: UIStore
     }
     Timer {
         id: screenshotTimer
@@ -546,12 +808,6 @@ Item {
             virtualKeyboard.active = !virtualKeyboard.active;
             HapticManager.light();
             event.accepted = true;
-        } else if (event.key === Qt.Key_Print || event.key === Qt.Key_SysReq) {
-            Logger.debug("Shell", "Print Screen pressed - Taking Screenshot");
-            screenshotFlash.trigger();
-            ScreenshotService.captureScreen(shell);
-            HapticManager.medium();
-            event.accepted = true;
         } else if ((event.key === Qt.Key_3) && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
             Logger.debug("Shell", "Ctrl+Shift+3 pressed - Taking Screenshot");
             screenshotFlash.trigger();
@@ -564,7 +820,16 @@ Item {
             HapticManager.light();
             event.accepted = true;
         } else if (shell.state === "home" && !UIStore.searchOpen && !UIStore.appWindowOpen) {
-            if (event.text.length > 0 && event.text.match(/[a-zA-Z0-9]/)) {
+            if (speedKey.letter !== "") {
+                // Another key while one is held: that was typing, not a hold.
+                if (!event.isAutoRepeat)
+                    speedKey.search(event.text);
+                event.accepted = true;
+            } else if (event.text.length === 1 && /[a-z]/i.test(event.text) && !(event.modifiers & Qt.AltModifier) && speedKey.app(event.text) !== "") {
+                speedKey.letter = event.text;
+                speedKey.restart();
+                event.accepted = true;
+            } else if (event.text.length > 0 && event.text.match(/[a-zA-Z0-9]/)) {
                 Logger.info("Shell", "Global search triggered with: '" + event.text + "'");
                 UIStore.openSearch();
                 Qt.callLater(function () {
@@ -572,6 +837,42 @@ Item {
                 });
                 event.accepted = true;
             }
+        }
+    }
+    Keys.onReleased: event => {
+        if (speedKey.letter !== "" && !event.isAutoRepeat && event.text.toLowerCase() === speedKey.letter.toLowerCase()) {
+            speedKey.search("");
+            event.accepted = true;
+        }
+    }
+
+    // Holding a letter on the home screen opens its app, as BlackBerry's
+    // speed keys did; a tap still starts a search with it.
+    Timer {
+        id: speedKey
+
+        property string letter: ""
+
+        function app(key) {
+            const id = String((SettingsManagerCpp.speedKeys || {})[key.toLowerCase()] || "");
+            return id !== "" && AppModel.findById && AppModel.findById(id) ? id : "";
+        }
+
+        function search(more) {
+            const text = letter + more;
+            stop();
+            letter = "";
+            UIStore.openSearch();
+            Qt.callLater(() => universalSearch.appendToSearch(text));
+        }
+
+        interval: 450
+        onTriggered: {
+            const id = app(letter);
+            letter = "";
+            const entry = AppModel.findById(id);
+            HapticManager.medium();
+            UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
         }
     }
     states: [
@@ -586,20 +887,21 @@ Item {
             StateChangeScript {
                 script: {
                     lockScreen.swipeProgress = 0;
+                    shell.sessionOpen = SessionStore.checkSession();
                 }
             }
 
             // With a PIN to enter, the pad fades in as the lock screen lifts.
             PropertyChanges {
-                pinScreen.visible: !SessionStore.checkSession()
+                pinScreen.visible: !shell.sessionOpen
                 pinScreen.enabled: false
-                pinScreen.opacity: SessionStore.checkSession() ? 0 : Math.pow(lockScreen.swipeProgress, 0.7)
+                pinScreen.opacity: shell.sessionOpen ? 0 : Math.pow(lockScreen.swipeProgress, 0.7)
             }
 
             PropertyChanges {
-                mainContent.visible: SessionStore.checkSession()
+                mainContent.visible: shell.sessionOpen
                 mainContent.enabled: false
-                mainContent.opacity: SessionStore.checkSession() ? Math.pow(lockScreen.swipeProgress, 0.7) : 0
+                mainContent.opacity: shell.sessionOpen ? Math.pow(lockScreen.swipeProgress, 0.7) : 0
                 // Home rises into place under the lifting lock screen.
                 mainContent.scale: 0.94 + 0.06 * lockScreen.swipeProgress
             }
@@ -608,8 +910,14 @@ Item {
                 appWindow.visible: false
             }
 
+            // Only Quick Settings over the lock screen: the bar closes it.
+            // The swipe brings it in with the home screen or the PIN pad,
+            // still to the touch until the swipe is done.
             PropertyChanges {
-                navBar.visible: false
+                navBar.visible: Constants.navBarShown && (UIStore.quickSettingsHeight > 0 || lockScreen.swipeProgress > 0)
+                navBar.opacity: UIStore.quickSettingsHeight > 0 ? 1 : Math.pow(lockScreen.swipeProgress, 0.7)
+                navBar.enabled: UIStore.quickSettingsHeight > 0
+                navBar.pinScreenMode: lockScreen.swipeProgress > 0 && !shell.sessionOpen
             }
         },
         State {
@@ -637,7 +945,7 @@ Item {
             }
 
             PropertyChanges {
-                navBar.visible: true
+                navBar.visible: Constants.navBarShown
                 navBar.pinScreenMode: true
             }
         },
@@ -672,7 +980,7 @@ Item {
             }
 
             PropertyChanges {
-                navBar.visible: true
+                navBar.visible: Constants.navBarShown
                 navBar.pinScreenMode: false
             }
         },
@@ -699,7 +1007,7 @@ Item {
 
             PropertyChanges {
                 // Home and the switcher stay drawn while a window grows out of them or shrinks onto a card.
-                mainContent.visible: backExit.running || appWindow.zooming || appWindowContainer.dock > 0 || navBar.backProgress > 0
+                mainContent.visible: backExit.running || appWindow.zooming || appWindowContainer.dock > 0 || (navBar.backProgress > 0 && !MMotion.instant)
                 mainContent.enabled: false
             }
 
@@ -709,12 +1017,12 @@ Item {
 
             PropertyChanges {
                 statusBar.visible: true
-                statusBar.z: Constants.zIndexStatusBarApp
+                statusBar.z: shell.statusBarZ
             }
 
             PropertyChanges {
-                navBar.visible: true
-                navBar.z: PermissionManager.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
+                navBar.visible: Constants.navBarShown
+                navBar.z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
                 navBar.pinScreenMode: false
             }
         }
@@ -736,7 +1044,7 @@ Item {
                         easing.type: Easing.OutCubic
                     }
                     NumberAnimation {
-                        target: mainContent
+                        targets: [mainContent, navBar]
                         properties: "opacity,scale"
                         duration: MMotion.reduceMotion || lockScreen.swipeProgress >= 1 ? 0 : MMotion.moderate
                         easing.type: Easing.OutCubic
@@ -781,13 +1089,31 @@ Item {
             from: "pinEntry"
             to: "home"
 
+            // Home rises under the fading pad, as it does under the swipe.
             SequentialAnimation {
-                NumberAnimation {
-                    target: pinScreen
-                    property: "opacity"
-                    to: 0
-                    duration: Constants.animationNormal
-                    easing.type: Easing.OutCubic
+                ParallelAnimation {
+                    NumberAnimation {
+                        target: pinScreen
+                        property: "opacity"
+                        to: 0
+                        duration: MMotion.ms(MMotion.moderate)
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: mainContent
+                        property: "opacity"
+                        from: 0
+                        duration: MMotion.ms(MMotion.moderate)
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: mainContent
+                        property: "scale"
+                        from: 0.94
+                        to: 1
+                        duration: MMotion.ms(MMotion.moderate)
+                        easing.type: Easing.OutCubic
+                    }
                 }
 
                 PropertyAction {
@@ -825,11 +1151,10 @@ Item {
     }
 
     // Global idle screen-off + lock. SettingsManager.screenTimeout defaults
-    // to 120 s; if the user is past the lock screen and the device sits idle
-    // for that long, blank the panel and re-lock. The lock-screen's own
-    // 30 s idleTimer continues to apply once locked — that path turns the
-    // screen back off if the user wakes the panel to peek at the time but
-    // doesn't unlock.
+    // to 30 s; if the user is past the lock screen and the device sits idle
+    // for that long, blank the panel and re-lock. Once locked, the lock
+    // screen's own idleTimer takes over: a wake that isn't followed by an
+    // unlock goes back off after its 10 s glance.
     //
     // Reset triggers (cursorTracker.onPositionChanged + onPressed) fire on
     // ANY touch / pointer activity inside the shell's coordinate space — the
@@ -840,14 +1165,17 @@ Item {
     Timer {
         id: idleScreenTimer
 
-        property int defaultIntervalMs: 120000
+        property int defaultIntervalMs: 30000
         // 0 = Never (user-selectable in Settings → Display & Brightness).
         // QML Timer with interval 0 fires on next tick, so gate `running`
         // on a positive interval — otherwise selecting "Never" would
         // blank the screen immediately.
-        readonly property int effectiveInterval: SettingsManagerCpp ? SettingsManagerCpp.screenTimeout : defaultIntervalMs
+        readonly property int screenTimeout: SettingsManagerCpp ? SettingsManagerCpp.screenTimeout : defaultIntervalMs
+        // Setup is read, not glanced at: it blanks after ten minutes at the soonest.
+        readonly property bool inSetup: SettingsManagerCpp && !SettingsManagerCpp.firstRunComplete
+        readonly property int effectiveInterval: inSetup && screenTimeout > 0 ? Math.max(screenTimeout, 600000) : screenTimeout
 
-        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && !SessionStore.isLocked && !AlarmManagerCpp.hasActiveAlarm
+        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && (!SessionStore.isLocked || inSetup) && !AlarmManagerCpp.hasActiveAlarm
 
         // restart() on activity would start a timer whose `running` binding
         // says no ("Never", locked, screen off) and break that binding for
@@ -859,24 +1187,32 @@ Item {
                 stop();
         }
 
+        // The next cycle dims first again, unless the hold is still there.
+        function postpone() {
+            dimState.restore();
+            rearm();
+            if (running)
+                idleDimTimer.restart();
+        }
+
         interval: effectiveInterval > 0 ? effectiveInterval : defaultIntervalMs
         repeat: false
         onArmedChanged: rearm()
         Component.onCompleted: rearm()
         onTriggered: {
-            if (typeof compositor !== 'undefined' && shell.compositor && shell.compositor.hasIdleInhibitingSurface) {
-                Logger.info("Shell", "Idle inhibitor active (video/call?) — postponing blank");
-                idleScreenTimer.rearm();
+            const inhibitor = shell.compositor ? shell.compositor.idleInhibitor() : "";
+            if (inhibitor) {
+                Logger.warn("Shell", "Idle blank postponed: " + inhibitor + " inhibits idle");
+                idleScreenTimer.postpone();
                 return;
             }
             if (Power.hasActiveCalls) {
-                Logger.info("Shell", "Active call — postponing blank");
-                idleScreenTimer.rearm();
+                Logger.warn("Shell", "Idle blank postponed: a call is active");
+                idleScreenTimer.postpone();
                 return;
             }
-            Logger.info("Shell", "Idle timeout (" + idleScreenTimer.interval + "ms) — blanking + auto-locking");
             SessionStore.isLocked = true;
-            Display.turnScreenOff("idle timer (" + idleScreenTimer.interval + "ms)");
+            nightshade.idle("idle timer (" + idleScreenTimer.interval + "ms)");
         }
     }
 
@@ -891,9 +1227,8 @@ Item {
     // to a fraction of its current level. Gives the user a visible
     // warning that the screen is about to blank, and saves continuous
     // backlight power even before the full screen-off engages — the L5
-    // panel at 255/255 draws ~0.5 W; at 64/255 it's ~0.2 W. iOS does
-    // ~10 s before blank; we go ~30 s because Marathon's screen-off
-    // default is more aggressive (120 s vs iOS 60 s).
+    // panel at 255/255 draws ~0.5 W; at 64/255 it's ~0.2 W. A third of
+    // the timeout, at most 30 s: 10 s before the default 30 s blank.
     //
     // On any user activity, dimRestore() returns the backlight to its
     // pre-dim level and re-arms idleScreenTimer. The dim is purely
@@ -906,7 +1241,7 @@ Item {
         property bool dimmed: false
 
         readonly property real dimFraction: 0.25
-        readonly property int dimAdvanceMs: 30000
+        readonly property int dimAdvanceMs: Math.min(30000, idleScreenTimer.effectiveInterval / 3)
 
         function dim() {
             if (dimmed || !SystemControlStore || !Display.screenOn)
@@ -937,11 +1272,16 @@ Item {
 
         interval: effectiveInterval
         // Only run when the main screen-off timer is armed AND we
-        // haven't already dimmed (avoid re-firing during the 30 s
-        // dim window).
+        // haven't already dimmed (avoid re-firing during the dim
+        // window).
         running: idleScreenTimer.running && !dimState.dimmed
         repeat: false
-        onTriggered: dimState.dim()
+        // What postpones the blank keeps the screen bright too.
+        onTriggered: {
+            if ((shell.compositor && shell.compositor.idleInhibitor()) || Power.hasActiveCalls)
+                return;
+            dimState.dim();
+        }
     }
 
     // Restore on any input. compositor.userActivity already wires to
@@ -957,6 +1297,7 @@ Item {
         }
 
         function onKeyPressed() {
+            nightshade.leave("");
             Display.keyboardUsed();
         }
     }
@@ -970,6 +1311,12 @@ Item {
     Connections {
         target: Display
         ignoreUnknownSignals: true
+        // A wake while the screen is already on (D-Bus, a call, an alarm)
+        // is activity too: the idle timer would blank it moments later.
+        function onScreenStateChanged(on) {
+            if (on)
+                idleScreenTimer.postpone();
+        }
         function onScreenOnChanged() {
             if (Display.screenOn) {
                 dimState.restore();
@@ -980,6 +1327,7 @@ Item {
                 // wake would hand the app the keyboard, and with it its
                 // camera, behind the lock screen. Unlocking gives it back.
                 shell.forceActiveFocus();
+                UIStore.closeQuickSettings();
             }
         }
     }
@@ -1013,29 +1361,29 @@ Item {
         function onSystemBackUnhandled() {
             shell.backOutOfApp();
         }
+
+        // The BlackBerry key in an app with no menu goes home.
+        function onSystemMenuUnhandled() {
+            if (!SessionStore.isLocked)
+                shell.handleHomeKey();
+        }
+
+        // A step that moved the app's selection ticks; one left past its
+        // edge goes on to Frames, as on the home grid.
+        function onTrackpadStepAnswered(dx, dy, result) {
+            if (result > 0) {
+                HapticManager.light();
+            } else if (result < 0 && dx < 0 && UIStore.appWindowOpen && !SessionStore.isLocked) {
+                shell.handleHomeKey();
+                pageView.trackpadStep(0, 0);
+                pageView.holdTrackpad();
+                HapticManager.light();
+            }
+        }
         target: Tasks
     }
 
-    Connections {
-        readonly property var warning: ({
-                "warnedAt": 101,
-                "last": -1
-            })
-
-        function onBatteryLevelChanged() {
-            const level = SystemStatusStore.batteryLevel;
-            const threshold = BatteryWarning.check(warning, level, SystemStatusStore.isPluggedIn);
-            if (threshold === 0)
-                return;
-            NotificationService.sendNotification("system", qsTr("Battery at %1%").arg(level), SystemControlStore.isLowPowerMode ? qsTr("Plug in your phone soon.") : qsTr("Turn on Battery Saver in Quick Settings to make it last longer, or plug in."), {
-                "category": "system",
-                "priority": threshold <= 10 ? "high" : "normal",
-                "icon": "battery-low"
-            });
-        }
-
-        target: SystemStatusStore
-    }
+    Comp.BatteryNotices {}
 
     Connections {
         function onLowStorage(freeBytes) {
@@ -1083,12 +1431,16 @@ Item {
     Connections {
         function onSideKeyPressed(key) {
             if (key === "assist") {
+                if (shell.compositor)
+                    shell.compositor.speedModifierHeld = DeviceProfile.speedKey === "assist";
                 assistHoldTimer.restart();
                 return;
             }
             if (key === "volumeUp") {
-                volumeUpPressed = true;
-                if (powerButtonPressed) {
+                shell.volumeUpPressed = true;
+                if (shell.powerButtonPressed) {
+                    // The power key's release is the combo's, not a lock.
+                    powerButtonTimer.stop();
                     Logger.info("Shell", "Power + Volume Up combo - Taking Screenshot");
                     screenshotFlash.trigger();
                     ScreenshotService.captureScreen(shell);
@@ -1105,6 +1457,16 @@ Item {
 
         function onSideKeyReleased(key) {
             if (key === "assist") {
+                if (shell.compositor)
+                    shell.compositor.speedModifierHeld = false;
+                if (shell.assistOpenedApp) {
+                    shell.assistOpenedApp = false;
+                    return;
+                }
+                if (shell.compositor && shell.compositor.voiceKeyTyped) {
+                    assistHoldTimer.stop();
+                    return;
+                }
                 if (assistHoldTimer.running) {
                     assistHoldTimer.stop();
                     shell.runAssistAction(SettingsManagerCpp.assistKeyPress);
@@ -1112,7 +1474,7 @@ Item {
                 return;
             }
             if (key === "volumeUp")
-                volumeUpPressed = false;
+                shell.volumeUpPressed = false;
             if (volumeRepeatTimer.key === key)
                 volumeRepeatTimer.stop();
         }
@@ -1136,7 +1498,10 @@ Item {
         id: assistHoldTimer
 
         interval: 500
-        onTriggered: shell.runAssistAction(SettingsManagerCpp.assistKeyHold)
+        onTriggered: {
+            if (!(shell.compositor && shell.compositor.voiceKeyTyped))
+                shell.runAssistAction(SettingsManagerCpp.assistKeyHold);
+        }
     }
 
     // The power key, read from /dev/input whichever window has focus. A
@@ -1144,25 +1509,43 @@ Item {
     // and blanks it; a long one opens the power menu.
     Connections {
         function onPowerKeyPressed(device) {
-            powerButtonPressed = true;
+            shell.powerButtonPressed = true;
+            fingerprintKey.keyDown();
             HapticManager.medium();
-            if (volumeUpPressed) {
+            if (shell.volumeUpPressed) {
                 Logger.info("Shell", "Power + Volume Up combo - Taking Screenshot");
                 screenshotFlash.trigger();
                 ScreenshotService.captureScreen(shell);
-            } else if (Display.screenOn) {
+            } else if (Display.screenOn && !Display.nightshade && !Display.sleepScreen) {
                 powerButtonTimer.start();
             }
         }
 
         function onPowerKeyReleased(device) {
-            powerButtonPressed = false;
+            shell.powerButtonPressed = false;
             if (powerButtonTimer.running) {
                 powerButtonTimer.stop();
+                if (!fingerprintKey.shortPressLocks())
+                    return;
                 SessionStore.lock();
                 Display.turnScreenOff("power key on " + device);
+            } else if (Display.nightshade) {
+                nightshade.leave("");
+            } else if (!Display.screenOn || Display.sleepScreen) {
+                Display.turnScreenOn("power key on " + device);
+            }
+        }
+
+        // A flip cover: closing it locks and blanks, opening it wakes.
+        function onLidChanged(closed) {
+            if (closed) {
+                fingerprintKey.blankAsked();
+                SessionStore.lock();
+                Display.turnScreenOff("lid closed");
+            } else if (Display.nightshade) {
+                nightshade.leave("");
             } else if (!Display.screenOn) {
-                Display.turnScreenOn();
+                Display.turnScreenOn("lid opened");
             }
         }
 
@@ -1173,12 +1556,9 @@ Item {
         // marathon CLI `qs` verb → NavigationObject (D-Bus) → Tasks.
         // Lets a dev host drive the shade over IPC; top-edge touch injection
         // never reaches statusBarDragArea. mode: 0 hide, 1 show, 2 toggle.
-        // Refuse show/toggle while locked — mirrors the shade's own gate.
         function onQuickSettingsRequested(mode) {
             if (mode === 0)
                 UIStore.closeQuickSettings();
-            else if (SessionStore.isLocked)
-                Logger.info("Shell", "qs request ignored — device is locked");
             else if (mode === 2)
                 UIStore.toggleQuickSettings();
             else
@@ -1186,10 +1566,17 @@ Item {
         }
 
         function onShowRequested(appId, name, icon, kind, surfaceId) {
+            UIStore.closeSearch();
+            UIStore.closeQuickSettings();
             appWindow.show(appId, name, icon, kind, surfaceId >= 0 && shell.compositor ? shell.compositor.shellSurfaceById(surfaceId) : null, surfaceId);
         }
 
+        // From Keel or D-Bus, home is home: nothing stays over the pages.
         function onHomeRequested(switcher) {
+            UIStore.closeSearch();
+            UIStore.closeQuickSettings();
+            UIStore.closeClipboardManager();
+            virtualKeyboard.active = false;
             shell.handleHomeKey();
             if (!switcher) {
                 pageView.currentIndex = 2;
@@ -1217,23 +1604,63 @@ Item {
         target: SessionStore
     }
 
-    Comp.ShellInitialization {
-        id: shellInitialization
+    Connections {
+        // A finger that matched opens the session: the lift shows home, not the PIN pad.
+        function onSwipeProgressChanged() {
+            if (shell.state === "locked")
+                shell.sessionOpen = fingerprintKey.unlocking || SessionStore.checkSession();
+        }
+
+        target: lockScreen
     }
 
+    Connections {
+        function onScreenOnChanged() {
+            if (Display.screenOn && shell.state === "locked")
+                shell.sessionOpen = fingerprintKey.unlocking || SessionStore.checkSession();
+        }
+
+        target: Display
+    }
+
+    Comp.ShellInitialization {
+        id: shellInitialization
+
+        turner: sceneTurn
+    }
+
+    transform: Rotation {
+        origin.x: shell.width / 2
+        origin.y: shell.height / 2
+        angle: sceneTurn.liveAngle
+    }
+
+    // Beside the shell in the window's content item, so it can capture it.
+    Comp.SceneTurn {
+        id: sceneTurn
+
+        parent: shell.parent
+        source: shell
+        compositor: shell.compositor
+        ready: shell.state !== "app" || !dockCorners.surface || dockCorners.surface.bufferFits
+    }
+
+    // E-paper: no wallpaper. The panel cannot show a photo's tones while
+    // anything moves over it, so the shell sits on plain paper.
     Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         height: shell.appCoversWallpaper ? Constants.statusBarHeight : parent.height
         clip: true
+        visible: !MColors.eink
         z: Constants.zIndexBackground
 
         Image {
             id: wallpaperImage
             width: shell.width
             height: shell.height
-            source: SettingsManagerCpp.wallpaperPath
+            source: MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
             // Decoded off the GUI thread at the screen's size; a new one
             // replaces the old once ready.
             sourceSize: Qt.size(width, height)
@@ -1253,10 +1680,10 @@ Item {
         anchors.fill: parent
         source: "file:///usr/share/marathon-shell/wallpapers/dither-noise.png"
         fillMode: Image.Tile
-        opacity: shell.wallpaperCovered ? 0 : 0.04
+        opacity: shell.wallpaperCovered || shell.appCoversWallpaper ? 0 : 0.04
         smooth: false
         cache: true
-        visible: DeviceProfile.panelDither
+        visible: DeviceProfile.panelDither && !MColors.eink
         z: Constants.zIndexBackground + 1
     }
 
@@ -1273,7 +1700,7 @@ Item {
 
         Item {
             width: parent.width
-            height: parent.height - Constants.statusBarHeight - Constants.navBarHeight
+            height: parent.height - Constants.statusBarHeight - Constants.safeAreaBottom
             z: Constants.zIndexMainContent + 10
 
             // Pages: 0 the Hub, 1 Active Frames (the task switcher), 2+ the app grid.
@@ -1284,6 +1711,7 @@ Item {
                 z: Constants.zIndexMainContent + 10
                 isGestureActive: navBar.isAppOpen && shell.isTransitioningToActiveFrames
                 compositor: shell.compositor
+                hubBackdrops: [wallpaperImage]
                 onCurrentPageChanged: {
                     Logger.nav("page" + shell.currentPage, "page" + currentPage, "navigation");
                     if (currentPage >= 0) {
@@ -1332,6 +1760,7 @@ Item {
                     Behavior on opacity {
                         NumberAnimation {
                             duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
+                            easing.type: Easing.OutCubic
                         }
                     }
                     currentPage: shell.currentPage
@@ -1361,12 +1790,13 @@ Item {
                     Behavior on opacity {
                         NumberAnimation {
                             duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
+                            easing.type: Easing.OutCubic
                         }
                     }
                     Behavior on scale {
                         NumberAnimation {
                             duration: MMotion.reduceMotion ? 0 : MMotion.durationFor("modal")
-                            easing.type: Easing.OutBack
+                            easing.type: Easing.OutCubic
                         }
                     }
 
@@ -1401,7 +1831,7 @@ Item {
 
         Item {
             width: parent.width
-            height: Constants.navBarHeight
+            height: Constants.safeAreaBottom
         }
     }
 
@@ -1411,7 +1841,110 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        z: Constants.zIndexStatusBarApp
+        z: shell.statusBarZ
+        underlay: shell.quickSettingsCover
+    }
+
+    // Who is using the microphone, camera or location: the privacy dot's tap.
+    Rectangle {
+        id: privacyPanel
+
+        property bool shown: false
+
+        function names(users, kind) {
+            const known = {
+                "deckard-camera": qsTr("Android"),
+                "q25-speech": qsTr("Phone call"),
+                "pipewire": qsTr("An app"),
+                "wireplumber": qsTr("An app")
+            };
+            const out = users.map(u => {
+                const app = AppModel.findById ? AppModel.findById(u) : null;
+                return app && app.name ? app.name : known[u] || u;
+            });
+            if (out.length === 0)
+                out.push(kind === "microphone" && Modem.callState === "active" ? qsTr("Phone call") : qsTr("The system"));
+            return out.filter((n, i) => out.indexOf(n) === i).join(", ");
+        }
+
+        anchors.top: statusBar.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 2 * Silica.Theme.horizontalPageMargin, Silica.Theme.itemSizeHuge * 4)
+        height: privacyRows.height + 2 * Silica.Theme.paddingLarge
+        radius: Silica.Theme.paddingLarge
+        color: MColors.badge
+        border.width: 1
+        border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, MColors.eink ? 1 : 0.15)
+        visible: shown && statusBar.privacyColors.length > 0
+        z: Constants.zIndexStatusBarDrag + 1
+        onVisibleChanged: if (visible)
+            privacyHide.restart()
+
+        Timer {
+            id: privacyHide
+
+            interval: 5000
+            onTriggered: privacyPanel.shown = false
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: privacyPanel.shown = false
+        }
+        Column {
+            id: privacyRows
+
+            x: Silica.Theme.paddingLarge
+            y: Silica.Theme.paddingLarge
+            width: parent.width - 2 * x
+            spacing: Silica.Theme.paddingMedium
+
+            Repeater {
+                model: [
+                    {
+                        "on": Privacy.microphone,
+                        "color": "#ff3b30",
+                        "label": qsTr("Microphone"),
+                        "who": privacyPanel.names(Privacy.microphoneUsers, "microphone")
+                    },
+                    {
+                        "on": Privacy.camera,
+                        "color": "#ff9500",
+                        "label": qsTr("Camera"),
+                        "who": privacyPanel.names(Privacy.cameraUsers, "camera")
+                    },
+                    {
+                        "on": typeof LocationManager !== "undefined" && LocationManager && LocationManager.active,
+                        "color": "#0a84ff",
+                        "label": qsTr("Location"),
+                        "who": privacyPanel.names(typeof LocationManager !== "undefined" && LocationManager ? LocationManager.users : [], "location")
+                    }
+                ]
+
+                Row {
+                    id: privacyRow
+
+                    required property var modelData
+
+                    visible: modelData.on
+                    width: privacyRows.width
+                    spacing: Silica.Theme.paddingMedium
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Silica.Theme.paddingMedium
+                        height: width
+                        radius: width / 2
+                        color: privacyRow.modelData.color
+                    }
+                    Silica.Label {
+                        width: parent.width - Silica.Theme.paddingMedium * 2
+                        wrapMode: Text.Wrap
+                        font.pixelSize: Silica.Theme.fontSizeSmall
+                        text: qsTr("%1: %2").arg(privacyRow.modelData.label).arg(privacyRow.modelData.who)
+                    }
+                }
+            }
+        }
     }
 
     MarathonNavBar {
@@ -1420,8 +1953,9 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        z: PermissionManager.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
+        z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
         isAppOpen: UIStore.appWindowOpen || UIStore.settingsOpen
+        shadeOnly: SessionStore.isLocked && shell.state !== "pinEntry" && lockScreen.swipeProgress === 0
         keyboardVisible: virtualKeyboard.active
         searchActive: UIStore.searchOpen
         pilotEnabled: PilotClient.available && SettingsManagerCpp.firstRunComplete && !SessionStore.isLocked && !navBar.pinScreenMode && !virtualKeyboard.active && !UIStore.quickSettingsOpen && !UIStore.searchOpen
@@ -1442,7 +1976,7 @@ Item {
             HapticManager.light();
         }
         onSwipeLeft: {
-            if (PermissionManager.promptActive) {
+            if (shell.promptActive) {
                 shell.denyPermissionPrompt();
                 return;
             }
@@ -1459,6 +1993,8 @@ Item {
             }
         }
         onSwipeRight: {
+            if (keelDialogs.forward())
+                return;
             if (UIStore.appWindowOpen) {
                 var handled = shell.systemForward();
                 if (handled)
@@ -1474,16 +2010,18 @@ Item {
             }
         }
         onBackDragged: (progress, position) => {
+            const dialog = keelDialogs.front();
             if (shell.compositor)
-                shell.compositor.sendBackProgress(appWindow.surfaceId, progress, position);
+                shell.compositor.sendBackProgress(dialog ? dialog.surfaceId : appWindow.surfaceId, progress, position);
         }
         onBackGestureEnded: {
+            const dialog = keelDialogs.front();
             if (shell.compositor)
-                shell.compositor.endBackGesture(appWindow.surfaceId);
+                shell.compositor.endBackGesture(dialog ? dialog.surfaceId : appWindow.surfaceId);
         }
         onSwipeBack: {
             Logger.info("NavBar", "Back gesture detected");
-            if (PermissionManager.promptActive) {
+            if (shell.promptActive) {
                 shell.denyPermissionPrompt();
                 return;
             }
@@ -1508,12 +2046,7 @@ Item {
             shell.dismissPermissionPrompt();
             if (peekFlow.peekProgress > 0)
                 peekFlow.closePeek();
-            if (virtualKeyboard.active) {
-                Logger.info("NavBar", "Dismissing keyboard with short swipe up");
-                HapticManager.light();
-                virtualKeyboard.active = false;
-                return;
-            }
+            virtualKeyboard.active = false;
             if (pageView.appEditing) {
                 pageView.appEditing = false;
                 return;
@@ -1532,12 +2065,7 @@ Item {
             if (peekFlow.peekProgress > 0)
                 peekFlow.closePeek();
             Logger.info("NavBar", "------- LONG SWIPE UP RECEIVED -------");
-            if (virtualKeyboard.active) {
-                Logger.info("NavBar", "Dismissing keyboard with long swipe up");
-                HapticManager.light();
-                virtualKeyboard.active = false;
-                return;
-            }
+            virtualKeyboard.active = false;
             Logger.gesture("NavBar", "longSwipeUp", {
                 "target": "activeFrames"
             });
@@ -1558,6 +2086,8 @@ Item {
             Logger.info("NavBar", "------- LONG SWIPE UP COMPLETE -------");
         }
         onStartPageTransition: {
+            // The keyboard goes down as the app shrinks, as on iOS and Android.
+            virtualKeyboard.active = false;
             if ((UIStore.appWindowOpen || UIStore.settingsOpen) && pageView.currentIndex !== 1) {
                 pageView.currentIndex = 1;
             }
@@ -1660,7 +2190,8 @@ Item {
         // drives it while the finger is down, snapIntoGridAnimation after.
         // TODO(t2): follow the thumb sideways once the nav bar exposes its x travel.
         // Follows the finger over the travel snapIntoGridAnimation assumes for the rest.
-        readonly property real gestureDock: Math.min(1, navBar.minimizeTracker.value / (shell.height * 0.6))
+        // Not on e-paper, where nothing follows the finger.
+        readonly property real gestureDock: MMotion.instant ? 0 : Math.min(1, navBar.minimizeTracker.value / (shell.height * 0.6))
         property real dockAnimated: 0
         readonly property real dock: shell.isTransitioningToActiveFrames ? dockAnimated : gestureDock
         property bool landed: false
@@ -1710,7 +2241,10 @@ Item {
         function showForegroundApp(reason) {
             if (!UIStore.appWindowOpen || !UIStore.currentAppId)
                 return;
+            // An app with no task gets an empty map.
             var task = Tasks.getTaskByAppId(UIStore.currentAppId);
+            if (!task.appId)
+                task = null;
             // The launch-hold only guards duplicate spawns; an app that
             // already has a surface is a re-show and must always proceed,
             // or a restore inside the hold window leaves the window blank.
@@ -1718,7 +2252,7 @@ Item {
                 Logger.info("Shell", "Tasks is launching " + UIStore.currentAppId + " - skipping redundant show()");
                 return;
             }
-            Logger.warn("Shell", "Showing " + UIStore.currentAppId + " (" + reason + ")");
+            Logger.info("Shell", "Showing " + UIStore.currentAppId + " (" + reason + ")");
             if (task && task.appType === "native" && shell.compositor) {
                 var surface = shell.compositor.shellSurfaceById(task.surfaceId);
                 if (surface) {
@@ -1769,7 +2303,7 @@ Item {
         Connections {
             target: navBar.minimizeTracker
             function onValueChanged() {
-                if (navBar.minimizeTracker.active && navBar.minimizeTracker.value > 0 && UIStore.appWindowOpen && pageView.currentIndex !== 1) {
+                if (!MMotion.instant && navBar.minimizeTracker.active && navBar.minimizeTracker.value > 0 && UIStore.appWindowOpen && pageView.currentIndex !== 1) {
                     pageView.jumpToIndex(1);
                     WindowOrigins.revealCard(UIStore.currentAppId);
                     appWindowContainer.dockCardEpoch++;
@@ -1803,7 +2337,13 @@ Item {
                 }
                 onClosed: {
                     Logger.info("AppWindow", "Closed: " + appWindow.appName);
+                    // An app another one opened (an Android picker that
+                    // finished) goes back to that app, as backOutOfApp does.
+                    const caller = appWindow.returnTo;
+                    appWindow.returnTo = "";
                     UIStore.closeApp();
+                    if (caller)
+                        Tasks.launchApp(caller);
                 }
             }
 
@@ -1815,7 +2355,10 @@ Item {
 
                 readonly property var app: appWindow.appContainer ? appWindow.appContainer["appInstance"] : null
                 readonly property Item surface: app && app.surfaceItemRef ? app.surfaceItemRef : null
-                readonly property bool active: appWindowContainer.dock > 0 && surface !== null
+                // Android draws in subsurfaces over a black 1x1 toplevel, whose
+                // own texture is all this could round: it lands unrounded.
+                readonly property bool drawsInSubsurfaces: surface !== null && surface.children.some(child => child.surface !== undefined && child.surface !== null) // qmllint disable missing-property
+                readonly property bool active: appWindowContainer.dock > 0 && surface !== null && !drawsInSubsurfaces
                 readonly property bool ready: surfaceCorners.ready && (backdropCorners.source === null || backdropCorners.ready)
                 // The cover's radius in the shrinking container's pixels.
                 readonly property real radius: WindowOrigins.cardRadius * appWindowContainer.dock / (1 + (appWindowContainer.dockScale - 1) * appWindowContainer.dock)
@@ -1879,14 +2422,6 @@ Item {
 
                 Binding {
                     target: dockCorners.app
-                    property: "texturesRequested"
-                    value: dockCorners.active
-                    when: dockCorners.app !== null && dockCorners.app.drawnByTexture !== undefined
-                    restoreMode: Binding.RestoreBindingOrValue
-                }
-
-                Binding {
-                    target: dockCorners.app
                     property: "drawnByTexture"
                     value: dockCorners.active && dockCorners.ready
                     when: dockCorners.app !== null && dockCorners.app.drawnByTexture !== undefined
@@ -1897,7 +2432,7 @@ Item {
 
         Behavior on anchors.margins {
             NumberAnimation {
-                duration: 200
+                duration: MMotion.ms(200)
                 easing.type: Easing.OutCubic
             }
         }
@@ -1912,8 +2447,12 @@ Item {
         z: Constants.zIndexKeelDialog
         visible: !SessionStore.isLocked
         backdropSource: UIStore.appWindowOpen ? appWindowContainer : null
+        compositor: shell.compositor
         onShown: pilotGlow.overlayShown()
-        onClosed: {
+        onClosed: appId => {
+            // Its screen context is for questions asked over that app, this time.
+            if (appId === "shoal-pilot")
+                PilotClient.clearOnScreen();
             if (count === 0 && UIStore.appWindowOpen)
                 appWindow.focusApp();
         }
@@ -1998,15 +2537,20 @@ Item {
         y: Constants.statusBarHeight
         height: drawnHeight
         maxHeight: shell.maxQuickSettingsHeight
-        visible: !SessionStore.isLocked && drawnHeight > 0
+        availableHeight: shell.quickSettingsSpace
+        surfaceTop: Constants.statusBarHeight
+        visible: drawnHeight > 0
         z: Constants.zIndexQuickSettings
-        clip: true
-        backdrops: UIStore.appWindowOpen ? [appWindowContainer] : [wallpaperImage, mainContent]
+        // Over the lock screen it frosts the lock screen, not the home behind it.
+        backdrops: SessionStore.isLocked ? [lockScreen] : UIStore.appWindowOpen ? [appWindowContainer] : [wallpaperImage, mainContent]
         onClosed: {
             UIStore.closeQuickSettings();
         }
         onLaunchApp: app => {
-            Tasks.launchApp(typeof app === "string" ? app : app.id);
+            if (app.route && !SessionStore.isLocked)
+                Tasks.launchAppWithRoute(app.id, app.route, "{}");
+            else
+                shell.launchUnlocked(typeof app === "string" ? app : app.id, app.name || "");
         }
         onPowerRequested: shell.showPowerMenu()
         // The screen changed size while open (rotation).
@@ -2027,6 +2571,7 @@ Item {
         id: statusBarDragArea
 
         property real startY: 0
+        property real startHeight: 0
         property bool isDraggingDown: false
 
         anchors.top: parent.top
@@ -2034,7 +2579,8 @@ Item {
         width: parent.width
         height: Constants.statusBarHeight
         z: UIStore.settingsOpen || UIStore.appWindowOpen ? Constants.zIndexStatusBarApp + 1 : Constants.zIndexStatusBarDrag
-        enabled: !SessionStore.isLocked
+        // Quick settings open over the lock screen too, not over the PIN pad.
+        enabled: !shell.showPinScreen
         preventStealing: false
         onPressed: mouse => {
             if (UIStore.quickSettingsHeight > 0) {
@@ -2042,24 +2588,34 @@ Item {
                 return;
             }
             startY = mouse.y;
+            // A shade still closing is caught where it is drawn.
+            startHeight = quickSettings.drawnHeight;
             isDraggingDown = false;
         }
         onPositionChanged: mouse => {
             var dragDistance = mouse.y - startY;
-            if (dragDistance > Qt.styleHints.startDragDistance && !isDraggingDown) {
+            if (dragDistance > Application.styleHints.startDragDistance && !isDraggingDown) {
                 isDraggingDown = true;
                 UIStore.quickSettingsDragging = true;
                 Logger.gesture("StatusBar", "dragStart", {
                     "y": startY
                 });
             }
-            if (isDraggingDown)
-                UIStore.quickSettingsHeight = Math.min(shell.maxQuickSettingsHeight, dragDistance);
+            // E-paper: the shade does not follow the finger; it opens in
+            // one cut once the pull passes a share of it.
+            if (isDraggingDown && MMotion.instant) {
+                if (!UIStore.quickSettingsOpen && dragDistance > shell.maxQuickSettingsHeight * MMotion.swipeShare) {
+                    UIStore.quickSettingsDragging = false;
+                    UIStore.openQuickSettings();
+                }
+            } else if (isDraggingDown) {
+                UIStore.quickSettingsHeight = Math.min(shell.maxQuickSettingsHeight, startHeight + dragDistance);
+            }
         }
         onReleased: mouse => {
             if (isDraggingDown) {
                 UIStore.quickSettingsDragging = false;
-                var open = quickSettings.tracker.decide(UIStore.quickSettingsHeight, quickSettings.tracker.velocity);
+                var open = MMotion.instant ? UIStore.quickSettingsOpen : quickSettings.tracker.decide(UIStore.quickSettingsHeight, quickSettings.tracker.velocity);
                 Logger.gesture("StatusBar", "dragEnd", {
                     "height": UIStore.quickSettingsHeight,
                     "velocity": quickSettings.tracker.velocity,
@@ -2069,6 +2625,10 @@ Item {
                     UIStore.openQuickSettings();
                 else
                     UIStore.closeQuickSettings();
+            } else if (statusBar.privacyDotContains(statusBarDragArea, mouse.x, mouse.y)) {
+                privacyPanel.shown = !privacyPanel.shown;
+            } else if (UIStore.appWindowOpen && !SessionStore.isOnLockScreen) {
+                Tasks.handleSystemScrollToTop();
             }
             startY = 0;
             isDraggingDown = false;
@@ -2096,17 +2656,20 @@ Item {
         anchors.fill: parent
         anchors.topMargin: Constants.statusBarHeight + quickSettings.drawnHeight
         z: Constants.zIndexQuickSettingsOverlay
-        enabled: UIStore.quickSettingsHeight > 0 && !SessionStore.isLocked
-        visible: quickSettings.drawnHeight > 0 && !SessionStore.isLocked
+        enabled: UIStore.quickSettingsHeight > 0
+        visible: quickSettings.drawnHeight > 0
         onClicked: {
             Logger.gesture("QuickSettings", "dimAreaTapClose", {});
             UIStore.closeQuickSettings();
         }
 
+        // As Keel dialogs dim the app; e-paper could only dither it.
         Rectangle {
+            objectName: "quickSettingsDim"
             anchors.fill: parent
+            visible: !MColors.eink
             color: "#000000"
-            opacity: 0.3 * Math.min(1, quickSettings.drawnHeight / Math.max(1, shell.quickSettingsThreshold))
+            opacity: 0.6 * shell.quickSettingsCover
         }
     }
 
@@ -2115,8 +2678,13 @@ Item {
 
         anchors.fill: parent
         z: Constants.zIndexLockScreen
-        compositor: shell.compositor
-        appBackdrop: UIStore.appWindowOpen ? appWindowContainer : null
+        comboLength: comboEntry.combo.length
+        inSetup: !SettingsManagerCpp.firstRunComplete
+        onIdleExpired: reason => nightshade.idle(reason)
+        onUnlockAccepted: {
+            Logger.state("Shell", "locked", "unlocked");
+            SessionStore.unlock();
+        }
         onUnlockRequested: {
             if (SessionStore.checkSession()) {
                 Logger.state("Shell", "locked", "unlocked");
@@ -2145,16 +2713,6 @@ Item {
                     "appId": appId,
                     "title": title
                 };
-                shell.showPinScreen = true;
-                pinScreen.show();
-            }
-        }
-        onHubRequested: {
-            if (SessionStore.checkSession()) {
-                SessionStore.unlock();
-                peekFlow.openPeek();
-            } else {
-                shell.pendingHub = true;
                 shell.showPinScreen = true;
                 pinScreen.show();
             }
@@ -2198,15 +2756,36 @@ Item {
     // surface initiated auth (PinScreen tap OR DBus AuthenticateQuickPIN).
     // PinScreen.qml has its own Connections, but its handler chains
     // through a 350 ms unlockDelayTimer → pinCorrect → SessionStore.unlock
-    // — fine when the user is actively entering a PIN, but for scripted
-    // unlocks via the DBus we want the lock surface to dismiss
-    // immediately. Belt-and-braces: clear showLockScreen here too. If
-    // both handlers fire, setShowLockScreen(false) twice is a no-op.
+    // — fine when the user is actively entering a PIN, but a finger or a
+    // scripted unlock via the DBus dismisses the lock surface here, with
+    // the dissolve a swipe ends in. The pad's handler only runs while the
+    // pad is up.
     Connections {
         target: Security
         function onAuthenticationSuccess() {
-            if (SessionStore.isLocked && !shell.showPinScreen)
+            if (!SessionStore.isLocked)
+                return;
+            // A match after a blank the user asked for: stay locked, and
+            // listen again, as the match ended the listener.
+            if (fingerprintKey.shut) {
+                fingerprintKey.settle();
+                return;
+            }
+            if (shell.showPinScreen) {
+                fingerprintKey.unlocking = true;
+                return;
+            }
+            if (shell.state === "locked") {
+                // A finger that matched just after the screen blanked by itself.
+                if (!Display.screenOn)
+                    Display.turnScreenOn("fingerprint");
+                fingerprintKey.unlocking = true;
+                fingerprintKey.matched();
+                lockScreen.acceptUnlock();
+            } else {
+                fingerprintKey.unlocking = true;
                 SessionStore.unlock();
+            }
         }
         // The PIN was just typed at startup; don't ask for it twice.
         function onBootUnlockedChanged() {
@@ -2220,11 +2799,15 @@ Item {
 
         anchors.fill: parent
         z: Constants.zIndexPinScreen
+        // Keys pressed on the pad: still in use.
+        onPinChanged: lockScreen.engaged()
+        onPasswordChanged: lockScreen.engaged()
         onPinCorrect: {
             Logger.state("Shell", "pinEntry", "unlocked");
+            // Unlocked first: the pad goes straight to home, not back through the lock screen.
+            SessionStore.unlock();
             shell.showPinScreen = false;
             pinScreen.reset();
-            SessionStore.unlock();
             if (shell.pendingLaunch) {
                 Logger.info("Shell", "Executing pending launch: " + shell.pendingLaunch.appName);
                 UIStore.openApp(shell.pendingLaunch.appId, shell.pendingLaunch.appName, "");
@@ -2234,10 +2817,6 @@ Item {
                 const listening = shell.pendingAssist === "pilot-voice";
                 shell.pendingAssist = "";
                 shell.askPilot(listening);
-            }
-            if (shell.pendingHub) {
-                shell.pendingHub = false;
-                peekFlow.openPeek();
             }
             if (shell.pendingNotification) {
                 Logger.info("Shell", "Executing pending notification action: " + shell.pendingNotification.title);
@@ -2265,8 +2844,6 @@ Item {
     NotificationToast {
         id: notificationToast
 
-        backdropSource: UIStore.appWindowOpen ? appWindowContainer : null
-
         Connections {
             function onNotificationReceived(notification) {
                 // Do Not Disturb suppresses the auto-popup banner (audio +
@@ -2274,6 +2851,9 @@ Item {
                 // Without this gate DND still flashed a toast for every
                 // notification, so the toggle only half-worked.
                 if (NotificationService.isDndEnabled)
+                    return;
+                // Setup covers the screen; what arrives during it waits in the Hub.
+                if (!SettingsManagerCpp.firstRunComplete)
                     return;
                 // The Hub already lists it, under where the banner would cover its header.
                 if (peekFlow.peekProgress > 0 || (!UIStore.appWindowOpen && pageView.currentIndex === 0))
@@ -2342,6 +2922,7 @@ Item {
         z: Constants.zIndexSearch
         active: UIStore.searchOpen
         pullProgress: pageView.searchPullProgress
+        onPullDismissed: pageView.resetSearchPull()
         onClosed: {
             UIStore.closeSearch();
             if (UIStore.appWindowOpen)
@@ -2353,10 +2934,89 @@ Item {
             UnifiedSearchService.executeSearchResult(result);
             UIStore.closeSearch();
         }
+
+        // Search sits above the lock screen: close it on locking.
+        Connections {
+            target: SessionStore
+            function onIsLockedChanged() {
+                if (SessionStore.isLocked)
+                    UIStore.closeSearch();
+            }
+        }
     }
 
     ScreenshotPreview {
         id: screenshotPreview
+    }
+
+    Comp.ChargingOverlay {
+        id: chargingOverlay
+
+        // The first report after start is the state, not a charger arriving.
+        property bool armed: false
+
+        anchors.fill: parent
+        z: Constants.zIndexModalOverlay - 1
+
+        Timer {
+            interval: 5000
+            running: true
+            onTriggered: chargingOverlay.armed = true
+        }
+        // A charger wakes the screen for its moment, as on iOS and Android.
+        // Not during a call (the phone may be at an ear), and nothing on
+        // unplugging. Acts on the state once a bouncing contact settles.
+        Timer {
+            id: chargerSettle
+
+            interval: 500
+            onTriggered: {
+                if (!Power.isPluggedIn || Power.batteryLevel < 0)
+                    return;
+                if (!Display.screenOn) {
+                    if (Power.hasActiveCalls)
+                        return;
+                    Display.turnScreenOn("charger");
+                    chargerWakeOff.restart();
+                }
+                chargingOverlay.show(true, Power.batteryLevel);
+            }
+        }
+        // The screen it woke goes back off unless touched: at a screen
+        // timeout of Never no idle timer would.
+        Timer {
+            id: chargerWakeOff
+
+            interval: 5000
+            onTriggered: {
+                if (Display.screenOn && !Power.hasActiveCalls && !AlarmManagerCpp.hasActiveAlarm)
+                    nightshade.idle("charger wake");
+            }
+        }
+        Connections {
+            function onIsPluggedInChanged() {
+                if (chargingOverlay.armed)
+                    chargerSettle.restart();
+            }
+
+            target: Power
+        }
+        Connections {
+            function onUserActivity() {
+                chargerWakeOff.stop();
+            }
+
+            target: shell.compositor
+            ignoreUnknownSignals: true
+        }
+        Connections {
+            function onScreenOnChanged() {
+                if (!Display.screenOn)
+                    chargerWakeOff.stop();
+            }
+
+            target: Display
+        }
     }
 
     Connections {
@@ -2394,6 +3054,48 @@ Item {
 
         onChosen: id => ShareService.choose(id)
         onDismissed: ShareService.cancel()
+        onPairRequested: Tasks.launchAppWithRoute("settings", "bluetooth", "{}")
+    }
+
+    // "Open with" (AppChooserPortal), in the share sheet; held while locked.
+    ShareSheet {
+        id: appChooser
+
+        property var waiting: null
+
+        objectName: "appChooserSheet"
+        onChosen: id => AppChooserPortal.choose(id)
+        onDismissed: AppChooserPortal.cancel()
+
+        Connections {
+            function onRequested(request) {
+                const shown = Object.assign({
+                    "title": qsTr("Open with")
+                }, request);
+                if (SessionStore.isLocked)
+                    appChooser.waiting = shown;
+                else
+                    appChooser.open(shown);
+            }
+
+            function onClosed() {
+                appChooser.waiting = null;
+                appChooser.close(false);
+            }
+
+            target: typeof AppChooserPortal !== "undefined" ? AppChooserPortal : null
+        }
+
+        Connections {
+            function onIsLockedChanged() {
+                if (!SessionStore.isLocked && appChooser.waiting) {
+                    appChooser.open(appChooser.waiting);
+                    appChooser.waiting = null;
+                }
+            }
+
+            target: SessionStore
+        }
     }
 
     FilePickerSheet {
@@ -2449,6 +3151,33 @@ Item {
         id: permissionDialog
 
         z: Constants.zIndexModalOverlay + 50
+    }
+
+    Comp.AccessDialog {
+        id: accessDialog
+
+        z: Constants.zIndexModalOverlay + 50
+        onAnswered: (granted, choices) => AccessPortal.answer(granted, choices)
+        onDismissed: AccessPortal.dismiss()
+        onShownChanged: {
+            if (shown && UIStore.quickSettingsOpen)
+                UIStore.closeQuickSettings();
+            if (shown && virtualKeyboard.active)
+                virtualKeyboard.active = false;
+        }
+    }
+
+    Connections {
+        function onRequested(request) {
+            accessDialog.open(request);
+        }
+
+        function onClosed() {
+            accessDialog.close();
+        }
+
+        // Only with a session bus (main.cpp).
+        target: typeof AccessPortal !== "undefined" ? AccessPortal : null
     }
 
     // A permission prompt is a system modal and has to own input while it is
@@ -2510,6 +3239,25 @@ Item {
 
         function onHotspotFailed(message) {
             errorToast.show(qsTr("Hotspot didn't start"), message, "broadcast");
+        }
+
+        function onSwitchFailed(id, target) {
+            const names = {
+                wifi: qsTr("Wi-Fi"),
+                bluetooth: qsTr("Bluetooth"),
+                cellular: qsTr("Mobile data"),
+                airplane: qsTr("Flight mode"),
+                hotspot: qsTr("Hotspot")
+            };
+            const icons = {
+                wifi: "wifi-high",
+                bluetooth: "bluetooth",
+                cellular: "cell-signal-high",
+                airplane: "airplane-tilt",
+                hotspot: "broadcast"
+            };
+            //: %1 is a switch such as Wi-Fi or Bluetooth
+            errorToast.show(target ? qsTr("%1 didn't turn on").arg(names[id] || id) : qsTr("%1 didn't turn off").arg(names[id] || id), "", icons[id] || "warning");
         }
 
         target: SystemControlStore
@@ -2582,6 +3330,13 @@ Item {
         }
     }
 
+    MarathonNightshade {
+        id: nightshade
+
+        anchors.fill: parent
+        z: Constants.zIndexNightshade
+    }
+
     MarathonAlarmOverlay {
         id: alarmOverlay
     }
@@ -2643,6 +3398,7 @@ Item {
     VirtualKeyboard {
         id: virtualKeyboard
 
+        appMakesRoom: shell.appMakesRoomForKeyboard
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -2741,7 +3497,7 @@ Item {
         function onNativeTextInputPanelRequested(show) {
             if (!Platform.hasHardwareKeyboard) {
                 Logger.info("Shell", "Native app text input panel requested: " + show);
-                if (show && !virtualKeyboard.active)
+                if (show && !virtualKeyboard.active && !SessionStore.isLocked)
                     virtualKeyboard.active = true;
                 else if (!show && virtualKeyboard.active)
                     virtualKeyboard.active = false;
@@ -2755,9 +3511,22 @@ Item {
     // Windows of an input method service's apps (Deckard's Android apps) keep
     // their size: their IME gives the app the covered height instead.
     readonly property bool appKeyboardInsetByClient: RemoteTextInput.appIdPrefix !== "" && appWindow.appId.startsWith(RemoteTextInput.appIdPrefix)
-    readonly property real appKeyboardInset: appKeyboardInsetByClient ? 0 : virtualKeyboard.reservedHeight
+    // Marathon's own apps keep their size too, as on Sailfish: told where the
+    // keyboard is, Silica's window lays its pages out above it. A resize made
+    // the app draw a few broken frames as the keyboard came up.
+    readonly property bool appMakesRoomForKeyboard: {
+        const s = UIStore.appWindowOpen && appWindow.waylandSurface ? (appWindow.waylandSurface.surface || appWindow.waylandSurface) : null;
+        return s !== null && shell.compositor !== null && shell.compositor.isFirstParty(s);
+    }
+    readonly property real appKeyboardInset: appKeyboardInsetByClient || appMakesRoomForKeyboard ? 0 : virtualKeyboard.reservedHeight
 
+    // Once the event loop settles: an app transition flips the keyboard
+    // and the window several times, and every report reached the app's IME.
     function reportKeyboardCover() {
+        Qt.callLater(shell.sendKeyboardCover);
+    }
+
+    function sendKeyboardCover() {
         if (!appKeyboardInsetByClient)
             return;
         var covered = virtualKeyboard.reservedHeight > 0 ? appWindow.height - virtualKeyboard.mapToItem(appWindow, 0, 0).y : 0;
@@ -2815,8 +3584,10 @@ Item {
         }
 
         function onPanelRequested(show) {
-            if (show && Platform.hasHardwareKeyboard)
+            if (show && Platform.hasHardwareKeyboard) {
+                RemoteTextInput.declinePanel();
                 return;
+            }
             if (show && !virtualKeyboard.active)
                 virtualKeyboard.active = true;
             else if (!show && virtualKeyboard.active)
@@ -2826,20 +3597,46 @@ Item {
         target: RemoteTextInput
     }
 
-    MouseArea {
+    // A tap outside the keyboard puts it away once the tap is done, never as
+    // it lands: going down gives the app or the dialog its height back, and a
+    // tap whose target moved under the finger was lost (Send only closed the
+    // keyboard). Over the app in front the app decides, by its field keeping
+    // or losing the focus; a tap there on Send sends and the keyboard stays.
+    Item {
         id: keyboardDismissArea
 
         anchors.fill: parent
         anchors.bottomMargin: virtualKeyboard.height
         z: Constants.zIndexKeyboard - 1
         visible: virtualKeyboard.active
-        enabled: virtualKeyboard.active
-        propagateComposedEvents: true
-        onPressed: function (mouse) {
-            Logger.info("Shell", "Tap outside keyboard - dismissing and forwarding tap");
-            virtualKeyboard.active = false;
-            mouse.accepted = false;
+
+        TapHandler {
+            // The shell's field with the focus as the tap landed: a tap that
+            // moved it to another field keeps the keyboard.
+            property var focusAtPress: null
+
+            gesturePolicy: TapHandler.DragThreshold
+            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+            onPressedChanged: if (pressed)
+                focusAtPress = shell.shellWindow ? shell.shellWindow["activeFocusItem"] : null
+            onTapped: function (eventPoint) {
+                if (shell.tapIsTheApps(eventPoint.scenePosition))
+                    return;
+                var item = shell.shellWindow ? shell.shellWindow["activeFocusItem"] : null;
+                var field = item && (item.toString().indexOf("TextInput") !== -1 || item.toString().indexOf("TextEdit") !== -1);
+                if (!field || item === focusAtPress)
+                    virtualKeyboard.active = false;
+            }
         }
+    }
+
+    // Whether a tap at this scene point is the front app's: no shell surface
+    // (the Hub, Quick Settings, search, a dialog) is over it.
+    function tapIsTheApps(point) {
+        if (shell.state !== "app" || UIStore.quickSettingsOpen || UIStore.searchOpen || peekFlow.isPeeking || peekFlow.isFullyOpen || keelDialogs.count > 0)
+            return false;
+        var local = appWindow.mapFromItem(null, point.x, point.y);
+        return appWindow.contains(local);
     }
 
     Binding {
@@ -2859,13 +3656,33 @@ Item {
     NightLight {
         anchors.fill: parent
         z: 900000
-        temperature: SystemControlStore.isNightLightOn ? Display.nightLightTemperature : 6500
+        // A warm front light warms the light instead.
+        temperature: SystemControlStore.isNightLightOn && !SystemControlStore.hasWarmLight ? Display.nightLightTemperature : 6500
+        dim: Display.dim
+        Behavior on dim {
+            NumberAnimation {
+                duration: MMotion.ms(300)
+                easing.type: Easing.OutCubic
+            }
+        }
         Behavior on temperature {
             NumberAnimation {
-                duration: 2000
+                duration: MMotion.ms(2000)
                 easing.type: Easing.InOutSine
             }
         }
+    }
+
+    FingerprintKeyGuard {
+        id: fingerprintKey
+
+        locked: SessionStore.isLocked
+        screenOn: Display.screenOn && !Display.proximityBlanked
+        available: Security.fingerprintAvailable && Security.fingerprintBlocked === "" && !Security.isLockedOut
+        reading: lockScreen.fingerprintReading
+        onListen: Security.authenticateBiometric(0)
+        onBlankRequested: lockScreen.cancelUnlock()
+        onStop: Security.cancelAuthentication()
     }
 
     Timer {
@@ -2924,6 +3741,7 @@ Item {
         }
         onSleepRequested: {
             Logger.info("Shell", "Sleep requested from power menu");
+            fingerprintKey.blankAsked();
             SessionStore.lock();
             Display.turnScreenOff("power menu sleep");
         }
@@ -2957,7 +3775,7 @@ Item {
                 property: "opacity"
                 from: 0
                 to: 0.9
-                duration: 100
+                duration: MMotion.ms(100)
                 easing.type: Easing.OutQuad
             }
 
@@ -2966,8 +3784,8 @@ Item {
                 property: "opacity"
                 from: 0.9
                 to: 0
-                duration: 200
-                easing.type: Easing.InQuad
+                duration: MMotion.ms(200)
+                easing.type: Easing.OutQuad
             }
         }
     }
@@ -3009,6 +3827,61 @@ Item {
         enabled: shell.incomingCallOverlay !== null
     }
 
+    // A computer on the USB port: what the port offers it, picked from a
+    // silent notification. File transfer hides the files while locked.
+    Connections {
+        id: usbChoice
+
+        function post() {
+            if (!Usb.host) {
+                NotificationService.dismissTagged("usb", "usb");
+                return;
+            }
+            const labels = {
+                "charging": qsTr("Charging only"),
+                "files": qsTr("File transfer"),
+                "developer": qsTr("Developer network")
+            };
+            const offered = ["charging", "files", "developer"].filter(m => m !== Usb.mode && (m !== "files" || Usb.filesAvailable) && (m !== "developer" || Usb.developerAvailable));
+            NotificationService.sendNotification("usb", qsTr("Connected to a computer"), labels[Usb.mode] || labels.charging, {
+                "icon": "usb",
+                "x-marathon-app-name": qsTr("USB"),
+                "category": "device",
+                "urgency": 0,
+                "resident": true,
+                "tag": "usb",
+                "actions": offered.map(m => ({
+                            "key": m,
+                            "label": labels[m]
+                        }))
+            });
+        }
+
+        function onHostChanged() {
+            post();
+        }
+
+        function onModeChanged() {
+            post();
+        }
+
+        target: Usb
+    }
+    Connections {
+        function onIsPluggedInChanged() {
+            Usb.refresh();
+        }
+
+        target: Power
+    }
+    Connections {
+        function onIsLockedChanged() {
+            Usb.setLocked(SessionStore.isLocked);
+        }
+
+        target: SessionStore
+    }
+
     // Calls and texts: ring, the call overlay, missed-call and message
     // notifications, and the proximity blank while a call is up.
     Connections {
@@ -3027,7 +3900,7 @@ Item {
 
         function onIncomingCall(number) {
             ringing = number;
-            Display.turnScreenOn();
+            Display.turnScreenOn("incoming call");
             AudioManagerCpp.playRingtone();
             HapticManager.vibratePattern([1000, 500]);
             if (shell.incomingCallOverlay)
@@ -3036,10 +3909,24 @@ Item {
                 incomingCallOverlayLoader.active = true;
         }
 
+        // The network can give the caller's number after the call rings.
+        function onActiveNumberChanged(number) {
+            if (!active || number === "")
+                return;
+            if (Modem.callState === "incoming")
+                ringing = number;
+            if (shell.incomingCallOverlay) {
+                shell.incomingCallOverlay.callerNumber = number;
+                shell.incomingCallOverlay.callerName = contactName(number);
+            }
+        }
+
         function onCallStateChanged(state) {
             active = state === "incoming" || state === "ringing" || state === "active";
             Power.hasActiveCalls = active;
-            if (!active)
+            // The sensor runs only in a call, to blank the screen at the ear.
+            Display.setProximityWanted(state === "active");
+            if (state !== "active")
                 Display.setProximityBlank(false);
             if (state !== "active" && state !== "idle" && state !== "terminated")
                 return;
@@ -3048,9 +3935,12 @@ Item {
             ringing = "";
             // The call's end may find the screen proximity-blanked at the ear.
             if (state !== "active")
-                Display.turnScreenOn();
+                Display.turnScreenOn("call " + state);
             if (shell.incomingCallOverlay) {
-                shell.incomingCallOverlay.hide();
+                if (state === "active" && shell.incomingCallOverlay.isRinging)
+                    shell.incomingCallOverlay.connected();
+                else
+                    shell.incomingCallOverlay.hide();
                 if (shell.incomingCallOverlay.inCall)
                     return;
             }
@@ -3060,8 +3950,12 @@ Item {
         function onCallEnded(number, kind) {
             if (kind !== "missed")
                 return;
-            NotificationService.sendNotification("phone", qsTr("Missed Call"), qsTr("From: %1").arg(nameOf(number)), {
-                "icon": "phone-missed",
+            // Missed calls from one number share a notification that counts them.
+            const tag = "missed-call:" + number;
+            const earlier = NotificationService.notifications.find(n => n.appId === "phone" && n.tag === tag && !n.read);
+            const count = earlier ? earlier.count + 1 : 1;
+            NotificationService.sendNotification("phone", count > 1 ? qsTr("%n missed calls", "", count) : qsTr("Missed Call"), qsTr("From: %1").arg(nameOf(number) || qsTr("Unknown number")), {
+                "icon": "phone-x",
                 "category": "call",
                 "priority": "high",
                 "actions": [
@@ -3075,7 +3969,8 @@ Item {
                     }
                 ],
                 "replyTarget": number,
-                "tag": "missed-call:" + number
+                "tag": tag,
+                "count": count
             });
             HapticManager.heavy();
         }
@@ -3099,8 +3994,10 @@ Item {
     }
 
     Connections {
+        // Only an answered call is at the ear. A ringing one stays lit to be
+        // answered: a hand near the top had blanked it, and calls rang out.
         function onProximityNearChanged() {
-            if (calls.active)
+            if (Modem.callState === "active")
                 Display.setProximityBlank(Display.proximityNear);
         }
 
@@ -3109,7 +4006,9 @@ Item {
 
     Connections {
         function onMessageReceived(sender, text, timestamp, thread) {
-            Display.turnScreenOn();
+            // Silent shows no banner: the screen would wake to nothing.
+            if (!NotificationService.isDndEnabled)
+                lockScreen.wakeFor("text message");
             NotificationService.sendNotification("messages", calls.nameOf(sender), text, {
                 "icon": "message-circle",
                 "category": "message",
@@ -3146,7 +4045,7 @@ Item {
         opacity: (1 << (8 - DeviceProfile.panelDepth)) / 255
         smooth: false
         cache: true
-        visible: DeviceProfile.panelDepth < 8
+        visible: DeviceProfile.panelDepth < 8 && !MColors.eink
         z: 999998
     }
 
@@ -3187,73 +4086,106 @@ Item {
         }
     }
 
-    // The boot splash, carried on from Plymouth's last frame (q25-splash-
+    // The boot splash, carried on from Plymouth's last frame (marathon-splash-
     // greetd.conf stops its bar at half): the same images at the theme's
-    // positions (marathon.script), so the hand-over is invisible. The bar
-    // fills while the shell loads behind it, then the splash fades out.
+    // positions and Plymouth's scale, so the hand-over is invisible. The bar
+    // fills once what it covers is ready, then the splash fades out.
     Rectangle {
         id: bootHandover
 
-        readonly property string theme: "file:///usr/share/plymouth/themes/marathon/"
-        property real progress: 0.5
+        property bool drawn: false
+        // The wallpaper decoded, the home grid filled, and a PIN typed at
+        // boot has unlocked.
+        readonly property bool ready: drawn && (bootReadyCap.expired || wallpaperImage.status !== Image.Loading && pageView.homeReady && !(Security.dataEncryption === "pin" && SessionStore.isLocked && !Security.bootUnlocked))
 
         anchors.fill: parent
         z: 99990
         color: "black"
         visible: typeof MarathonBootHandover !== "undefined" && MarathonBootHandover && opacity > 0
 
-        Image {
-            id: bootLogo
+        Connections {
+            target: shell.shellWindow
+            enabled: bootHandover.visible && !bootHandover.drawn
+            function onFrameSwapped() {
+                bootHandover.drawn = true;
+            }
+        }
 
-            source: bootHandover.theme + "marathon-logo.png"
-            x: Math.round(parent.width / 2 - width / 2)
-            y: Math.round(parent.height / 2 - height / 2 - 24)
-        }
-        Text {
-            // Plymouth's "Sans 14" in its font (Plymouth.ttf, Sora) at 96 dpi.
-            text: "M A R A T H O N" // i18n: literal
-            color: "white"
-            font.family: "Sora"
-            font.pixelSize: 19
-            x: Math.round(parent.width / 2 - width / 2)
-            y: Math.round(parent.height / 2 + bootLogo.height / 2 - 24)
-        }
-        Image {
-            id: bootTrack
+        Timer {
+            id: bootReadyCap
 
-            source: bootHandover.theme + "progress-track.png"
-            x: Math.round(parent.width / 2 - width / 2)
-            y: parent.height - 110
+            property bool expired: false
+
+            interval: 1500
+            running: bootHandover.drawn
+            onTriggered: expired = true
         }
-        Image {
-            source: bootHandover.theme + "progress-fill.png"
-            x: bootTrack.x
-            y: bootTrack.y
-            width: Math.round(140 * bootHandover.progress)
-            height: 2
-            fillMode: Image.Stretch
+
+        MarathonBootSplash {
+            id: bootSplash
+
+            anchors.fill: parent
+            deviceScale: typeof PlymouthScale !== "undefined" ? PlymouthScale : 1
+            progress: 0.5
+        }
+
+        NumberAnimation {
+            running: bootHandover.visible && !bootHandover.ready
+            target: bootSplash
+            property: "progress"
+            to: 0.9
+            duration: bootReadyCap.interval
         }
 
         SequentialAnimation {
-            running: bootHandover.visible
+            running: bootHandover.visible && bootHandover.ready
             NumberAnimation {
-                target: bootHandover
+                target: bootSplash
                 property: "progress"
                 to: 1
-                duration: 800
+                duration: MMotion.ms(200)
                 easing.type: Easing.OutCubic
-            }
-            PauseAnimation {
-                duration: 120
             }
             NumberAnimation {
                 target: bootHandover
                 property: "opacity"
                 to: 0
-                duration: 260
+                duration: MMotion.ms(240)
                 easing.type: Easing.InOutQuad
             }
         }
+    }
+
+    // The letters the compositor opens apps for with the speed key modifier.
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "speedKeyLetters"
+        value: Object.keys(SettingsManagerCpp.speedKeys || {}).join("")
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "speedKeyModifier"
+        value: DeviceProfile.speedKey || "super"
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyRemaps"
+        value: SettingsManagerCpp.keyRemaps || {}
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyRemapsActive"
+        value: !SessionStore.isLocked
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyCapture"
+        value: SettingsManagerCpp.keyCapture && !SessionStore.isLocked
     }
 
     // Settings > Trackpad: "gesture" (scroll and caret) or "mouse" (pointer).
@@ -3261,6 +4193,87 @@ Item {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
         property: "mode"
         value: SettingsManagerCpp.trackpadMode
+    }
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "naturalScroll"
+        value: SettingsManagerCpp.trackpadNaturalScroll
+    }
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "speed"
+        value: SettingsManagerCpp.trackpadSpeed
+    }
+
+    // On the home screen the trackpad moves a selection over the apps, and
+    // its press opens one, as a BlackBerry's did.
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "navigation"
+        value: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && pageView.trackpadNavigates && SettingsManagerCpp.trackpadMode === "gesture"
+    }
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "androidArrows"
+        value: SettingsManagerCpp.trackpadAndroidArrows
+    }
+    Connections {
+        function onStep(dx, dy) {
+            pageView.trackpadStep(dx, dy);
+        }
+        function onActivated() {
+            pageView.trackpadActivate();
+        }
+        // The first touch shows where the selection is.
+        function onActiveChanged() {
+            if (TrackpadInput.active && TrackpadInput.navigation)
+                pageView.trackpadStep(0, 0);
+        }
+
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+    }
+
+    // The trackpad combination: strokes while locked unlock as the PIN does,
+    // and Settings records a new one through the same recogniser.
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "strokes"
+        value: Security.recordingCombo || (SessionStore.isLocked && Security.hasTrackpadCombo && Display.screenOn)
+    }
+
+    Connections {
+        function onStroke(direction) {
+            if (Security.recordingCombo) {
+                Security.recordStroke(direction);
+            } else {
+                comboEntry.combo += direction;
+                comboEntry.restart();
+            }
+            HapticManager.tick();
+        }
+        function onStrokeSubmit() {
+            if (comboEntry.combo !== "")
+                comboEntry.submit();
+        }
+
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+    }
+
+    // A pause ends the combination.
+    Timer {
+        id: comboEntry
+
+        property string combo: ""
+
+        function submit() {
+            stop();
+            if (combo.length >= 4)
+                Security.authenticateTrackpadCombo(combo);
+            combo = "";
+        }
+
+        interval: 900
+        onTriggered: submit()
     }
 
     // The mouse or trackpad pointer, drawn by the shell over everything (Qt's

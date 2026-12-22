@@ -302,15 +302,6 @@ pub(crate) fn cache_dir() -> PathBuf {
     marathon_rt::dirs::cache().join("marathon-store")
 }
 
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(bytes)?;
-    tmp.persist(path).map_err(|e| e.error)?;
-    Ok(())
-}
-
 pub(crate) fn http() -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent("Marathon Store")
@@ -411,7 +402,7 @@ pub fn sync(state: &StateDir) -> io::Result<()> {
             return Err(io::Error::other("index doesn't match the signed entry"));
         }
         let catalogue = json!({ "index": sha256, "ts": now(), "apps": rows });
-        write_atomic(&cached, catalogue.to_string().as_bytes())?;
+        marathon_rt::fs::write_atomic(&cached, catalogue.to_string().as_bytes())?;
     }
     fs::copy(&cached, state.dir().join("fdroid.json"))?;
     refresh(state)
@@ -438,6 +429,83 @@ fn catalogue_entry(pkg: &str) -> Option<Value> {
 
 fn bus() -> io::Result<Connection> {
     zbus::block_on(Connection::session()).map_err(io::Error::other)
+}
+
+/// How long Android may take to start for a package job.
+const ANDROID_START: std::time::Duration = std::time::Duration::from_secs(90);
+
+fn running(runtime: &HashMap<String, OwnedValue>) -> bool {
+    runtime
+        .get("state")
+        .and_then(|v| <&str>::try_from(&**v).ok())
+        == Some("running")
+}
+
+/// Starts Android if it isn't running, and waits until it is: Android reads
+/// and installs the packages.
+fn android(conn: &Connection) -> io::Result<()> {
+    let call = |method: &str| {
+        zbus::block_on(conn.call_method(
+            Some(DECKARD),
+            PACKAGES_PATH,
+            Some("org.marathonos.Deckard1"),
+            method,
+            &(),
+        ))
+        .map_err(io::Error::other)
+    };
+    let runtime: HashMap<String, OwnedValue> = call("GetRuntime")?
+        .body()
+        .deserialize()
+        .map_err(io::Error::other)?;
+    if running(&runtime) {
+        return Ok(());
+    }
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.marathonos.Deckard1")
+        .member("RuntimeChanged")
+        .build()
+        .map_err(io::Error::other)?;
+    let mut changes = zbus::block_on(MessageStream::for_match_rule(
+        rule,
+        conn,
+        std::num::NonZeroUsize::new(16),
+    ))
+    .map_err(io::Error::other)?;
+    // The user's own unit, as the shell starts it for an Android app;
+    // Deckard1.Start is Settings' alone.
+    zbus::block_on(conn.call_method(
+        Some("org.freedesktop.systemd1"),
+        "/org/freedesktop/systemd1",
+        Some("org.freedesktop.systemd1.Manager"),
+        "StartUnit",
+        &("deckard-session.service", "replace"),
+    ))
+    .map_err(io::Error::other)?;
+    let started = futures_lite::future::or(
+        async {
+            while let Some(Ok(message)) = futures_lite::StreamExt::next(&mut changes).await {
+                let body = message.body();
+                if body
+                    .deserialize::<(HashMap<String, OwnedValue>,)>()
+                    .is_ok_and(|(runtime,)| running(&runtime))
+                {
+                    return true;
+                }
+            }
+            false
+        },
+        async {
+            async_io::Timer::after(ANDROID_START).await;
+            false
+        },
+    );
+    if zbus::block_on(started) {
+        Ok(())
+    } else {
+        Err(io::Error::other("Android didn't start"))
+    }
 }
 
 fn packages_call<B>(conn: &Connection, method: &str, body: &B) -> io::Result<zbus::message::Message>
@@ -475,6 +543,7 @@ fn run_job(
         ))
         .map_err(io::Error::other)?,
     );
+    android(&conn)?;
     let job: String = packages_call(&conn, method, &(arg,))?
         .body()
         .deserialize()
@@ -506,6 +575,23 @@ fn run_job(
     Err(io::Error::other("deckardd went away"))
 }
 
+/// A failed request as Reef shows it ("Couldn't finish: …"), not as ureq
+/// words it ("http status: 404").
+pub(crate) fn readable(e: ureq::Error) -> io::Error {
+    io::Error::other(match e {
+        ureq::Error::StatusCode(404 | 410) => "the store no longer has this download".to_owned(),
+        ureq::Error::StatusCode(code) if code >= 500 => {
+            format!("the store is not answering (error {code}); try again later")
+        }
+        ureq::Error::StatusCode(code) => format!("the store refused the download (error {code})"),
+        ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
+            "no connection to the store".to_owned()
+        }
+        ureq::Error::Timeout(_) => "the download timed out".to_owned(),
+        other => other.to_string(),
+    })
+}
+
 /// Downloads into `to`, checking size (when known: not 0) and SHA-256 as it
 /// goes.
 pub(crate) fn download(
@@ -518,7 +604,7 @@ pub(crate) fn download(
     let mut reader = http()
         .get(url)
         .call()
-        .map_err(io::Error::other)?
+        .map_err(readable)?
         .into_body()
         .into_reader();
     if let Some(dir) = to.parent() {
@@ -708,7 +794,10 @@ fn finish(
 /// `apk-inspect`: what the Store's confirmation shows, as apk-inspect.json.
 pub fn inspect(state: &StateDir, path: &str) -> io::Result<()> {
     let info: HashMap<String, OwnedValue> = bus()
-        .and_then(|conn| packages_call(&conn, "InspectPackage", &(path,)))
+        .and_then(|conn| {
+            android(&conn)?;
+            packages_call(&conn, "InspectPackage", &(path,))
+        })
         .and_then(|reply| reply.body().deserialize().map_err(io::Error::other))
         .unwrap_or_else(|e| {
             HashMap::from([(
@@ -859,6 +948,17 @@ fn refresh(state: &StateDir) -> io::Result<()> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_downloads_read_as_people_see_them() {
+        let say = |e| readable(e).to_string();
+        assert_eq!(
+            say(ureq::Error::StatusCode(404)),
+            "the store no longer has this download"
+        );
+        assert!(say(ureq::Error::StatusCode(503)).contains("not answering"));
+        assert_eq!(say(ureq::Error::HostNotFound), "no connection to the store");
+    }
 
     const INDEX: &str = r#"{
       "repo": {"name": {"en-US": "F-Droid"}, "timestamp": 1},

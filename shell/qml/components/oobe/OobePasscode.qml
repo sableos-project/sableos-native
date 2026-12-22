@@ -1,8 +1,10 @@
+pragma ComponentBehavior: Bound
+
 import MarathonOS.Shell 1.0
 import QtQuick
-import QtQuick.Layouts
 import Sailfish.Silica 1.0 as Silica
 import Marathon.Silica 1.0 as Silica
+import "../../core/PinKeys.js" as PinKeys
 
 // Digits are cleared whenever the beat is hidden or shown: reset() runs from onVisibleChanged.
 Item {
@@ -105,8 +107,9 @@ Item {
     }
 
     Keys.onPressed: function (event) {
-        if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
-            appendDigit(String.fromCharCode(event.key));
+        const digit = PinKeys.digit(event.key);
+        if (digit !== "") {
+            appendDigit(digit);
             event.accepted = true;
         } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
             deleteDigit();
@@ -118,15 +121,19 @@ Item {
         }
     }
 
-    ColumnLayout {
-        anchors.fill: parent
+    Column {
+        id: heading
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         anchors.topMargin: Silica.Theme.paddingLarge
         anchors.leftMargin: Silica.Theme.horizontalPageMargin
         anchors.rightMargin: Silica.Theme.horizontalPageMargin
         spacing: Silica.Theme.paddingMedium
 
         Silica.Label {
-            Layout.fillWidth: true
+            width: parent.width
             //: Heading of the setup step that sets the passcode
             text: qsTr("Keep it private")
             horizontalAlignment: Text.AlignHCenter
@@ -136,76 +143,87 @@ Item {
         }
 
         Silica.Label {
-            Layout.fillWidth: true
+            width: parent.width
             text: root.stage === "enter" ? qsTr("Choose a passcode for your messages, photos and accounts.") : qsTr("Re-enter the same passcode.")
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             color: Silica.Theme.secondaryHighlightColor
             font.pixelSize: Silica.Theme.fontSizeSmall
         }
+    }
 
-        RowLayout {
-            Layout.alignment: Qt.AlignHCenter
-            spacing: Silica.Theme.paddingLarge
+    Item {
+        id: padArea
 
-            Repeater {
-                model: root.requiredLength
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: heading.bottom
+        anchors.topMargin: Silica.Theme.paddingMedium
+        anchors.bottom: parent.bottom
 
-                Rectangle {
-                    required property int index
+        // Centred as the lock screen's pad is; shrinks to fit short screens
+        // rather than clipping the bottom row.
+        Column {
+            id: padGroup
 
-                    readonly property bool filled: index < root.currentPin.length
+            objectName: "oobePadGroup"
+            width: parent.width
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: scale < 1 || Constants.isSquareScreen ? 0 : Math.round(-20 * Constants.scaleFactor)
+            spacing: Silica.Theme.paddingMedium
+            scale: Math.min(1, padArea.height / height)
 
-                    objectName: "oobeDot" + index
-                    Layout.preferredWidth: Silica.Theme.paddingLarge
-                    Layout.preferredHeight: Silica.Theme.paddingLarge
-                    radius: width / 2
-                    color: filled ? Silica.Theme.highlightColor : "transparent"
-                    border.width: Math.max(1, Math.round(Silica.Theme.paddingSmall / 4))
-                    border.color: filled ? Silica.Theme.highlightColor : Silica.Theme.rgba(Silica.Theme.primaryColor, 0.35)
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: Silica.Theme.paddingLarge
 
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: 120
+                Repeater {
+                    model: root.requiredLength
+
+                    Rectangle {
+                        required property int index
+
+                        readonly property bool filled: index < root.currentPin.length
+
+                        objectName: "oobeDot" + index
+                        width: Silica.Theme.paddingLarge
+                        height: Silica.Theme.paddingLarge
+                        radius: width / 2
+                        color: filled ? Silica.Theme.highlightColor : "transparent"
+                        border.width: Math.max(1, Math.round(Silica.Theme.paddingSmall / 4))
+                        border.color: filled ? Silica.Theme.highlightColor : Silica.Theme.rgba(Silica.Theme.primaryColor, 0.35)
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: MMotion.ms(120)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Silica.Label {
-            objectName: "oobeError"
-            Layout.fillWidth: true
-            text: root.error
-            opacity: root.error.length > 0 ? 1 : 0
-            color: Silica.Theme.errorColor
-            font.pixelSize: Silica.Theme.fontSizeSmall
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            Accessible.role: Accessible.AlertMessage
-            Accessible.name: text
-            Accessible.ignored: text.length === 0
-        }
+            Silica.Label {
+                objectName: "oobeError"
+                x: Silica.Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                text: root.error
+                opacity: root.error.length > 0 ? 1 : 0
+                color: Silica.Theme.errorColor
+                font.pixelSize: Silica.Theme.fontSizeSmall
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                Accessible.ignored: text.length === 0
+            }
 
-        Item {
-            id: padArea
-
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.leftMargin: -Silica.Theme.horizontalPageMargin
-            Layout.rightMargin: -Silica.Theme.horizontalPageMargin
-
-            // Shrinks to fit short screens rather than clipping the bottom row.
             Item {
                 id: pad
 
                 readonly property real step: keypad._buttonWidth + keypad._horizontalSpacing
 
-                width: padArea.width
+                width: parent.width
                 height: keypad.height
-                anchors.horizontalCenter: parent.horizontalCenter
-                scale: Math.min(1, padArea.height / height)
-                transformOrigin: Item.Top
 
                 Silica.Keypad {
                     id: keypad
@@ -234,9 +252,9 @@ Item {
 
                         objectName: "oobeKeyName" + modelData
                         x: keypad._horizontalPadding + (index % 3) * pad.step
-                        y: Math.floor(index / 3) * keypad._buttonHeight
+                        y: Math.floor(index / 3) * keypad._rowHeight
                         width: keypad._buttonWidth
-                        height: keypad._buttonHeight
+                        height: keypad._rowHeight
                         visible: modelData !== ""
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData
@@ -248,7 +266,7 @@ Item {
                     objectName: "oobeDelete"
                     // Right-hand column of the bottom row, beside 0.
                     x: (pad.width - 3 * keypad._buttonWidth - 2 * keypad._horizontalSpacing) / 2 + 2 * pad.step + (keypad._buttonWidth - width) / 2
-                    y: pad.height - keypad._buttonHeight + (keypad._buttonHeight - height) / 2
+                    y: pad.height - keypad._rowHeight + (keypad._rowHeight - height) / 2
                     enabled: root.currentPin.length > 0
                     icon.source: "image://theme/icon-m-backspace"
                     Accessible.name: qsTr("Delete")

@@ -4,7 +4,6 @@ use crate::i18n::fl;
 use std::pin::Pin;
 use std::time::Duration;
 
-use async_io::Timer;
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString};
 use futures_lite::{future, StreamExt};
@@ -32,9 +31,6 @@ pub mod qobject {
         #[qproperty(QMap_QString_QVariant, forecast, READ, NOTIFY)]
         /// "idle", "updating", "offline", "no-location" or "error: …".
         #[qproperty(QString, state, READ, NOTIFY)]
-        /// °F and mph for the US locale, mph for the UK, metric otherwise.
-        #[qproperty(bool, fahrenheit, READ, CONSTANT)]
-        #[qproperty(bool, miles_per_hour, cxx_name = "milesPerHour", READ, CONSTANT)]
         type WeatherClient = super::WeatherClientRust;
 
         /// Reads the current values, then asks for newer ones; starts the service.
@@ -87,52 +83,22 @@ trait Weather {
     fn set_automatic(&self) -> zbus::Result<()>;
 }
 
+#[derive(Default)]
 pub struct WeatherClientRust {
     forecast: QMap<QMapPair_QString_QVariant>,
     forecast_json: String,
     state: QString,
-    fahrenheit: bool,
-    miles_per_hour: bool,
-}
-
-impl Default for WeatherClientRust {
-    fn default() -> Self {
-        let territory = territory();
-        let fahrenheit = matches!(territory.as_str(), "US" | "LR" | "MM");
-        Self {
-            forecast: QMap::default(),
-            forecast_json: String::new(),
-            state: QString::default(),
-            fahrenheit,
-            miles_per_hour: fahrenheit || territory == "GB",
-        }
-    }
-}
-
-/// The locale's territory, as `QLocale` reads it from the environment.
-fn territory() -> String {
-    ["LC_ALL", "LC_MEASUREMENT", "LANG"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()))
-        .and_then(|locale| {
-            Some(
-                locale
-                    .split(['.', '@'])
-                    .next()?
-                    .split_once('_')?
-                    .1
-                    .to_owned(),
-            )
-        })
-        .unwrap_or_default()
 }
 
 impl cxx_qt::Initialize for WeatherClient {
     fn initialize(self: Pin<&mut Self>) {
         let qt = self.qt_thread();
-        io::spawn(async move {
-            if let Err(e) = watch(&qt).await {
-                log::warn("weather", e);
+        io::each_session_bus(move |_| {
+            let qt = qt.clone();
+            async move {
+                if let Err(e) = watch(&qt).await {
+                    log::warn("weather", e);
+                }
             }
         });
     }
@@ -218,18 +184,11 @@ impl WeatherClient {
         let qt = self.qt_thread();
         let query = query.to_string();
         io::spawn(async move {
-            let found = future::or(
-                async {
-                    async { weather().await?.search(&query).await }
-                        .await
-                        .map_err(|e| e.to_string())
-                },
-                async {
-                    Timer::after(Duration::from_secs(15)).await;
-                    Err(fl!("weather-timed-out"))
-                },
-            );
-            let found: Result<String, String> = found.await;
+            let search = async move { weather().await?.search(&query).await };
+            let found = match io::call_within(Duration::from_secs(15), search).await {
+                Some(found) => found.map_err(|e| e.to_string()),
+                None => Err(fl!("weather-timed-out")),
+            };
             let (json, error) = match found {
                 Ok(json) => (
                     serde_json::from_str(&json).unwrap_or_default(),

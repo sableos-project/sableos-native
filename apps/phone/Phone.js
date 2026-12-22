@@ -5,6 +5,10 @@ const twoDigitCountryCodes = ["20", "27", "30", "31", "32", "33", "34", "36", "3
 // Short codes networks route to emergency services, with or without a SIM.
 const emergencyNumbers = ["112", "911", "999", "000", "110", "119", "118"];
 
+// The call buttons' colours, as the shell's incoming call draws them.
+var endCallColor = "#e5483f";
+var answerColor = "#289048";
+
 function dialable(text) {
     return String(text || "").replace(/[^0-9+*#]/g, "");
 }
@@ -50,6 +54,13 @@ function sameNumber(a, b) {
     return x.slice(-9) === y.slice(-9);
 }
 
+// A carrier code such as *100#, which goes to the network as USSD, as
+// marathon-telephonyd checks it; *#06# (the IMEI) is not one.
+function isUssd(code) {
+    const c = String(code || "").trim();
+    return /^[*#][0-9*#]*#$/.test(c) && c.length >= 2 && c !== "*#06#";
+}
+
 function isEmergency(number) {
     return emergencyNumbers.indexOf(String(number || "").trim()) !== -1;
 }
@@ -60,6 +71,11 @@ function duration(seconds) {
     const m = Math.floor((s % 3600) / 60);
     const sec = (s % 60 < 10 ? "0" : "") + s % 60;
     return h > 0 ? h + ":" + (m < 10 ? "0" : "") + m + ":" + sec : m + ":" + sec;
+}
+
+// "Grace Hopper" -> "GH"; empty for a number without a name.
+function initials(name) {
+    return String(name || "").trim().split(/\s+/).filter(w => w.length > 0).slice(0, 2).map(w => w[0].toUpperCase()).join("");
 }
 
 // History rows carry seconds or milliseconds depending on the backend.
@@ -115,9 +131,6 @@ function lastOutgoing(history) {
     }
     return best ? String(best.number) : "";
 }
-
-// The kinds of number and address a contact keeps, as marathon-davd names them.
-const kinds = ["mobile", "home", "work", "other", "fax"];
 
 function kindName(kind) {
     switch (kind) {

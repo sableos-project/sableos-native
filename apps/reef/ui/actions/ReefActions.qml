@@ -27,6 +27,39 @@ Item {
         };
     }
 
+    // Runs once Flathub's and F-Droid's catalogues are read, or after ten
+    // seconds without them: a call can start the app, and until they are
+    // read it knows only Reef's own apps.
+    property var _pending: []
+
+    function whenLoaded(run) {
+        if (Reef.sourcesLoaded) {
+            run();
+        } else {
+            _pending.push(run);
+            loadWait.start();
+        }
+    }
+
+    function _runPending() {
+        loadWait.stop();
+        _pending.splice(0).forEach(run => run());
+    }
+
+    Connections {
+        target: Reef
+        function onSourcesLoadedChanged() {
+            if (Reef.sourcesLoaded)
+                actions._runPending();
+        }
+    }
+
+    Timer {
+        id: loadWait
+        interval: 10000
+        onTriggered: actions._runPending()
+    }
+
     // Every app the query finds, ranked as the search page ranks them.
     function matches(query, limit) {
         return Reef.findApps(query, limit).map(actions.summary);
@@ -74,11 +107,11 @@ Item {
             type: "boolean"
             summarisable: true
         }
-        onResolve: (id, call) => {
-            const row = actions.app(id);
-            call.reply(row ? actions.summary(row) : null);
-        }
-        onFind: (query, limit, call) => call.reply(actions.matches(query, limit))
+        onResolve: (id, call) => actions.whenLoaded(() => {
+                const row = actions.app(id);
+                call.reply(row ? actions.summary(row) : null);
+            })
+        onFind: (query, limit, call) => actions.whenLoaded(() => call.reply(actions.matches(query, limit)))
     }
 
     KeelAction {
@@ -129,15 +162,15 @@ Item {
                 required: true
             }
         }
-        onInvoked: (args, call) => call.reply(actions.matches(args.query, 50).map(s => {
-                return {
-                    app: appEntity.uri(s.id),
-                    id: s.id,
-                    title: s.title,
-                    summary: s.summary,
-                    installed: s.installed
-                };
-            }))
+        onInvoked: (args, call) => actions.whenLoaded(() => call.reply(actions.matches(args.query, 50).map(s => {
+                    return {
+                        app: appEntity.uri(s.id),
+                        id: s.id,
+                        title: s.title,
+                        summary: s.summary,
+                        installed: s.installed
+                    };
+                })))
     }
 
     KeelAction {
@@ -153,14 +186,44 @@ Item {
                 required: true
             }
         ]
+        onInvoked: (args, call) => actions.whenLoaded(() => {
+                const row = actions.appAt(args.app);
+                if (!row) {
+                    call.fail("NotFound", "No such app in the store");
+                    return;
+                }
+                actions.showPage("PackagePage.qml", "", {
+                    packageName: row.name
+                });
+                actions.window.activate();
+                call.reply();
+            })
+    }
+
+    // An APK from a download or a file manager (Deckard's handler for
+    // application/vnd.android.package-archive asks): its install page,
+    // which installs only on a tap.
+    KeelAction {
+        name: "reef.open_apk"
+        title: qsTr("Install an app from a file")
+        description: "Show the install page for an Android app (.apk) file on the phone: what it is and may use, and Install."
+        idempotent: true
+        parameters: [
+            KeelParam {
+                name: "path"
+                type: "string"
+                description: "The .apk file's absolute path"
+                required: true
+            }
+        ]
         onInvoked: (args, call) => {
-            const row = actions.appAt(args.app);
-            if (!row) {
-                call.fail("NotFound", "No such app in the store");
+            const path = String(args.path);
+            if (path.charAt(0) !== "/" || !/\.apk$/i.test(path)) {
+                call.fail("InvalidArguments", "Not an absolute .apk path");
                 return;
             }
-            actions.showPage("PackagePage.qml", "", {
-                packageName: row.name
+            actions.showPage("ApkPage.qml", "", {
+                path: path
             });
             actions.window.activate();
             call.reply();
@@ -181,21 +244,21 @@ Item {
                 required: true
             }
         ]
-        onInvoked: (args, call) => {
-            const row = actions.appAt(args.app);
-            if (!row)
-                call.fail("NotFound", "No such app in the store");
-            else if (!row.installable)
-                call.fail("NotAvailable", "This app can't be installed on Marathon");
-            else if (row.blocked)
-                call.fail("NotAvailable", "This phone can't run this app");
-            else if (row.installState !== "not_installed")
-                call.fail("NotAvailable", "Already installed");
-            else {
-                Reef.install(row.name);
-                call.reply();
-            }
-        }
+        onInvoked: (args, call) => actions.whenLoaded(() => {
+                const row = actions.appAt(args.app);
+                if (!row)
+                    call.fail("NotFound", "No such app in the store");
+                else if (!row.installable)
+                    call.fail("NotAvailable", "This app can't be installed on Marathon");
+                else if (row.blocked)
+                    call.fail("NotAvailable", "This phone can't run this app");
+                else if (row.installState !== "not_installed")
+                    call.fail("NotAvailable", "Already installed");
+                else {
+                    Reef.install(row.name);
+                    call.reply();
+                }
+            })
     }
 
     KeelAction {

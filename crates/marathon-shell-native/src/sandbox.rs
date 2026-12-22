@@ -2,20 +2,25 @@
 //! sandbox around it, for an app or for a warm spare that becomes one.
 //!
 //! The sandbox sees `/usr`, `/etc` and the system apps read-only, the
-//! app's own data, cache and config read-write, a runtime dir with only the
-//! session bus, PipeWire, PulseAudio, dconf and the app's own Wayland
-//! security-context socket, only the GPU's render node, and a tmpfs home.
+//! app's own data, cache and config read-write, a runtime dir with only its
+//! bus proxy's sockets (see [`crate::bus_proxy`]), PipeWire, PulseAudio,
+//! dconf and the app's own Wayland security-context socket, only the GPU's
+//! render node, and a tmpfs home.
 //! The network goes only to apps with "network", the media folders only to
 //! apps with "storage". The runner then confines itself to writing where it
 //! was given something writable (`MARATHON_SANDBOX_WRITABLE`).
 
 use std::collections::HashMap;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
+
+use crate::bus_proxy;
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -36,13 +41,12 @@ mod ffi {
 pub(crate) struct Runner {
     pub app_id: String,
     pub permissions: Vec<String>,
-    pub requires_qt: Vec<String>,
     /// A spare that will become an app with "storage".
     pub storage_spare: bool,
     pub wayland_socket: String,
+    /// Where its bus proxy listens, or will once a spare is adopted.
+    pub bus_dir: String,
     pub render_node: String,
-    /// The GPU stack runs WebGL (ANGLE over GLES).
-    pub gpu_webgl: bool,
     pub thumbnails: String,
     pub dpi: f64,
     pub user_scale: f64,
@@ -52,33 +56,21 @@ pub(crate) struct Runner {
     pub app_height: i32,
 }
 
-// QtWebEngine's Chromium cannot drive etnaviv's GLES2: software raster, WebGL1 only.
-const CHROMIUM_FLAGS: &str =
-    "--use-gl=disabled --disable-gpu --ignore-gpu-blocklist --disable-dev-shm-usage \
-     --disable-features=Vulkan,UseSkiaRenderer,WebGL2 --num-raster-threads=2 --enable-viewport \
-     --main-frame-resizes-are-orientation-changes";
-// Stacks whose GL Chromium can drive, so WebGL runs on the GPU.
-const GPU_CHROMIUM_FLAGS: &str =
-    "--use-gl=angle --use-angle=gles --ignore-gpu-blocklist --disable-dev-shm-usage \
-     --num-raster-threads=2 --enable-viewport --main-frame-resizes-are-orientation-changes";
-
-struct App<'a> {
+struct App {
     id: String,
     permissions: Vec<String>,
-    runner: &'a Runner,
 }
 
-impl App<'_> {
+impl App {
     fn has(&self, permission: &str) -> bool {
         self.permissions.iter().any(|p| p == permission)
     }
 }
 
-fn app(runner: &Runner) -> Option<App<'_>> {
+fn app(runner: &Runner) -> Option<App> {
     (!runner.app_id.is_empty()).then(|| App {
         id: runner.app_id.clone(),
         permissions: runner.permissions.clone(),
-        runner,
     })
 }
 
@@ -104,23 +96,53 @@ pub(crate) fn is_user_installed(app_id: &str) -> bool {
         && marathon_apps::paths::receipt(app_id).exists()
 }
 
-/// bubblewrap, or none when apps run unsandboxed.
-pub(crate) fn bwrap() -> Option<String> {
-    if env::var_os("MARATHON_DISABLE_SANDBOX").is_some() {
-        return None;
+/// How apps start: inside bubblewrap at this absolute path, or unconfined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Policy {
+    Bubblewrap(String),
+    Unconfined,
+}
+
+impl Policy {
+    /// Only `MARATHON_DISABLE_SANDBOX=1` runs apps unconfined. Otherwise
+    /// bubblewrap must be found, or no app starts.
+    pub(crate) fn current() -> Result<Self, String> {
+        Self::resolve(
+            env::var_os("MARATHON_DISABLE_SANDBOX").as_deref(),
+            env::var_os("PATH").as_deref(),
+        )
     }
-    let found = env::var_os("PATH").map_or_default(|p| {
-        env::split_paths(&p)
-            .map(|d| d.join("bwrap"))
-            .find(|p| p.is_file())
-    });
-    found.map(|p| p.to_string_lossy().into_owned())
+
+    fn resolve(disable: Option<&OsStr>, path: Option<&OsStr>) -> Result<Self, String> {
+        if disable == Some(OsStr::new("1")) {
+            return Ok(Self::Unconfined);
+        }
+        path.into_iter()
+            .flat_map(env::split_paths)
+            .filter(|dir| dir.is_absolute())
+            .find_map(|dir| executable(&dir.join("bwrap")))
+            .map(Self::Bubblewrap)
+            .ok_or_else(|| "no bubblewrap on PATH: the sandbox is required".to_owned())
+    }
+
+    pub(crate) fn sandboxed(&self) -> bool {
+        matches!(self, Self::Bubblewrap(_))
+    }
+}
+
+/// `path` resolved, when it is an executable file.
+fn executable(path: &Path) -> Option<String> {
+    let path = fs::canonicalize(path).ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .then(|| path.into_os_string().into_string().ok())
+        .flatten()
 }
 
 #[derive(Default, Clone)]
 struct Manifest {
-    requires_qt: Vec<String>,
-    chromium_flags: String,
+    webkit: bool,
+    environment: Vec<(String, String)>,
 }
 
 // Manifests don't change while the shell runs.
@@ -136,28 +158,21 @@ fn manifest(app_id: &str) -> Manifest {
                     .and_then(|b| serde_json::from_slice(&b).ok())
                     .unwrap_or_default();
             Manifest {
-                requires_qt: json["requiresQtModules"].as_array().map_or_default(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                }),
-                chromium_flags: json["chromiumFlags"]
-                    .as_str()
+                webkit: json["webEngine"] == "webkit",
+                environment: serde_json::from_value::<marathon_apps::apps::App>(json)
                     .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
+                    .allowed_environment()
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect(),
             }
         })
         .clone()
 }
 
-pub(crate) fn uses_webengine(runner: &Runner) -> bool {
-    let Some(app) = app(runner) else { return false };
-    let mut modules = runner.requires_qt.clone();
-    if modules.is_empty() {
-        modules = manifest(&app.id).requires_qt;
-    }
-    modules.iter().any(|m| m == "webengine")
+/// The app embeds the WPE web engine, which sandboxes its web processes with
+/// bubblewrap inside the runner's.
+pub(crate) fn uses_webkit(runner: &Runner) -> bool {
+    app(runner).is_some_and(|a| manifest(&a.id).webkit)
 }
 
 /// The app records through libcamera.
@@ -165,8 +180,25 @@ pub(crate) fn uses_camera(runner: &Runner) -> bool {
     app(runner).is_some_and(|a| a.has("camera"))
 }
 
-/// What libcamera opens: the media graph's nodes, and udmabuf for the
-/// software ISP's output.
+/// The card nodes of the device that owns `render`.
+fn primary_nodes(render: &str) -> Vec<String> {
+    let Some(name) = Path::new(render).file_name() else {
+        return Vec::new();
+    };
+    let dir = Path::new("/sys/class/drm").join(name).join("device/drm");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("card"))
+        .map(|n| format!("/dev/dri/{n}"))
+        .collect()
+}
+
+/// What libcamera opens: the media graph's nodes, and udmabuf or the system
+/// dma-buf heap for the software ISP's output.
 fn camera_nodes() -> Vec<String> {
     let Ok(entries) = fs::read_dir("/dev") else {
         return Vec::new();
@@ -182,20 +214,25 @@ fn camera_nodes() -> Vec<String> {
         })
         .map(|n| format!("/dev/{n}"))
         .collect();
+    if Path::new("/dev/dma_heap/system").exists() {
+        nodes.push("/dev/dma_heap/system".to_owned());
+    }
     nodes.sort();
     nodes
 }
 
-fn chromium_flags(app: &App<'_>) -> String {
-    var("QTWEBENGINE_CHROMIUM_FLAGS").unwrap_or_else(|| {
-        let flags = manifest(&app.id).chromium_flags;
-        if !flags.is_empty() {
-            flags
-        } else if app.runner.gpu_webgl {
-            GPU_CHROMIUM_FLAGS.to_owned()
-        } else {
-            CHROMIUM_FLAGS.to_owned()
-        }
+/// The keyboard has a trackpad (the Q25's "BBQX0 trackpad"), as
+/// `TrackpadInput` finds it: an app's runner then knows its wheel scrolling
+/// comes from it.
+fn keyboard_trackpad() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        fs::read_dir("/sys/class/input").is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                fs::read_to_string(e.path().join("device/name"))
+                    .is_ok_and(|name| name.to_lowercase().contains("trackpad"))
+            })
+        })
     })
 }
 
@@ -212,6 +249,9 @@ fn variables(runner: &Runner) -> Vec<(&'static str, String)> {
             var_or("MARATHON_WL_SOCKET_NAME", "marathon-wayland-0"),
         ),
         ("QT_IM_MODULE", "wayland".to_owned()),
+        // The compositor holds a hidden window's frame callbacks until it is
+        // shown; Qt's 100 ms timeout would unexpose it and redraw it then.
+        ("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT", "0".to_owned()),
         ("QT_QPA_GENERIC_PLUGINS", "marathontouch".to_owned()),
         (
             "QSG_ANTIALIASING_METHOD",
@@ -239,6 +279,9 @@ fn variables(runner: &Runner) -> Vec<(&'static str, String)> {
     if let Some(driver) = var("MARATHON_APP_MESA_DRIVER") {
         vars.push(("MESA_LOADER_DRIVER_OVERRIDE", driver));
     }
+    if keyboard_trackpad() {
+        vars.push(("MARATHON_TRACKPAD", "1".to_owned()));
+    }
     let Some(app) = app(runner) else { return vars };
     // A spare learns the scale when it is adopted.
     vars.push(("MARATHON_USER_SCALE", format!("{:.3}", runner.user_scale)));
@@ -255,31 +298,27 @@ fn variables(runner: &Runner) -> Vec<(&'static str, String)> {
         // FFmpeg's camera is plain V4L2; libcamera's comes through GStreamer.
         vars.push(("QT_MEDIA_BACKEND", "gstreamer".to_owned()));
     }
-    if uses_webengine(runner) {
-        vars.push(("QT_OPENGL", var_or("QT_OPENGL", "es2")));
-        vars.push(("EGL_PLATFORM", "wayland".to_owned()));
-        vars.push(("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(&app)));
-        vars.push((
-            "WLR_RENDER_DRM_DEVICE",
-            var("WLR_RENDER_DRM_DEVICE").unwrap_or_else(|| runner.render_node.clone()),
-        ));
-        if let Some(gles) = var("MARATHON_MESA_GLES_OVERRIDE") {
-            vars.push(("MESA_GLES_VERSION_OVERRIDE", gles));
-        }
-    }
     vars
 }
 
-pub(crate) fn environment(runner: &Runner) -> QMap<QMapPair_QString_QVariant> {
+pub(crate) fn environment(runner: &Runner, policy: &Policy) -> QMap<QMapPair_QString_QVariant> {
     let mut map = QMap::<QMapPair_QString_QVariant>::default();
-    let sandboxed = bwrap().is_some();
+    let sandboxed = policy.sandboxed();
     for (name, value) in variables(runner)
         .into_iter()
         .chain(sandboxed.then(|| ("MARATHON_SANDBOXED", "1".to_owned())))
     {
         map.insert(QString::from(name), QVariant::from(&QString::from(&value)));
     }
+    for (name, value) in app_environment(runner) {
+        map.insert(QString::from(&name), QVariant::from(&QString::from(&value)));
+    }
     map
+}
+
+/// The manifest's `environment`, the allowed names only.
+fn app_environment(runner: &Runner) -> Vec<(String, String)> {
+    app(runner).map_or_default(|a| manifest(&a.id).environment)
 }
 
 fn shared_folders() -> QStringList {
@@ -289,9 +328,36 @@ fn shared_folders() -> QStringList {
         .collect()
 }
 
+/// A sandbox's xdg-open: the shell's Navigation1.OpenUri.
+const XDG_OPEN: &str = "/usr/libexec/marathon-xdg-open";
+
 /// The media folders an app with "storage" sees, at the same paths.
 pub(crate) fn shared_paths() -> Vec<PathBuf> {
     media_folders()
+}
+
+/// Where memory cards and USB drives mount (automount.rs).
+fn removable_media() -> PathBuf {
+    PathBuf::from(format!("/run/media/{}", var_or("USER", "user")))
+}
+
+/// Everything an app with "storage" may hand to another app: the media
+/// folders and removable media.
+pub(crate) fn storage_paths() -> Vec<PathBuf> {
+    let mut paths = media_folders();
+    paths.push(removable_media());
+    paths
+}
+
+/// `path` resolved, when it is a regular file under one of `roots` (links
+/// followed): what an app may ask the shell to open (Navigation1.OpenFile).
+pub(crate) fn storage_file(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let path = fs::canonicalize(path).ok()?;
+    let inside = roots
+        .iter()
+        .filter_map(|root| fs::canonicalize(root).ok())
+        .any(|root| path.starts_with(root));
+    (inside && path.is_file()).then_some(path)
 }
 
 fn media_folders() -> Vec<PathBuf> {
@@ -310,8 +376,18 @@ fn media_folders() -> Vec<PathBuf> {
         .collect()
 }
 
+/// The session bus as an app sees it: its proxy's socket.
+pub(crate) fn session_bus_address() -> String {
+    format!(
+        "unix:path={}/{}/{}",
+        var_or("XDG_RUNTIME_DIR", "/run/user/1000"),
+        bus_proxy::SANDBOX_DIR,
+        bus_proxy::SESSION_SOCKET
+    )
+}
+
 /// The program and its arguments.
-pub(crate) fn argv(runner: &Runner, runner_path: &str) -> Vec<String> {
+pub(crate) fn argv(runner: &Runner, runner_path: &str, policy: &Policy) -> Vec<String> {
     let app = app(runner);
     let tail = match &app {
         Some(app) => vec![
@@ -321,9 +397,11 @@ pub(crate) fn argv(runner: &Runner, runner_path: &str) -> Vec<String> {
         ],
         None => vec![runner_path.to_owned(), "--pool".to_owned()],
     };
-    match bwrap() {
-        Some(bwrap) => [vec![bwrap], sandbox(runner, app.as_ref()), tail].concat(),
-        None => tail,
+    match policy {
+        Policy::Bubblewrap(bwrap) => {
+            [vec![bwrap.clone()], sandbox(runner, app.as_ref()), tail].concat()
+        }
+        Policy::Unconfined => tail,
     }
 }
 
@@ -331,7 +409,7 @@ pub(crate) fn argv(runner: &Runner, runner_path: &str) -> Vec<String> {
     clippy::too_many_lines,
     reason = "the ordered bubblewrap argument list is easier to audit as one policy definition"
 )]
-fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
+fn sandbox(runner: &Runner, app: Option<&App>) -> Vec<String> {
     let home = home();
     let runtime = var_or("XDG_RUNTIME_DIR", "/run/user/1000");
     let (data_home, cache_home, config_home) = (
@@ -352,6 +430,15 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
     } else {
         cache.join(".spare")
     };
+    if let Some(a) = app {
+        let homes = [data_home.as_path(), cache_home.as_path()];
+        if let Err(e) = marathon_apps::paths::adopt_legacy_dirs(&a.id, &homes) {
+            crate::log::warn(
+                "sandbox",
+                format_args!("{}'s old data stays put: {e}", a.id),
+            );
+        }
+    }
     for dir in [&data, &cache_env, &config] {
         fs::create_dir_all(dir).ok();
     }
@@ -365,7 +452,7 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
         "--unsetenv",
         "ETNA_MESA_DEBUG",
     ]);
-    // Chromium's own namespace sandbox nests inside these.
+    // WebKit's own bubblewrap sandbox nests inside these.
     args.flags(&[
         "--unshare-pid",
         "--unshare-uts",
@@ -385,6 +472,12 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
     args.flags(&["--proc", "/proc", "--dev", "/dev"]);
     // The render node only: card nodes belong to the shell, which is DRM master.
     args.bind("--dev-bind-try", &render);
+    // WebKit finds its GPU by the device's card node; nodev, so it cannot be opened.
+    if uses_webkit(runner) {
+        for card in primary_nodes(&render) {
+            args.bind("--ro-bind-try", &card);
+        }
+    }
     if uses_camera(runner) {
         for node in camera_nodes() {
             args.bind("--dev-bind-try", &node);
@@ -406,8 +499,6 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
         "/sys/class/drm",
         "/sys/devices",
         "/run/systemd/resolve",
-        "/run/dbus",
-        "/var/run/dbus",
     ] {
         args.bind("--ro-bind-try", dir);
     }
@@ -427,8 +518,28 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
     args.bind("--bind", &data.to_string_lossy());
     args.bind("--bind", &cache.to_string_lossy());
     args.flags(&["--perms", "0700", "--tmpfs", &runtime]);
-    for socket in ["bus", "pipewire-0", "pulse/native"] {
+    for socket in ["pipewire-0", "pulse/native"] {
         args.bind("--ro-bind-try", &format!("{runtime}/{socket}"));
+    }
+    // The buses only through the proxy, at the paths clients look in.
+    let proxy = format!("{runtime}/{}", bus_proxy::SANDBOX_DIR);
+    let system_bus = "/run/dbus/system_bus_socket";
+    if !runner.bus_dir.is_empty() {
+        args.flags(&["--ro-bind", &runner.bus_dir, &proxy]);
+        args.flags(&[
+            "--symlink",
+            &format!("{proxy}/{}", bus_proxy::SESSION_SOCKET),
+            &format!("{runtime}/bus"),
+            "--symlink",
+            &format!("{proxy}/{}", bus_proxy::SYSTEM_SOCKET),
+            system_bus,
+        ]);
+    }
+    // WebKit's own bubblewrap binds the accessibility bus's directory for its
+    // D-Bus proxy and gives up without it; an empty one lets it start without
+    // handing the app the real bus.
+    if uses_webkit(runner) {
+        args.flags(&["--dir", &format!("{runtime}/at-spi")]);
     }
     if var("MARATHON_STARTUP_TIMING").is_some_and(|v| v.parse::<i32>().is_ok_and(|n| n != 0)) {
         let log = format!("{runtime}/marathon-startup.log");
@@ -447,6 +558,8 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
     }
     args.bind("--ro-bind-try", &dconf[0].to_string_lossy());
     args.bind("--bind-try", &dconf[1].to_string_lossy());
+    // Qt and GTK open links and files with xdg-open; the shell does it.
+    args.flags(&["--ro-bind-try", XDG_OPEN, "/usr/bin/xdg-open"]);
     // The app's own security-context socket where WAYLAND_DISPLAY points.
     let socket = runner.wayland_socket.clone();
     let display = var_or("MARATHON_WL_SOCKET_NAME", "marathon-wayland-0");
@@ -467,7 +580,7 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
         }
     }
     // The home is the sandbox's own (a tmpfs, or a terminal's kept one).
-    let mut writable = vec![home.clone(), data, cache, runtime.into()];
+    let mut writable = vec![home.clone(), data, cache, PathBuf::from(&runtime)];
     writable.extend(["/tmp", "/dev/shm"].map(PathBuf::from));
     if app.map_or(runner.storage_spare, |a| a.has("storage")) {
         for dir in media_folders() {
@@ -482,6 +595,10 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
         let thumbnails = runner.thumbnails.clone();
         fs::create_dir_all(&thumbnails).ok();
         args.bind("--ro-bind", &thumbnails);
+        // Memory cards and USB drives, as they mount (automount.rs).
+        let media = removable_media();
+        args.bind("--bind-try", &media.to_string_lossy());
+        writable.push(media);
     }
     // A path with a colon cannot be listed; it stays read-only.
     writable.retain(|p| !p.to_string_lossy().contains(':'));
@@ -499,6 +616,15 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
         ),
         ("MARATHON_SANDBOXED", "1".to_owned()),
         (
+            "DBUS_SESSION_BUS_ADDRESS",
+            if app.is_some() {
+                session_bus_address()
+            } else {
+                format!("unix:path={proxy}/{}", bus_proxy::SPARE_SOCKET)
+            },
+        ),
+        ("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={system_bus}")),
+        (
             "MARATHON_SANDBOX_WRITABLE",
             env::join_paths(writable)
                 .unwrap_or_default()
@@ -508,6 +634,20 @@ fn sandbox(runner: &Runner, app: Option<&App<'_>>) -> Vec<String> {
     ];
     for (name, value) in variables(runner).into_iter().chain(sandbox_vars) {
         args.flags(&["--setenv", name, &value]);
+    }
+    // Qt's accessibility bridge asks the session bus where the
+    // accessibility bus is, which in a spare would make Qt's connection the
+    // spare proxy's for good. Named here, it asks nothing; nothing listens,
+    // so the bridge stays off, as it does with no accessibility bus in sight.
+    if app.is_none() {
+        args.flags(&[
+            "--setenv",
+            "AT_SPI_BUS_ADDRESS",
+            &format!("unix:path={runtime}/at-spi/bus"),
+        ]);
+    }
+    for (name, value) in app_environment(runner) {
+        args.flags(&["--setenv", &name, &value]);
     }
     args.0
 }
@@ -525,21 +665,101 @@ impl Args {
     }
 }
 
-// splitCommand honours double quotes only, and drops an empty argument.
-/// `argv` as one line that `QProcess::splitCommand` gives back whole.
-pub(crate) fn command_line(argv: &[String]) -> String {
-    let quoted: Vec<String> = argv
-        .iter()
-        .cloned()
-        .map(|a| {
-            if a.is_empty() {
-                "\"\"".to_owned()
-            } else if a.contains([' ', '"']) {
-                format!("\"{}\"", a.replace('"', "\\\""))
-            } else {
-                a
-            }
-        })
-        .collect();
-    quoted.join(" ")
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::{storage_file, Policy};
+
+    fn bwrap_in(dir: &std::path::Path, mode: u32) -> String {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("bwrap");
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        fs::canonicalize(path)
+            .unwrap()
+            .into_os_string()
+            .into_string()
+            .unwrap()
+    }
+
+    #[test]
+    fn only_one_disables_the_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let bwrap = bwrap_in(dir.path(), 0o755);
+        let path = Some(dir.path().as_os_str());
+        assert_eq!(
+            Policy::resolve(Some(OsStr::new("1")), None),
+            Ok(Policy::Unconfined)
+        );
+        for value in ["0", "", "true", "yes", " 1"] {
+            assert_eq!(
+                Policy::resolve(Some(OsStr::new(value)), path),
+                Ok(Policy::Bubblewrap(bwrap.clone())),
+                "{value:?}"
+            );
+            assert!(
+                Policy::resolve(Some(OsStr::new(value)), None).is_err(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_bubblewrap_refuses_the_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Policy::resolve(None, None).is_err());
+        assert!(Policy::resolve(None, Some(dir.path().as_os_str())).is_err());
+    }
+
+    #[test]
+    fn bubblewrap_is_an_absolute_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, real, link) = (
+            dir.path().join("a"),
+            dir.path().join("b c"),
+            dir.path().join("d"),
+        );
+        bwrap_in(&plain, 0o644);
+        fs::create_dir_all(dir.path().join("e/bwrap")).unwrap();
+        let bwrap = bwrap_in(&real, 0o755);
+        fs::create_dir_all(&link).unwrap();
+        std::os::unix::fs::symlink(real.join("bwrap"), link.join("bwrap")).unwrap();
+        let path = std::env::join_paths([plain, dir.path().join("e"), link]).unwrap();
+        assert_eq!(
+            Policy::resolve(None, Some(&path)),
+            Ok(Policy::Bubblewrap(bwrap))
+        );
+
+        // The same directory, relative to the working directory.
+        let depth = std::env::current_dir().unwrap().components().count() - 1;
+        let mut relative: std::path::PathBuf = std::iter::repeat_n("..", depth).collect();
+        relative.push(real.strip_prefix("/").unwrap());
+        assert!(fs::metadata(relative.join("bwrap")).is_ok());
+        assert!(Policy::resolve(None, Some(relative.as_os_str())).is_err());
+    }
+
+    #[test]
+    fn only_a_file_in_storage_can_be_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let (storage, outside) = (dir.path().join("Downloads"), dir.path().join(".config"));
+        std::fs::create_dir_all(storage.join("folder")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(storage.join("app.apk"), "").unwrap();
+        std::fs::write(outside.join("secrets"), "").unwrap();
+        std::os::unix::fs::symlink(outside.join("secrets"), storage.join("link")).unwrap();
+        let roots = [storage.clone()];
+        let open = |p: &str| storage_file(&storage.join(p), &roots);
+        assert_eq!(
+            open("app.apk"),
+            Some(storage.join("app.apk").canonicalize().unwrap())
+        );
+        assert_eq!(open("folder"), None);
+        assert_eq!(open("link"), None);
+        assert_eq!(open("../.config/secrets"), None);
+        assert_eq!(open("missing"), None);
+    }
 }

@@ -252,16 +252,9 @@ impl Core {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let written = path
-            .parent()
-            .map(fs::create_dir_all)
-            .transpose()
-            .and_then(|_| {
-                fs::write(
-                    path,
-                    serde_json::to_vec_pretty(&self.stored).unwrap_or_default(),
-                )
-            });
+        let written = serde_json::to_vec_pretty(&self.stored)
+            .map_err(std::io::Error::other)
+            .and_then(|json| marathon_rt::fs::write_atomic(path, &json));
         if let Err(e) = written {
             log::warn(
                 "permissions",
@@ -999,6 +992,7 @@ impl Drop for Waiting {
     }
 }
 
+#[derive(Clone)]
 struct Permissions1 {
     qt: cxx_qt::CxxQtThread<Permissions>,
 }
@@ -1142,6 +1136,21 @@ impl Permissions1 {
             gate::admit(pid, &sender, &area, &permissions)?;
         }
         Ok(())
+    }
+
+    /// Whether the bus name `sender` may tell an app that the person started
+    /// a request (Keel Actions' `userInitiated`), for a sandboxed app that
+    /// cannot see the sender's process.
+    async fn speaks_for_person(
+        &self,
+        sender: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<bool> {
+        let asker = h.sender().map_or_default(ToString::to_string);
+        if !gate::in_window(&asker, "SpeaksForPerson") {
+            return Err(fdo::Error::LimitsExceeded("Rate limit exceeded".into()));
+        }
+        Ok(pid_of(&sender).await.is_some_and(gate::speaks_for_person))
     }
 }
 

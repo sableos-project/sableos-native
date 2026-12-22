@@ -12,6 +12,8 @@ TestCase {
     when: windowShown
 
     Window {
+        id: window
+
         width: 540
         height: 1140
         visible: true
@@ -44,11 +46,13 @@ TestCase {
         closedSpy.clear();
         hub.isInPeekMode = false;
         hub.filterApp = "";
+        hub.unreadOnly = false;
+        window.width = 540;
     }
 
     // Every role the delegate reads, since a ListView sees only the roles
     // its first row had.
-    function addNotification(id, appId, icon) {
+    function addNotification(id, appId, icon, daysAgo) {
         NotificationService.append({
             id: id,
             appId: appId,
@@ -59,7 +63,7 @@ TestCase {
             isRead: false,
             ongoing: false,
             progress: -1,
-            day: isoDay(0)
+            day: isoDay(daysAgo || 0)
         });
         hub.refreshSources();
     }
@@ -68,6 +72,29 @@ TestCase {
         const d = new Date();
         d.setDate(d.getDate() - daysAgo);
         return Qt.formatDate(d, "yyyy-MM-dd");
+    }
+
+    function test_syncedEventsJoinTheAgenda() {
+        CalendarEventsClient.events = [
+            {
+                id: "dav:x",
+                title: "Synced standup",
+                date: isoDay(0),
+                time: "09:00",
+                endDate: isoDay(0),
+                endTime: "09:15",
+                allDay: false,
+                recurring: "none",
+                readOnly: true
+            }
+        ];
+        tryVerify(() => hub.agenda.some(e => e.title === "Synced standup"));
+        const before = CalendarEventsClient.refreshes;
+        hub.visible = false;
+        hub.visible = true;
+        compare(CalendarEventsClient.refreshes, before + 1);
+        CalendarEventsClient.events = [];
+        tryVerify(() => !hub.agenda.some(e => e.title === "Synced standup"));
     }
 
     function test_dayLabels() {
@@ -92,6 +119,17 @@ TestCase {
         compare(hub.sources[0].unread, 2);
     }
 
+    function test_aChipStaysWhenItsCountChanges() {
+        addNotification(1, "mail");
+        addNotification(2, "messages");
+        const chips = findChild(hub, "hubChips");
+        const mail = chips.itemAt(0);
+        addNotification(3, "mail");
+        tryVerify(() => hub.sources[0].unread === 2);
+        verify(chips.itemAt(0) === mail);
+        verify(mail.text.endsWith(" 2"));
+    }
+
     function test_filterNarrowsToOneApp() {
         addNotification(1, "mail");
         addNotification(2, "messages");
@@ -113,12 +151,112 @@ TestCase {
         compare(hub.filterApp, "");
     }
 
+    function markRead(id) {
+        for (let i = 0; i < NotificationService.count; i++) {
+            if (NotificationService.get(i).id === id)
+                NotificationService.setProperty(i, "isRead", true);
+        }
+        hub.refreshSources();
+    }
+
+    function test_unreadCombinesWithTheSource() {
+        addNotification(1, "mail");
+        addNotification(2, "messages");
+        addNotification(3, "mail");
+        markRead(3);
+        const list = findChild(hub, "hubList");
+        hub.unreadOnly = true;
+        tryCompare(list, "count", 2);
+        hub.filterApp = "mail";
+        tryCompare(list, "count", 1);
+        hub.unreadOnly = false;
+        tryCompare(list, "count", 2);
+    }
+
+    function test_unreadIsOfferedForOneAppWithSomethingRead() {
+        const filters = findChild(hub, "hubFilters");
+        addNotification(1, "mail");
+        addNotification(2, "mail");
+        verify(!filters.visible);
+        markRead(1);
+        verify(filters.visible);
+        const chip = findChild(hub, "unreadChip");
+        chip.clicked(null);
+        verify(hub.unreadOnly);
+        tryCompare(findChild(hub, "hubList"), "count", 1);
+    }
+
+    function test_nothingUnreadSaysSo() {
+        addNotification(1, "mail");
+        markRead(1);
+        hub.unreadOnly = true;
+        const empty = findChild(hub, "hubEmpty");
+        tryVerify(() => empty.visible);
+        compare(empty.text, "Nothing unread");
+    }
+
+    function test_newestNotificationsReturnsToTheTop() {
+        for (let i = 1; i <= 30; i++)
+            addNotification(i, i % 2 ? "mail" : "messages");
+        const list = findChild(hub, "hubList");
+        const newest = findChild(hub, "newestNotifications");
+        list.forceLayout();
+        verify(!newest.visible);
+        list.contentY = list.originY + list.contentHeight - list.height;
+        tryVerify(() => newest.visible);
+        newest.clicked(null);
+        tryCompare(list, "contentY", list.originY);
+        verify(!newest.visible);
+        list.forceLayout();
+        compare(list.itemAtIndex(0).y - list.contentY >= 0, true);
+    }
+
+    function test_aTabletShowsASourceRail() {
+        addNotification(1, "mail");
+        addNotification(2, "messages");
+        const rail = findChild(hub, "hubRail");
+        verify(!rail.visible);
+        window.width = 1280;
+        tryVerify(() => hub.showRail);
+        verify(rail.visible);
+        verify(!findChild(hub, "hubFilters").visible);
+        const list = findChild(hub, "hubList");
+        compare(list.x, rail.width);
+        const sources = findChild(hub, "railSources");
+        tryCompare(sources, "count", 2);
+        sources.itemAt(1).clicked(null);
+        compare(hub.filterApp, "messages");
+        tryCompare(list, "count", 1);
+        findChild(hub, "railUnread").clicked(null);
+        verify(hub.unreadOnly);
+        hub.isInPeekMode = true;
+        verify(!rail.visible);
+    }
+
     readonly property string redPixels: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC"
 
+    // Newest first: the last one added is row 0.
     function row(i) {
         const list = findChild(hub, "hubList");
         list.forceLayout();
         return list.itemAtIndex(i);
+    }
+
+    // An app's own "..." where the snippet is cut takes no "…" after it.
+    function test_anAppsOwnEllipsisIsNotDoubled() {
+        const preview = body => {
+            NotificationService.clear();
+            addNotification(1, "mail");
+            NotificationService.setProperty(0, "body", body);
+            const label = findChild(row(0), "hubRowSnippet");
+            tryCompare(label, "text", body);
+            verify(label.truncated, body);
+            return label.elide;
+        };
+        compare(preview("Issue moved...\nSam replied...\nand more"), Text.ElideNone);
+        compare(preview("Issue moved...\nSam replied\nand more"), Text.ElideRight);
+        compare(preview("Sam:\n" + "wait... ".repeat(40)), Text.ElideNone);
+        compare(preview("Sam:\n" + "wait ".repeat(40)), Text.ElideRight);
     }
 
     // clickNotification opens the app; the Hub must not too.
@@ -176,16 +314,16 @@ TestCase {
         addNotification(1, "email");
         addNotification(2, "signal");
         tryVerify(() => row(1));
-        compare(row(0).account, "Mail");
-        compare(row(1).account, "Signal");
+        compare(row(0).account, "Signal");
+        compare(row(1).account, "Mail");
     }
 
     function test_historyUsesReadableNamesWithoutInstalledApps() {
         addNotification(1, "deckard.com.nononsenseapps.feeder");
         addNotification(2, "org.kde.itinerary");
         tryVerify(() => row(1));
-        compare(row(0).account, "Feeder");
-        compare(row(1).account, "Itinerary");
+        compare(row(0).account, "Itinerary");
+        compare(row(1).account, "Feeder");
         compare(hub.sources.map(s => s.label), ["Feeder", "Itinerary"]);
     }
 
@@ -246,8 +384,8 @@ TestCase {
         addNotification(1, "messages", redPixels);
         addNotification(2, "messages", "bell");
         tryVerify(() => row(1));
-        tryVerify(() => findChild(row(0), "hubRowImage").hasImage);
-        verify(!findChild(row(1), "hubRowImage").hasImage);
+        tryVerify(() => findChild(row(1), "hubRowImage").hasImage);
+        verify(!findChild(row(0), "hubRowImage").hasImage);
     }
 
     // A system notice names no sender, so its glyph stands in, as on the
@@ -258,16 +396,16 @@ TestCase {
             appId: "Software update",
             title: "Restart to finish updating",
             body: "",
-            icon: "arrow-circle-up",
+            icon: "marathon-mark",
             timestamp: Date.now(),
             isRead: false
         });
         addNotification(4, "messages", "message-circle");
         tryVerify(() => row(1));
-        verify(findChild(row(0), "hubRowImage").visible);
-        verify(!findChild(row(0), "hubRowMonogram").visible);
-        verify(!findChild(row(1), "hubRowImage").visible);
-        verify(findChild(row(1), "hubRowMonogram").visible);
+        verify(findChild(row(1), "hubRowImage").visible);
+        verify(!findChild(row(1), "hubRowMonogram").visible);
+        verify(!findChild(row(0), "hubRowImage").visible);
+        verify(findChild(row(0), "hubRowMonogram").visible);
     }
 
     // ListModel can't hold the actions list, so the row gets it directly.
@@ -419,7 +557,8 @@ TestCase {
             }
         ];
         hub.Window.window.requestActivate();
-        tryVerify(() => hub.Window.window.active);
+        // active is also true while a transient parent has focus.
+        tryVerify(() => hub.Window.window.activeFocusItem !== null);
         const actions = findChild(row(0), "hubRowActions");
         const activated = createTemporaryObject(spyComponent, tc, {
             target: row(0),
@@ -455,7 +594,7 @@ TestCase {
             appId: "Software update",
             title: "Downloading Marathon OS 26101801",
             body: "42%",
-            icon: "arrow-circle-up",
+            icon: "marathon-mark",
             timestamp: Date.now(),
             isRead: false,
             ongoing: true,
@@ -501,5 +640,50 @@ TestCase {
         verify(item);
         item.clicked();
         verify(NotificationService.dismissedAll);
+    }
+
+    function visibleSeparators(item, count) {
+        let n = 0;
+        for (const child of item.children) {
+            // Rows in the reuse pool, or of a model cleared a moment ago,
+            // are culled, not hidden.
+            if (child.index !== undefined && (child.index < 0 || child.index >= count))
+                continue;
+            if (child.objectName === "hubRowSeparator" && child.visible)
+                n++;
+            n += visibleSeparators(child, count);
+        }
+        return n;
+    }
+
+    // A line between the rows of a day, none after a day's last row.
+    function test_separatorsOnlyBetweenRowsOfADay() {
+        addNotification(1, "mail");
+        addNotification(2, "mail");
+        addNotification(3, "mail", "", 1);
+        const list = findChild(hub, "hubList");
+        tryCompare(list, "count", 3);
+        tryVerify(() => visibleSeparators(list.contentItem, list.count) === 1, 2000, "one line, between today's two rows");
+    }
+
+    // The trackpad steps down the rows, opens the selected one, and hands a
+    // step right on to the page view.
+    function test_trackpadSelectsRows() {
+        hub.selected = -1;
+        addNotification(1, "mail");
+        addNotification(2, "mail");
+        const list = findChild(hub, "hubList");
+        tryCompare(list, "count", 2);
+        compare(hub.trackpadStep(0, 0), 0);
+        compare(hub.selected, 0);
+        compare(hub.trackpadStep(0, 1), 0);
+        compare(hub.selected, 1);
+        compare(hub.trackpadStep(0, 1), 0);
+        compare(hub.selected, 1);
+        compare(hub.trackpadStep(-1, 0), 0);
+        compare(hub.trackpadStep(1, 0), 1);
+        hub.trackpadActivate();
+        compare(NotificationService.clicked.length, 1);
+        compare(hub.selected, -1);
     }
 }

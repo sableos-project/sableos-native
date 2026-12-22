@@ -1,19 +1,22 @@
 # Maintainer: Patrick Quinn <patrick.jm.quinn@gmail.com>
 # Pilot's on-device models for pilotd's local mode, llama.cpp's
 # llama-server (Alpine's), each started on first use and stopped when idle:
-# Qwen3 (1.7B with 8 GB of RAM, else 0.6B) on 127.0.0.1:8088,
+# Qwen3.5 2B with a head cut for Pilot on marathon-llm-runtime's server
+# (aarch64 with dot-product instructions and 8 GB of RAM), else Qwen3 (1.7B
+# with 8 GB of RAM, else 0.6B), on 127.0.0.1:8088,
 # OpenAI-compatible, and multilingual-e5-small embeddings on :8087, which
 # pick the tools the model sees. Models download to
-# ~/.local/share/marathon-llm on first use.
+# ~/.local/share/marathon-llm when the person asks Pilot to (run download).
 pkgname=marathon-llm
 pkgver=0.1.0
-pkgrel=5
+pkgrel=23
 pkgdesc="On-device language model server for Pilot"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="noarch"
 license="Apache-2.0"
 depends="llama-server wget"
 _units="
+	pilot.slice
 	marathon-llm-chat.socket
 	marathon-llm-chat-proxy.service
 	marathon-llm-chat.service
@@ -38,11 +41,12 @@ package() {
 }
 
 sha512sums="
-cbe6fd41b58bd98aaf0b64962da6d10b943e26987ae554289accb6c00265f71667e0543d9f4027b103dd87816e0290c1613c3547290334ed1ac65db8d7643024  run
+32e1049c7c8e5f507fa135c84abcddb3ac277ba378ca386b86b7c12ec04a72c75525166b504b3876f55828be09c0f8e79f45eb56b80608324a8c7e3841ba9c02  run
+ad7cd338961e70bff3f65845c9db00250f8d44651fd329a7b039bf8992c9cb5aa4a7171b7fd9d47142acd73f49377abb09a2d573e91d17d132c26cb31a2e16ba  pilot.slice
 404aee60a551380e716f71fb85ab4ad55316afded2e8b7a0d2620fbd9c5411f2b59b5c1e5b24a6dfbd0cf8780f60b8524ffd643162bbdcd64b2b4dff2dc7c7e7  marathon-llm-chat.socket
-7e7ee00bc380fe693a0d10717a103ba411f80a3e1dda642f165cf7c195218bae0317ec8c7b1ef989c21f7d6fc7c4aaadcb2bb1fbe2532fd53d02bcaf263fb43c  marathon-llm-chat-proxy.service
-5943eda6e5174dd922268348fdae2ed9d53fb3469d72d251f3bff020e027d71e325be6b3603b9fa1c34a21d9d3989fe3d1738bd155dc1ace46834748f5096d15  marathon-llm-chat.service
+d8481b88ddd0fb914d6a44c4625162dc4ccd6d3a237ddf759def90613ce83af9881494fcdac579d51964bef71270b617bdce52ff4368d048f857500e3cfd5b55  marathon-llm-chat-proxy.service
+2662c4ddb358f0b0bece84c4fd3933c0ea0a17e12d4cc748779053e71636b8a8eb1b5c0ed5e724b8487119dcabaf912c0e9955cf799702e41509f486850a3877  marathon-llm-chat.service
 643a01f1c94550fb05a9dfb7efa7b4b217517806536b56c9812fc904f68ce828d398c4f02431a2c084037fd50f9440c0e8442050dd090b878dc0907b7dbc0646  marathon-llm-embed.socket
-757b0d790fad3d7bce7f41e110c85dd329aaa75989fb572d770f0b415aeec5cb7c81d23f906f3db8c43acb8358711e27eeda50c2f21382969ae08edb2b994c0c  marathon-llm-embed-proxy.service
-42c5f8d437e0c95810d9d137f372af7713b7773b2f5b88abb86d9938b9765545a2506888887c02a005616e1c94ad5ecc1a33c998e56769da0cbf30060aeebb5f  marathon-llm-embed.service
+eb39aee26daaf096e35b3586574a331307270ff9ba0e53ff1118eeceb4091db37ee628ce6da3ac00aaf885f303e3ed6335264087b39809454f385076b8f81d97  marathon-llm-embed-proxy.service
+e9e882d2f82ff323a5f8b4b737a03f8693d6347b3985232c11b1810b9d20f60df0082cdf0f37b7506f9b555614ab8277a7dff8d94cb144739bbd8ca1fe97b814  marathon-llm-embed.service
 "

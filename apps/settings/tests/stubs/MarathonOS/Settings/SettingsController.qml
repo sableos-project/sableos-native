@@ -58,6 +58,7 @@ QtObject {
     property var calls: []
 
     function reset() {
+        samples = 0;
         wifiDialogVisible = false;
         wifiDialogConnecting = false;
         wifiDialogError = "";
@@ -109,6 +110,27 @@ QtObject {
         wifiDialogConnecting = false;
         wifiDialogError = "";
         wifiDialogVisible = true;
+    }
+    // As the Rust reader, for codes without escapes.
+    function showWifiCode(code) {
+        record(["wifiCode", code]);
+        const fields = {};
+        for (const field of String(code).replace(/^WIFI:/, "").split(";"))
+            if (field.indexOf(":") === 1)
+                fields[field[0]] = field.slice(2);
+        if (!String(code).startsWith("WIFI:") || !fields.S)
+            return false;
+        const open = !fields.T || fields.T === "nopass";
+        wifiDialogHidden = fields.H === "true";
+        wifiDialogSsid = fields.S;
+        wifiDialogStrength = 0;
+        wifiDialogSecurity = wifiDialogHidden ? (open ? "none" : "wpa-psk") : (open ? "Open" : fields.T);
+        wifiDialogSecured = !open;
+        wifiDialogPassword = open ? "" : fields.P || "";
+        wifiDialogConnecting = false;
+        wifiDialogError = "";
+        wifiDialogVisible = true;
+        return true;
     }
     function connectHiddenNetwork(ssid, security, password) {
         record(["hidden", ssid, security, password]);
@@ -203,6 +225,11 @@ QtObject {
     }
     function remoteAddresses() {
         return remoteAddressList;
+    }
+    property int samples: 0
+    signal performanceSampled(var sample)
+    function samplePerformance() {
+        samples++;
     }
     function newRemotePassword() {
         return "abcd-efgh-jkmn";

@@ -3,7 +3,8 @@
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QList, QString, QVariant};
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
+use marathon_rt::io;
 
 use crate::shell::{get, mirror, Service, Update};
 
@@ -15,6 +16,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
@@ -28,10 +31,35 @@ pub mod qobject {
         #[qproperty(QString, network_type, cxx_name = "networkType", READ, NOTIFY = state_changed)]
         #[qproperty(bool, roaming, READ, NOTIFY = state_changed)]
         #[qproperty(bool, data_enabled, cxx_name = "dataEnabled", READ, NOTIFY = state_changed)]
+        #[qproperty(bool, data_connected, cxx_name = "dataConnected", READ, NOTIFY = state_changed)]
+        #[qproperty(bool, data_failed, cxx_name = "dataFailed", READ, NOTIFY = state_changed)]
         #[qproperty(bool, data_roaming_allowed, cxx_name = "dataRoamingAllowed", READ, NOTIFY = state_changed)]
         #[qproperty(QList_QVariant, supported_modes, cxx_name = "supportedModes", READ, NOTIFY = state_changed)]
         #[qproperty(u32, mode_mask, cxx_name = "allowedModes", READ, NOTIFY = state_changed)]
+        /// The phone's own modem software that is missing: "modem", "ims", "gnss".
+        #[qproperty(QStringList, firmware_missing, cxx_name = "firmwareMissing", READ, NOTIFY = state_changed)]
+        /// The APN data uses now, after loadApn().
+        #[qproperty(QString, apn, READ, NOTIFY = apn_changed)]
+        /// The APN set by hand, "" for automatic.
+        #[qproperty(QString, custom_apn, cxx_name = "customApn", READ, NOTIFY = apn_changed)]
+        /// The carrier's APNs for the SIM: maps of name, apn, user, password.
+        #[qproperty(QList_QVariant, carrier_apns, cxx_name = "carrierApns", READ, NOTIFY = apn_changed)]
         type Modem = super::ModemRust;
+
+        #[qsignal]
+        #[cxx_name = "apnChanged"]
+        fn apn_changed(self: Pin<&mut Self>);
+        /// setApn's outcome: false when the shell refused the APN.
+        #[qsignal]
+        #[cxx_name = "apnApplied"]
+        fn apn_applied(self: Pin<&mut Self>, applied: bool);
+        #[qinvokable]
+        #[cxx_name = "loadApn"]
+        fn load_apn(self: &Modem);
+        /// "" for automatic; reloads once it is applied.
+        #[qinvokable]
+        #[cxx_name = "setApn"]
+        fn set_apn(self: &Modem, apn: &QString, user: &QString, password: &QString);
 
         #[qsignal]
         #[cxx_name = "stateChanged"]
@@ -72,9 +100,15 @@ pub struct ModemRust {
     network_type: QString,
     roaming: bool,
     data_enabled: bool,
+    data_connected: bool,
+    data_failed: bool,
     data_roaming_allowed: bool,
     supported_modes: QList<QVariant>,
     mode_mask: u32,
+    firmware_missing: QStringList,
+    apn: QString,
+    custom_apn: QString,
+    carrier_apns: QList<QVariant>,
 }
 
 impl cxx_qt::Initialize for Modem {
@@ -91,9 +125,12 @@ impl cxx_qt::Initialize for Modem {
             m.network_type = get(&s, "networkType");
             m.roaming = get(&s, "roaming");
             m.data_enabled = get(&s, "dataEnabled");
+            m.data_connected = get(&s, "dataConnected");
+            m.data_failed = get(&s, "dataFailed");
             m.data_roaming_allowed = get(&s, "dataRoamingAllowed");
             m.supported_modes = get(&s, "supportedModes");
             m.mode_mask = get(&s, "allowedModes");
+            m.firmware_missing = get(&s, "firmwareMissing");
             obj.state_changed();
         });
     }
@@ -105,5 +142,54 @@ impl Modem {
         disable_data() => "DisableData";
         set_data_roaming_allowed(allowed: bool) => "SetDataRoamingAllowed";
         set_allowed_modes(allowed: u32) => "SetAllowedModes";
+    }
+
+    fn load_apn(&self) {
+        let qt = self.qt_thread();
+        io::spawn(async move {
+            let Ok((live, custom, carrier)) = MODEM
+                .ask::<_, (String, String, Vec<(String, String, String, String)>)>("GetApn", &())
+                .await
+            else {
+                return;
+            };
+            qt.queue(move |mut obj| {
+                let mut list = QList::<QVariant>::default();
+                for (name, apn, user, password) in &carrier {
+                    let mut map = QMap::<QMapPair_QString_QVariant>::default();
+                    for (k, v) in [
+                        ("name", name),
+                        ("apn", apn),
+                        ("user", user),
+                        ("password", password),
+                    ] {
+                        map.insert(QString::from(k), QVariant::from(&QString::from(v.as_str())));
+                    }
+                    list.append(QVariant::from(&map));
+                }
+                let mut m = obj.as_mut().rust_mut();
+                m.apn = QString::from(&live);
+                m.custom_apn = QString::from(&custom);
+                m.carrier_apns = list;
+                obj.apn_changed();
+            })
+            .ok();
+        });
+    }
+
+    fn set_apn(&self, apn: &QString, user: &QString, password: &QString) {
+        let qt = self.qt_thread();
+        let body = (apn.to_string(), user.to_string(), password.to_string());
+        io::spawn(async move {
+            let result = MODEM.reply("SetApn", &body).await;
+            if let Err(e) = &result {
+                marathon_rt::log::warn("modem", format_args!("SetApn: {e}"));
+            }
+            qt.queue(move |mut obj| {
+                obj.load_apn();
+                obj.as_mut().apn_applied(result.is_ok());
+            })
+            .ok();
+        });
     }
 }

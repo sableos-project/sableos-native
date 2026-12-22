@@ -1,0 +1,136 @@
+# JP2601 session, UI profile, boot splash and board policy. The carrier
+# runtime (encrypted /home, root growth, over-the-air root install) is
+# marathon-carrier's; the kernel and image layout are separate.
+pkgname=device-jolla-jp2601-marathon
+pkgver=1.0.0
+pkgrel=48
+pkgdesc="Jolla Phone (2026) Marathon session, UI profile and board policy"
+url="https://github.com/patrickjquinn/Marathon-Shell"
+arch="aarch64"
+license="Apache-2.0"
+options="!check"
+makedepends="dconf"
+depends="device-jolla-jp2601>=1-r7 marathon-android marathon-phone marathon-carrier mesa-vulkan-panfrost
+ linux-firmware-arm jp2601-modem mt6858-platform jp2601-connsys-firmware neard neard-systemd
+ mt6858-camera-modules libcamera>=999990.8.0 libcamera-gstreamer marathon-tohd"
+source="device-profile.conf jp2601-shell-session greetd-jp2601.toml 50-jp2601-session.conf jp2601.preset deckard.cfg
+ eglfs-kms.json 60-jp2601-display.rules 61-jp2601-gpu.rules 61-jp2601-sensors.rules jp2601-gpu.files jp2601-power.sysctl
+ jp2601-power.tmpfiles jp2601-mt6369.conf HiFi.conf VoiceCall.conf jp2601-upower.conf jp2601-user-sessions.service
+ jp2601-modules-match jp2601-modules-match.service 99-jp2601-partitions.rules
+ jp2601-camera.modules-load.conf jp2601-camera.modprobe.conf 60-jp2601-camera.rules jp2601-camera.dconf dconf-profile-user
+ jp2601-usb.modules-load.conf jp2601-fprint.modules-load.conf fprintd-gpio.conf fprintd-resident.conf fprintd-trace.conf fprintd-home.conf
+ jp2601-fprint-home jp2601-fprint-home.service fingerprint.tmpfiles jp2601-uboot-update jp2601-uboot-update.service"
+
+package() {
+	# U-Boot from the root into boot_b, once a boot of it is blessed.
+	install -Dm755 "$srcdir/jp2601-uboot-update" "$pkgdir/usr/libexec/marathon/jp2601-uboot-update"
+	install -Dm644 "$srcdir/jp2601-uboot-update.service" "$pkgdir/usr/lib/systemd/system/jp2601-uboot-update.service"
+	install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
+	ln -s ../jp2601-uboot-update.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/jp2601-uboot-update.service"
+
+	install -Dm644 "$srcdir/device-profile.conf" "$pkgdir/etc/marathon/device-profile.conf"
+	install -Dm755 "$srcdir/jp2601-shell-session" "$pkgdir/usr/libexec/marathon/jp2601-shell-session"
+	install -Dm644 "$srcdir/greetd-jp2601.toml" "$pkgdir/etc/greetd/jp2601-config.toml"
+	install -Dm644 "$srcdir/50-jp2601-session.conf" "$pkgdir/usr/lib/systemd/system/greetd.service.d/50-jp2601-session.conf"
+	# Logins from /home's opening, not from NetworkManager's start.
+	install -Dm644 "$srcdir/jp2601-user-sessions.service" "$pkgdir/etc/systemd/system/systemd-user-sessions.service"
+
+	# The GPU session's KMS device, and Panthor's firmware where the
+	# built-in driver finds it at boot.
+	install -Dm644 "$srcdir/eglfs-kms.json" "$pkgdir/etc/jp2601/eglfs-kms.json"
+	install -Dm644 "$srcdir/60-jp2601-display.rules" "$pkgdir/usr/lib/udev/rules.d/60-jp2601-display.rules"
+	install -Dm644 "$srcdir/61-jp2601-gpu.rules" "$pkgdir/usr/lib/udev/rules.d/61-jp2601-gpu.rules"
+	install -Dm644 "$srcdir/61-jp2601-sensors.rules" "$pkgdir/usr/lib/udev/rules.d/61-jp2601-sensors.rules"
+	# After 99-systemd.rules, which tags every block device.
+	install -Dm644 "$srcdir/99-jp2601-partitions.rules" "$pkgdir/usr/lib/udev/rules.d/99-zz-jp2601-partitions.rules"
+	install -Dm644 "$srcdir/jp2601-gpu.files" "$pkgdir/usr/share/mkinitfs/files/50-jp2601-gpu.files"
+
+	install -Dm644 "$srcdir/jp2601-upower.conf" "$pkgdir/etc/UPower/UPower.conf.d/90-jp2601.conf"
+
+	# The microphones' ALSA use case (capture only until the amplifiers work).
+	install -Dm644 "$srcdir/jp2601-mt6369.conf" "$pkgdir/usr/share/alsa/ucm2/conf.d/mt6858-mt6369/mt6858-mt6369.conf"
+	install -Dm644 "$srcdir/HiFi.conf" "$pkgdir/usr/share/alsa/ucm2/Jolla/JP2601/HiFi.conf"
+	install -Dm644 "$srcdir/VoiceCall.conf" "$pkgdir/usr/share/alsa/ucm2/Jolla/JP2601/VoiceCall.conf"
+
+	# Test kernels share r18's release name; boot with the module tree whose
+	# stamp matches the running kernel, so a fallback never loads another's.
+	install -Dm755 "$srcdir/jp2601-modules-match" "$pkgdir/usr/libexec/marathon/jp2601-modules-match"
+	install -Dm644 "$srcdir/jp2601-modules-match.service" "$pkgdir/usr/lib/systemd/system/jp2601-modules-match.service"
+	install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
+	ln -s ../jp2601-modules-match.service "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/jp2601-modules-match.service"
+
+	# The run-up to a hang in pstore, RT tasks off fmax, and TEO.
+	install -Dm644 "$srcdir/jp2601-power.sysctl" "$pkgdir/usr/lib/sysctl.d/60-jp2601-power.conf"
+	install -Dm644 "$srcdir/jp2601-power.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/jp2601-power.conf"
+
+
+	install -Dm644 "$srcdir/jp2601.preset" "$pkgdir/usr/lib/systemd/system-preset/05-jp2601.preset"
+	install -Dm644 "$srcdir/jp2601-usb.modules-load.conf" "$pkgdir/usr/lib/modules-load.d/jp2601-usb.conf"
+	install -Dm644 "$srcdir/jp2601-fprint.modules-load.conf" "$pkgdir/usr/lib/modules-load.d/jp2601-fprint.conf"
+
+	# Fingerprint: fprintd may open the sensor's GPIO lines.
+	install -Dm644 "$srcdir/fprintd-gpio.conf" "$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-jp2601-gpio.conf"
+	install -Dm644 "$srcdir/fprintd-resident.conf" "$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-jp2601-resident.conf"
+	install -Dm644 "$srcdir/fprintd-trace.conf" "$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-jp2601-trace.conf"
+	# Its prints and learned touches live on the encrypted home.
+	install -Dm644 "$srcdir/fprintd-home.conf" "$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-jp2601-home.conf"
+	install -Dm755 "$srcdir/jp2601-fprint-home" "$pkgdir/usr/libexec/marathon/jp2601-fprint-home"
+	install -Dm644 "$srcdir/jp2601-fprint-home.service" "$pkgdir/usr/lib/systemd/system/jp2601-fprint-home.service"
+	install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+	ln -s ../fprintd.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/fprintd.service"
+	install -Dm644 "$srcdir/fingerprint.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/marathon-fingerprint.conf"
+
+	# Deckard: Android's display geometry.
+	install -Dm644 "$srcdir/deckard.cfg" "$pkgdir/usr/share/marathon/deckard.cfg"
+
+	# Cameras: their overlay at boot, and the heap libcamera's software ISP uses.
+	install -Dm644 "$srcdir/jp2601-camera.modules-load.conf" "$pkgdir/usr/lib/modules-load.d/jp2601-camera.conf"
+	install -Dm644 "$srcdir/jp2601-camera.modprobe.conf" "$pkgdir/usr/lib/modprobe.d/jp2601-camera.conf"
+	install -Dm644 "$srcdir/60-jp2601-camera.rules" "$pkgdir/usr/lib/udev/rules.d/60-jp2601-camera.rules"
+
+	# The board's dconf defaults (the Camera app's lens labels), under the
+	# user's own settings.
+	install -Dm644 "$srcdir/dconf-profile-user" "$pkgdir/etc/dconf/profile/user"
+	install -Dm644 "$srcdir/jp2601-camera.dconf" "$pkgdir/etc/dconf/db/jp2601.d/50-camera"
+	dconf compile "$pkgdir/etc/dconf/db/jp2601" "$pkgdir/etc/dconf/db/jp2601.d"
+}
+
+sha512sums="
+1573fc542fc0ab745e978391180086b633facbe3a46c9673a42f588836cfe1e798137457550d4b0b3a1a81a424379ebfe3fd577a4bc8931142eec4088fdefe91  device-profile.conf
+4ca97e07d92e23acb04e89dea51e7267b5a14b315d723efcc6d2c0402a2d1e966dc1416317da626d05103dd3efc2919e77f69a5bf875c4776d0856b17ca07581  jp2601-shell-session
+01eae87fbcffb4114817bd08cfa0a28c0c0e07000ae2214436db2652f05dd09aa0c6b2250c9bcda2f0437926f0234779592bdcb9cdaba463935e7ddd6d01b17d  greetd-jp2601.toml
+230e022144e6ff3928840afaf03499977ad232394702a7412160a8ac8df88cdf7d71451ed41f929ba682b1c9c062b88f0db23cdc79316dde63424bb75f1b00eb  50-jp2601-session.conf
+00995019e5a83c41ca205cf295e75c7815e32e9a963768ee4d428f4be4d6679fc5119ca3a3a6334026da58100209132537d4063ea86cb4fdbf379a593d824830  jp2601.preset
+c4f6cdec1826fea31d8ce14cfcb7ff91e7f9ec2fa82c869e4d9c9a27aad7dba8f1282bfa3acc497f5a9b78549fe2749699e6136878e2417f2dcec2a366ad5fb7  deckard.cfg
+78d4df2860723e8d28ad09241ea93dbb63bdfb4643cebedd80a887b724819a5451f73cd6e759fa9906df3ee3478030be593a4bf3e4c956a084e88b18d893426c  eglfs-kms.json
+89c9f9c50f486405f3f729a305c0433bf223a0f20d2bdba2a2896842b9927c7cab2dc16fce7b69a32c4d492ff70752e356c699ad287f7f3cc883f6465b18c1d5  60-jp2601-display.rules
+9f1ed41f8233a9c5f50feda1b6925a93f48dff2f51362832342e478a9c1d57c6fe557adbfd0f9371fdf60b6be7b37d6ca5b0205d81843c831a13d43e13097151  61-jp2601-gpu.rules
+b678b4ff2b7d73bf9267b075bd0ed5279406553309fc87604574e7adf8a796e5106da079ff2cc2f7b13ae7b79c666219bd8e65f695835dff4a635b4a45ee16a3  61-jp2601-sensors.rules
+8d1809de50ed5ec279cabdefa131057c846e77d33b545a73c9c4edc92ea1982c8a3b8490752e10c06ba7921485c51813d40071a7fe4b97191bbab01a38ed513d  jp2601-gpu.files
+cf181567c68d7c72c2f85dceb5986b1d1a878d9578dd61073c22bcfb88f5f5a75bba53ad87684527a8ab4d6f6c99cd9f1544aa9a170f19c85e9242fb13f55b57  jp2601-power.sysctl
+bae7133a920b911ce476628d07d97e161e99ac1a34b3436d5a9565119517209cdc21e66c4ecf2e1ea4830e4f6355a65fa4bdd88cb6d68bba07fe887fd9b47689  jp2601-power.tmpfiles
+b7afbdcb79d26c7f5a7d07287629b57c449c2232539254d035a35a8a7e56f3517d890b204de1836958fbcb4dfa5ed19f645838221e61020b537a68383e595989  jp2601-mt6369.conf
+d65f3cce98c0522e2174f108f282f3d2dcded438ebfe7bf6d154b55ff9efb95d2ba4c630afbcdf0cf9a670f04db238021e74614a7a71bb1393a134cdff12657c  HiFi.conf
+322450ae113f3dfe39405a24792ff996e76cdaa20286814c0d782fa6e6a86282506ac057565af36be9c98c46a6d4270ec5e59bd1a39d5dae7efaec5e3e850784  VoiceCall.conf
+03c47767af679ce30238d5eeb70be9f7b68d48aeede5df96c89ccb4ddc83e9e0a40633cbf643821d626596351481bff4bada6f5016ebecdc2d8594035af53806  jp2601-upower.conf
+9d5b420c0011dd7509d8547d86beeafe385baf69a66cdde397998535a059fa4fbd5941dcd6c2555bb9e64d2b83d6f6933d626b7cf029ff3499736f4067c91592  jp2601-user-sessions.service
+673768845394376e381079b7bff0f410343f4ef5f8938dc11b9a529d1074d262a9593a5c73be196d3426fc2ed07b1cadcaf170f3d281fe0a788906d285516866  jp2601-modules-match
+6642324e9bf3b36a956a5eeaed6712e1197398547a2df6f348b95876e486d2324616f7ccea13e8a68747598b608f41c35f8bf87ed8b4d23610d7bce526139b0f  jp2601-modules-match.service
+b71706101fbb0d16d1cea9dfbfc94229811e7b06425e3573b2e06b222b4f48d58c773314faee9525dcc2f5e693acdcafe691654ec40bc3ab9850d803e301b366  99-jp2601-partitions.rules
+4f3942c03b4c1ce4ca340c4c8e998249ce92ea7d641bd1c6ec72bc4f5f248dbd864b78153af2cf96dbba203b61ec735d20ae4da2341a5fa052c7c34b0208d818  jp2601-camera.modules-load.conf
+15909d3d1c27e4057a94d0560d853c913363c6190cdf3f8625865b8a9f173dc3016f4294ddc2444ae6642d492b561e3339a6fc0b5e700889dd598b40797f2b93  jp2601-camera.modprobe.conf
+583e9cd23503b38eb36df925c3c5373e9c8826c11bc6f006d3972fc324367da14ee58968f54612be9dd975860419a03bc41e8195f10528dd4473072a6a948975  60-jp2601-camera.rules
+6adc88c6a0a56275015ef763609d0bb9c63795c56d6ad1c5d644877b9ef677a532215496f0553f982f41ce18ecf4556422b08613ba441141c70e6c70395d52f1  jp2601-camera.dconf
+908699aac157864c39d6077f600434623f38fabcf2b5eb4e30aee7647b497c3ed17efb9d184ae627f2d81bcbcc2a4f588c633a2a50799f323f77ad6f279db21b  dconf-profile-user
+e9c210b2febd3e0e8a258a6807a8ccf01ae0dd9635821f852b148d51dc30c90af74d8912da49d95c6c67d4b1ca0ef60ab34ee81a0c2e040904fbf94d245d8eae  jp2601-usb.modules-load.conf
+77f5b9ad3da4a7b735399929913895c34543ddf5014d602b42a5096cc32c08680b2a36e53667eef550288f9c3a282cb5a0f36aeb09a1736f2000d40f3b17e5ea  jp2601-fprint.modules-load.conf
+ca25d386f2471ce820cc61375d0c9e255f731f9d485a687aec2201057f523e7710c640c1ac15a24bef955305222888dd29d2d00fcff8d703beedca5b934d9737  fprintd-gpio.conf
+807b64794b18f74aca86823a8c1589b398d9a19425675010ea17a9f5d3097e45de124afedfab64572f7b5dde94c47064c479771e7051e755a78863f910c2c7cc  fprintd-resident.conf
+affb87b27065f0d492287e5bce82b83afaa56b4b1ce1bfef6cb66af7a4cdc6546ad4f1d70dcc6ed9d938a86f0daf5d7b8dd002ff372fe7841bd7a5a581906f44  fprintd-trace.conf
+32312abac0a46ad1f0016c880163b497340e7fa83402860bec0dfcc57cec0f8b721f948c15397841122b1a3febfccb64915aff740f0cd4cc493070f249d21f19  fprintd-home.conf
+130e69b055d8e9fd805f431525609677feccc3e6fa95d9ef632a3bffd9c6f661953992a887cd5eee831353d83d56b0963d5220116fd981d02f46e8cf9379537e  jp2601-fprint-home
+83e26ea4ff0a251e2a5e4aa9dc00c1beeb63a0903ae96f9bc74613bf15735422e7ce06410010d4a469a2667ec79619709c6c416a1aaf7f39faf7acd5307a5d08  jp2601-fprint-home.service
+60bac336fc967fddf18dcdc820891451444ca1df638ae29053c58888af669c70743635331466eb9df46e8bc75a443f92cd77218f3069de31042850b4ba0cb778  fingerprint.tmpfiles
+dc602f0c20e4d0441a87d95d3cad3b2f9d45106ebb8fd88842a7eef268b6f2583a15df96fb6710ca71183aff2cafdd964c94140037ec52bd5c4ad131ce8126c1  jp2601-uboot-update
+480e147d4f6ed57f0e112eedce4986b285f76704598c688ab4ce4ed40d6b6d3eb8471a437dcaf44d390670f768739162dbd76d0a2639e8b125c7e562730affed  jp2601-uboot-update.service
+"

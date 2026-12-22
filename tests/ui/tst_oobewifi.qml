@@ -18,6 +18,18 @@ TestCase {
 
             anchors.fill: parent
         }
+
+        // The shell's on-screen keyboard: in the same window, over the beat.
+        MultiPointTouchArea {
+            id: keys
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 300
+            z: 3000
+            visible: false
+        }
     }
 
     SignalSpy {
@@ -105,6 +117,33 @@ TestCase {
         compare(Network.scanCount, before + 1);
         b.visible = true;
         compare(Network.scanCount, before + 2);
+    }
+
+    // The shell's keyboard shares the window, so a key tap must not count
+    // as a tap away from the field: that dropped the keyboard after a key.
+    function test_typingOnTheKeyboardKeepsThePasswordFocused() {
+        beat.Window.window.requestActivate();
+        // active is also true while a transient parent has focus.
+        tryVerify(() => beat.Window.window.activeFocusItem !== null);
+        SystemStatusStore.isWifiOn = true;
+        Network.availableNetworks = [network("Cafe", 90)];
+        let row = null;
+        tryVerify(() => (row = findChild(beat, "oobeNetwork-Cafe")) && row.width > 0);
+        waitForPolish(row);
+        mouseClick(row);
+        let field = null;
+        tryVerify(() => (field = findChild(beat, "passwordField")) && field.visible);
+        tryVerify(() => field.activeFocus);
+        keys.visible = true;
+        for (let i = 0; i < 3; ++i) {
+            touchEvent(keys).press(0, keys, 100 + 40 * i, 150).commit();
+            touchEvent(keys).release(0, keys, 100 + 40 * i, 150).commit();
+            wait(20);
+            verify(field.activeFocus, "focus lost after key " + i);
+        }
+        keys.visible = false;
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !field.visible);
     }
 
     function test_noBackStateToConsume() {

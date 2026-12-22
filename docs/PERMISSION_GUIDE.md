@@ -72,7 +72,8 @@ Disclosure only: audio capture is not gated yet.
 
 **Calendar**: Read and change your calendar events.
 
-The Calendar app's events through `Settings1`.
+The Calendar app's events through `Settings1`, and the synced calendar
+accounts' events, read-only, through marathon-davd's `CalendarEvents1`.
 
 ### `storage`
 
@@ -496,7 +497,7 @@ See `apps/` directory for examples of apps using permissions:
 - `apps/camera/` - Camera permission
 - `apps/maps/` - Location permission
 - `apps/phone/` - Telephony and contacts
-- `apps/browser/` - Network permission
+- `apps/email/` - Network and storage
 
-For more help, visit https://docs.marathonos.org/permissions
+For more help, open an issue at https://github.com/patrickjquinn/Marathon-Shell/issues
 

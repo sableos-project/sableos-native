@@ -7,7 +7,19 @@
 use crate::i18n::fl;
 use std::collections::HashMap;
 use std::pin::Pin;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The least time between two modem views for the UI.
+const VIEW_GAP: Duration = Duration::from_millis(250);
+/// The least time between two starts of mobile data on registration.
+const DATA_RETRY_GAP: Duration = Duration::from_secs(60);
+/// How long the radio stays on after an emergency call, for a callback.
+const EMERGENCY_HOLD: Duration = Duration::from_mins(5);
+/// The longest an emergency call waits for the radio to come on.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The phone's own modem software that could not be kept, one part a line
+/// (modem, ims, gnss); written before the shell starts (q25-stock-copy).
+const FIRMWARE_MISSING: &str = "/run/marathon-modem-firmware-missing";
 
 use async_channel::{Receiver, Sender};
 use cxx_qt::{CxxQtType, Threading};
@@ -19,6 +31,7 @@ use zbus::message::Type as MessageType;
 use zbus::{fdo, MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
+use crate::data_backoff::{self, activation_failed, Backoff};
 use crate::ipc::{self, value, State};
 use crate::network::{
     new_uuid, DeviceProxy, NmProxy, NmSettingsProxy, SavedConnectionProxy, Settings,
@@ -50,6 +63,10 @@ pub mod qobject {
         #[qproperty(bool, roaming, READ, NOTIFY)]
         #[qproperty(bool, sim_present, cxx_name = "simPresent", READ, NOTIFY)]
         #[qproperty(bool, data_enabled, cxx_name = "dataEnabled", READ, NOTIFY)]
+        /// Mobile data is up, not only on its way.
+        #[qproperty(bool, data_connected, cxx_name = "dataConnected", READ, NOTIFY)]
+        /// Mobile data stopped dialling after failing again and again.
+        #[qproperty(bool, data_failed, cxx_name = "dataFailed", READ, NOTIFY)]
         #[qproperty(bool, data_roaming_allowed, cxx_name = "dataRoamingAllowed", READ, WRITE = set_data_roaming_allowed, NOTIFY)]
         #[qproperty(QList_QVariant, supported_modes, cxx_name = "supportedModes", READ, NOTIFY = modes_changed)]
         #[qproperty(u32, current_modes, cxx_name = "allowedModes", READ, NOTIFY)]
@@ -75,7 +92,20 @@ pub mod qobject {
         #[qproperty(QString, active_number, cxx_name = "activeNumber", READ, NOTIFY = active_number_changed)]
         /// The modem can make calls.
         #[qproperty(bool, has_modem, cxx_name = "hasModem", READ, NOTIFY = modem_changed)]
+        /// The call's audio: on the loudspeaker; the microphone muted.
+        #[qproperty(bool, speakerphone, READ, NOTIFY = call_audio_changed)]
+        #[qproperty(bool, call_muted, cxx_name = "callMuted", READ, NOTIFY = call_audio_changed)]
         type Modem = super::ModemRust;
+
+        #[qsignal]
+        #[cxx_name = "callAudioChanged"]
+        fn call_audio_changed(self: Pin<&mut Self>);
+        #[qinvokable]
+        #[cxx_name = "setSpeakerphone"]
+        fn set_speakerphone(self: Pin<&mut Modem>, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setCallMuted"]
+        fn set_call_muted(self: Pin<&mut Modem>, muted: bool);
 
         #[qsignal]
         #[cxx_name = "callStateChanged"]
@@ -169,6 +199,8 @@ pub struct ModemRust {
     roaming: bool,
     sim_present: bool,
     data_enabled: bool,
+    data_connected: bool,
+    data_failed: bool,
     data_roaming_allowed: bool,
     supported_modes: QList<QVariant>,
     current_modes: u32,
@@ -184,6 +216,7 @@ pub struct ModemRust {
     call: Option<String>,
     logged: Option<LoggedCall>,
     actor: Option<Sender<Command>>,
+    firmware_missing: Vec<String>,
 }
 
 /// The call being logged for the history: who, which way, when.
@@ -193,6 +226,40 @@ struct LoggedCall {
     started_ms: i64,
     answered_ms: Option<i64>,
     rejected: bool,
+}
+
+impl LoggedCall {
+    /// Follows a call's state: an outgoing call is logged from its dialing,
+    /// answered or not.
+    fn track(logged: &mut Option<Self>, state: &str, number: &str, now: i64) {
+        if !matches!(state, "dialing" | "ringing" | "active") {
+            return;
+        }
+        let call = logged.get_or_insert_with(|| Self {
+            number: number.to_owned(),
+            incoming: false,
+            started_ms: now,
+            answered_ms: None,
+            rejected: false,
+        });
+        if state == "active" {
+            call.answered_ms.get_or_insert(now);
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match (self.incoming, self.answered_ms, self.rejected) {
+            (true, None, true) => "rejected",
+            (true, None, false) => "missed",
+            (true, Some(_), _) => "incoming",
+            (false, _, _) => "outgoing",
+        }
+    }
+
+    fn duration(&self, now: i64) -> i32 {
+        self.answered_ms
+            .map_or(0, |at| i32::try_from((now - at) / 1000).unwrap_or(0))
+    }
 }
 
 const SIMULATED_CALL: &str = "/org/freedesktop/ModemManager1/Call/simulate";
@@ -206,9 +273,19 @@ fn now_ms() -> i64 {
 enum Command {
     Enable(bool),
     Data(bool, bool),
+    /// A retry after failed activations, of the backoff's generation.
+    DataRetry(u32),
+    /// Data roaming allowed: written to the profile at once.
+    Roaming(bool),
     Modes(u32),
     Dial(String),
+    /// Powers the radio on for an emergency call to the number, then dials it.
+    Wake(String),
+    /// The emergency hold may have run out.
+    HoldOver,
     Call(String, CallAction),
+    /// Ends every call the modem has, tracked or not.
+    HangupAll,
     Inhibit(bool),
 }
 
@@ -233,10 +310,12 @@ impl cxx_qt::Initialize for Modem {
     fn initialize(mut self: Pin<&mut Self>) {
         QT.set(self.qt_thread()).ok();
         let (tx, rx) = async_channel::bounded(16);
-        io::spawn(run(self.qt_thread(), rx));
+        let qt = self.qt_thread();
+        io::each_system_bus(move |_| run(qt.clone(), rx.clone()));
         let mut rust = self.as_mut().rust_mut();
         rust.actor = Some(tx);
         rust.call_state = QString::from("idle");
+        rust.firmware_missing = firmware_missing(FIRMWARE_MISSING);
         let push = |obj: Pin<&mut Self>| ipc::signal("Modem", "StateChanged", (state(&obj),));
         self.as_mut().on_modem_available_changed(push).release();
         self.as_mut().on_modem_enabled_changed(push).release();
@@ -247,6 +326,8 @@ impl cxx_qt::Initialize for Modem {
         self.as_mut().on_network_type_changed(push).release();
         self.as_mut().on_roaming_changed(push).release();
         self.as_mut().on_data_enabled_changed(push).release();
+        self.as_mut().on_data_connected_changed(push).release();
+        self.as_mut().on_data_failed_changed(push).release();
         self.as_mut()
             .on_data_roaming_allowed_changed(push)
             .release();
@@ -301,7 +382,12 @@ impl Modem {
         }
     }
 
-    fn dial(mut self: Pin<&mut Self>, number: &QString) {
+    fn dial(self: Pin<&mut Self>, number: &QString) {
+        let emergency = is_emergency(&number.to_string());
+        self.place(number, emergency);
+    }
+
+    fn place(mut self: Pin<&mut Self>, number: &QString, emergency: bool) {
         if number.is_empty() {
             return;
         }
@@ -311,7 +397,22 @@ impl Modem {
         // The call screen opens at once; ModemManager's call states follow.
         self.as_mut().set_active_number(&number.to_string());
         self.as_mut().set_call_state("dialing");
-        self.command(Command::Dial(number.to_string()));
+        let number = number.to_string();
+        self.command(if emergency {
+            Command::Wake(number)
+        } else {
+            Command::Dial(number)
+        });
+    }
+
+    /// Dials once the radio is on, unless the call was given up meanwhile.
+    fn dial_woken(&self, number: &str) {
+        if self.call_state.to_string() == "dialing"
+            && self.call.is_none()
+            && self.active_number.to_string() == number
+        {
+            self.command(Command::Dial(number.to_owned()));
+        }
     }
 
     fn dial_emergency(self: Pin<&mut Self>, number: &QString) {
@@ -322,7 +423,7 @@ impl Modem {
                 self.operator_name
             ),
         );
-        self.dial(number);
+        self.place(number, true);
     }
 
     fn answer(mut self: Pin<&mut Self>) {
@@ -336,7 +437,10 @@ impl Modem {
     }
 
     fn hangup(mut self: Pin<&mut Self>) {
+        // With no call of ours the modem may still have one: end call ends it.
         let Some(call) = self.call.clone() else {
+            self.command(Command::HangupAll);
+            self.set_call_state("idle");
             return;
         };
         if self.call_state.to_string() == "incoming" {
@@ -370,6 +474,7 @@ impl Modem {
     fn set_speakerphone(mut self: Pin<&mut Self>, on: bool) {
         if self.speakerphone != on {
             self.as_mut().rust_mut().speakerphone = on;
+            self.as_mut().call_audio_changed();
             route_audio("SetSpeakerphone", on);
         }
     }
@@ -377,7 +482,11 @@ impl Modem {
     fn set_call_muted(mut self: Pin<&mut Self>, muted: bool) {
         if self.call_muted != muted {
             self.as_mut().rust_mut().call_muted = muted;
-            route_audio("SetInputMuted", muted);
+            self.as_mut().call_audio_changed();
+            route_audio(
+                "SetInputMuted",
+                muted || crate::privacy::microphone_blocked(),
+            );
         }
     }
 
@@ -416,18 +525,13 @@ impl Modem {
         } else if ended {
             self.command(Command::Inhibit(false));
         }
-        if state == "active" {
-            let number = self.active_number.to_string();
-            let mut rust = self.as_mut().rust_mut();
-            let logged = rust.logged.get_or_insert_with(|| LoggedCall {
-                number,
-                incoming: false,
-                started_ms: now_ms(),
-                answered_ms: None,
-                rejected: false,
-            });
-            logged.answered_ms.get_or_insert_with(now_ms);
-        }
+        let number = self.active_number.to_string();
+        LoggedCall::track(
+            &mut self.as_mut().rust_mut().logged,
+            state,
+            &number,
+            now_ms(),
+        );
         if ended {
             // The next call starts on the earpiece with the microphone open.
             self.as_mut().set_speakerphone(false);
@@ -435,20 +539,11 @@ impl Modem {
             self.as_mut().rust_mut().call = None;
             self.as_mut().set_active_number("");
             if let Some(call) = self.as_mut().rust_mut().logged.take() {
-                let kind = match (call.incoming, call.answered_ms, call.rejected) {
-                    (true, None, true) => "rejected",
-                    (true, None, false) => "missed",
-                    (true, Some(_), _) => "incoming",
-                    (false, _, _) => "outgoing",
-                };
-                let duration = call
-                    .answered_ms
-                    .map_or(0, |at| i32::try_from((now_ms() - at) / 1000).unwrap_or(0));
                 self.call_ended(
                     &QString::from(call.number.as_str()),
-                    &QString::from(kind),
+                    &QString::from(call.kind()),
                     call.started_ms,
-                    duration,
+                    call.duration(now_ms()),
                 );
             }
         }
@@ -475,6 +570,16 @@ impl Modem {
             }
             self.command(Command::Inhibit(true));
         }
+    }
+
+    fn call_number(mut self: Pin<&mut Self>, path: &str, number: &str) {
+        if self.call.as_deref() != Some(path) {
+            return;
+        }
+        if let Some(logged) = self.as_mut().rust_mut().logged.as_mut() {
+            number.clone_into(&mut logged.number);
+        }
+        self.set_active_number(number);
     }
 
     fn call_changed(self: Pin<&mut Self>, path: &str, state: Option<u32>) {
@@ -526,6 +631,7 @@ impl Modem {
             data_roaming_allowed_changed,
             allowed
         );
+        self.send(Command::Roaming(allowed));
         if !allowed && self.roaming && self.data_enabled {
             self.disable_data();
         }
@@ -545,6 +651,13 @@ impl Modem {
         set!(self, modem_available, modem_available_changed, view.modem);
         set!(self, modem_enabled, modem_enabled_changed, view.enabled);
         set!(self, data_enabled, data_enabled_changed, view.data);
+        set!(
+            self,
+            data_connected,
+            data_connected_changed,
+            view.data_connected
+        );
+        set!(self, data_failed, data_failed_changed, view.data_failed);
         set!(
             self,
             signal_strength,
@@ -653,6 +766,8 @@ fn state(modem: &Modem) -> State {
         ),
         ("roaming".to_owned(), value(modem.roaming)),
         ("dataEnabled".to_owned(), value(modem.data_enabled)),
+        ("dataConnected".to_owned(), value(modem.data_connected)),
+        ("dataFailed".to_owned(), value(modem.data_failed)),
         (
             "dataRoamingAllowed".to_owned(),
             value(modem.data_roaming_allowed),
@@ -662,9 +777,25 @@ fn state(modem: &Modem) -> State {
             value(supported.collect::<Vec<_>>()),
         ),
         ("allowedModes".to_owned(), value(modem.current_modes)),
+        (
+            "firmwareMissing".to_owned(),
+            value(modem.firmware_missing.clone()),
+        ),
     ])
 }
 
+/// The parts of the modem software the file at `path` names as missing.
+fn firmware_missing(path: &str) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Clone)]
 struct Modem1 {
     qt: cxx_qt::CxxQtThread<Modem>,
 }
@@ -703,9 +834,59 @@ impl Modem1 {
         ipc::admit(&h, "Modem", &["network", "system"]).await?;
         ipc::on_gui(&self.qt, move |obj| obj.set_allowed_modes(allowed)).await
     }
+
+    /// The APN data uses now, the one set ("" for automatic), and the
+    /// carrier's (name, apn, user, password) for the SIM.
+    #[zbus(name = "GetApn")]
+    async fn get_apn(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<(String, String, Vec<crate::apn::Suggestion>)> {
+        ipc::admit(&h, "Modem", &["network", "system"]).await?;
+        let bus = io::system_bus()
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        Ok(crate::apn::read(&bus).await)
+    }
+
+    /// "" for automatic: the carrier's attach APN. Mobile data, if on,
+    /// comes up again on it as if switched on.
+    #[zbus(name = "SetApn")]
+    async fn set_apn(
+        &self,
+        apn: String,
+        user: String,
+        password: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        let bus = io::system_bus()
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let on = crate::apn::set(&bus, apn.trim(), &user, &password)
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        if on {
+            ipc::on_gui(&self.qt, Modem::enable_data).await?;
+        }
+        Ok(())
+    }
 }
 
 /// `WirePlumber`'s call routing follows marathon-audiod's speakerphone.
+/// The input's mute once the privacy switch moved: muted while it cuts the
+/// microphone, else as the call has it.
+pub fn reroute_input() {
+    let blocked = crate::privacy::microphone_blocked();
+    match QT.get() {
+        Some(qt) => {
+            qt.queue(move |obj| route_audio("SetInputMuted", obj.call_muted || blocked))
+                .ok();
+        }
+        None => route_audio("SetInputMuted", blocked),
+    }
+}
+
 fn route_audio(method: &'static str, on: bool) {
     io::spawn(async move {
         let routed = async { crate::audio::call(&io::session_bus().await?, method, &(on,)).await };
@@ -715,6 +896,7 @@ fn route_audio(method: &'static str, on: bool) {
     });
 }
 
+#[derive(Clone)]
 struct Telephony1 {
     qt: cxx_qt::CxxQtThread<Modem>,
 }
@@ -723,6 +905,11 @@ async fn phone(h: &Header<'_>) -> fdo::Result<()> {
     ipc::admit(h, "Telephony", &["telephony", "phone"])
         .await
         .map(drop)
+}
+
+/// The simulated calls: an app with only `telephony` could fake a caller.
+async fn test_hook(h: &Header<'_>) -> fdo::Result<()> {
+    ipc::admit(h, "Telephony", &["system"]).await.map(drop)
 }
 
 #[zbus::interface(name = "org.marathonos.Shell.Telephony1")]
@@ -788,7 +975,7 @@ impl Telephony1 {
         number: String,
         #[zbus(header)] h: Header<'_>,
     ) -> fdo::Result<()> {
-        phone(&h).await?;
+        test_hook(&h).await?;
         ipc::on_gui(&self.qt, move |obj| {
             obj.simulate_incoming_call(&QString::from(&number));
         })
@@ -800,11 +987,17 @@ impl Telephony1 {
         state: String,
         #[zbus(header)] h: Header<'_>,
     ) -> fdo::Result<()> {
-        phone(&h).await?;
+        test_hook(&h).await?;
         ipc::on_gui(&self.qt, move |obj| {
             obj.simulate_call_state_change(&QString::from(&state));
         })
         .await
+    }
+
+    /// An emergency call's radio wake without the call, for testing on a phone.
+    async fn simulate_emergency_wake(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        test_hook(&h).await?;
+        ipc::on_gui(&self.qt, |obj| obj.command(Command::Wake(String::new()))).await
     }
 }
 
@@ -816,6 +1009,8 @@ struct View {
     modem: bool,
     enabled: bool,
     data: bool,
+    data_connected: bool,
+    data_failed: bool,
     strength: i32,
     registered: bool,
     roaming: bool,
@@ -847,16 +1042,39 @@ struct Snapshot {
     current: u32,
     nm_device: Option<OwnedObjectPath>,
     nm_state: u32,
+    power: u32,
+    failed_reason: u32,
+    /// The power state last asked for this modem object.
+    power_asked: Option<u32>,
+    /// Low power was asked for this modem object.
+    radio_off: bool,
+    data_retries: Backoff,
 }
 
 // ModemManager's MM_MODEM_MODE_CS: calls, not a choice of data mode.
 const CIRCUIT_SWITCHED: u32 = 1;
+const MODEM_FAILED: i32 = -1;
+const MODEM_DISABLED: i32 = 3;
+// MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
+const SIM_MISSING: u32 = 2;
+const POWER_LOW: u32 = 2;
+const POWER_ON: u32 = 3;
+/// The numbers `ModemManager` lets a modem with no SIM call (3GPP TS 22.101).
+const NO_SIM_EMERGENCY: [&str; 8] = ["112", "911", "000", "08", "110", "999", "118", "119"];
+
+fn is_emergency(number: &str) -> bool {
+    NO_SIM_EMERGENCY.contains(&number.trim())
+}
 
 impl Snapshot {
     fn set(&mut self, name: &str, value: &Value<'_>) {
         let owned = || value.try_to_owned().ok();
         match name {
-            "Snapshot" => self.state = value.downcast_ref().unwrap_or(self.state),
+            "State" => self.state = value.downcast_ref().unwrap_or(self.state),
+            "PowerState" => self.power = value.downcast_ref().unwrap_or(self.power),
+            "StateFailedReason" => {
+                self.failed_reason = value.downcast_ref().unwrap_or(self.failed_reason);
+            }
             "Sim" => {
                 self.sim = owned()
                     .and_then(|v| OwnedObjectPath::try_from(v).ok())
@@ -891,6 +1109,25 @@ impl Snapshot {
                     .map_or(self.current, |m| m.0 & !CIRCUIT_SWITCHED);
             }
             _ => {}
+        }
+    }
+
+    fn sim_missing(&self) -> bool {
+        self.state == MODEM_FAILED && self.failed_reason == SIM_MISSING
+    }
+
+    /// The power the shell gives the modem: low with no SIM to search a
+    /// network for, on for an emergency call and once a SIM is back.
+    /// Airplane mode is the user's, and a low power the shell didn't set stays.
+    fn sim_power(&self, airplane: bool, emergency: bool, ours: bool) -> Option<u32> {
+        if airplane {
+            None
+        } else if emergency {
+            Some(POWER_ON)
+        } else if self.sim_missing() {
+            Some(POWER_LOW)
+        } else {
+            ours.then_some(POWER_ON)
         }
     }
 
@@ -932,7 +1169,7 @@ impl Snapshot {
     }
 
     fn view(&self, daemon: bool) -> View {
-        // ModemManager's states: 3 enabled and up. Data is NetworkManager's
+        // ModemManager's states: 6 enabled and up. Data is NetworkManager's
         // device state from prepare (40) to activated (100). 3GPP
         // registration: 1 home, 5 roaming. Signal.Rssi, when something set
         // it up, beats the coarser SignalQuality.
@@ -946,8 +1183,10 @@ impl Snapshot {
         View {
             daemon,
             modem: self.path.is_some(),
-            enabled: self.state >= 3,
+            enabled: self.state >= 6,
             data: (40..=100).contains(&self.nm_state),
+            data_connected: self.nm_state == 100,
+            data_failed: self.data_retries.stopped(),
             strength,
             registered: matches!(self.registration, 1 | 5),
             roaming: self.registration == 5,
@@ -1045,6 +1284,7 @@ const NM: &str = "org.freedesktop.NetworkManager";
 trait ManagedModem {
     fn enable(&self, enable: bool) -> zbus::Result<()>;
     fn set_current_modes(&self, modes: &(u32, u32)) -> zbus::Result<()>;
+    fn set_power_state(&self, state: u32) -> zbus::Result<()>;
 }
 
 type Qt = cxx_qt::CxxQtThread<Modem>;
@@ -1053,15 +1293,25 @@ enum Event {
     Command(Command),
     Closed,
     Objects,
+    /// `ModemManager` started again: the same modem path, new signals to follow.
+    Restarted,
     Changed(HashMap<String, OwnedValue>),
     BroadcastAdded(OwnedObjectPath),
     BroadcastGone(OwnedObjectPath),
     CallAdded(OwnedObjectPath),
     CallChanged(String, Option<u32>),
+    /// The caller's number, which can come after the call does.
+    CallNumber(String, String),
     NmDevices,
     NmState(OwnedObjectPath, u32),
+    /// `NetworkManager`'s WWAN switch, off in airplane mode.
+    Wwan(bool),
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the modem actor keeps its connection and event-loop state in one task"
+)]
 async fn run(qt: Qt, commands: Receiver<Command>) {
     let Ok(bus) = io::system_bus().await else {
         return;
@@ -1087,7 +1337,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     }
     if let Ok(dbus) = DBusProxy::new(&bus).await {
         if let Ok(owners) = dbus.receive_name_owner_changed_with_args(&[(0, MM)]).await {
-            objects = objects.or(owners.map(|_| Event::Objects)).boxed();
+            objects = objects.or(owners.map(|_| Event::Restarted)).boxed();
         }
     }
     objects = objects.or(nm_events(&bus).await).boxed();
@@ -1099,11 +1349,55 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     let mut state = Snapshot::default();
     let mut modem_events: Option<stream::Boxed<Event>> = None;
     let mut call_inhibit: Option<zbus::OwnedFd> = None;
+    let mut wwan = match NmProxy::new(&bus).await {
+        Ok(nm) => nm.wwan_enabled().await.unwrap_or(true),
+        Err(_) => true,
+    };
     let mut daemon = discover(&bus, &manager, &qt, &mut state, &mut modem_events).await;
+    // The UI hears the modem at most every VIEW_GAP: a modem in trouble
+    // flips its registration many times a second, and each view re-renders
+    // the status bar. A change held back goes out when the gap ends.
+    let mut shown: Option<Instant> = None;
+    let mut view_held = false;
+    let mut was_registered = false;
+    let mut data_tried: Option<Instant> = None;
+    // The no-SIM low power is the shell's; it outlives the modem object,
+    // which ModemManager makes again when a SIM comes.
+    let mut sim_low = false;
+    // The radio stays on through an emergency call and until this after it.
+    let mut emergency: Option<Instant> = None;
+    let mut in_call = false;
     loop {
-        let event = match &mut modem_events {
-            Some(own) => future::or(shared.next(), own.next()).await,
-            None => shared.next().await,
+        if !wwan {
+            radio_off(&bus, &mut state);
+        }
+        if emergency.is_some_and(|until| !in_call && Instant::now() >= until) {
+            emergency = None;
+        }
+        follow_sim(&bus, &mut state, !wwan, emergency.is_some(), &mut sim_low);
+        let next = async {
+            match &mut modem_events {
+                Some(own) => future::or(shared.next(), own.next()).await,
+                None => shared.next().await,
+            }
+        };
+        let since = |shown: Option<Instant>| shown.map_or(VIEW_GAP, |t| t.elapsed());
+        let event = if view_held {
+            let wait = VIEW_GAP.saturating_sub(since(shown));
+            future::or(async { Some(next.await) }, async {
+                async_io::Timer::after(wait).await;
+                None
+            })
+            .await
+        } else {
+            Some(next.await)
+        };
+        let Some(event) = event else {
+            let view = state.view(daemon);
+            qt.queue(move |obj| obj.apply(&view)).ok();
+            shown = Some(Instant::now());
+            view_held = false;
+            continue;
         };
         match event {
             None | Some(Event::Closed) => return,
@@ -1114,13 +1408,51 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 } else if call_inhibit.is_none() {
                     call_inhibit = inhibit_calls(&bus).await;
                 }
+                in_call = hold;
+                if !hold && emergency.is_some() {
+                    emergency = Some(Instant::now() + EMERGENCY_HOLD);
+                    hold_over(&qt);
+                }
+            }
+            Some(Event::Command(Command::Wake(number))) => {
+                emergency = Some(Instant::now() + EMERGENCY_HOLD);
+                hold_over(&qt);
+                let dial = {
+                    let qt = qt.clone();
+                    move || {
+                        qt.queue(move |obj| obj.dial_woken(&number)).ok();
+                    }
+                };
+                // Airplane mode is the user's: the call goes as it is.
+                let wake = wwan && state.power != POWER_ON;
+                match state.path.clone().filter(|_| wake) {
+                    Some(path) => {
+                        state.power_asked = Some(POWER_ON);
+                        set_power(&bus, path, POWER_ON, dial);
+                    }
+                    None => dial(),
+                }
             }
             Some(Event::Command(Command::Data(on, roaming))) => {
+                data_retries_reset(&bus, &mut state).await;
                 // NetworkManager's device state confirms the toggle as it
                 // changes; only a refusal resets it here.
                 match mobile_data(&bus, &state, on, roaming).await {
                     Ok(()) => continue,
                     Err(e) => log::warn("modem", e),
+                }
+            }
+            Some(Event::Command(Command::DataRetry(generation))) => {
+                if wwan && state.data_retries.due(generation) {
+                    if crate::apn::fill_without_attach(&bus).await {
+                        log::warn(
+                            "modem",
+                            "mobile data: no LTE attach PDN, using the carrier's APN",
+                        );
+                    }
+                    if let Err(e) = data_on_register(&bus, &state).await {
+                        log::warn("modem", format_args!("mobile data retry: {e}"));
+                    }
                 }
             }
             Some(Event::Command(command)) => {
@@ -1131,8 +1463,25 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             Some(Event::Objects) => {
                 daemon = discover(&bus, &manager, &qt, &mut state, &mut modem_events).await;
             }
+            Some(Event::Restarted) => {
+                state.path = None;
+                daemon = discover(&bus, &manager, &qt, &mut state, &mut modem_events).await;
+            }
             Some(Event::NmDevices) => follow_nm(&bus, &mut state).await,
-            Some(Event::NmState(path, nm_state)) => state.nm_changed(&path, nm_state),
+            Some(Event::NmState(path, nm_state)) => {
+                let was = state.nm_state;
+                state.nm_changed(&path, nm_state);
+                if wwan && state.nm_device.as_ref() == Some(&path) {
+                    data_attempt(&bus, &qt, &mut state, was, nm_state).await;
+                }
+            }
+            Some(Event::Wwan(on)) => {
+                wwan = on;
+                if on {
+                    state.radio_off = false;
+                    data_retries_reset(&bus, &mut state).await;
+                }
+            }
             Some(Event::Changed(changed)) => {
                 let sim = state.sim.clone();
                 for (name, value) in &changed {
@@ -1147,23 +1496,68 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 qt.queue(move |obj| obj.broadcast_gone(path.as_str())).ok();
             }
             Some(Event::CallAdded(path)) => {
-                let props = properties(&bus, &path, CALL).await;
-                // MM_CALL_DIRECTION_INCOMING is 1.
-                let incoming =
-                    props.get("Direction").and_then(|v| u32::try_from(v).ok()) == Some(1);
-                let number = props
-                    .get("Number")
-                    .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
-                    .unwrap_or_else(|| "Unknown".to_owned());
+                // A call object just exported may not answer yet: ask again
+                // before taking a ringing call for one of ours.
+                let mut props = properties(&bus, &path, CALL).await;
+                for _ in 0..5 {
+                    if props.contains_key("Direction") {
+                        break;
+                    }
+                    async_io::Timer::after(Duration::from_millis(100)).await;
+                    props = properties(&bus, &path, CALL).await;
+                }
+                let get = |key: &str| props.get(key).and_then(mm_enum);
+                // MMCallState: 0 unknown, 3 ringing in, 6 waiting. An incoming
+                // call already answered (one ModemManager adopted) doesn't ring.
+                let call_state = get("State");
+                let incoming = matches!(call_state, Some(3 | 6))
+                    || (get("Direction") == Some(1) && matches!(call_state, None | Some(0)));
+                log::warn(
+                    "modem",
+                    format_args!(
+                        "call {path} added, incoming {incoming}, {} properties",
+                        props.len()
+                    ),
+                );
+                let number = props.get("Number").and_then(text).unwrap_or_default();
+                // The state it had before this saw it: a change may have come first.
+                let followed = path.to_string();
                 qt.queue(move |obj| obj.call_added(path.to_string(), incoming, &number))
                     .ok();
+                if let Some(state) = call_state.filter(|s| !matches!(s, 0 | 3 | 6)) {
+                    qt.queue(move |obj| obj.call_changed(&followed, Some(state)))
+                        .ok();
+                }
             }
             Some(Event::CallChanged(path, state)) => {
                 qt.queue(move |obj| obj.call_changed(&path, state)).ok();
             }
+            Some(Event::CallNumber(path, number)) => {
+                qt.queue(move |obj| obj.call_number(&path, &number)).ok();
+            }
+        }
+        let registered = matches!(state.registration, 1 | 5);
+        if registered && !was_registered && wwan && !state.data_retries.waiting() {
+            // NetworkManager and the shell give up after a few tries; a new
+            // registration is a new chance. At most once a minute, for a
+            // modem that flaps.
+            if data_tried.is_none_or(|t| t.elapsed() >= DATA_RETRY_GAP) {
+                data_tried = Some(Instant::now());
+                data_retries_reset(&bus, &mut state).await;
+                if let Err(e) = data_on_register(&bus, &state).await {
+                    log::warn("modem", format_args!("mobile data on registration: {e}"));
+                }
+            }
+        }
+        was_registered = registered;
+        if since(shown) < VIEW_GAP {
+            view_held = true;
+            continue;
         }
         let view = state.view(daemon);
         qt.queue(move |obj| obj.apply(&view)).ok();
+        shown = Some(Instant::now());
+        view_held = false;
     }
 }
 
@@ -1208,6 +1602,18 @@ async fn discover(
     if let Err(e) = default_data_on(bus).await {
         log::warn("modem", e);
     }
+    if let Some((_, settings)) = gsm_profile(bus).await {
+        let allowed = roaming_allowed(&settings);
+        qt.queue(move |mut obj| {
+            set!(
+                obj,
+                data_roaming_allowed,
+                data_roaming_allowed_changed,
+                allowed
+            );
+        })
+        .ok();
+    }
     let broadcasts = interfaces
         .iter()
         .find(|(i, _)| i.as_str() == CELL_BROADCAST)
@@ -1221,14 +1627,21 @@ async fn discover(
     true
 }
 
-// NetworkManager's devices coming and going, and each one's state.
+// NetworkManager's devices coming and going, each one's state, and its
+// WWAN switch.
 async fn nm_events(bus: &zbus::Connection) -> stream::Boxed<Event> {
     let mut events = stream::empty().boxed();
     if let Ok(nm) = NmProxy::new(bus).await {
+        let wwan = nm
+            .receive_wwan_enabled_changed()
+            .await
+            .then(|change| async move { change.get().await.ok().map(Event::Wwan) })
+            .filter_map(|event| event);
         events = nm
             .receive_devices_changed()
             .await
             .map(|_| Event::NmDevices)
+            .or(wwan)
             .boxed();
     }
     let states = MatchRule::builder()
@@ -1247,6 +1660,100 @@ async fn nm_events(bus: &zbus::Connection) -> stream::Boxed<Event> {
         events = events.or(states).boxed();
     }
     events
+}
+
+// With WWAN switched off (airplane mode) NetworkManager only disables the
+// modem, and ModemManager leaves a disabled modem's radio on. Its enable
+// when WWAN is back powers the radio up again.
+fn radio_off(bus: &zbus::Connection, state: &mut Snapshot) {
+    if state.radio_off || state.state != MODEM_DISABLED || state.power == POWER_LOW {
+        return;
+    }
+    let Some(path) = state.path.clone() else {
+        return;
+    };
+    state.radio_off = true;
+    let bus = bus.clone();
+    // Off the actor: the modem takes seconds to answer.
+    io::spawn(async move {
+        let low = async {
+            ManagedModemProxy::builder(&bus)
+                .path(path)
+                .build()
+                .await?
+                .set_power_state(POWER_LOW)
+                .await
+        };
+        match low.await {
+            Ok(()) => log::warn("modem", "radio off: WWAN is switched off"),
+            Err(e) => log::warn("modem", format_args!("radio off: {e}")),
+        }
+    });
+}
+
+/// Holds the modem's power where `Snapshot::sim_power` puts it, asking once for each
+/// change. `ModemManager` powers a modem on only while disabled or failed.
+fn follow_sim(
+    bus: &zbus::Connection,
+    state: &mut Snapshot,
+    airplane: bool,
+    emergency: bool,
+    sim_low: &mut bool,
+) {
+    let Some(power) = state.sim_power(airplane, emergency, *sim_low) else {
+        return;
+    };
+    if state.power != power && state.power_asked != Some(power) {
+        let Some(path) = state.path.clone() else {
+            return;
+        };
+        if !matches!(state.state, MODEM_FAILED | MODEM_DISABLED) {
+            return;
+        }
+        state.power_asked = Some(power);
+        set_power(bus, path, power, || {});
+    }
+    *sim_low = power == POWER_LOW;
+}
+
+/// Asks for a power state off the actor, as the modem takes seconds to
+/// answer; `then` runs once it has, or after `WAKE_TIMEOUT`.
+fn set_power(
+    bus: &zbus::Connection,
+    path: OwnedObjectPath,
+    power: u32,
+    then: impl FnOnce() + Send + 'static,
+) {
+    let bus = bus.clone();
+    io::spawn(async move {
+        let set = async {
+            ManagedModemProxy::builder(&bus)
+                .path(path)
+                .build()
+                .await?
+                .set_power_state(power)
+                .await
+        };
+        let timeout = async {
+            async_io::Timer::after(WAKE_TIMEOUT).await;
+            None
+        };
+        match future::or(async { Some(set.await) }, timeout).await {
+            Some(Ok(())) => log::warn("modem", format_args!("power state {power}")),
+            Some(Err(e)) => log::warn("modem", format_args!("power state {power}: {e}")),
+            None => log::warn("modem", format_args!("power state {power}: no answer yet")),
+        }
+        then();
+    });
+}
+
+/// Looks again once an emergency hold may have run out.
+fn hold_over(qt: &Qt) {
+    let qt = qt.clone();
+    io::spawn(async move {
+        async_io::Timer::after(EMERGENCY_HOLD).await;
+        qt.queue(|obj| obj.command(Command::HoldOver)).ok();
+    });
 }
 
 // NetworkManager's device for the modem, whose udi is the modem's path.
@@ -1346,13 +1853,14 @@ async fn call_events(bus: &zbus::Connection, modem: OwnedObjectPath) -> stream::
         .interface("org.freedesktop.DBus.Properties")
         .path_namespace("/org/freedesktop/ModemManager1/Call");
     if let Some(states) = signals(bus, states).await {
-        let states = states.filter_map(|m| {
-            let m = m.ok()?;
-            let path = m.header().path()?.to_string();
-            let (interface, changed, _): (String, HashMap<String, OwnedValue>, Vec<String>) =
-                m.body().deserialize().ok()?;
-            let state = u32::try_from(changed.get("State")?).ok()?;
-            (interface == CALL).then_some(Event::CallChanged(path, Some(state)))
+        let states = states.flat_map(|m| {
+            let changes = m.ok().and_then(|m| {
+                let path = m.header().path()?.to_string();
+                let (interface, changed, _): (String, HashMap<String, OwnedValue>, Vec<String>) =
+                    m.body().deserialize().ok()?;
+                (interface == CALL).then(|| call_change(&path, &changed))
+            });
+            stream::iter(changes.unwrap_or_default())
         });
         events = events.or(states).boxed();
     }
@@ -1366,6 +1874,37 @@ async fn signals(
     MessageStream::for_match_rule(rule.build().ok()?, bus, std::num::NonZeroUsize::new(16))
         .await
         .ok()
+}
+
+/// A `ModemManager` enum: int32 on the bus for calls (`MMCallState`,
+/// `MMCallDirection`), uint32 elsewhere.
+fn text(value: &OwnedValue) -> Option<String> {
+    String::try_from(value.try_clone().ok()?).ok()
+}
+
+/// A call's changed properties as events: its state, and its number once
+/// the network has given it (caller ID can follow the call).
+fn call_change(path: &str, changed: &HashMap<String, OwnedValue>) -> Vec<Event> {
+    let mut events = Vec::new();
+    if let Some(number) = changed
+        .get("Number")
+        .and_then(text)
+        .filter(|n| !n.is_empty())
+    {
+        events.push(Event::CallNumber(path.to_owned(), number));
+    }
+    if let Some(state) = changed.get("State").and_then(mm_enum) {
+        events.push(Event::CallChanged(path.to_owned(), Some(state)));
+    }
+    events
+}
+
+fn mm_enum(value: &OwnedValue) -> Option<u32> {
+    u32::try_from(value).ok().or_else(|| {
+        i32::try_from(value)
+            .ok()
+            .and_then(|v| u32::try_from(v).ok())
+    })
 }
 
 async fn properties(
@@ -1418,7 +1957,7 @@ async fn load_broadcast(bus: &zbus::Connection, qt: &Qt, path: OwnedObjectPath) 
             ("messageCode", number("MessageCode")),
             ("updateNumber", number("UpdateNumber")),
             ("serial", number("Serial")),
-            ("state", number("Snapshot")),
+            ("state", number("State")),
         ],
         received_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1485,12 +2024,34 @@ async fn act(
             let call = CallProxy::builder(bus).path(call).build().await?;
             match action {
                 CallAction::Accept => call.accept().await,
-                CallAction::Hangup => call.hangup().await,
+                // A call ModemManager already ended may still be up at the modem.
+                CallAction::Hangup => match call.hangup().await {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        log::warn("modem", format_args!("hangup: {e}; ending every call"));
+                        hangup_all(bus, path).await
+                    }
+                },
                 CallAction::Dtmf(digit) => call.send_dtmf(&digit).await,
             }
         }
-        Command::Data(..) | Command::Inhibit(_) => Ok(()),
+        Command::HangupAll => hangup_all(bus, path).await,
+        Command::Roaming(allowed) => data_roaming(bus, allowed).await,
+        Command::Data(..)
+        | Command::DataRetry(_)
+        | Command::Inhibit(_)
+        | Command::Wake(_)
+        | Command::HoldOver => Ok(()),
     }
+}
+
+async fn hangup_all(bus: &zbus::Connection, modem: OwnedObjectPath) -> zbus::Result<()> {
+    VoiceProxy::builder(bus)
+        .path(modem)
+        .build()
+        .await?
+        .hangup_all()
+        .await
 }
 
 // NetworkManager brings the bearer up through ModemManager and puts its
@@ -1511,22 +2072,7 @@ async fn mobile_data(
     let none = zbus::ObjectPath::from_static_str_unchecked("/");
     if let Some((path, mut settings)) = gsm_profile(bus).await {
         set_data(&mut settings, on, roaming);
-        let settings: Settings<'_> = settings
-            .iter()
-            .map(|(group, props)| {
-                let props = props
-                    .iter()
-                    .filter_map(|(k, v)| Some((k.as_str(), Value::try_from(v).ok()?)))
-                    .collect();
-                (group.as_str(), props)
-            })
-            .collect();
-        SavedConnectionProxy::builder(bus)
-            .path(path.clone())
-            .build()
-            .await?
-            .update(settings)
-            .await?;
+        save_profile(bus, &path, &settings).await?;
         if on {
             return nm
                 .activate_connection(&path, &device, &none)
@@ -1553,10 +2099,131 @@ async fn mobile_data(
     nm.deactivate_connection(&active).await
 }
 
+/// Counts a failed activation of mobile data and blocks `NetworkManager`
+/// from dialling again on its own (see `data_backoff`); the shell then dials
+/// after a growing wait, until it stops. A success unblocks it.
+async fn data_attempt(bus: &zbus::Connection, qt: &Qt, state: &mut Snapshot, was: u32, now: u32) {
+    let Some(device) = state.nm_device.clone() else {
+        return;
+    };
+    if now == 100 {
+        data_retries_reset(bus, state).await;
+        return;
+    }
+    if !activation_failed(was, now) {
+        return;
+    }
+    if let Err(e) = data_backoff::set_autoconnect(bus, device, false).await {
+        log::warn("modem", format_args!("mobile data autoconnect: {e}"));
+    }
+    let Some((wait, generation)) = state.data_retries.failed() else {
+        log::warn("modem", "mobile data failed again: stopped trying");
+        return;
+    };
+    log::warn(
+        "modem",
+        format_args!("mobile data failed: trying again in {}s", wait.as_secs()),
+    );
+    let qt = qt.clone();
+    io::spawn(async move {
+        async_io::Timer::after(wait).await;
+        qt.queue(move |obj| obj.send(Command::DataRetry(generation)))
+            .ok();
+    });
+}
+
+/// Forgets failed activations and lets `NetworkManager` dial again.
+async fn data_retries_reset(bus: &zbus::Connection, state: &mut Snapshot) {
+    if !state.data_retries.reset() {
+        return;
+    }
+    if let Some(device) = state.nm_device.clone() {
+        if let Err(e) = data_backoff::set_autoconnect(bus, device, true).await {
+            log::warn("modem", format_args!("mobile data autoconnect: {e}"));
+        }
+    }
+}
+
+/// Brings mobile data up on the modem that just registered, unless it is up
+/// already or was switched off.
+async fn data_on_register(bus: &zbus::Connection, state: &Snapshot) -> zbus::Result<()> {
+    let Some(device) = state.nm_device.clone() else {
+        return Ok(());
+    };
+    if (40..=100).contains(&state.nm_state) {
+        return Ok(());
+    }
+    let Some((path, settings)) = gsm_profile(bus).await else {
+        return Ok(());
+    };
+    let wanted = settings
+        .get("connection")
+        .and_then(|c| c.get("autoconnect"))
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(true);
+    if !wanted {
+        return Ok(());
+    }
+    let none = zbus::ObjectPath::from_static_str_unchecked("/");
+    NmProxy::new(bus)
+        .await?
+        .activate_connection(&path, &device, &none)
+        .await
+        .map(drop)
+}
+
 type SavedSettings = HashMap<String, HashMap<String, OwnedValue>>;
 
+async fn save_profile(
+    bus: &zbus::Connection,
+    path: &OwnedObjectPath,
+    settings: &SavedSettings,
+) -> zbus::Result<()> {
+    let settings: Settings<'_> = settings
+        .iter()
+        .map(|(group, props)| {
+            let props = props
+                .iter()
+                .filter_map(|(k, v)| Some((k.as_str(), Value::try_from(v).ok()?)))
+                .collect();
+            (group.as_str(), props)
+        })
+        .collect();
+    SavedConnectionProxy::builder(bus)
+        .path(path.clone())
+        .build()
+        .await?
+        .update(settings)
+        .await
+}
+
+/// The profile's `home-only` is the data roaming switch, kept where
+/// `NetworkManager` reads it, so it holds across restarts and needs no
+/// switching data off and on.
+async fn data_roaming(bus: &zbus::Connection, allowed: bool) -> zbus::Result<()> {
+    let Some((path, mut settings)) = gsm_profile(bus).await else {
+        return Ok(());
+    };
+    settings
+        .entry("gsm".to_owned())
+        .or_default()
+        .insert("home-only".to_owned(), OwnedValue::from(!allowed));
+    save_profile(bus, &path, &settings).await
+}
+
+/// `home-only` defaults to false, and `NetworkManager` leaves defaults out.
+fn roaming_allowed(settings: &SavedSettings) -> bool {
+    settings
+        .get("gsm")
+        .and_then(|g| g.get("home-only"))
+        .and_then(|v| bool::try_from(v).ok())
+        != Some(true)
+}
+
 // The first saved gsm profile: Marathon's, or one the person made.
-async fn gsm_profile(bus: &zbus::Connection) -> Option<(OwnedObjectPath, SavedSettings)> {
+pub(crate) async fn gsm_profile(
+    bus: &zbus::Connection,
+) -> Option<(OwnedObjectPath, SavedSettings)> {
     let paths = NmSettingsProxy::new(bus)
         .await
         .ok()?
@@ -1592,7 +2259,12 @@ async fn gsm_profile(bus: &zbus::Connection) -> Option<(OwnedObjectPath, SavedSe
 // Mobile data starts on, as on Android: with no gsm profile yet, save one
 // for NetworkManager to bring up once the modem registers.
 async fn default_data_on(bus: &zbus::Connection) -> zbus::Result<()> {
-    if gsm_profile(bus).await.is_some() {
+    if let Some((path, mut settings)) = gsm_profile(bus).await {
+        let connection = settings.entry("connection".to_owned()).or_default();
+        let retries = connection.remove("autoconnect-retries").is_some();
+        if add_check_route(&mut settings) || retries {
+            save_profile(bus, &path, &settings).await?;
+        }
         return Ok(());
     }
     let uuid = new_uuid();
@@ -1614,21 +2286,68 @@ fn gsm_settings(uuid: &str, roaming: bool) -> Settings<'_> {
                 ("uuid", Value::from(uuid)),
                 ("id", Value::from("Mobile data")),
                 ("autoconnect", Value::from(true)),
-                // Retry until the modem registers, however long that takes.
-                ("autoconnect-retries", Value::from(0_i32)),
             ]),
         ),
         ("gsm", HashMap::from([("home-only", Value::from(!roaming))])),
-        ("ipv4", HashMap::from([("method", Value::from("auto"))])),
+        (
+            "ipv4",
+            HashMap::from([
+                ("method", Value::from("auto")),
+                ("route-data", Value::from(vec![check_route()])),
+            ]),
+        ),
         ("ipv6", HashMap::from([("method", Value::from("auto"))])),
     ])
+}
+
+// NetworkManager before 1.60 checks connectivity only on a device with a
+// global-scope route. A modem without a gateway (MediaTek's ccmni) has only
+// a link-scope default, so mobile data stayed LIMITED, 20000 behind even a
+// dead Wi-Fi. A global default that is never chosen lets the check run.
+fn check_route() -> HashMap<String, OwnedValue> {
+    HashMap::from([
+        (
+            "dest".to_owned(),
+            OwnedValue::from(zbus::Str::from("0.0.0.0")),
+        ),
+        ("prefix".to_owned(), OwnedValue::from(0u32)),
+        ("metric".to_owned(), OwnedValue::from(u32::MAX)),
+        ("scope".to_owned(), OwnedValue::from(0u8)),
+    ])
+}
+
+fn is_check_route(route: &HashMap<String, OwnedValue>) -> bool {
+    let u32_of = |key: &str| route.get(key).and_then(|v| u32::try_from(v).ok());
+    u32_of("prefix") == Some(0) && u32_of("metric") == Some(u32::MAX)
+}
+
+// A profile saved before the route gets it; whether it changed.
+fn add_check_route(settings: &mut SavedSettings) -> bool {
+    let ipv4 = settings.entry("ipv4".to_owned()).or_default();
+    let mut routes: Vec<HashMap<String, OwnedValue>> = ipv4
+        .get("route-data")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| v.try_into().ok())
+        .unwrap_or_default();
+    if routes.iter().any(is_check_route) {
+        return false;
+    }
+    routes.push(check_route());
+    let Ok(data) = OwnedValue::try_from(Value::from(routes)) else {
+        return false;
+    };
+    // route-data replaces the legacy "routes" array.
+    ipv4.remove("routes");
+    ipv4.insert("route-data".to_owned(), data);
+    true
 }
 
 fn set_data(settings: &mut SavedSettings, on: bool, roaming: bool) {
     let connection = settings.entry("connection".to_owned()).or_default();
     connection.insert("autoconnect".to_owned(), OwnedValue::from(on));
+    // Endless retries dial a modem that fails at once many times a second.
+    connection.remove("autoconnect-retries");
     if on {
-        connection.insert("autoconnect-retries".to_owned(), OwnedValue::from(0_i32));
         settings
             .entry("gsm".to_owned())
             .or_default()
@@ -1661,6 +2380,7 @@ async fn inhibit_calls(bus: &zbus::Connection) -> Option<zbus::OwnedFd> {
 )]
 trait Voice {
     fn create_call(&self, properties: HashMap<&str, Value<'_>>) -> zbus::Result<OwnedObjectPath>;
+    fn hangup_all(&self) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -1675,8 +2395,74 @@ trait Call {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{gsm_settings, network_type, set_data, SavedSettings, Snapshot};
+    use super::{
+        add_check_route, call_change, firmware_missing, gsm_settings, is_check_route, is_emergency,
+        mm_enum, network_type, set_data, Event, LoggedCall, SavedSettings, Snapshot, POWER_LOW,
+        POWER_ON,
+    };
+
+    #[test]
+    fn missing_modem_software_is_read_a_part_a_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing");
+        let path = path.to_str().unwrap();
+        assert!(
+            firmware_missing(path).is_empty(),
+            "no file: nothing missing"
+        );
+        std::fs::write(path, "ims\ngnss\n\n").unwrap();
+        assert_eq!(firmware_missing(path), ["ims", "gnss"]);
+    }
+
+    #[test]
+    fn a_callers_number_that_comes_after_the_call_is_taken() {
+        use std::collections::HashMap;
+        let changed =
+            |key: &str, value: zbus::Variant<'_>| -> HashMap<String, zbus::OwnedVariant> {
+                zbus::OwnedVariant::try_from(value)
+                    .ok()
+                    .map(|v| (key.to_owned(), v))
+                    .into_iter()
+                    .collect()
+            };
+        let events = call_change("/c/1", &changed("Number", zbus::Variant::from("+15550100")));
+        assert!(
+            matches!(&events[..], [Event::CallNumber(p, n)] if p == "/c/1" && n == "+15550100")
+        );
+        let events = call_change("/c/1", &changed("State", zbus::Variant::from(4_i32)));
+        assert!(matches!(&events[..], [Event::CallChanged(_, Some(4))]));
+        let events = call_change("/c/1", &changed("Number", zbus::Variant::from("")));
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn an_outgoing_call_is_logged_from_its_dialing_answered_or_not() {
+        let mut unanswered = None;
+        LoggedCall::track(&mut unanswered, "dialing", "1234", 1_000);
+        LoggedCall::track(&mut unanswered, "ringing", "1234", 3_000);
+        assert_eq!(
+            unanswered.map(|c| (c.kind(), c.started_ms, c.duration(9_000))),
+            Some(("outgoing", 1_000, 0))
+        );
+
+        let mut answered = None;
+        LoggedCall::track(&mut answered, "dialing", "1234", 1_000);
+        LoggedCall::track(&mut answered, "active", "1234", 11_000);
+        assert_eq!(
+            answered.map(|c| (c.kind(), c.started_ms, c.duration(28_000))),
+            Some(("outgoing", 1_000, 17))
+        );
+    }
+
+    #[test]
+    fn call_enums_read_as_either_width() {
+        // ModemManager sends a call's Direction and State as int32.
+        assert_eq!(mm_enum(&zbus::OwnedVariant::from(3_i32)), Some(3));
+        assert_eq!(mm_enum(&zbus::OwnedVariant::from(4_u32)), Some(4));
+        assert_eq!(mm_enum(&zbus::OwnedVariant::from(-1_i32)), None);
+    }
     use zbus::Variant as Value;
 
     #[test]
@@ -1727,6 +2513,75 @@ mod tests {
     }
 
     #[test]
+    fn the_modem_state_and_power_state_are_read() {
+        let mut state = Snapshot::default();
+        state.set("State", &Value::from(3_i32));
+        state.set("PowerState", &Value::from(2_u32));
+        assert_eq!((state.state, state.power), (3, 2));
+        assert!(!state.view(true).enabled);
+        state.set("State", &Value::from(6_i32));
+        assert!(state.view(true).enabled);
+    }
+
+    #[test]
+    fn only_a_missing_sim_is_missing() {
+        let mut state = Snapshot::default();
+        state.set("State", &Value::from(-1_i32));
+        state.set("StateFailedReason", &Value::from(2_u32));
+        assert!(state.sim_missing());
+        // A SIM that errors, or one that is PIN-locked.
+        state.set("StateFailedReason", &Value::from(3_u32));
+        assert!(!state.sim_missing());
+        state.set("State", &Value::from(2_i32));
+        state.set("StateFailedReason", &Value::from(0_u32));
+        assert!(!state.sim_missing());
+    }
+
+    // A modem that failed for want of a SIM, or one disabled with its SIM in.
+    fn modem(sim_missing: bool) -> Snapshot {
+        Snapshot {
+            state: if sim_missing { -1 } else { 3 },
+            failed_reason: if sim_missing { 2 } else { 0 },
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn with_no_sim_the_radio_is_low_until_an_emergency_call() {
+        // (airplane, emergency, low power ours)
+        assert_eq!(modem(true).sim_power(false, false, false), Some(POWER_LOW));
+        assert_eq!(modem(true).sim_power(false, false, true), Some(POWER_LOW));
+        assert_eq!(modem(true).sim_power(false, true, true), Some(POWER_ON));
+    }
+
+    #[test]
+    fn a_sim_coming_back_powers_the_radio_on_if_the_shell_lowered_it() {
+        assert_eq!(modem(false).sim_power(false, false, true), Some(POWER_ON));
+        assert_eq!(modem(false).sim_power(false, false, false), None);
+    }
+
+    #[test]
+    fn airplane_mode_is_left_alone() {
+        for (missing, emergency, ours) in [
+            (true, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            assert_eq!(modem(missing).sim_power(true, emergency, ours), None);
+        }
+    }
+
+    #[test]
+    fn emergency_numbers_are_those_callable_with_no_sim() {
+        for number in ["112", "911", " 999 ", "000", "08", "110", "118", "119"] {
+            assert!(is_emergency(number), "{number}");
+        }
+        for number in ["", "1120", "5551234", "+112"] {
+            assert!(!is_emergency(number), "{number}");
+        }
+    }
+
+    #[test]
     fn the_toggle_is_the_profiles_autoconnect() {
         let mut settings = SavedSettings::new();
         let get = |s: &SavedSettings, group: &str, key: &str| bool::try_from(&s[group][key]).ok();
@@ -1736,6 +2591,24 @@ mod tests {
         set_data(&mut settings, false, false);
         assert_eq!(get(&settings, "connection", "autoconnect"), Some(false));
         assert_eq!(get(&settings, "gsm", "home-only"), Some(true));
+    }
+
+    #[test]
+    fn mobile_data_has_one_global_route_for_the_connectivity_check() {
+        let mut saved = SavedSettings::new();
+        assert!(add_check_route(&mut saved));
+        assert!(!add_check_route(&mut saved));
+        let routes: Vec<std::collections::HashMap<String, zbus::OwnedVariant>> = saved["ipv4"]
+            ["route-data"]
+            .try_clone()
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(routes.len(), 1);
+        assert_eq!(u8::try_from(&routes[0]["scope"]).ok(), Some(0));
+        assert!(is_check_route(&routes[0]));
+        let new = gsm_settings("uuid", false);
+        assert!(new["ipv4"].contains_key("route-data"));
     }
 
     #[test]

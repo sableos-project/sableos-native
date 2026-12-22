@@ -53,6 +53,34 @@ fn spec(
         domain: domain.into(),
     }
 }
+/// `expression` worked out, numbers and operators only, rounded for
+/// reading: "6 * 28.3495" is 170.1. Words are dropped: the phone's model
+/// wrote "6 ounces * 28.3495".
+fn calculate(expression: &str) -> Result<String, String> {
+    use exmex::prelude::*;
+    let expression: String = expression
+        .replace('×', "*")
+        .replace('÷', "/")
+        .chars()
+        .filter(|c| !c.is_alphabetic())
+        .collect();
+    let parsed = exmex::parse::<f64>(&expression).map_err(|e| e.to_string())?;
+    if !parsed.var_names().is_empty() {
+        return Err("numbers only: write a conversion as its factor".into());
+    }
+    let value = parsed.eval(&[]).map_err(|e| e.to_string())?;
+    if !value.is_finite() {
+        return Err("no finite answer".into());
+    }
+    let places = if value.abs() >= 1.0 { 2 } else { 4 };
+    let text = format!("{value:.places$}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    Ok(if text == "-0" {
+        "0".into()
+    } else {
+        text.to_owned()
+    })
+}
 
 /// Section 6.2's table. The bool is whether this build can execute it;
 /// unavailable tools are not offered to the model.
@@ -131,7 +159,8 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Call",
                 "Start a phone call to a number.",
                 &json!({"type": "object", "properties": {
-                    "number": {"type": "string", "minLength": 1, "maxLength": 40}},
+                    "number": {"type": "string", "minLength": 1, "maxLength": 40,
+                        "description": "The number to call, exactly as the person or a contact lookup gave it; a placeholder such as <PHONE_1> stays as written."}},
                     "required": ["number"], "additionalProperties": false}),
                 Confirm::Always,
                 false,
@@ -196,7 +225,8 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Set timer",
                 "Start a countdown timer.",
                 &json!({"type": "object", "properties": {
-                    "seconds": {"type": "integer", "minimum": 1, "maximum": 604_800},
+                    "seconds": {"type": "integer", "minimum": 1, "maximum": 604_800,
+                        "description": "How long, in seconds: 300 for 5 minutes, 1800 for half an hour, 5400 for an hour and a half."},
                     "label": {"type": "string", "maxLength": 60,
                         "description": "What the timer is for (\"pasta\"), only when the person says; never the time"}},
                     "required": ["seconds"], "additionalProperties": false}),
@@ -226,11 +256,12 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
             spec(
                 "device.toggle",
                 "Device setting",
-                "Turn Wi-Fi, Bluetooth, mobile data or flight mode on or off.",
+                "Turn Wi-Fi, Bluetooth, mobile data or flight mode on or off. Putting the phone in flight (airplane) mode is flight_mode on.",
                 &json!({"type": "object", "properties": {
                     "target": {"enum": ["wifi", "bluetooth", "mobile_data", "flight_mode"]},
-                    "on": {"type": "boolean"}},
-                    "required": ["target", "on"], "additionalProperties": false}),
+                    "state": {"enum": ["on", "off"],
+                        "description": "The state the named setting itself is left in. For flight_mode, on puts the phone in flight mode (its radios go off); off takes it out."}},
+                    "required": ["target", "state"], "additionalProperties": false}),
                 Confirm::When(|a| a.get("target").and_then(Value::as_str) == Some("flight_mode")),
                 false,
                 false,
@@ -277,9 +308,11 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Draft an e-mail",
                 "Open a new e-mail in the phone's Email app, filled in, for the person to check and send themselves. Nothing is sent. Look up an address with contacts.lookup first when given a name.",
                 &json!({"type": "object", "properties": {
-                    "to": {"type": "string", "maxLength": 500, "description": "Comma-separated e-mail addresses"},
-                    "subject": {"type": "string", "maxLength": 300},
-                    "body": {"type": "string", "maxLength": 8000}},
+                    "to": {"type": "string", "maxLength": 500,
+                        "description": "The recipients' e-mail addresses, exactly as given, separated by commas; a placeholder such as <EMAIL_1> stays as written."},
+                    "subject": {"type": "string", "maxLength": 300, "description": "A short subject line."},
+                    "body": {"type": "string", "maxLength": 8000,
+                        "description": "The message itself, without the addresses."}},
                     "additionalProperties": false}),
                 Confirm::Never,
                 false,
@@ -294,13 +327,29 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Draft a text message",
                 "Open a text message (SMS) to a phone number in the phone's Messages app with the text written in, for the person to send themselves. Nothing is sent. Look the number up with contacts.lookup first when given a name.",
                 &json!({"type": "object", "properties": {
-                    "to": {"type": "string", "minLength": 3, "maxLength": 40, "description": "Phone number"},
-                    "text": {"type": "string", "minLength": 1, "maxLength": 1000}},
+                    "to": {"type": "string", "minLength": 3, "maxLength": 40,
+                        "description": "The phone number, exactly as given; a placeholder such as <PHONE_1> stays as written."},
+                    "text": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "The message itself."}},
                     "required": ["to", "text"], "additionalProperties": false}),
                 Confirm::Never,
                 false,
                 false,
                 "messaging",
+            ),
+            true,
+        ),
+        (
+            spec(
+                "math.evaluate",
+                "Work it out",
+                "Work out a sum, a percentage or a conversion between units exactly. Write it with numbers and + - * / ^ ( ) only, a conversion as its factor: 6 ounces in grams is 6 * 28.3495, 15% of 80 is 0.15 * 80.",
+                &json!({"type": "object", "properties": {
+                    "expression": {"type": "string", "minLength": 1, "maxLength": 200}},
+                    "required": ["expression"], "additionalProperties": false}),
+                Confirm::Never,
+                true,
+                false,
+                "system",
             ),
             true,
         ),
@@ -622,6 +671,18 @@ impl ToolExecutor for SystemTools {
                     data: json!({}),
                 })
             }
+            "math.evaluate" => {
+                let expression = arg(args, "expression")
+                    .ok_or_else(|| ToolError::Failed("expression".into()))?;
+                let result = calculate(expression).map_err(ToolError::Invalid)?;
+                Ok(ToolOutput {
+                    private: false,
+                    untrusted: false,
+                    answers: false,
+                    summary: format!("{expression} = {result}"),
+                    data: json!({"result": result}),
+                })
+            }
             "device.status" => {
                 let target = arg(args, "target")
                     .and_then(Toggle::parse)
@@ -688,7 +749,7 @@ impl ToolExecutor for SystemTools {
                 let target = arg(args, "target")
                     .and_then(Toggle::parse)
                     .ok_or_else(|| ToolError::Failed("target".into()))?;
-                let on = args.get("on").and_then(Value::as_bool).unwrap_or(false);
+                let on = arg(args, "state") == Some("on");
                 a.toggles.set(target, on).await?;
                 let name = match target {
                     Toggle::Wifi => "Wi-Fi",
@@ -719,7 +780,7 @@ pub fn card_detail(tool: &str, args: &Value) -> String {
         "device.toggle" => format!(
             "Turn {} {}",
             s("target").replace('_', " "),
-            if args.get("on").and_then(Value::as_bool) == Some(true) {
+            if arg(args, "state") == Some("on") {
                 "on"
             } else {
                 "off"
@@ -734,6 +795,17 @@ pub fn card_detail(tool: &str, args: &Value) -> String {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sum_is_worked_out_with_numbers_only() {
+        assert_eq!(calculate("6 * 28.3495").unwrap(), "170.1");
+        assert_eq!(calculate("0.15 × 80").unwrap(), "12");
+        assert_eq!(calculate("500 / 240").unwrap(), "2.08");
+        assert_eq!(calculate("1 / 8").unwrap(), "0.125");
+        assert_eq!(calculate("6 ounces * 28.3495").unwrap(), "170.1");
+        assert!(calculate("ounces * 28").is_err());
+        assert!(calculate("1 / 0").is_err());
+    }
 
     #[test]
     fn every_spec_schema_compiles_and_rejects_junk() {
@@ -779,11 +851,11 @@ mod tests {
         assert!(needs("calendar.add", json!({})));
         assert!(needs(
             "device.toggle",
-            json!({"target": "flight_mode", "on": true})
+            json!({"target": "flight_mode", "state": "on"})
         ));
         assert!(!needs(
             "device.toggle",
-            json!({"target": "wifi", "on": true})
+            json!({"target": "wifi", "state": "on"})
         ));
         assert!(!needs("timer.set", json!({})));
         assert!(!needs("calendar.query", json!({})));

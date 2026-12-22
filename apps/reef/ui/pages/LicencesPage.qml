@@ -4,8 +4,11 @@
 // Licences held on this phone. Each token is verified offline against the
 // embedded Reef key; subscriptions refresh from the licence service.
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import Shipwright.Reef 1.0
 import "../components/Texts.js" as Texts
 
@@ -78,12 +81,14 @@ Page {
 
             // As tall as its lines need at a large text size.
             contentHeight: Math.max(Theme.itemSizeMedium, rowText.height + 2 * Theme.paddingSmall)
-            menu: ContextMenu {
-                MenuItem {
-                    text: qsTr("Forget")
-                    onClicked: row.remorseDelete(function () {
-                        Reef.removeLicence(row.appId);
-                    })
+            menu: Component {
+                ContextMenu {
+                    MenuItem {
+                        text: qsTr("Forget")
+                        onClicked: row.remorseDelete(function () {
+                            Reef.removeLicence(row.appId);
+                        })
+                    }
                 }
             }
 

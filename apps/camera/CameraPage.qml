@@ -9,6 +9,7 @@ import QtQuick 2.0
 import QtQml.Models 2.1
 import Nemo.KeepAlive 1.2
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import MarathonApp.Camera 1.0
 
 Page {
@@ -21,8 +22,8 @@ Page {
     property url galleryView
     readonly property bool captureModeActive: switcherView.currentIndex === 1
     readonly property bool galleryVisible: galleryLoader.visible
-    readonly property int galleryIndex: galleryLoader.item ? galleryLoader.item.currentIndex : 0
-    readonly property QtObject captureModel: galleryLoader.item ? galleryLoader.item.captureModel : null
+    readonly property int galleryIndex: galleryLoader.item ? (galleryLoader.item as GalleryView).currentIndex : 0
+    readonly property CaptureModel captureModel: galleryLoader.item ? (galleryLoader.item as GalleryView).captureModel : null
 
     function resetZoom() {
         switcherView.resetZoom();
@@ -36,7 +37,9 @@ Page {
 
     _opaqueBackground: true
 
-    allowedOrientations: captureView.inButtonLayout ? page.orientation : Orientation.All
+    // The viewfinder keeps upright as the phone turns (its controls' glyphs
+    // turn instead); the gallery turns.
+    allowedOrientations: captureModeActive && !switcherView.moving ? Orientation.Portrait : Orientation.All
     cutoutMode: CutoutMode.FullScreen
 
     Item {
@@ -68,6 +71,18 @@ Page {
             captureView.camera.digitalZoom = 1.0;
         }
 
+        function openGallery() {
+            if (galleryLoader.source.toString() === "") {
+                galleryLoader.setSource(page.galleryView, {
+                    page: page
+                });
+            } else if (galleryLoader.item) {
+                (galleryLoader.item as GalleryView)._positionViewAtBeginning();
+            }
+            returnToCaptureModeTimeout.restart();
+            switcherView.currentIndex = 0;
+        }
+
         function returnToCaptureMode() {
             if (__silica_applicationwindow_instance.applicationActive) {
                 if (pageStack.currentPage === page) {
@@ -90,7 +105,7 @@ Page {
         height: page.height
         wrapMode: PagedView.NoWrap
 
-        interactive: (!galleryLoader.item || !galleryLoader.item.positionLocked) && !captureView.recording
+        interactive: (!galleryLoader.item || !(galleryLoader.item as GalleryView).positionLocked) && !captureView.recording
         currentIndex: 1
         focus: true
 
@@ -139,9 +154,11 @@ Page {
 
                 visible: switcherView.moving || captureView.active
 
+                onGalleryRequested: switcherView.openGallery()
+
                 onLoaded: {
                     if (galleryLoader.source.toString() === "") {
-                        galleryLoader.setSource(galleryView, {
+                        galleryLoader.setSource(page.galleryView, {
                             page: page
                         });
                     }
@@ -150,8 +167,11 @@ Page {
                 CameraRollHint {
                     z: 2
                 }
-                CameraModeHint {
-                    z: 2
+
+                Binding {
+                    target: captureView.viewfinder
+                    property: "frameSize"
+                    value: Qt.size(captureView.frameRect.width, captureView.frameRect.height)
                 }
 
                 Binding {
@@ -185,13 +205,13 @@ Page {
                         page: page
                     });
                 } else if (galleryLoader.item) {
-                    galleryLoader.item._positionViewAtBeginning();
+                    (galleryLoader.item as GalleryView)._positionViewAtBeginning();
                 }
             }
         }
     }
 
     DisplayBlanking {
-        preventBlanking: (galleryLoader.item && galleryLoader.item.playing) || captureView.camera.videoRecorder.recorderState == CameraRecorder.RecordingState
+        preventBlanking: (galleryLoader.item && (galleryLoader.item as GalleryView).playing) || captureView.effectiveActive
     }
 }

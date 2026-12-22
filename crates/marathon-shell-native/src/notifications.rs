@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::ptr::NonNull;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use cxx_qt::{CxxQtType, Threading};
@@ -23,8 +24,8 @@ use zbus::wire::StructureBuilder;
 use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::{
-    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, tasks, telephonyd,
-    variant,
+    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, status_led, tasks,
+    telephonyd, usb, variant,
 };
 
 pub use proxy::NotificationsProxy;
@@ -166,11 +167,11 @@ pub mod qobject {
         /// Each app once, newest first: { appId, unread }.
         #[qinvokable]
         fn sources(self: &Notifications) -> QList_QVariant;
-        #[qinvokable]
-        #[cxx_name = "roleId"]
-        fn role_id(self: &Notifications, name: &QString) -> i32;
         #[cxx_name = "setDndEnabled"]
         fn set_dnd_enabled(self: Pin<&mut Notifications>, enabled: bool);
+        /// The lock screen's model, before QML reads it.
+        #[cxx_name = "setStacks"]
+        unsafe fn set_stacks(self: Pin<&mut Notifications>, stacks: *mut NotificationStacks);
 
         /// A banner: a new notification, or a transient one shown only so.
         #[qsignal]
@@ -191,11 +192,91 @@ pub mod qobject {
         fn replied(self: Pin<&mut Notifications>, id: i32, text: &QString);
     }
 
+    unsafe extern "RustQt" {
+        /// The lock screen's cards: the unread stacked by app. It follows
+        /// the notifications only while `active`, and catches up then.
+        #[qobject]
+        #[base = QAbstractListModel]
+        #[qproperty(QString, open_app, cxx_name = "openApp", READ, WRITE = set_open_app, NOTIFY)]
+        #[qproperty(bool, active, READ, WRITE = set_active, NOTIFY)]
+        type NotificationStacks = super::NotificationStacksRust;
+
+        #[inherit]
+        #[cxx_name = "beginInsertRows"]
+        fn begin_insert_rows(
+            self: Pin<&mut NotificationStacks>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+        #[inherit]
+        #[cxx_name = "endInsertRows"]
+        fn end_insert_rows(self: Pin<&mut NotificationStacks>);
+        #[inherit]
+        #[cxx_name = "beginRemoveRows"]
+        fn begin_remove_rows(
+            self: Pin<&mut NotificationStacks>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+        #[inherit]
+        #[cxx_name = "endRemoveRows"]
+        fn end_remove_rows(self: Pin<&mut NotificationStacks>);
+        #[inherit]
+        #[cxx_name = "beginMoveRows"]
+        fn begin_move_rows(
+            self: Pin<&mut NotificationStacks>,
+            source_parent: &QModelIndex,
+            source_first: i32,
+            source_last: i32,
+            destination_parent: &QModelIndex,
+            destination_child: i32,
+        ) -> bool;
+        #[inherit]
+        #[cxx_name = "endMoveRows"]
+        fn end_move_rows(self: Pin<&mut NotificationStacks>);
+        #[inherit]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut NotificationStacks>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+        #[inherit]
+        fn index(
+            self: &NotificationStacks,
+            row: i32,
+            column: i32,
+            parent: &QModelIndex,
+        ) -> QModelIndex;
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &NotificationStacks, parent: &QModelIndex) -> i32;
+        #[cxx_override]
+        fn data(self: &NotificationStacks, index: &QModelIndex, role: i32) -> QVariant;
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &NotificationStacks) -> QHash_i32_QByteArray;
+
+        #[cxx_name = "setOpenApp"]
+        fn set_open_app(self: Pin<&mut NotificationStacks>, app: &QString);
+        #[cxx_name = "setActive"]
+        fn set_active(self: Pin<&mut NotificationStacks>, active: bool);
+        /// The ids in that app's stack, newest first.
+        #[qinvokable]
+        fn ids(self: &NotificationStacks, app: &QString) -> QList_i32;
+    }
+
     impl cxx_qt::Threading for Notifications {}
     impl cxx_qt::Initialize for Notifications {}
 }
 
-use qobject::Notifications;
+use qobject::{NotificationStacks, Notifications};
+use stacks::{Card, Op, Shown, Stacks};
+
+mod stacks;
 
 type Qt = cxx_qt::CxxQtThread<Notifications>;
 type Map = QMap<QMapPair_QString_QVariant>;
@@ -204,7 +285,7 @@ const PATH: &str = "/org/freedesktop/Notifications";
 const NAME: &str = "org.freedesktop.Notifications";
 const SOURCE_NAME: &str = "x-marathon-app-name";
 /// NAME's own connection, so a sender's image-data never stalls the shell's.
-static SERVER_BUS: OnceLock<zbus::Connection> = OnceLock::new();
+static SERVER_BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
 /// The Hub's history, bounded.
 const KEEP: i64 = 500;
 const ROLES: [&str; 12] = [
@@ -224,6 +305,9 @@ const ROLES: [&str; 12] = [
 const USER_ROLE: i32 = 0x0100;
 /// Transient notifications have ids no stored row reaches.
 const TRANSIENT: u32 = 1 << 31;
+/// A notification updated in place changes on the Hub at most this often;
+/// the latest update wins.
+const UPDATE_EVERY: Duration = Duration::from_millis(300);
 
 static QT: OnceLock<Qt> = OnceLock::new();
 
@@ -254,9 +338,57 @@ impl Row {
         self.hints.get(key).unwrap_or(&Json::Null)
     }
 
+    /// How many events it stands for: the "count" hint, as three missed
+    /// calls from one number.
+    fn events(&self) -> i32 {
+        self.hint("count")
+            .as_i64()
+            .and_then(|c| i32::try_from(c).ok())
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// Progress: the de facto "value" hint.
     fn ongoing(&self) -> bool {
         self.hints.contains_key("value")
+    }
+
+    /// An update to it calls for attention again: not progress or a state,
+    /// nor one sent with suppress-sound (Android's onlyAlertOnce, through
+    /// deckard-bridge).
+    fn alerts_again(&self) -> bool {
+        !self.stays_on_clear() && !self.hint("suppress-sound").as_bool().unwrap_or(false)
+    }
+
+    /// Clearing the Hub leaves it: progress, and a resident notification
+    /// that stands for a state ("Connected to a computer" while the cable is
+    /// in), which nothing posts again until that state changes.
+    fn stays_on_clear(&self) -> bool {
+        self.ongoing() || self.hint("resident").as_bool().unwrap_or(false)
+    }
+
+    /// On the lock screen while unread: not a resident state, as the USB
+    /// mode while the cable is in, which waits in the Hub.
+    fn on_lock_screen(&self) -> bool {
+        !self.read && !self.hint("resident").as_bool().unwrap_or(false)
+    }
+
+    /// What it lights on the status LED while unread: not a state, nor a
+    /// low-urgency or system notice (the LED shows the battery its own way).
+    fn light(&self) -> Option<status_led::Kind> {
+        let category = self.hint("category").as_str().unwrap_or_default();
+        if self.read
+            || self.stays_on_clear()
+            || self.hint("urgency").as_i64() == Some(0)
+            || category == "system"
+        {
+            return None;
+        }
+        Some(if category == "call" || category.starts_with("call.") {
+            status_led::Kind::Call
+        } else {
+            status_led::Kind::Notification
+        })
     }
 
     /// 0..1, or -1 while unknown.
@@ -280,6 +412,8 @@ impl Row {
             "priority": self.hint("priority").as_str().unwrap_or("normal"),
             "persistent": self.hint("persistent").as_bool().unwrap_or(false),
             "replyTarget": self.hint("replyTarget").as_str().unwrap_or_default(),
+            "tag": self.hint("tag").as_str().unwrap_or_default(),
+            "count": self.events(),
         })
     }
 }
@@ -295,6 +429,10 @@ pub struct NotificationsRust {
     next_transient: u32,
     /// The bus name that posted each ongoing notification.
     senders: HashMap<i64, String>,
+    /// Rows updated in place: when last shown, and the newest update held
+    /// back until `UPDATE_EVERY` has passed.
+    updates: HashMap<i64, (Instant, Option<Row>)>,
+    stacks: Option<NonNull<NotificationStacks>>,
 }
 
 impl cxx_qt::Initialize for Notifications {
@@ -369,8 +507,9 @@ fn load(db: &rusqlite::Connection) -> Vec<Row> {
             Ok(Row {
                 id: r.get(0)?,
                 app_id: text(1)?,
-                title: text(2)?,
-                body: text(3)?,
+                // Rows kept before markup was resolved on arrival.
+                title: plain_text(&text(2)?),
+                body: plain_text(&text(3)?),
                 icon: text(4)?,
                 timestamp_ms: r.get::<_, Option<i64>>(5)?.unwrap_or_default() * 1000,
                 read: r.get::<_, Option<i64>>(6)?.unwrap_or_default() == 1,
@@ -509,27 +648,37 @@ fn app_of_pid(pid: u32) -> Option<String> {
 
 /// The installed app the first candidate names, by id or by name.
 fn installed(candidates: &[&str]) -> Option<String> {
-    let all = apps::all();
-    candidates
-        .iter()
-        .map(|c| c.trim().trim_end_matches(".desktop"))
-        .filter(|c| !c.is_empty())
-        .find_map(|c| {
-            apps::get(c).map(|a| a.id).or_else(|| {
+    installed_in(&apps::all(), candidates)
+}
+
+/// A candidate is an id, a desktop file's name, or an app's name; an id can
+/// itself end in ".desktop" (Telegram's org.telegram.desktop).
+fn installed_in(all: &[apps::App], candidates: &[&str]) -> Option<String> {
+    let find = |c: &str| {
+        all.iter()
+            .find(|a| a.id == c)
+            .or_else(|| {
                 all.iter()
                     .find(|a| a.id.eq_ignore_ascii_case(c) || a.name.eq_ignore_ascii_case(c))
-                    .map(|a| a.id.clone())
             })
-        })
+            .map(|a| a.id.clone())
+    };
+    candidates
+        .iter()
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .find_map(|c| find(c).or_else(|| c.strip_suffix(".desktop").and_then(find)))
 }
 
 /// Which app a notification is from: its desktop entry or the sender's own
 /// scope when either is installed, else the name the sender gave.
 fn app_of(provided: &str, entry: &str, sender_app: Option<&str>) -> String {
-    let entry = entry.trim_end_matches(".desktop");
     installed(&[entry, sender_app.unwrap_or_default(), provided])
         .or_else(|| (!provided.is_empty()).then(|| provided.to_owned()))
-        .or_else(|| (!entry.is_empty()).then(|| entry.to_owned()))
+        .or_else(|| {
+            let entry = entry.strip_suffix(".desktop").unwrap_or(entry);
+            (!entry.is_empty()).then(|| entry.to_owned())
+        })
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
@@ -541,12 +690,14 @@ fn source_summaries(rows: &[Row]) -> Vec<(&str, i32, &str)> {
         let name = row.hint(SOURCE_NAME).as_str().unwrap_or_default();
         match order.iter_mut().find(|(app, _, _)| *app == row.app_id) {
             Some((_, unread, known_name)) => {
-                *unread += i32::from(!row.read);
+                if !row.read {
+                    *unread += row.events();
+                }
                 if known_name.is_empty() {
                     *known_name = name;
                 }
             }
-            None => order.push((&row.app_id, i32::from(!row.read), name)),
+            None => order.push((&row.app_id, if row.read { 0 } else { row.events() }, name)),
         }
     }
     order
@@ -624,26 +775,17 @@ impl Notifications {
 
     #[allow(clippy::unused_self, reason = "a QAbstractListModel override")]
     fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
-        let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
-        for (role, name) in (USER_ROLE + 1..).zip(ROLES) {
-            roles.insert(role, QByteArray::from(name));
-        }
-        roles
-    }
-
-    #[allow(clippy::unused_self, reason = "a QML invokable")]
-    fn role_id(&self, name: &QString) -> i32 {
-        let name = name.to_string();
-        (USER_ROLE + 1..)
-            .zip(ROLES)
-            .find(|(_, n)| *n == name)
-            .map_or(-1, |(r, _)| r)
+        role_names(&ROLES)
     }
 
     /// The list changes as a whole: the Hub holds a few hundred at most.
     fn set_rows(mut self: Pin<&mut Self>, mut rows: Vec<Row>) {
         rows.truncate(usize::try_from(KEEP).unwrap_or_default());
         let unread = i32::try_from(rows.iter().filter(|r| !r.read).count()).unwrap_or(i32::MAX);
+        status_led::notifications(
+            rows.iter()
+                .filter_map(|r| Some((r.timestamp_ms / 1000, r.light()?))),
+        );
         let count = i32::try_from(rows.len()).unwrap_or(i32::MAX);
         let mut list = QList::<QVariant>::default();
         for row in &rows {
@@ -653,21 +795,40 @@ impl Notifications {
         // it a reply being typed.
         if let Some(edits) = edits(&self.rows, &rows) {
             let root = QModelIndex::default();
-            for edit in edits {
+            let mut edits = edits.into_iter().peekable();
+            while let Some(edit) = edits.next() {
                 match edit {
-                    Edit::Remove(i) => {
-                        let at = i32::try_from(i).unwrap_or(i32::MAX);
-                        self.as_mut().begin_remove_rows(&root, at, at);
-                        self.as_mut().rust_mut().rows.remove(i);
+                    // Removals come last row first: a run of them is one
+                    // removal, so clearing the Hub lays it out once.
+                    Edit::Remove(hi) => {
+                        let mut lo = hi;
+                        while let Some(&Edit::Remove(next)) = edits.peek() {
+                            if next + 1 != lo {
+                                break;
+                            }
+                            lo = next;
+                            edits.next();
+                        }
+                        let (top, bottom) = (
+                            i32::try_from(lo).unwrap_or(i32::MAX),
+                            i32::try_from(hi).unwrap_or(i32::MAX),
+                        );
+                        for row in &self.rows[lo..=hi] {
+                            self.restack(Some(row), None);
+                        }
+                        self.as_mut().begin_remove_rows(&root, top, bottom);
+                        self.as_mut().rust_mut().rows.drain(lo..=hi);
                         self.as_mut().end_remove_rows();
                     }
                     Edit::Insert(i) => {
+                        self.restack(None, Some(&rows[i]));
                         let at = i32::try_from(i).unwrap_or(i32::MAX);
                         self.as_mut().begin_insert_rows(&root, at, at);
                         self.as_mut().rust_mut().rows.insert(i, rows[i].clone());
                         self.as_mut().end_insert_rows();
                     }
                     Edit::Change(i) => {
+                        self.restack(Some(&self.rows[i]), Some(&rows[i]));
                         self.as_mut().rust_mut().rows[i].clone_from(&rows[i]);
                         let at = self.index(i32::try_from(i).unwrap_or(i32::MAX), 0, &root);
                         self.as_mut().data_changed(&at, &at, &QList::default());
@@ -675,9 +836,15 @@ impl Notifications {
                 }
             }
         } else {
+            if let Some(model) = model(self.stacks) {
+                model.reset(&rows);
+            }
             self.as_mut().begin_reset_model();
             self.as_mut().rust_mut().rows = rows;
             self.as_mut().end_reset_model();
+        }
+        if let Some(model) = model(self.stacks) {
+            model.sync();
         }
         let mut rust = self.as_mut().rust_mut();
         rust.count = count;
@@ -687,6 +854,30 @@ impl Notifications {
         if self.unread_count != unread {
             self.as_mut().rust_mut().unread_count = unread;
             self.unread_count_changed();
+        }
+    }
+
+    /// The lock screen's stacks follow each row that goes, comes or changes.
+    fn restack(&self, gone: Option<&Row>, new: Option<&Row>) {
+        let Some(mut model) = model(self.stacks) else {
+            return;
+        };
+        let mut rust = model.as_mut().rust_mut();
+        if let Some(row) = gone {
+            rust.stacks.remove(stacks::app(&row.app_id), row.id);
+        }
+        if let Some(row) = new.filter(|r| r.on_lock_screen()) {
+            rust.stacks.insert(Card::from(row));
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `stacks` outlives this object: main.cpp parents it to it.
+    unsafe fn set_stacks(mut self: Pin<&mut Self>, stacks: *mut NotificationStacks) {
+        self.as_mut().rust_mut().stacks = NonNull::new(stacks);
+        if let Some(model) = model(self.stacks) {
+            model.reset(&self.rows);
         }
     }
 
@@ -704,7 +895,8 @@ impl Notifications {
             self.rows
                 .iter()
                 .filter(|r| r.app_id == app && !r.read)
-                .count(),
+                .map(|r| i64::from(r.events()))
+                .sum::<i64>(),
         )
         .unwrap_or(i32::MAX)
     }
@@ -818,18 +1010,34 @@ impl Notifications {
                 .collect(),
         );
         let ongoing = n.hints.contains_key("value");
-        // Progress moves the row it replaces, without a new banner or sound.
-        if ongoing && n.replaces_id > 0 {
-            if let Some(at) = self
+        // An update replaces its row where it stands, as the spec has it:
+        // never closed and posted again, which flashed it off the Hub.
+        if n.replaces_id > 0 {
+            let id = i64::from(n.replaces_id);
+            if let Some(old) = self
                 .rows
                 .iter()
-                .position(|r| r.id == i64::from(n.replaces_id) && r.ongoing())
+                .find(|r| r.id == id && r.app_id == n.app_id)
+                .cloned()
             {
-                let mut rows = self.rows.clone();
-                let row = &mut rows[at];
-                (row.title, row.body, row.icon, row.actions, row.hints) =
-                    (n.summary, n.body, n.icon, actions, n.hints);
-                self.as_mut().set_rows(rows);
+                let mut hints = n.hints;
+                hints.insert("expire_timeout".into(), json!(n.expire_timeout));
+                let mut row = Row {
+                    title: n.summary,
+                    body: n.body,
+                    icon: n.icon,
+                    actions,
+                    hints,
+                    ..old
+                };
+                if row.alerts_again() {
+                    (row.read, row.timestamp_ms) = (false, clock::now() * 1000);
+                    self.as_mut().update(row.clone(), true);
+                    let priority = priority_of(&row.hints);
+                    self.as_mut().announce(&row, priority);
+                } else {
+                    self.as_mut().update(row, false);
+                }
                 return n.replaces_id;
             }
         }
@@ -869,7 +1077,8 @@ impl Notifications {
         if let Some(tag) = n.hints.get("tag").and_then(Json::as_str) {
             self.as_mut().dismiss_tagged(&q(&n.app_id), &q(tag));
         }
-        let now = clock::now();
+        let seen = seen_at(&n.hints, clock::now());
+        let now = seen.unwrap_or_else(clock::now);
         let mut hints = n.hints;
         hints.insert("expire_timeout".into(), json!(n.expire_timeout));
         let category = hints
@@ -877,11 +1086,7 @@ impl Notifications {
             .and_then(Json::as_str)
             .unwrap_or("general")
             .to_owned();
-        let priority = match hints.get("urgency").and_then(Json::as_i64) {
-            Some(0) => 0,
-            Some(2) => 3,
-            _ => 1,
-        };
+        let priority = priority_of(&hints);
         let stored = self.store.as_ref().filter(|_| n.keep).and_then(|db| {
             db.execute(
                 "INSERT INTO notifications (app_id, title, body, icon, timestamp, read, dismissed, category, priority, actions, metadata) VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, ?7, ?8, ?9)",
@@ -911,26 +1116,92 @@ impl Notifications {
             actions,
             hints,
         };
-        let shown = variant::map(&row.to_json());
-        let quiet = row.hint("suppress-sound").as_bool().unwrap_or(false);
         let mut rows = self.rows.clone();
-        rows.insert(0, row);
+        rows.insert(0, row.clone());
         self.as_mut().set_rows(rows);
-        // Progress is for the Hub; it doesn't call for attention.
-        if !ongoing {
-            self.as_mut().notification_received(&shown);
-            if !self.is_dnd_enabled {
-                if !quiet {
-                    audio::notification_sound();
-                }
-                settings::with(|s| {
-                    if *s.vibration_enabled() {
-                        haptics::vibrate(&[50, 100, 50].map(OwnedValue::from));
-                    }
-                });
-            }
+        // Progress is for the Hub, and a repeat was news once; neither calls
+        // for attention.
+        if !ongoing && seen.is_none() {
+            self.as_mut().announce(&row, priority);
         }
         u32::try_from(id).unwrap_or_default()
+    }
+
+    /// The banner, and beyond it, unless low-urgency, a sound and a buzz.
+    fn announce(mut self: Pin<&mut Self>, row: &Row, priority: i32) {
+        let quiet = row.hint("suppress-sound").as_bool().unwrap_or(false);
+        let mut shown = row.to_json();
+        // Sounds, so it may light the screen.
+        shown["alerts"] = json!(!self.is_dnd_enabled && priority > 0 && !quiet);
+        self.as_mut().notification_received(&variant::map(&shown));
+        if !self.is_dnd_enabled && priority > 0 {
+            if !quiet {
+                audio::notification_sound();
+            }
+            settings::with(|s| {
+                if *s.vibration_enabled() {
+                    haptics::vibrate(&[50, 100, 50].map(OwnedValue::from));
+                }
+            });
+        }
+    }
+
+    /// `row` in place of the one with its id: at once when `now`, else no
+    /// sooner than `UPDATE_EVERY` after the last, with the newest content.
+    fn update(mut self: Pin<&mut Self>, row: Row, now: bool) {
+        let id = row.id;
+        let at = Instant::now();
+        let last = self.updates.get(&id).map(|(t, _)| *t);
+        if let Some(due) = held_until(last, at).filter(|_| !now) {
+            let waiting = self
+                .as_mut()
+                .rust_mut()
+                .updates
+                .get_mut(&id)
+                .and_then(|(_, held)| held.replace(row))
+                .is_some();
+            if !waiting {
+                io::spawn(async move {
+                    async_io::Timer::at(due).await;
+                    with(move |n| n.show_held(id));
+                });
+            }
+            return;
+        }
+        self.as_mut().rust_mut().updates.insert(id, (at, None));
+        self.show_update(row);
+    }
+
+    fn show_held(mut self: Pin<&mut Self>, id: i64) {
+        let held = self
+            .as_mut()
+            .rust_mut()
+            .updates
+            .get_mut(&id)
+            .and_then(|(t, held)| {
+                *t = Instant::now();
+                held.take()
+            });
+        if let Some(row) = held {
+            self.show_update(row);
+        }
+    }
+
+    fn show_update(self: Pin<&mut Self>, row: Row) {
+        let Some(at) = self.rows.iter().position(|r| r.id == row.id) else {
+            return;
+        };
+        if let Some(db) = &self.store {
+            db.execute(
+                "UPDATE notifications SET title = ?1, body = ?2, icon = ?3, timestamp = ?4, read = ?5, actions = ?6, metadata = ?7 WHERE id = ?8",
+                rusqlite::params![row.title, row.body, row.icon, row.timestamp_ms / 1000, row.read, row.actions.to_string(), Json::Object(row.hints.clone()).to_string(), row.id],
+            )
+            .map_err(|e| log::warn("notifications", format_args!("update not kept: {e}")))
+            .ok();
+        }
+        let mut rows = self.rows.clone();
+        rows[at] = row;
+        self.set_rows(rows);
     }
 
     /// Gone from the Hub and the history; `reason` closes it on the bus too.
@@ -945,6 +1216,7 @@ impl Notifications {
         let mut rows = self.rows.clone();
         rows.remove(at);
         self.as_mut().rust_mut().senders.remove(&id);
+        self.as_mut().rust_mut().updates.remove(&id);
         self.as_mut().set_rows(rows);
         self.as_mut()
             .notification_dismissed(i32::try_from(id).unwrap_or_default());
@@ -984,15 +1256,33 @@ impl Notifications {
         self.dismiss(i64::from(id), Some(2));
     }
 
+    /// All at once: one write and one change of the list, where one by one
+    /// rebuilt the list and its bindings for each and held the shell still.
     fn dismiss_all_notifications(mut self: Pin<&mut Self>) {
-        let ids: Vec<i64> = self
-            .rows
-            .iter()
-            .filter(|r| !r.ongoing())
-            .map(|r| r.id)
-            .collect();
+        let (kept, gone): (Vec<Row>, Vec<Row>) =
+            self.rows.iter().cloned().partition(Row::stays_on_clear);
+        if gone.is_empty() {
+            return;
+        }
+        let ids: Vec<i64> = gone.iter().map(|r| r.id).collect();
+        if let Some(db) = &self.store {
+            let marks = vec!["?"; ids.len()].join(",");
+            db.execute(
+                &format!("UPDATE notifications SET dismissed = 1 WHERE id IN ({marks})"),
+                rusqlite::params_from_iter(&ids),
+            )
+            .ok();
+        }
+        for id in &ids {
+            self.as_mut().rust_mut().senders.remove(id);
+        }
+        self.as_mut().set_rows(kept);
         for id in ids {
-            self.as_mut().dismiss(id, Some(2));
+            self.as_mut()
+                .notification_dismissed(i32::try_from(id).unwrap_or_default());
+            if let Ok(id) = u32::try_from(id) {
+                emit("NotificationClosed", (id, 2_u32));
+            }
         }
     }
 
@@ -1053,6 +1343,7 @@ impl Notifications {
                 modem::dial(number);
                 deep_link("phone", "", &json!({}));
             }
+            ("usb", mode) => usb::choose(mode),
             ("phone", "message") => {
                 deep_link("messages", "conversation", &json!({"number": number}));
             }
@@ -1094,6 +1385,175 @@ impl Notifications {
     }
 }
 
+fn role_names(names: &[&str]) -> QHash<QHashPair_i32_QByteArray> {
+    let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
+    for (role, name) in (USER_ROLE + 1..).zip(names) {
+        roles.insert(role, QByteArray::from(*name));
+    }
+    roles
+}
+
+/// The stacks `set_stacks` was handed.
+fn model<'a>(
+    stacks: Option<NonNull<NotificationStacks>>,
+) -> Option<Pin<&'a mut NotificationStacks>> {
+    // SAFETY: set_stacks's contract keeps it alive, and only the GUI thread
+    // touches it; it is never moved, being a QObject.
+    stacks.map(|mut p| unsafe { Pin::new_unchecked(p.as_mut()) })
+}
+
+impl From<&Row> for Card {
+    fn from(row: &Row) -> Self {
+        Self {
+            id: row.id,
+            app_id: stacks::app(&row.app_id).to_owned(),
+            icon: if row.icon.is_empty() {
+                "bell".to_owned()
+            } else {
+                row.icon.clone()
+            },
+            title: row.title.clone(),
+            body: row.body.clone(),
+            timestamp_ms: row.timestamp_ms,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct NotificationStacksRust {
+    open_app: QString,
+    active: bool,
+    stacks: Stacks,
+    rows: Vec<Shown>,
+}
+
+const STACK_ROLES: [&str; 8] = [
+    "notifId",
+    "appId",
+    "icon",
+    "title",
+    "body",
+    "timestamp",
+    "stackIndex",
+    "stackSize",
+];
+
+impl NotificationStacks {
+    fn row_count(&self, parent: &QModelIndex) -> i32 {
+        if parent.is_valid() {
+            0
+        } else {
+            i32::try_from(self.rows.len()).unwrap_or(i32::MAX)
+        }
+    }
+
+    fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
+        let Some(shown) = usize::try_from(index.row())
+            .ok()
+            .and_then(|i| self.rows.get(i))
+        else {
+            return QVariant::default();
+        };
+        let card = &shown.card;
+        let text = |s: &str| QVariant::from(&q(s));
+        let int = |n: usize| QVariant::from(&i32::try_from(n).unwrap_or(i32::MAX));
+        match role - USER_ROLE - 1 {
+            0 => QVariant::from(&i32::try_from(card.id).unwrap_or_default()),
+            1 => text(&card.app_id),
+            2 => text(&card.icon),
+            3 => text(&card.title),
+            4 => text(&card.body),
+            5 => QVariant::from(&card.timestamp_ms),
+            6 => int(shown.index),
+            7 => int(shown.size),
+            _ => QVariant::default(),
+        }
+    }
+
+    #[allow(clippy::unused_self, reason = "a QAbstractListModel override")]
+    fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
+        role_names(&STACK_ROLES)
+    }
+
+    fn set_open_app(mut self: Pin<&mut Self>, app: &QString) {
+        if self.open_app != *app {
+            self.as_mut().rust_mut().open_app = app.clone();
+            self.as_mut().open_app_changed();
+            self.sync();
+        }
+    }
+
+    fn set_active(mut self: Pin<&mut Self>, active: bool) {
+        if self.active != active {
+            self.as_mut().rust_mut().active = active;
+            self.as_mut().active_changed();
+            self.sync();
+        }
+    }
+
+    fn ids(&self, app: &QString) -> QList<i32> {
+        let mut ids = QList::default();
+        for id in self.stacks.ids(&app.to_string()) {
+            ids.append(i32::try_from(id).unwrap_or_default());
+        }
+        ids
+    }
+
+    fn reset(self: Pin<&mut Self>, rows: &[Row]) {
+        let mut rust = self.rust_mut();
+        rust.stacks.clear();
+        for row in rows.iter().filter(|r| r.on_lock_screen()) {
+            rust.stacks.insert(Card::from(row));
+        }
+    }
+
+    /// The cards in line with the stacks, row by row: a card already made
+    /// stays (C9).
+    fn sync(mut self: Pin<&mut Self>) {
+        if !self.active {
+            return;
+        }
+        if !self.open_app.is_empty() && !self.stacks.has(&self.open_app.to_string()) {
+            self.as_mut().rust_mut().open_app = QString::default();
+            self.as_mut().open_app_changed();
+        }
+        let new = self.stacks.shown(&self.open_app.to_string());
+        let root = QModelIndex::default();
+        let at = |i: usize| i32::try_from(i).unwrap_or(i32::MAX);
+        for op in stacks::ops(&self.rows, &new) {
+            match op {
+                Op::Remove(i) => {
+                    self.as_mut().begin_remove_rows(&root, at(i), at(i));
+                    self.as_mut().rust_mut().rows.remove(i);
+                    self.as_mut().end_remove_rows();
+                }
+                Op::Insert(i) => {
+                    self.as_mut().begin_insert_rows(&root, at(i), at(i));
+                    self.as_mut().rust_mut().rows.insert(i, new[i].clone());
+                    self.as_mut().end_insert_rows();
+                }
+                Op::Move(from, to) => {
+                    if self
+                        .as_mut()
+                        .begin_move_rows(&root, at(from), at(from), &root, at(to))
+                    {
+                        let mut rust = self.as_mut().rust_mut();
+                        let row = rust.rows.remove(from);
+                        rust.rows.insert(to, row);
+                        self.as_mut().end_move_rows();
+                    }
+                }
+                Op::Change(i) => {
+                    self.as_mut().rust_mut().rows[i].clone_from(&new[i]);
+                    let index = self.index(at(i), 0, &root);
+                    self.as_mut()
+                        .data_changed(&index, &index, &QList::default());
+                }
+            }
+        }
+    }
+}
+
 fn deep_link(app_id: &str, route: &str, params: &Json) {
     let (app, route, params) = (q(app_id), q(route), q(&params.to_string()));
     tasks::with(move |t| {
@@ -1124,7 +1584,12 @@ fn open(row: &Row) {
         }
         _ => {}
     }
-    if let Some(app) = installed(&[&row.app_id]) {
+    let entry = row
+        .hint("desktop-entry")
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(app) = installed(&[&row.app_id, &entry]) {
         return deep_link(&app, "", &json!({}));
     }
     // An Android or desktop app the catalogue does not list: its window, or
@@ -1151,7 +1616,11 @@ where
     B: serde::Serialize + zbus::DynamicType + Send + Sync + 'static,
 {
     io::spawn(async move {
-        let Some(bus) = SERVER_BUS.get() else {
+        let Some(bus) = SERVER_BUS
+            .lock()
+            .unwrap_or_else(|_| std::process::abort())
+            .clone()
+        else {
             return;
         };
         if let Err(e) = bus
@@ -1244,6 +1713,40 @@ struct Server {
     qt: Qt,
 }
 
+/// The text of a "body-markup" string: tags dropped, entities resolved.
+fn plain_text(markup: &str) -> String {
+    let mut text = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(open) = rest.find('<') {
+        let tag = &rest[open + 1..];
+        let named = tag
+            .trim_start_matches('/')
+            .starts_with(|c: char| c.is_ascii_alphabetic());
+        if let Some(close) = tag.find('>').filter(|_| named) {
+            text.push_str(&rest[..open]);
+            if tag[..close]
+                .trim_end_matches('/')
+                .trim()
+                .eq_ignore_ascii_case("br")
+            {
+                text.push('\n');
+            }
+            rest = &tag[close + 1..];
+        } else {
+            text.push_str(&rest[..=open]);
+            rest = tag;
+        }
+    }
+    text.push_str(rest);
+    let entity = |e: &str| {
+        quick_xml::escape::resolve_xml_entity(e).or_else(|| (e == "nbsp").then_some("\u{a0}"))
+    };
+    match quick_xml::escape::unescape_with(&text, entity) {
+        Ok(std::borrow::Cow::Owned(resolved)) => resolved,
+        _ => text,
+    }
+}
+
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     #[allow(clippy::too_many_arguments, reason = "the spec's signature")]
@@ -1294,8 +1797,8 @@ impl Server {
             app_id,
             replaces_id,
             icon,
-            summary,
-            body,
+            summary: plain_text(&summary),
+            body: plain_text(&body),
             actions: actions
                 .as_chunks::<2>()
                 .0
@@ -1347,32 +1850,39 @@ impl Server {
 }
 
 /// Takes org.freedesktop.Notifications, and closes the progress of senders
-/// that leave the bus.
+/// that leave the bus. A connection the bus closes is replaced.
 fn serve(qt: Qt) {
     io::spawn(async move {
-        let served = async {
-            let bus = zbus::Connection::session().await?;
-            bus.object_server()
-                .at(PATH, Server { qt: qt.clone() })
-                .await?;
-            bus.request_name(NAME).await?;
-            SERVER_BUS.set(bus.clone()).ok();
-            let mut changes = fdo::DBusProxy::new(&bus)
-                .await?
-                .receive_name_owner_changed()
-                .await?;
-            while let Some(change) = changes.next().await {
-                if let Ok(args) = change.args() {
-                    if args.new_owner().is_none() {
-                        let name = args.name().to_string();
-                        qt.queue(move |n| n.sender_gone(&name)).ok();
+        loop {
+            let served = async {
+                let bus = zbus::Connection::session().await?;
+                bus.object_server()
+                    .at(PATH, Server { qt: qt.clone() })
+                    .await?;
+                bus.request_name(NAME).await?;
+                *SERVER_BUS.lock().unwrap_or_else(|_| std::process::abort()) = Some(bus.clone());
+                let mut changes = fdo::DBusProxy::new(&bus)
+                    .await?
+                    .receive_name_owner_changed()
+                    .await?;
+                while let Some(change) = changes.next().await {
+                    if let Ok(args) = change.args() {
+                        if args.new_owner().is_none() {
+                            let name = args.name().to_string();
+                            qt.queue(move |n| n.sender_gone(&name)).ok();
+                        }
                     }
                 }
+                zbus::Result::Ok(())
+            };
+            if let Err(e) = served.await {
+                return log::warn("notifications", format_args!("cannot serve {NAME}: {e}"));
             }
-            zbus::Result::Ok(())
-        };
-        if let Err(e) = served.await {
-            log::warn("notifications", format_args!("cannot serve {NAME}: {e}"));
+            log::warn(
+                "notifications",
+                format_args!("LOST {NAME}'s connection; reconnecting"),
+            );
+            async_io::Timer::after(Duration::from_secs(1)).await;
         }
     });
 }
@@ -1415,6 +1925,28 @@ enum Edit {
 
 /// The removals (back to front), then the insertions and changes (front to
 /// back) that make `old` into `new`; `None` if kept rows changed order.
+/// The Hub's priority for the freedesktop urgency hint.
+/// When the person was first shown a notification its sender posts again
+/// (`x-marathon-seen`, ms since the epoch), in seconds no later than `now`.
+fn seen_at(hints: &serde_json::Map<String, Json>, now: i64) -> Option<i64> {
+    let at = hints.get("x-marathon-seen")?.as_i64()?;
+    Some((at / 1000).clamp(0, now))
+}
+
+fn priority_of(hints: &serde_json::Map<String, Json>) -> i32 {
+    match hints.get("urgency").and_then(Json::as_i64) {
+        Some(0) => 0,
+        Some(2) => 3,
+        _ => 1,
+    }
+}
+
+/// When an update arriving at `now` may show, if not at once: `UPDATE_EVERY`
+/// after the last one shown at `last`.
+fn held_until(last: Option<Instant>, now: Instant) -> Option<Instant> {
+    last.map(|t| t + UPDATE_EVERY).filter(|due| *due > now)
+}
+
 fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
     let new_at: HashMap<i64, usize> = new.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     let old_at: HashMap<i64, usize> = old.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
@@ -1448,9 +1980,148 @@ fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::{
-        app_from_cgroup, edits, retain_source_name, source_summaries, Edit, Row, SOURCE_NAME,
+        app_from_cgroup, edits, held_until, installed_in, plain_text, retain_source_name, seen_at,
+        source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
     };
+    use crate::apps::App;
     use serde_json::json;
+
+    #[test]
+    fn an_id_ending_in_desktop_is_found_as_it_is() {
+        let app = |id: &str, name: &str| App {
+            id: id.into(),
+            name: name.into(),
+            ..App::default()
+        };
+        let all = [
+            app("org.telegram.desktop", "Telegram"),
+            app("org.gnome.Fractal", "Fractal"),
+        ];
+        let found = |c: &[&str]| installed_in(&all, c);
+        assert_eq!(
+            found(&["org.telegram.desktop"]).as_deref(),
+            Some("org.telegram.desktop")
+        );
+        assert_eq!(
+            found(&["org.gnome.Fractal.desktop"]).as_deref(),
+            Some("org.gnome.Fractal")
+        );
+        assert_eq!(
+            found(&["", "fractal"]).as_deref(),
+            Some("org.gnome.Fractal")
+        );
+        assert_eq!(found(&["Telegram Desktop"]), None);
+    }
+
+    #[test]
+    fn a_repeat_keeps_the_time_it_was_first_shown() {
+        let hints = |value: serde_json::Value| value.as_object().unwrap().clone();
+        assert_eq!(seen_at(&hints(json!({})), 2_000), None);
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": 1_500_999})), 2_000),
+            Some(1_500)
+        );
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": 9_000_000})), 2_000),
+            Some(2_000)
+        );
+        assert_eq!(
+            seen_at(&hints(json!({"x-marathon-seen": "x"})), 2_000),
+            None
+        );
+    }
+
+    #[test]
+    fn an_update_in_place_is_one_change_not_a_removal_and_a_post() {
+        let row = |id: i64, body: &str| Row {
+            id,
+            body: body.into(),
+            ..Row::default()
+        };
+        let old = [row(9, "Syncing 1 of 40"), row(8, "")];
+        let new = [row(9, "Syncing 2 of 40"), row(8, "")];
+        assert!(matches!(
+            edits(&old, &new).as_deref(),
+            Some([Edit::Change(0)])
+        ));
+    }
+
+    #[test]
+    fn only_a_plain_update_calls_for_attention_again() {
+        let row = |hints: serde_json::Value| Row {
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert!(row(json!({"category": "im.received"})).alerts_again());
+        assert!(!row(json!({"resident": true})).alerts_again());
+        assert!(!row(json!({"value": 40})).alerts_again());
+        assert!(!row(json!({"suppress-sound": true})).alerts_again());
+    }
+
+    #[test]
+    fn updates_show_at_most_every_update_interval() {
+        let t = std::time::Instant::now();
+        assert_eq!(held_until(None, t), None);
+        let soon = t + UPDATE_EVERY / 3;
+        assert_eq!(held_until(Some(t), soon), Some(t + UPDATE_EVERY));
+        assert_eq!(held_until(Some(t), t + UPDATE_EVERY), None);
+    }
+
+    #[test]
+    fn clearing_the_hub_keeps_progress_and_resident_rows() {
+        let row = |hints: serde_json::Value| Row {
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert!(row(json!({"resident": true, "tag": "usb"})).stays_on_clear());
+        assert!(row(json!({"value": 40})).stays_on_clear());
+        assert!(!row(json!({"resident": false})).stays_on_clear());
+        assert!(!row(json!({"category": "im.received"})).stays_on_clear());
+    }
+
+    #[test]
+    fn the_lock_screen_shows_unread_events_not_states() {
+        let row = |hints: serde_json::Value| Row {
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert!(row(json!({"category": "email.arrived"})).on_lock_screen());
+        assert!(row(json!({"resident": false})).on_lock_screen());
+        assert!(!row(json!({"resident": true, "tag": "usb"})).on_lock_screen());
+        let read = Row {
+            read: true,
+            ..row(json!({}))
+        };
+        assert!(!read.on_lock_screen());
+    }
+
+    #[test]
+    fn a_missed_call_lights_the_status_led_blue_and_a_state_lights_nothing() {
+        use crate::status_led::Kind;
+        let row = |hints: serde_json::Value| Row {
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert_eq!(row(json!({"category": "call"})).light(), Some(Kind::Call));
+        assert_eq!(
+            row(json!({"category": "message"})).light(),
+            Some(Kind::Notification)
+        );
+        assert_eq!(row(json!({})).light(), Some(Kind::Notification));
+        for quiet in [
+            json!({"category": "system"}),
+            json!({"urgency": 0}),
+            json!({"value": 40}),
+            json!({"resident": true}),
+        ] {
+            assert_eq!(row(quiet).light(), None);
+        }
+        let read = Row {
+            read: true,
+            ..row(json!({"category": "call"}))
+        };
+        assert_eq!(read.light(), None);
+    }
 
     #[test]
     fn rows_change_in_place_without_a_reset() {
@@ -1530,5 +2201,30 @@ mod tests {
             Some("org.kde.kate")
         );
         assert_eq!(app_from_cgroup("/user.slice/session.scope"), None);
+    }
+
+    #[test]
+    fn markup_becomes_plain_text() {
+        assert_eq!(
+            plain_text("Reposted &quot;Watches&quot;"),
+            "Reposted \"Watches\""
+        );
+        assert_eq!(
+            plain_text("<b>Ann</b>: it&#8217;s &lt;3 &amp; more"),
+            "Ann: it\u{2019}s <3 & more"
+        );
+        assert_eq!(plain_text("one<br/>two<br>three"), "one\ntwo\nthree");
+        assert_eq!(
+            plain_text("<a href=\"x\">link</a>&nbsp;&#x1F600;"),
+            "link\u{a0}\u{1F600}"
+        );
+    }
+
+    #[test]
+    fn plain_text_is_left_alone() {
+        assert_eq!(plain_text("a < b > c"), "a < b > c");
+        assert_eq!(plain_text("Tom & Jerry"), "Tom & Jerry");
+        assert_eq!(plain_text("5 <3"), "5 <3");
+        assert_eq!(plain_text("an &unknown; entity"), "an &unknown; entity");
     }
 }

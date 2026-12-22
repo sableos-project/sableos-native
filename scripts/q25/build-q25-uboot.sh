@@ -27,9 +27,9 @@ a5270a2635bf07bff2cd3d90742c3bd7b5ee8751feaecd0a8c6ea8bae732fc29 cross-gcc/15.2.
 00626465dbfa03135d0eea6f13e1dce687b2fb0659abeb2142b23c1a0c017b91 cross-binutils/2.44/1.fc42/aarch64/binutils-aarch64-linux-gnu-2.44-1.fc42.aarch64.rpm
 f610a2b8ce2072369ddeb8d9475f8b27ac294ec1a13b0ca8b4fb4a6587552503 cross-binutils/2.44/1.fc42/noarch/cross-binutils-common-2.44-1.fc42.noarch.rpm
 "
-# "U-Boot 2025.10-rc5-g11b7b36cf6c2-dirty (Nov 03 2026 - 17:11:19 +0000)"
-SOURCE_DATE_EPOCH=1793725879
-UBOOT_SHA256=cc0f5e5258aa5dbb22d5b81a419e82e60f10ed289f21a15891459cd3f29200ba
+# "U-Boot 2025.10-rc5-g11b7b36cf6c2-dirty (Dec 08 2026 - 00:00:00 +0000)"
+SOURCE_DATE_EPOCH=1796688000
+UBOOT_SHA256=89f295a9a33b49be47c7ebbeeed37f3cb82502c3d44110ae1f780c2ddb4c9a33
 
 # The build is pinned to that binary: one already there is it.
 if [ -f "$OUT/src/gimme-uboot.py" ] &&

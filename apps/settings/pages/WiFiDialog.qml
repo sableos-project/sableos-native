@@ -32,7 +32,8 @@ Dialog {
             Label {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
-                text: (dialog.secured ? SettingsController.wifiDialogSecurity : qsTr("Open")) + " · " + qsTr("%1 signal").arg(Logic.signalQuality(SettingsController.wifiDialogStrength))
+                // A join code gives no signal strength (0).
+                text: (dialog.secured ? SettingsController.wifiDialogSecurity : qsTr("Open")) + (SettingsController.wifiDialogStrength > 0 ? " · " + qsTr("%1 signal").arg(Logic.signalQuality(SettingsController.wifiDialogStrength)) : "")
                 color: Theme.secondaryHighlightColor
             }
             Label {
@@ -66,7 +67,7 @@ Dialog {
                 text: qsTr("This network is not secured. Others nearby may see what you send.")
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
             }
         }
     }

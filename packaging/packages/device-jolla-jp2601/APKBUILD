@@ -1,0 +1,45 @@
+# JP2601 deviceinfo and kernel command line. The kernel is the SoC's
+# (linux-mt6858); scripts/build-image.sh builds the one named here.
+#
+# The command line: splash comes first (the initramfs takes the first splash
+# word it finds); Plymouth uses simpledrm, the only display driver; fbcon
+# leaves VT1, so with no DRM master after Plymouth lets go it cannot put its
+# frame back over the shell's. Errors only on the console (loglevel 3).
+# Unused clocks and power domains are turned off: linux-mt6858 r19 holds
+# the ones the bootloader runs for blocks without DT clocks.
+pkgname=device-jolla-jp2601
+pkgdesc="Jolla Phone (2026)"
+pkgver=1
+pkgrel=8
+url="https://github.com/patrickjquinn/Marathon-Shell"
+license="MIT"
+arch="aarch64"
+options="!check !archcheck"
+_kernel=linux-mt6858
+depends="
+	$_kernel>=7.4.0_rc4_git20261124-r44
+	postmarketos-base
+	systemd-boot
+	python3
+"
+makedepends="devicepkg-dev"
+source="
+	deviceinfo
+	kernel-cmdline.conf
+	spidev.conf
+"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+	install -Dm644 "$srcdir/spidev.conf" "$pkgdir/usr/lib/modprobe.d/spidev.conf"
+}
+
+sha512sums="
+ea7bb17bca5ac9bed9d96346047f3bcc5d2dec0cf9bdd9c14a73157c4445cd92512e6c422fd92d1bab819407be9becfa9a3f16ed1b83d4d1598298d56fd14d54  deviceinfo
+da99542d8783ac0b53ae2dbe94e9a867f34c90f6a6b98331a4969b8a57bb51c31ff6ea1344667337ca25c3e986bc4ce313e3d7d91a2b9541d8eb6547f3ab98bc  kernel-cmdline.conf
+5bb505cbd295da9f4e40e3fe07632aa83affd408377e212152976d275c7cbf43471300340504e230ce56078e75f9f57a9031d05b446759e62ea9a5d0cd19ea43  spidev.conf
+"

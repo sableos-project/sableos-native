@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::process::Command as Process;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use async_channel::{Receiver, Sender};
 use cxx_qt::{CxxQtType, Threading};
@@ -18,7 +18,9 @@ use zbus::message::Header;
 use zbus::{DynamicType, OwnedVariant as OwnedValue};
 
 use crate::ipc::{self, value, State};
-use crate::{haptics, io, log, settings};
+use crate::{haptics, io, log, privacy, settings};
+
+mod looped;
 
 #[cxx_qt::bridge(namespace = "marathon")]
 pub mod qobject {
@@ -26,6 +28,8 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
     }
 
     extern "RustQt" {
@@ -38,6 +42,8 @@ pub mod qobject {
         /// Each stream a map of streamId, name, appName, volume, muted and
         /// mediaClass.
         #[qproperty(QList_QVariant, streams, READ, NOTIFY)]
+        /// "wired" or "bluetooth" while audio goes to headphones, else "".
+        #[qproperty(QString, output, READ, NOTIFY)]
         type Audio = super::AudioRust;
 
         /// A sink the shell knew changed its level: not a first report,
@@ -79,6 +85,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "playAlarmSound"]
         fn play_alarm_sound(self: &Audio);
+        /// An alarm's sound: "default" the alarm sound, "timer" the timer
+        /// sound, else a file.
+        #[qinvokable]
+        #[cxx_name = "ringAlarm"]
+        fn ring_alarm(self: &Audio, sound: &QString);
         #[qinvokable]
         #[cxx_name = "stopAlarmSound"]
         fn stop_alarm_sound(self: &Audio);
@@ -97,6 +108,7 @@ pub struct AudioRust {
     muted: bool,
     is_playing: bool,
     streams: QList<QVariant>,
+    output: QString,
     sink: Sink,
     actor: Option<Sender<Command>>,
     /// Until then a level change is the new default sink settling (a
@@ -158,9 +170,10 @@ impl Sink {
         (self.write_volume(), self.write_muted())
     }
 
-    /// Whether the level of a sink already reported changed.
+    /// Whether the level of a sink already reported changed. Before a
+    /// default sink exists the service's level is no sink's.
     fn report(&mut self, name: &str, volume: f64, muted: bool) -> bool {
-        if name != self.name {
+        if name.is_empty() || name != self.name {
             return false;
         }
         let (before, was_muted) = (self.volume, self.muted);
@@ -216,7 +229,8 @@ pub(crate) fn notification_sound() {
 impl cxx_qt::Initialize for Audio {
     fn initialize(mut self: Pin<&mut Self>) {
         let (tx, rx) = async_channel::bounded(64);
-        io::spawn(run(self.qt_thread(), rx));
+        let qt = self.qt_thread();
+        io::each_session_bus(move |_| run(qt.clone(), rx.clone()));
         let mut rust = self.as_mut().rust_mut();
         rust.volume = rust.sink.volume;
         rust.actor = Some(tx);
@@ -245,11 +259,23 @@ impl cxx_qt::Initialize for Audio {
             .iter()
             .any(|v| std::env::var(v).is_ok_and(|d| d.eq_ignore_ascii_case("marathon")));
         if marathon {
-            settings::with(|s| {
-                let profile = s.audio_profile().to_string();
-                with(move |obj| obj.apply_profile(&profile));
-            });
+            settings::with(|s| profile_changed(s.audio_profile().to_string()));
         }
+    }
+}
+
+/// The profile's mute, whichever control changed it; vibration stays.
+pub(crate) fn profile_changed(profile: String) {
+    with(move |obj| obj.apply_profile(&profile, false));
+}
+
+/// A profile's mute and vibration.
+fn profile_levels(profile: &str) -> Option<(bool, bool)> {
+    match profile {
+        "silent" => Some((true, false)),
+        "vibrate" => Some((true, true)),
+        "normal" | "loud" => Some((false, true)),
+        _ => None,
     }
 }
 
@@ -322,12 +348,19 @@ fn playing() -> std::sync::MutexGuard<'static, Playing> {
 }
 
 /// The arguments of `paplay` for `file` at `level` on `role`'s loopback.
+fn paplay(role: Option<Role>, file: &str, level: f64) -> Vec<String> {
+    let mut args = output(role, level);
+    args.push(file.to_owned());
+    args
+}
+
+/// The level and sink arguments `paplay` and `pacat` share.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "a level in 0..=1"
 )]
-fn paplay(role: Option<Role>, file: &str, level: f64) -> Vec<String> {
+fn output(role: Option<Role>, level: f64) -> Vec<String> {
     let mut args = vec![format!(
         "--volume={}",
         (level.clamp(0.0, 1.0) * 65536.0) as u32
@@ -341,7 +374,6 @@ fn paplay(role: Option<Role>, file: &str, level: f64) -> Vec<String> {
     if let Some(sink) = sink {
         args.push(format!("--device=input.loopback.sink.role.{sink}"));
     }
-    args.push(file.to_owned());
     args
 }
 
@@ -356,7 +388,8 @@ fn local(sound: &str) -> String {
 }
 
 /// Plays `sound` on `role`, over what played there, again and again if it
-/// loops; on the default output where the role has no loopback.
+/// loops; on the default output where the role has no loopback. An Ogg
+/// Vorbis loop streams to one `pacat`, so its repeats have no gap.
 fn play(role: Role, sound: &str, level: f64, looping: bool) {
     let file = local(sound);
     let turn = {
@@ -369,12 +402,30 @@ fn play(role: Role, sound: &str, level: f64, looping: bool) {
         entry.0
     };
     io::spawn(async move {
+        let pcm = if looping {
+            let file = file.clone();
+            blocking::unblock(move || looped::Pcm::decode(&file).map(Arc::new)).await
+        } else {
+            None
+        };
         let mut on_role = role != Role::Preview;
         loop {
-            let args = paplay(on_role.then_some(role), &file, level);
-            let child = match Process::new("paplay").args(&args).spawn() {
+            let sink = on_role.then_some(role);
+            let spawned = match &pcm {
+                Some(pcm) => looped::Player::streaming(
+                    Process::new("pacat")
+                        .args(output(sink, level))
+                        .args(pcm.format()),
+                    Arc::clone(pcm),
+                ),
+                None => Process::new("paplay")
+                    .args(paplay(sink, &file, level))
+                    .spawn()
+                    .map(looped::Player::from),
+            };
+            let child = match spawned {
                 Ok(child) => child,
-                Err(e) => return log::warn("audio", format_args!("paplay: {e}")),
+                Err(e) => return log::warn("audio", format_args!("player: {e}")),
             };
             {
                 let mut playing = playing();
@@ -384,12 +435,11 @@ fn play(role: Role, sound: &str, level: f64, looping: bool) {
                 }
             }
             let started = std::time::Instant::now();
-            let mut child = child;
-            let ok = blocking::unblock(move || child.wait().is_ok_and(|s| s.success())).await;
+            let ok = blocking::unblock(move || child.wait()).await;
             if playing().get(&role).is_none_or(|e| e.0 != turn) {
                 return;
             }
-            // paplay fails at once without the role's sink.
+            // The player fails at once without the role's sink.
             if !ok && on_role && started.elapsed().as_millis() < 500 {
                 on_role = false;
                 continue;
@@ -493,15 +543,20 @@ impl Audio {
         });
     }
 
-    #[allow(clippy::unused_self, reason = "QML calls it on the object")]
     fn play_alarm_sound(&self) {
-        settings::with(|s| {
-            play(
-                Role::Alarm,
-                &s.alarm_sound().to_string(),
-                *s.alarm_volume(),
-                true,
-            );
+        self.ring_alarm(&QString::from("default"));
+    }
+
+    #[allow(clippy::unused_self, reason = "QML calls it on the object")]
+    fn ring_alarm(&self, sound: &QString) {
+        let sound = sound.to_string();
+        settings::with(move |s| {
+            let file = match sound.as_str() {
+                "default" => s.alarm_sound().to_string(),
+                "timer" => s.timer_sound().to_string(),
+                _ => sound,
+            };
+            play(Role::Alarm, &file, *s.alarm_volume(), true);
         });
     }
 
@@ -510,16 +565,17 @@ impl Audio {
         stop(Role::Alarm);
     }
 
-    /// The profile's mute, vibration and, when loud, level.
-    fn apply_profile(mut self: Pin<&mut Self>, profile: &str) {
-        let (muted, vibration) = match profile {
-            "silent" => (true, false),
-            "vibrate" => (true, true),
-            "normal" | "loud" => (false, true),
-            _ => return,
+    /// The profile's mute, vibration and, when loud, level. A session that
+    /// starts in its profile keeps the vibration setting, which Quick
+    /// Settings and Sounds change without changing the profile.
+    fn apply_profile(mut self: Pin<&mut Self>, profile: &str, set_vibration: bool) {
+        let Some((muted, vibration)) = profile_levels(profile) else {
+            return;
         };
         self.as_mut().set_muted(muted);
-        settings::with(move |s| s.set_vibration_enabled(vibration));
+        if set_vibration {
+            settings::with(move |s| s.set_vibration_enabled(vibration));
+        }
         if profile == "loud" {
             self.set_volume(0.9);
         }
@@ -597,6 +653,9 @@ impl Audio {
             self.as_mut().streams_changed();
             set!(self, is_playing, is_playing_changed, !streams.is_empty());
         }
+        if let Some(output) = report.output {
+            set!(self, output, output_changed, QString::from(output.as_str()));
+        }
         set!(self, available, available_changed, report.available);
     }
 }
@@ -614,6 +673,7 @@ struct Report {
     default: Option<String>,
     level: Option<(f64, bool)>,
     streams: Option<Vec<Stream>>,
+    output: Option<String>,
 }
 
 enum Event {
@@ -650,11 +710,28 @@ impl Cache {
         let streams = props
             .get("Streams")
             .and_then(|v| Vec::<Stream>::try_from(v.try_clone().ok()?).ok());
+        let output = props
+            .get("Output")
+            .and_then(|v| v.downcast_ref::<&str>().ok())
+            .map(str::to_owned);
+        if let Some(recording) = props
+            .get("Recording")
+            .and_then(|v| Vec::<(u32, String)>::try_from(v.try_clone().ok()?).ok())
+        {
+            privacy::recording(&recording);
+        }
+        if let Some(filming) = props
+            .get("Filming")
+            .and_then(|v| Vec::<(u32, String)>::try_from(v.try_clone().ok()?).ok())
+        {
+            privacy::filming(&filming);
+        }
         Report {
             available: true,
             default,
             level,
             streams,
+            output,
         }
     }
 }
@@ -765,6 +842,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     }
 }
 
+#[derive(Clone)]
 struct Audio1 {
     qt: Qt,
 }
@@ -850,7 +928,7 @@ impl Audio1 {
         }
         let set = profile.clone();
         settings::with(move |s| s.set_audio_profile(&QString::from(&set)));
-        ipc::on_gui(&self.qt, move |obj| obj.apply_profile(&profile)).await
+        ipc::on_gui(&self.qt, move |obj| obj.apply_profile(&profile, true)).await
     }
 
     async fn play_ringtone(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
@@ -919,18 +997,21 @@ pub async fn call<B: serde::Serialize + DynamicType>(
 
 /// The service is gone: no sink, no streams.
 fn gone(cache: &mut Cache) -> Report {
+    privacy::recording(&[]);
+    privacy::filming(&[]);
     *cache = Cache::default();
     Report {
         available: false,
         default: Some(String::new()),
         level: None,
         streams: Some(Vec::new()),
+        output: Some(String::new()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{paplay, ringer_audible, Role, Sink};
+    use super::{paplay, profile_levels, ringer_audible, Role, Sink};
 
     #[test]
     fn the_profile_and_dnd_decide_the_ringer() {
@@ -988,6 +1069,31 @@ mod tests {
         assert!(!s.report("speaker", 0.6, false));
         s.set_default("headset");
         assert!(!s.report("headset", 0.2, false));
+    }
+
+    #[test]
+    fn levels_before_a_default_sink_are_not_changes() {
+        let mut s = Sink::default();
+        assert!(!s.report("", 0.0, false));
+        assert!(!s.report("", 0.03, false));
+        s.set_default("speaker");
+        assert!(!s.report("speaker", 0.03, false));
+        assert!((s.volume - 0.03).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_profile_change_applies_its_mute() {
+        let mut s = sink("speaker");
+        for (profile, muted) in [
+            ("silent", true),
+            ("normal", false),
+            ("vibrate", true),
+            ("loud", false),
+        ] {
+            let write = profile_levels(profile).and_then(|(mute, _)| s.set_muted(mute));
+            assert_eq!(write, Some(muted), "{profile}");
+        }
+        assert_eq!(profile_levels("party"), None);
     }
 
     #[test]

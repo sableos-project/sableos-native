@@ -126,7 +126,6 @@ Item {
     signal shiftClicked
     signal spaceClicked
     signal layoutSwitchClicked(string layout)
-    signal dismissClicked
     signal cursorKeyClicked(int key)
 
     implicitHeight: layoutColumn.implicitHeight
@@ -166,8 +165,8 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
@@ -199,8 +198,8 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
@@ -257,8 +256,8 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
@@ -356,14 +355,14 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row4
 
-            property real availableWidth: width - spacing * 5
+            property real availableWidth: width - spacing * 4
 
             width: parent.width
             spacing: Math.round(1 * Constants.scaleFactor)
@@ -388,23 +387,13 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.5
+                width: row4.availableWidth * 0.58
                 text: " "
                 //: space bar key label
                 displayText: qsTr("space")
                 isSpecial: true
                 onClicked: {
                     layout.spaceClicked();
-                }
-            }
-
-            Key {
-                width: row4.availableWidth * 0.08
-                text: "dismiss"  // i18n: not user-facing
-                iconName: "chevron-down"
-                isSpecial: true
-                onClicked: {
-                    layout.dismissClicked();
                 }
             }
 

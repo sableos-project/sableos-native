@@ -38,7 +38,8 @@ TestCase {
         doneSpy.clear();
         beat.reset();
         win.requestActivate();
-        tryVerify(() => win.active);
+        // active is also true while a transient parent has focus.
+        tryVerify(() => win.activeFocusItem !== null);
         beat.forceActiveFocus();
     }
 
@@ -83,6 +84,27 @@ TestCase {
         beat.reset();
         findChild(beat, "oobeKeyName7").press();
         compare(beat.enteredPin, "7");
+    }
+
+    // On a tall screen the pad sits centred below the heading, as the lock
+    // screen's does, not under the heading with the bottom half empty.
+    function test_padSitsCentredOnATallScreen() {
+        const group = findChild(beat, "oobePadGroup");
+        const area = group.parent;
+        waitForPolish(group);
+        compare(group.scale, 1);
+        const centre = group.mapToItem(area, 0, group.height / 2).y;
+        verify(Math.abs(centre - area.height / 2) <= 20 * Constants.scaleFactor + 1, centre + " vs " + area.height / 2);
+    }
+
+    function test_padShrinksToFitAShortScreen() {
+        win.height = 600;
+        const group = findChild(beat, "oobePadGroup");
+        tryVerify(() => group.scale < 1);
+        const keypad = findChild(beat, "oobeKeypad");
+        const bottom = keypad.mapToItem(beat, 0, keypad.height).y;
+        verify(bottom <= beat.height + 1, bottom + " > " + beat.height);
+        win.height = 1140;
     }
 
     function test_mismatchShowsMessageAndClearsConfirm() {
@@ -163,5 +185,13 @@ TestCase {
             keyClick(Qt.Key_0 + Number(d));
         compare(Security.firstRunPins, ["123456"]);
         compare(doneSpy.count, 1);
+    }
+
+    // A BlackBerry keyboard's digits, typed without Alt.
+    function test_letterKeysTypeTheirDigits() {
+        for (const k of [Qt.Key_W, Qt.Key_E, Qt.Key_R, Qt.Key_Q, Qt.Key_S, Qt.Key_D, Qt.Key_C])
+            keyClick(k);
+        compare(beat.stage, "confirm");
+        compare(beat.enteredPin, "123459");
     }
 }

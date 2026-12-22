@@ -17,6 +17,12 @@ function sameNumber(a, b) {
     return x.slice(-9) === y.slice(-9);
 }
 
+// Whoever keeps this number among any of theirs.
+function contactFor(contacts, number) {
+    const numbers = c => c.phones && c.phones.length > 0 ? c.phones.map(e => e.value) : [c.phone];
+    return (contacts || []).find(c => c && numbers(c).some(n => sameNumber(n, number))) || null;
+}
+
 function isPhoneNumber(text) {
     return /^\+?[\d\s\-().]+$/.test(text) && digits(text).length >= 3;
 }
@@ -95,6 +101,16 @@ function routeBody(paramsJson) {
     } catch (e) {
         return "";
     }
+}
+
+// A draft with text added to it: kept as it was, the text on a new line,
+// and nothing added twice.
+function withText(draft, text) {
+    const d = (draft || "").trim();
+    const t = text.trim();
+    if (d.includes(t))
+        return d;
+    return d === "" ? t : d + "\n" + t;
 }
 
 function unreadTotal(conversations) {

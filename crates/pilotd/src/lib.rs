@@ -7,6 +7,7 @@
 
 pub mod adapters;
 pub mod calibrate;
+pub mod callers;
 pub mod config;
 pub mod daemon;
 pub mod dbus;
@@ -20,6 +21,7 @@ pub mod localtime;
 pub mod logger;
 pub mod mcp;
 pub mod memory;
+pub mod models;
 pub mod now;
 pub mod onscreen;
 pub mod photo;

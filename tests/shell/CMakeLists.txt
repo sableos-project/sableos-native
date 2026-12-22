@@ -13,6 +13,12 @@ target_link_libraries(test_shell_keyrouting Qt6::Test Qt6::Core)
 target_include_directories(test_shell_keyrouting PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
 add_test(NAME Shell_KeyRouting COMMAND test_shell_keyrouting)
 
+# Settings > Keyboard > Key remapping: which keys may be mapped, and to what
+add_executable(test_shell_keyremap test_keyremap.cpp)
+target_link_libraries(test_shell_keyremap Qt6::Test Qt6::Core)
+target_include_directories(test_shell_keyremap PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
+add_test(NAME Shell_KeyRemap COMMAND test_shell_keyremap)
+
 # System back for native apps: the key per toolkit, and what counts as handled
 add_executable(test_shell_nativeback test_nativeback.cpp)
 target_link_libraries(test_shell_nativeback Qt6::Test Qt6::Core Qt6::Gui)
@@ -36,6 +42,12 @@ add_executable(test_shell_keelcover test_keelcover.cpp)
 target_link_libraries(test_shell_keelcover Qt6::Test Qt6::Core)
 target_include_directories(test_shell_keelcover PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
 add_test(NAME Shell_KeelCover COMMAND test_shell_keelcover)
+
+# A runner's arguments reach it literally; only a desktop Exec line meets a shell
+add_executable(test_shell_processcommand test_processcommand.cpp)
+target_link_libraries(test_shell_processcommand Qt6::Test Qt6::Core)
+target_include_directories(test_shell_processcommand PRIVATE ${CMAKE_SOURCE_DIR}/shell/src/wayland)
+add_test(NAME Shell_ProcessCommand COMMAND test_shell_processcommand)
 
 find_package(Qt6 REQUIRED COMPONENTS Gui DBus)
 
@@ -110,6 +122,15 @@ target_link_libraries(test_shell_touchdevices Qt6::Test Qt6::Core)
 target_include_directories(test_shell_touchdevices PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
 add_test(NAME Shell_TouchDevices COMMAND test_shell_touchdevices)
 
+# A touchscreen gone mid-touch: its touches end before Qt deletes it
+add_executable(test_shell_touchretire test_touchretire.cpp
+    ../../shell/src/services/touchretire.cpp)
+set_target_properties(test_shell_touchretire PROPERTIES AUTOMOC ON)
+target_link_libraries(test_shell_touchretire Qt6::Test Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::Qml)
+target_include_directories(test_shell_touchretire PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_TouchRetire COMMAND test_shell_touchretire)
+set_tests_properties(Shell_TouchRetire PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Catalogs: loading, switching, and the locale and environment that follow
 add_executable(test_shell_translations test_translations.cpp
     ../../shell/src/services/translations.cpp)
@@ -123,10 +144,11 @@ add_test(NAME Shell_Translations COMMAND test_shell_translations)
 
 # The touch CPU boost's resting floor
 
-# Frame callbacks of hidden surfaces: about once a second
-add_executable(test_shell_hiddenframethrottle test_hiddenframethrottle.cpp)
-target_link_libraries(test_shell_hiddenframethrottle Qt6::Test Qt6::Core)
-add_test(NAME Shell_HiddenFrameThrottle COMMAND test_shell_hiddenframethrottle)
+# A swap stuck on a page flip that never completes: re-commit, then give up
+add_executable(test_shell_framewatchdog test_framewatchdog.cpp
+    ../../shell/src/wayland/framewatchdog.cpp)
+target_link_libraries(test_shell_framewatchdog Qt6::Test Qt6::Core)
+add_test(NAME Shell_FrameWatchdog COMMAND test_shell_framewatchdog)
 
 # NativeClientScale: the scale native apps get, and a client being told it
 find_package(Qt6 COMPONENTS WaylandCompositor)
@@ -288,18 +310,154 @@ if(TARGET Qt6::WaylandCompositor AND WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER AN
         COMMAND ${WAYLAND_SCANNER} client-header ${_text_input_xml} ${_text_input_gen}/text-input-unstable-v3-client.h
         COMMAND ${WAYLAND_SCANNER} private-code ${_text_input_xml} ${_text_input_gen}/text-input-unstable-v3.c
         DEPENDS ${_text_input_xml})
+    set_source_files_properties(../../shell/src/managers/marathoninputcontext.cpp PROPERTIES
+        COMPILE_DEFINITIONS QT_STATICPLUGIN)
     add_executable(test_shell_textinputreplace
         test_textinputreplace.cpp
         ../../shell/src/services/inputcontext.cpp
+        ../../shell/src/managers/marathoninputcontext.cpp
         ${_text_input_gen}/text-input-unstable-v3-client.h
         ${_text_input_gen}/text-input-unstable-v3.c
     )
     target_link_libraries(test_shell_textinputreplace
-        Qt6::Test Qt6::Quick Qt6::WaylandCompositor ${WAYLAND_CLIENT_LIBRARIES})
+        Qt6::Test Qt6::Quick Qt6::GuiPrivate Qt6::WaylandCompositor ${WAYLAND_CLIENT_LIBRARIES})
     target_include_directories(test_shell_textinputreplace PRIVATE
         ${CMAKE_SOURCE_DIR}/shell/src ${_text_input_gen} ${WAYLAND_CLIENT_INCLUDE_DIRS})
     add_test(NAME Shell_TextInputReplace COMMAND test_shell_textinputreplace)
     set_tests_properties(Shell_TextInputReplace PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+# A Qt app's text input goes off when focus leaves its field, so the
+# trackpad scrolls it instead of moving a caret
+if(TARGET Qt6::WaylandCompositor)
+    add_executable(test_shell_textinputfocus test_textinputfocus.cpp)
+    target_link_libraries(test_shell_textinputfocus
+        Qt6::Test Qt6::Quick Qt6::Qml Qt6::WaylandCompositor)
+    target_include_directories(test_shell_textinputfocus PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+    add_test(NAME Shell_TextInputFocus COMMAND test_shell_textinputfocus)
+    set_tests_properties(Shell_TextInputFocus PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+# The input method sees an app's surface where it is, not where it took focus
+add_executable(test_shell_inputitemgeometry test_inputitemgeometry.cpp)
+target_link_libraries(test_shell_inputitemgeometry Qt6::Test Qt6::Quick)
+target_include_directories(test_shell_inputitemgeometry PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_InputItemGeometry COMMAND test_shell_inputitemgeometry)
+set_tests_properties(Shell_InputItemGeometry PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+# A trackpad swipe read whole: its axis, the thumb's lift, the flick after
+add_executable(test_shell_trackpadgesture
+    test_trackpadgesture.cpp
+    ../../shell/src/services/trackpadgesture.cpp
+)
+target_link_libraries(test_shell_trackpadgesture Qt6::Test)
+target_include_directories(test_shell_trackpadgesture PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_TrackpadGesture COMMAND test_shell_trackpadgesture)
+
+# The trackpad inside an app: steps as arrow keys, scrolling dropped while selecting
+find_package(Qt6 COMPONENTS Quick GuiPrivate)
+if(TARGET Qt6::Quick)
+    add_executable(test_shell_runnertrackpad test_runnertrackpad.cpp)
+    target_link_libraries(test_shell_runnertrackpad Qt6::Test Qt6::Quick Qt6::GuiPrivate)
+    target_include_directories(test_shell_runnertrackpad PRIVATE
+        ${CMAKE_SOURCE_DIR}/tools/marathon-app-runner)
+    add_test(NAME Shell_RunnerTrackpad COMMAND test_shell_runnertrackpad)
+    set_tests_properties(Shell_RunnerTrackpad PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# Focus alone never shows the keyboard over an Android app's editor
+add_executable(test_shell_focuskeyboard
+    test_focuskeyboard.cpp
+    ../../shell/src/managers/marathoninputmethodengine.cpp
+)
+target_link_libraries(test_shell_focuskeyboard Qt6::Test Qt6::Quick)
+target_include_directories(test_shell_focuskeyboard PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_FocusKeyboard COMMAND test_shell_focuskeyboard)
+set_tests_properties(Shell_FocusKeyboard PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;MARATHON_FORCE_VKB=1")
+
+# Copy and paste between apps, Android and the shell through the compositor
+if(TARGET Qt6::WaylandCompositorPrivate AND WAYLAND_CLIENT_FOUND)
+    add_executable(test_shell_sharedclipboard
+        test_sharedclipboard.cpp
+        ../../shell/src/wayland/sharedclipboard.cpp
+    )
+    target_link_libraries(test_shell_sharedclipboard
+        Qt6::Test Qt6::Quick Qt6::Qml Qt6::WaylandCompositor Qt6::WaylandCompositorPrivate
+        ${WAYLAND_CLIENT_LIBRARIES})
+    target_include_directories(test_shell_sharedclipboard PRIVATE ${CMAKE_SOURCE_DIR}/shell
+        ${WAYLAND_CLIENT_INCLUDE_DIRS})
+    add_test(NAME Shell_SharedClipboard COMMAND test_shell_sharedclipboard)
+    set_tests_properties(Shell_SharedClipboard PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+# wl_touch times: a touch event's own, on CLOCK_MONOTONIC
+if(TARGET Qt6::WaylandCompositorPrivate AND WAYLAND_CLIENT_FOUND)
+    find_package(Qt6 COMPONENTS GuiPrivate QUIET)
+    add_executable(test_shell_eventtimetouch test_eventtimetouch.cpp)
+    target_link_libraries(test_shell_eventtimetouch
+        Qt6::Test Qt6::Gui Qt6::GuiPrivate Qt6::WaylandCompositor Qt6::WaylandCompositorPrivate
+        ${WAYLAND_CLIENT_LIBRARIES})
+    target_include_directories(test_shell_eventtimetouch PRIVATE ${CMAKE_SOURCE_DIR}/shell
+        ${WAYLAND_CLIENT_INCLUDE_DIRS})
+    add_test(NAME Shell_EventTimeTouch COMMAND test_shell_eventtimetouch)
+    set_tests_properties(Shell_EventTimeTouch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# The Q25's Sym key is Ctrl for copy, paste, cut, select all and undo
+if(TARGET Qt6::WaylandCompositorPrivate)
+    find_package(Qt6 COMPONENTS GuiPrivate QUIET)
+    add_executable(test_shell_symcontrol
+        test_symcontrol.cpp
+        ../../shell/src/wayland/symcontrol.cpp
+        ../../shell/src/wayland/keyboardmodifiers.cpp
+        ../../shell/src/wayland/sharedclipboard.cpp
+    )
+    target_link_libraries(test_shell_symcontrol
+        Qt6::Test Qt6::Quick Qt6::Qml Qt6::GuiPrivate
+        Qt6::WaylandCompositor Qt6::WaylandCompositorPrivate)
+    target_include_directories(test_shell_symcontrol PRIVATE ${CMAKE_SOURCE_DIR}/shell)
+    target_compile_definitions(test_shell_symcontrol PRIVATE
+        Q25_XKB_SYMBOLS="${CMAKE_SOURCE_DIR}/packaging/packages/device-zinwa-q25-marathon/q25.xkb-symbols")
+    add_test(NAME Shell_SymControl COMMAND test_shell_symcontrol)
+    set_tests_properties(Shell_SymControl PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+endif()
+
+# An idle inhibitor holds the screen on only while its surface is shown
+set(_idle_inhibit_xml ${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml)
+if(TARGET Qt6::WaylandCompositor AND WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER AND EXISTS ${_idle_inhibit_xml})
+    set(_idle_inhibit_gen ${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit)
+    file(MAKE_DIRECTORY ${_idle_inhibit_gen})
+    add_custom_command(
+        OUTPUT ${_idle_inhibit_gen}/idle-inhibit-unstable-v1-client.h
+               ${_idle_inhibit_gen}/idle-inhibit-unstable-v1.c
+        COMMAND ${WAYLAND_SCANNER} client-header ${_idle_inhibit_xml} ${_idle_inhibit_gen}/idle-inhibit-unstable-v1-client.h
+        COMMAND ${WAYLAND_SCANNER} private-code ${_idle_inhibit_xml} ${_idle_inhibit_gen}/idle-inhibit-unstable-v1.c
+        DEPENDS ${_idle_inhibit_xml})
+    add_executable(test_shell_idleinhibit
+        test_idleinhibit.cpp
+        ../../shell/src/components/windowtextureitem.cpp
+        ${_idle_inhibit_gen}/idle-inhibit-unstable-v1-client.h
+        ${_idle_inhibit_gen}/idle-inhibit-unstable-v1.c
+    )
+    qt_add_resources(test_shell_idleinhibit "test_shell_idleinhibit_shaders"
+        PREFIX "/marathon/shaders"
+        BASE "${CMAKE_SOURCE_DIR}/shell/shaders"
+        FILES
+            ${CMAKE_SOURCE_DIR}/shell/shaders/windowcorner.vert.qsb
+            ${CMAKE_SOURCE_DIR}/shell/shaders/windowcorner.frag.qsb
+    )
+    target_link_libraries(test_shell_idleinhibit
+        Qt6::Test Qt6::Quick Qt6::WaylandCompositor ${WAYLAND_CLIENT_LIBRARIES})
+    target_include_directories(test_shell_idleinhibit PRIVATE
+        ${CMAKE_SOURCE_DIR}/shell ${_idle_inhibit_gen} ${WAYLAND_CLIENT_INCLUDE_DIRS})
+    add_test(NAME Shell_IdleInhibit COMMAND test_shell_idleinhibit)
+    set_tests_properties(Shell_IdleInhibit PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 endif()
 

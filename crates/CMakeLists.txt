@@ -33,22 +33,23 @@ set(_cargo_env ${CMAKE_COMMAND} -E env
     "CARGO_TARGET_DIR=${MARATHON_CARGO_TARGET_DIR}" "CARGO_INCREMENTAL=0"
     "QMAKE=${_qmake}" "CXX_QT_EXPORT_DIR=${_cxxqt_export}" "MARATHON_VERSION=${MARATHON_VERSION}")
 
+# Every crate the shell installs builds in one cargo run (marathon_crates_cargo,
+# at the end): cargo links them in parallel and builds shared deps once.
+function(marathon_cargo crate)
+    set_property(GLOBAL APPEND PROPERTY MARATHON_CARGO_CRATES -p ${crate})
+    set_property(GLOBAL APPEND PROPERTY MARATHON_CARGO_OUTPUTS ${ARGN})
+endfunction()
+
 # A CXX-Qt crate as an INTERFACE target <target> that links its QObjects.
 function(marathon_cxxqt_crate crate target)
     string(REPLACE "-" "_" _lib "${crate}")
     set(_export "${_cxxqt_export}/crates/${crate}")
     set(_archive "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/lib${_lib}.a")
-    add_custom_target(${target}_cargo ALL
-        COMMAND ${_cargo_env} "CXX_QT_EXPORT_CRATE_${crate}=1"
-                "${MARATHON_CARGO}" build -p ${crate} ${_cargo_flags} ${_cargo_profile_flag}
-        BYPRODUCTS "${_archive}" "${_export}/initializers.o"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Building ${crate} (Rust, CXX-Qt)"
-        USES_TERMINAL
-        VERBATIM)
+    marathon_cargo(${crate} "${_archive}" "${_export}/initializers.o")
+    set_property(GLOBAL APPEND PROPERTY MARATHON_CARGO_ENV "CXX_QT_EXPORT_CRATE_${crate}=1")
     file(MAKE_DIRECTORY "${_export}/include")
     add_library(${target} INTERFACE)
-    add_dependencies(${target} ${target}_cargo)
+    add_dependencies(${target} marathon_crates_cargo)
     target_include_directories(${target} INTERFACE "${_export}/include")
     target_link_libraries(${target} INTERFACE "${_export}/initializers.o" "${_archive}"
         Qt6::Core Qt6::Qml ${ARGN} Threads::Threads ${CMAKE_DL_LIBS} m)
@@ -58,41 +59,33 @@ endfunction()
 marathon_cxxqt_crate(marathon-shell-native marathon_shell_native Qt6::Gui pam sqlite3)
 marathon_cxxqt_crate(marathon-app-native marathon_app_native)
 
+# The shell's QObject headers, which shell/CMakeLists.txt describes to QML.
+set(_shell_native_headers)
+foreach(_bridge access alarms ambience app_chooser apps audio bluetooth calendar_events clipboard
+        contacts display file_model flashlight haptics layouts links location modem mpris network
+        notifications permissions pilot portal power privacy search security session settings share
+        storage tasks telephonyd text_input ui usb weather words)
+    list(APPEND _shell_native_headers
+        "${_cxxqt_export}/crates/marathon-shell-native/include/marathon-shell-native/src/${_bridge}.cxxqt.h")
+endforeach()
+set(MARATHON_SHELL_NATIVE_HEADERS "${_shell_native_headers}" CACHE INTERNAL
+    "marathon-shell-native's QObject headers, written by cargo")
+set_property(GLOBAL APPEND PROPERTY MARATHON_CARGO_OUTPUTS ${_shell_native_headers})
+
 # marathon-store:// URL handler (xdg-open target and the store refresh timer).
 include(GNUInstallDirs)
 set(MARATHON_DEV_BIN "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-dev"
     CACHE INTERNAL "marathon-dev, built by cargo")
-add_custom_target(marathon_dev_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-apps --bin marathon-dev
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_DEV_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-dev (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-apps "${MARATHON_DEV_BIN}")
 install(PROGRAMS "${MARATHON_DEV_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(MARATHON_KEEL_HOST_BIN "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-keel-host")
-add_custom_target(marathon_keel_host_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-keel --bin marathon-keel-host
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_KEEL_HOST_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-keel-host (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-keel "${MARATHON_KEEL_HOST_BIN}")
 install(PROGRAMS "${MARATHON_KEEL_HOST_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(MARATHON_STORE_HANDLER_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-store-handler")
-add_custom_target(marathon_store_handler_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-store-handler
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_STORE_HANDLER_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-store-handler (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-store-handler "${MARATHON_STORE_HANDLER_BIN}")
 install(PROGRAMS "${MARATHON_STORE_HANDLER_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES marathon-store-handler/data/marathon-store-update.timer
     marathon-store-handler/data/marathon-store-update.service
@@ -105,14 +98,7 @@ install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/use
 # into a systemd user unit.
 set(MARATHON_WEATHERD_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-weatherd")
-add_custom_target(marathon_weatherd_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-weatherd
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_WEATHERD_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-weatherd (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-weatherd "${MARATHON_WEATHERD_BIN}")
 install(PROGRAMS "${MARATHON_WEATHERD_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 configure_file(marathon-weatherd/data/marathon-weatherd.service.in
     marathon-weatherd.service @ONLY)
@@ -133,14 +119,7 @@ install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/use
 # results with each page's text, rendered in WPE when it needs JavaScript.
 set(MARATHON_WEBSEARCH_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-websearch")
-add_custom_target(marathon_websearch_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-websearch
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_WEBSEARCH_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-websearch (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-websearch "${MARATHON_WEBSEARCH_BIN}")
 install(PROGRAMS "${MARATHON_WEBSEARCH_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 configure_file(marathon-websearch/data/marathon-websearch.service.in
     marathon-websearch.service @ONLY)
@@ -154,14 +133,7 @@ install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/use
 # Boot health check: holds boot-complete.target until the shell's first frame.
 set(MARATHON_HEALTH_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-health")
-add_custom_target(marathon_health_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-health
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_HEALTH_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-health (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-health "${MARATHON_HEALTH_BIN}")
 install(PROGRAMS "${MARATHON_HEALTH_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 foreach(_unit marathon-boot-health marathon-tryboot marathon-tryboot-health)
     configure_file(marathon-health/data/${_unit}.service.in ${_unit}.service @ONLY)
@@ -173,14 +145,7 @@ endforeach()
 # user generator, as tasks' ExecCondition=, and before suspend as root.
 set(MARATHON_BACKGROUND_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-background")
-add_custom_target(marathon_background_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-background
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_BACKGROUND_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-background (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-background "${MARATHON_BACKGROUND_BIN}")
 set(MARATHON_LIBEXECDIR ${CMAKE_INSTALL_PREFIX}/libexec)
 install(PROGRAMS "${MARATHON_BACKGROUND_BIN}" DESTINATION ${MARATHON_LIBEXECDIR})
 configure_file(marathon-background/data/marathon-background-wake.service.in
@@ -198,14 +163,7 @@ install(CODE "set(_lib \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd\")
 # systemd user unit.
 set(MARATHON_AUDIOD_BIN
     "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-audiod")
-add_custom_target(marathon_audiod_cargo ALL
-    COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p marathon-audiod
-            ${_cargo_flags} ${_cargo_profile_flag}
-    BYPRODUCTS "${MARATHON_AUDIOD_BIN}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Building marathon-audiod (Rust)"
-    USES_TERMINAL
-    VERBATIM)
+marathon_cargo(marathon-audiod "${MARATHON_AUDIOD_BIN}")
 install(PROGRAMS "${MARATHON_AUDIOD_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 configure_file(marathon-audiod/data/marathon-audiod.service.in
     marathon-audiod.service @ONLY)
@@ -219,18 +177,70 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.marathonos.Audio.service"
 install(DIRECTORY marathon-audiod/data/wireplumber/
     DESTINATION ${CMAKE_INSTALL_DATADIR}/wireplumber)
 
+# Power profiles: org.freedesktop.UPower.PowerProfiles, the CPU governor,
+# a system service started at boot.
+set(MARATHON_POWER_PROFILES_BIN
+    "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-power-profiles")
+marathon_cargo(marathon-power-profiles "${MARATHON_POWER_PROFILES_BIN}")
+install(PROGRAMS "${MARATHON_POWER_PROFILES_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+configure_file(marathon-power-profiles/data/marathon-power-profiles.service.in
+    marathon-power-profiles.service @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-power-profiles.service"
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
+install(FILES marathon-power-profiles/data/org.marathonos.power-profiles.conf
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system.d)
+install(FILES marathon-power-profiles/data/org.marathonos.power-profiles.policy
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
+install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/system/multi-user.target.wants\")
+    file(MAKE_DIRECTORY \"\${_wants}\")
+    file(CREATE_LINK ../marathon-power-profiles.service
+         \"\${_wants}/marathon-power-profiles.service\" SYMBOLIC)")
+
+# Ad blocking: org.marathonos.AdBlock and systemd-resolved's lookup hook,
+# started at boot (off, it exits) and by Settings over the bus.
+set(MARATHON_ADBLOCKD_BIN
+    "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-adblockd")
+marathon_cargo(marathon-adblock "${MARATHON_ADBLOCKD_BIN}")
+install(PROGRAMS "${MARATHON_ADBLOCKD_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+configure_file(marathon-adblock/data/marathon-adblockd.service.in
+    marathon-adblockd.service @ONLY)
+configure_file(marathon-adblock/data/org.marathonos.AdBlock.service.in
+    org.marathonos.AdBlock.service @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-adblockd.service"
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/org.marathonos.AdBlock.service"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system-services)
+install(FILES marathon-adblock/data/org.marathonos.AdBlock.conf
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/system.d)
+install(FILES marathon-adblock/data/org.marathonos.adblock.policy
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
+install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/system/multi-user.target.wants\")
+    file(MAKE_DIRECTORY \"\${_wants}\")
+    file(CREATE_LINK ../marathon-adblockd.service
+         \"\${_wants}/marathon-adblockd.service\" SYMBOLIC)")
+
+# The charging screen a charger-started phone boots into instead of the
+# session: a generator picks marathon-charging.target from the boot reason.
+set(MARATHON_CHARGER_BIN
+    "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/marathon-charger")
+marathon_cargo(marathon-charger "${MARATHON_CHARGER_BIN}")
+install(PROGRAMS "${MARATHON_CHARGER_BIN}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+configure_file(marathon-charger/data/marathon-charger.service.in
+    marathon-charger.service @ONLY)
+configure_file(marathon-charger/data/marathon-charging-generator.in
+    marathon-charging-generator @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-charger.service"
+    marathon-charger/data/marathon-charging.target
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/marathon-charging-generator"
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system-generators)
+
 # A session daemon that serves apps: bus-activated into its systemd user
 # unit, and admitted by the shell as a session service
 # (/usr/share/marathon-shell/services) that asks Permissions1.Admit.
 function(marathon_daemon crate bus)
     set(_bin "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/${crate}")
-    add_custom_target(${crate}_cargo ALL
-        COMMAND ${_cargo_env} "${MARATHON_CARGO}" build -p ${crate} ${_cargo_flags} ${_cargo_profile_flag}
-        BYPRODUCTS "${_bin}"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Building ${crate} (Rust)"
-        USES_TERMINAL
-        VERBATIM)
+    marathon_cargo(${crate} "${_bin}")
     install(PROGRAMS "${_bin}" DESTINATION ${CMAKE_INSTALL_BINDIR})
     foreach(_file ${crate}.service ${bus}.service ${crate}.service.json)
         configure_file(${crate}/data/${_file}.in ${_file} @ONLY)
@@ -246,11 +256,37 @@ endfunction()
 marathon_daemon(marathon-davd org.marathonos.Dav)
 marathon_daemon(marathon-maild org.marathonos.Mail)
 marathon_daemon(marathon-medialibd org.marathonos.MediaLibrary)
+marathon_daemon(marathon-radiod org.marathonos.Radio)
 marathon_daemon(marathon-telephonyd org.marathonos.Telephony)
+# Root writes the own number to the SIM, which the session asks systemd for.
+configure_file(marathon-telephonyd/data/marathon-own-number@.service.in
+    marathon-own-number@.service @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-own-number@.service"
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
+install(FILES marathon-telephonyd/data/50-marathon-own-number.rules
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/rules.d)
+# MMS on its own access point: root connects the bearer telephonyd asks for.
+configure_file(marathon-telephonyd/data/marathon-mms-bearer@.service.in
+    marathon-mms-bearer@.service @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-mms-bearer@.service"
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
+install(FILES marathon-telephonyd/data/50-marathon-mms.rules
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/rules.d)
 # Mail's IDLE push runs from login, not only once the app opens.
 install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/user/graphical-session.target.wants\")
     file(MAKE_DIRECTORY \"\${_wants}\")
     file(CREATE_LINK ../marathon-maild.service \"\${_wants}/marathon-maild.service\" SYMBOLIC)")
+
+get_property(_crates GLOBAL PROPERTY MARATHON_CARGO_CRATES)
+get_property(_outputs GLOBAL PROPERTY MARATHON_CARGO_OUTPUTS)
+get_property(_export_env GLOBAL PROPERTY MARATHON_CARGO_ENV)
+add_custom_target(marathon_crates_cargo ALL
+    COMMAND ${_cargo_env} ${_export_env} "${MARATHON_CARGO}" build ${_crates} ${_cargo_flags} ${_cargo_profile_flag}
+    BYPRODUCTS ${_outputs}
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Building the Rust crates"
+    USES_TERMINAL
+    VERBATIM)
 
 if(BUILD_TESTING)
     add_test(NAME Rust_Crates

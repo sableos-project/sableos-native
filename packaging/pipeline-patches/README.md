@@ -9,7 +9,7 @@ patched tree is left alone if its log contains the newest patch's subject.
 The tree it produces (`~/.cache/marathon-build/duranium/` by default) is
 generated. To change duranium, add the next numbered patch here.
 
-There are 58 patches. **There is no 0011**: it vendored a loose
+There are 63 patches. **There is no 0011**: it vendored a loose
 `StoreApp.qml` copy and was removed by 0019.
 
 | # | Subject | What it is for |
@@ -72,8 +72,25 @@ There are 58 patches. **There is no 0011**: it vendored a loose
 | 0057 | feat(hackberrypi): its own image id, so its own update feed | `build-image.py` names the image after `MARATHON_IMAGE_DEVICE` when set, and `mkosi.finalize` writes it as `IMAGE_ID`; `scripts/build-image.sh` sets `hackberrypi-cm5` for a Pi 5 build with the HackberryPi overlay, so a plain Pi 5 and a HackberryPi never share an update feed. |
 | 0058 | fix(zinwa-q25): an 8 GiB root, so the release fits | `mkosi.repart.root-only/11-root.conf` ships the Q25 root at 8 GiB instead of 5: the release no longer fit (mkfs.ext4 ran out of room copying it in). The phone grows the image file at first boot (`q25-root-grow`). |
 | 0059 | fix(finalize): name the OS Marathon in os-release | `mkosi.finalize` sets `NAME` and `PRETTY_NAME` to Marathon OS: `postmarketos-release` now calls the OS Nura, and Settings showed that as the system name. `ID` stays. |
+| 0060 | feat(carrier): a userdata carrier root from the device manifest | `mkosi-configure.py` and `mkosi.finalize` key 0053's root-only layout, 0053's kept `/etc` and 0055's mkinitfs on `/usr/share/marathon/carrier.conf`, which `build-image.sh` writes into `mkosi.extra` from the manifest's `boot.carrier` with the shared initramfs hook (`packaging/carrier/`), instead of on `zinwa-q25`. The Q25 configures as before; the Minimal Phone MP01 builds the same way. |
+| 0061 | fix(finalize): keep a synthesized entry's DTB where it already is | When 0007 synthesizes a loader entry, its `devicetree` line already names `/dtbs/<deviceinfo_dtb>.dtb`, where the kernel package put it; the UKI step's move of `/boot/<basename>.dtb` then failed the build. The MP01, the first carrier device with a `deviceinfo_dtb`, hit it. |
+| 0062 | fix(build): pass the developer SSH key through an environment file | mkosi splits `--environment` values on spaces, so `MARATHON_DEV_SSH_KEY` reached the image as `ssh-ed25519` alone; `build-image.py` hands the variables it forwards to mkosi in an environment file, read a line at a time, and removes it after mkosi. |
+| 0063 | fix(base): merge /usr/sbin into /usr/bin, as postmarketOS now does | The base `mkosi.postinst` runs pmOS's `merge-usr --bins`: postmarketOS packages (systemd 262.2-r3 among them) ship `/usr/sbin`'s files in `/usr/bin` only, but mkosi makes `/usr/sbin` a directory, so `/sbin/udevd` was missing, mkinitfs made no initramfs, and `/sbin/init` was busybox's. |
+| 0064 | fix(build): developer SSH key reaches the base image's postinst | 0062's environment file never reached the subimages: mkosi's `PassEnvironment` forwards only `Environment=` entries, so the base postinst had no key, disabled sshd and wrote no `authorized_keys`. `build-image.py` passes `--environment=MARATHON_DEV_SSH_KEY` (and the layout) by bare name: mkosi reads the value from its own environment, so the key's spaces are never split. |
+| 0065 | fix(build): the U-Boot disk rebuild works without SUDO_ASKPASS; openSUSE tools tree | `build-image.py` called `sudo -A` for the Librem 5 / PinePhone disk rebuild, which needs `SUDO_ASKPASS`; without it sudo now asks on the terminal, and with neither a terminal nor cached credentials the build stops saying what to set. `mkosi.conf.d/30-tools-opensuse.conf` adds apk-tools, libcryptsetup12 and cryptsetup to an openSUSE tools tree (#272, from Tumbleweed). |
+| 0066 | fix(dev-tools): the developer tools leave libvirt out | `mkosi.images/dev-tools` lists `postmarketos-duranium-sysext-dev-tools`' depends without libvirt: Alpine edge's `libvirt-common-drivers` needs `libnetcf.so.1`, which edge deleted, so no image could install the dev-tools tree (#517). Revert once edge's libvirt no longer needs it. |
+| 0067 | fix(pmaports): clone pmaports from gitlab.nura.eco | `scripts/pmaports.py` clones from gitlab.nura.eco, where gitlab.postmarketos.org now redirects. `mkosi/0002` likewise makes mkosi's postmarketOS default mirror `mirror.nura.eco/postmarketos` (`mirror.postmarketos.org/postmarketos/master` redirects to `main` there, over plain http), and `bootstrap.sh` clones duranium from gitlab.nura.eco. |
 
 `scripts/check-patch-numbers.sh` lists duplicate numbers and gaps.
+
+## mkosi patches
+
+`mkosi/*.patch` are upstream mkosi fixes that `bootstrap.sh` applies on top
+of the pinned mkosi commit (`dc801b00`). Drop one when the pin moves past it.
+
+| # | Subject | What it is for |
+|---|---------|----------------|
+| 0001 | postmarketos: install postmarketos-base-core | Upstream 6b6c198e. mkosi made `/usr/sbin` a directory before installing; `postmarketos-base-core` 80 ships it as a symlink to `bin`, so apk failed with "failed to commit usr/sbin: Is a directory". mkosi now installs base-core first and makes no directories of its own, so 0063's merge no longer has anything to do. |
 
 0052 preserves migrated home configuration and authorized keys. Regression checks
 run the generated seeder and real tmpfiles against existing/fresh homes:

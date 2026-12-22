@@ -12,6 +12,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import Shipwright.Reef 1.0
 import "../components"
 import "../components/Texts.js" as Texts
@@ -100,7 +101,7 @@ Page {
                     // carousel over Installed).
                     clip: true
                     width: parent.width
-                    height: Math.round(Math.min(page.width, page.height) * 0.72)
+                    height: Math.round(Math.min(page.width, page.height) * 0.46)
                     itemWidth: width
                     itemHeight: height
                     model: Reef.featuredModel
@@ -116,7 +117,7 @@ Page {
                 Timer {
                     id: turn
                     property int steps
-                    readonly property bool shown: page.status === PageStatus.Active && Qt.application.state === Qt.ApplicationActive
+                    readonly property bool shown: page.status === PageStatus.Active && Application.state === Qt.ApplicationActive
                     interval: 6000
                     repeat: true
                     running: hero.count > 1 && shown && !hero.moving && steps < hero.count

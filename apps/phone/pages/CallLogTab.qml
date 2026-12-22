@@ -52,7 +52,8 @@ TabItem {
 
             required property var modelData
             readonly property string number: modelData.number || ""
-            readonly property string name: modelData.contactName || root.phone.contactName(number)
+            readonly property var contact: number !== "" ? root.phone.contactFor(number) : null
+            readonly property string name: contact ? contact.name : modelData.contactName || ""
             readonly property bool missed: modelData.type === "missed"
             readonly property bool declined: modelData.type === "rejected"
             readonly property int count: modelData.ids.length
@@ -68,24 +69,42 @@ TabItem {
             objectName: "callLogItem"
             contentHeight: Theme.itemSizeMedium
             Accessible.name: (missed ? qsTr("Missed call from %1") : declined ? qsTr("Declined call from %1") : modelData.type === "outgoing" ? qsTr("Call to %1") : qsTr("Call from %1")).arg(name || number) + (count > 1 ? ", " + qsTr("%n calls", "", count) : "")
-            menu: ContextMenu {
-                MenuItem {
-                    objectName: "editMenuItem"
-                    text: qsTr("Edit before calling")
-                    onClicked: root.openInDialer(item.number)
-                }
-                MenuItem {
-                    objectName: "messageMenuItem"
-                    text: qsTr("Send message")
-                    onClicked: root.phone.sendMessage(item.number)
-                }
-                MenuItem {
-                    objectName: "deleteMenuItem"
-                    text: qsTr("Delete")
-                    onClicked: item.remove()
+            menu: Component {
+                ContextMenu {
+                    MenuItem {
+                        objectName: "editMenuItem"
+                        visible: item.number !== ""
+                        text: qsTr("Edit before calling")
+                        onClicked: root.openInDialer(item.number)
+                    }
+                    MenuItem {
+                        objectName: "messageMenuItem"
+                        visible: item.number !== ""
+                        text: qsTr("Send message")
+                        onClicked: root.phone.sendMessage(item.number)
+                    }
+                    MenuItem {
+                        objectName: "openContactMenuItem"
+                        visible: item.contact !== null
+                        text: qsTr("Open contact")
+                        onClicked: root.phone.openContact(item.contact.id)
+                    }
+                    MenuItem {
+                        objectName: "saveContactMenuItem"
+                        visible: item.number !== "" && item.contact === null
+                        text: qsTr("Save to contacts")
+                        onClicked: root.phone.saveContact(item.number)
+                    }
+                    MenuItem {
+                        objectName: "deleteMenuItem"
+                        text: qsTr("Delete")
+                        onClicked: item.remove()
+                    }
                 }
             }
-            onClicked: root.phone.call(number)
+            // A withheld number can't be called back.
+            onClicked: if (number !== "")
+                root.phone.call(number)
 
             Icon {
                 id: typeIcon

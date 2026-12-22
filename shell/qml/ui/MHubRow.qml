@@ -2,8 +2,8 @@ import MarathonOS.Shell
 import QtQuick
 import Sailfish.Silica 1.0 as Silica
 
-// Hub row: unread dot, a glass-ring monogram or icon, then sender and
-// time, account and a one-line snippet.
+// Hub row, on the ambience: a tinted monogram or icon, then sender (a dot
+// before it while unread) and time, account and a snippet.
 // Swiping it to the right dismisses it; leftward stays with the pager.
 // An ongoing row shows its progress and can't be swiped away.
 // A focus scope: the list focuses its current row, which must leave the
@@ -12,6 +12,8 @@ FocusScope {
     id: row
 
     property bool unread: false
+    // The trackpad's selection is on this row.
+    property bool selected: false
     property string avatarText: ""
     property string avatarIcon: ""
     // The notification's own picture or glyph, shown in place of the monogram.
@@ -35,6 +37,8 @@ FocusScope {
     property string account: ""
     property string snippet: ""
     property bool ongoing: false
+    // A hairline under the row, before the next one in its section.
+    property bool separator: false
     // 0..1, or negative while unknown.
     property real progress: -1
     readonly property bool down: area.pressed && area.containsMouse && !area.swiping && !tapTimeout.running
@@ -52,6 +56,16 @@ FocusScope {
     signal actionInvoked(string key)
     signal replied(string text)
     signal dismissed
+
+    // Screen readers and keyboards: Return opens it, Delete dismisses it as a swipe would.
+    activeFocusOnTab: true
+    Accessible.role: Accessible.ListItem
+    Accessible.name: [name, snippet, time].filter(t => t !== "").join(", ")
+    Accessible.onPressAction: activated()
+    Keys.onReturnPressed: activated()
+    Keys.onEnterPressed: activated()
+    Keys.onDeletePressed: if (!ongoing && !dismissAnimation.running)
+        dismissAnimation.start()
 
     function reset() {
         dismissAnimation.stop();
@@ -82,14 +96,14 @@ FocusScope {
             target: content
             property: "x"
             to: row.width
-            duration: MMotion.quick
+            duration: MMotion.ms(MMotion.quick)
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: row
             property: "collapse"
             to: 0
-            duration: MMotion.quick
+            duration: MMotion.ms(MMotion.quick)
             easing.type: Easing.InOutQuad
         }
         ScriptAction {
@@ -103,7 +117,7 @@ FocusScope {
         target: content
         property: "x"
         to: 0
-        duration: MMotion.quick
+        duration: MMotion.ms(MMotion.quick)
         easing.type: Easing.OutCubic
     }
 
@@ -114,37 +128,46 @@ FocusScope {
         height: row.fullHeight
         opacity: 1 - x / Math.max(1, row.width)
 
-        Rectangle {
+        // Pressed: a rounded highlight inset from the edges, as a list row's.
+        MPressHighlight {
             anchors.fill: parent
-            color: row.down ? Silica.Theme.rgba(Silica.Theme.highlightBackgroundColor, Silica.Theme.highlightBackgroundOpacity) : "transparent"
+            anchors.leftMargin: Silica.Theme.paddingSmall
+            anchors.rightMargin: Silica.Theme.paddingSmall
+            down: row.down || row.selected
         }
 
-        // A lit glass mark for what is new.
-        Silica.GlassItem {
-            objectName: "hubRowUnread"
-            width: Silica.Theme.itemSizeExtraSmall * 0.6
-            height: width
-            x: (Silica.Theme.horizontalPageMargin - width) / 2
-            anchors.verticalCenter: avatar.verticalCenter
-            color: Silica.Theme.highlightColor
-            visible: row.unread
-        }
-
+        // From the text to the margin, so the icons stay one column.
         Rectangle {
+            objectName: "hubRowSeparator"
+            anchors.left: parent.left
+            anchors.leftMargin: Silica.Theme.horizontalPageMargin + Silica.Theme.iconSizeMedium + Silica.Theme.paddingLarge
+            anchors.right: parent.right
+            anchors.rightMargin: Silica.Theme.horizontalPageMargin
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.08)
+            visible: row.separator && !row.down
+        }
+
+        Item {
             id: avatar
             width: Silica.Theme.iconSizeMedium
             height: width
-            radius: width / 2
             anchors.left: parent.left
             anchors.leftMargin: Silica.Theme.horizontalPageMargin
-            anchors.verticalCenter: parent.verticalCenter
+            // Level with the title, however many lines and actions follow it.
+            anchors.top: textColumn.top
             // Read rows step back, as BB10's monochrome icons did.
             opacity: row.unread || row.ongoing ? 1 : 0.55
-            color: "transparent"
-            // An app icon or a picture stands on its own; the ring frames a
-            // monogram or a glyph.
-            border.width: picture.hasImage ? 0 : Math.max(1, Math.round(Silica.Theme.paddingSmall / 4))
-            border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.35)
+
+            // An app icon or a picture stands on its own; a tinted disc holds
+            // a monogram or a glyph.
+            Rectangle {
+                anchors.fill: parent
+                radius: width / 2
+                color: Silica.Theme.rgba(Silica.Theme.highlightColor, 0.16)
+                visible: !picture.hasImage
+            }
 
             Text {
                 objectName: "hubRowMonogram"
@@ -187,9 +210,22 @@ FocusScope {
                 width: parent.width
                 height: nameText.implicitHeight
 
+                // What is new: a dot before the sender.
+                Rectangle {
+                    id: unreadDot
+                    objectName: "hubRowUnread"
+                    width: Math.round(Silica.Theme.paddingSmall * 1.2)
+                    height: width
+                    radius: width / 2
+                    anchors.left: parent.left
+                    anchors.verticalCenter: nameText.verticalCenter
+                    color: Silica.Theme.highlightColor
+                    visible: row.unread
+                }
                 Silica.Label {
                     id: nameText
                     anchors.left: parent.left
+                    anchors.leftMargin: row.unread ? unreadDot.width + Silica.Theme.paddingSmall : 0
                     anchors.right: timeText.left
                     anchors.rightMargin: Silica.Theme.paddingMedium
                     text: row.name
@@ -211,15 +247,14 @@ FocusScope {
                 }
             }
 
-            Silica.Label {
+            NotificationPreview {
+                objectName: "hubRowSnippet"
                 width: parent.width
                 text: row.snippet
                 color: row.down ? Silica.Theme.highlightColor : (row.unread ? Silica.Theme.primaryColor : Silica.Theme.secondaryColor)
                 font.pixelSize: Silica.Theme.fontSizeExtraSmall
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
-                elide: Text.ElideRight
-                visible: text.length > 0
             }
 
             Item {
@@ -235,7 +270,7 @@ FocusScope {
                     height: Math.max(2, Math.round(Silica.Theme.paddingSmall / 3))
                     radius: height / 2
                     anchors.verticalCenter: parent.verticalCenter
-                    color: avatar.border.color
+                    color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.35)
                     clip: true
 
                     Rectangle {
@@ -252,7 +287,7 @@ FocusScope {
                         Behavior on width {
                             enabled: fill.known
                             NumberAnimation {
-                                duration: MMotion.moderate
+                                duration: MMotion.ms(MMotion.moderate)
                                 easing.type: Easing.OutCubic
                             }
                         }
@@ -261,7 +296,7 @@ FocusScope {
                             running: MMotion.gate(!fill.known && row.ongoing && row.visible)
                             from: -fill.width
                             to: track.width
-                            duration: 1200
+                            duration: MMotion.ms(1200)
                             loops: Animation.Infinite
                             onRunningChanged: if (!running)
                                 fill.x = 0
@@ -344,9 +379,13 @@ FocusScope {
         anchors.fill: parent
         enabled: !dismissAnimation.running
         onPressed: mouse => {
-            pressX = mouse.x;
+            // A row springing back is caught where it is, with the grab offset kept.
+            const moving = snapBack.running || content.x > 0;
+            snapBack.stop();
+            pressX = mouse.x - content.x;
             pressY = mouse.y;
-            swiping = false;
+            swiping = moving;
+            preventStealing = moving;
             swiped = false;
         }
         onPositionChanged: mouse => {

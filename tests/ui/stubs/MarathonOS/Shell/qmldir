@@ -2,7 +2,6 @@ module MarathonOS.Shell
 ShellStub 1.0 ShellStub.qml
 singleton MTypography 1.0 ../../../../../shell/qml/theme/MTypography.qml
 singleton MColors 1.0 ../../../../../shell/qml/theme/MColors.qml
-singleton MBlur 1.0 ../../../../../shell/qml/theme/MBlur.qml
 singleton MHaptics 1.0 ../../../../../shell/qml/ui/MHaptics.qml
 singleton MMotion 1.0 MMotion.qml
 singleton Constants 1.0 Constants.qml
@@ -17,6 +16,7 @@ singleton Tasks 1.0 Tasks.qml
 singleton AppInstances 1.0 AppInstances.qml
 singleton SurfaceRegistry 1.0 SurfaceRegistry.qml
 singleton NotificationService 1.0 NotificationService.qml
+singleton NotificationStacks 1.0 NotificationStacks.qml
 singleton AppModel 1.0 AppModel.qml
 singleton NavigationRouter 1.0 NavigationRouter.qml
 singleton SettingsManagerCpp 1.0 SettingsManagerCpp.qml
@@ -25,9 +25,10 @@ singleton PermissionManager 1.0 PermissionManager.qml
 GlyphIcon 1.0 GlyphIcon.qml
 MCircularIconButton 1.0 ../../../../../shell/qml/ui/MCircularIconButton.qml
 MHubRow 1.0 ../../../../../shell/qml/ui/MHubRow.qml
-MGlassBackdrop 1.0 ../../../../../shell/qml/ui/MGlassBackdrop.qml
-MGlassPlatter 1.0 ../../../../../shell/qml/ui/MGlassPlatter.qml
+MGlowLine 1.0 ../../../../../shell/qml/ui/MGlowLine.qml
+MPressHighlight 1.0 ../../../../../shell/qml/ui/MPressHighlight.qml
 NotificationIcon 1.0 ../../../../../shell/qml/ui/NotificationIcon.qml
+NotificationPreview 1.0 ../../../../../shell/qml/ui/NotificationPreview.qml
 NotificationActions 1.0 ../../../../../shell/qml/ui/NotificationActions.qml
 singleton Router 1.0 Router.qml
 singleton AlarmManagerCpp 1.0 AlarmManagerCpp.qml
@@ -36,6 +37,7 @@ singleton UIStore 1.0 UIStore.qml
 singleton SystemStatusStore 1.0 SystemStatusStore.qml
 singleton MPhoneNumber 1.0 ../../../../../shell/qml/ui/MPhoneNumber.qml
 KeelAmbienceBackground 1.0 ../../../../../shell/qml/components/KeelAmbienceBackground.qml
+FrostedBackdrop 1.0 ../../../../../shell/qml/components/FrostedBackdrop.qml
 singleton ClipboardManagerCpp 1.0 ClipboardManagerCpp.qml
 singleton LanguageManager 1.0 LanguageManager.qml
 singleton Network 1.0 Network.qml
@@ -44,11 +46,16 @@ MAppIcon 1.0 MAppIcon.qml
 singleton SystemControlStore 1.0 SystemControlStore.qml
 singleton Modem 1.0 Modem.qml
 singleton FlashlightManagerCpp 1.0 FlashlightManagerCpp.qml
+singleton BluetoothManagerCpp 1.0 BluetoothManagerCpp.qml
 singleton MPRIS2Controller 1.0 MPRIS2Controller.qml
 MQSTile 1.0 ../../../../../shell/qml/ui/MQSTile.qml
+MQSCard 1.0 ../../../../../shell/qml/ui/MQSCard.qml
 MQSSlider 1.0 ../../../../../shell/qml/ui/MQSSlider.qml
-MNowBar 1.0 ../../../../../shell/qml/ui/MNowBar.qml
-MMarathonMark 1.0 ../../../../../shell/qml/ui/MMarathonMark.qml
+MEinkSwipe 1.0 ../../../../../shell/qml/ui/MEinkSwipe.qml
+MEinkScroll 1.0 ../../../../../shell/qml/ui/MEinkScroll.qml
+MAxisDrag 1.0 ../../../../../shell/qml/ui/MAxisDrag.qml
+MMediaGlyph 1.0 ../../../../../shell/qml/ui/MMediaGlyph.qml
+MQSNowPlaying 1.0 ../../../../../shell/qml/ui/MQSNowPlaying.qml
 singleton WindowOrigins 1.0 ../../../../../shell/qml/core/WindowOrigins.qml
 GestureTracker 1.0 GestureTracker.qml
 WindowTextureItem 1.0 WindowTextureItem.qml
@@ -56,6 +63,7 @@ singleton WeatherClient 1.0 WeatherClient.qml
 FilteredAppModel 1.0 FilteredAppModel.qml
 Key 1.0 ../../../../../shell/qml/keyboard/UI/Key.qml
 PredictionBar 1.0 ../../../../../shell/qml/keyboard/UI/PredictionBar.qml
+KeyboardTouch 1.0 ../../../../../shell/qml/keyboard/UI/KeyboardTouch.qml
 LanguageSelector 1.0 ../../../../../shell/qml/keyboard/UI/LanguageSelector.qml
 DynamicLayout 1.0 ../../../../../shell/qml/keyboard/Layouts/DynamicLayout.qml
 QwertyLayout 1.0 ../../../../../shell/qml/keyboard/Layouts/QwertyLayout.qml
@@ -70,3 +78,13 @@ MTabBar 1.0 ../../../../../shell/qml/ui/MTabBar.qml
 FileChooserModel 1.0 FileChooserModel.qml
 BackdropProbe 1.0 BackdropProbe.qml
 NativeSurfaceItem 1.0 NativeSurfaceItem.qml
+singleton Privacy 1.0 Privacy.qml
+singleton PilotClient 1.0 PilotClient.qml
+singleton UnifiedSearchService 1.0 UnifiedSearchService.qml
+singleton Platform 1.0 Platform.qml
+InputContext 1.0 InputContext.qml
+HomeUnlockProcess 1.0 HomeUnlockProcess.qml
+singleton Dictionary 1.0 Dictionary.qml
+singleton WaylandCompositorManager 1.0 WaylandCompositorManager.qml
+singleton KeyboardModifiers 1.0 KeyboardModifiers.qml
+singleton CalendarEventsClient 1.0 CalendarEventsClient.qml

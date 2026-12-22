@@ -1,6 +1,7 @@
-//! `Bluetooth`: the adapter, its devices and the pairing agent. `BlueZ` is
-//! only read and driven from one actor on the I/O thread, its objects cached
-//! from `GetManagedObjects` and kept by their signals.
+//! `Bluetooth`: the adapter, its devices and the pairing agent; files go
+//! through obexd (`crate::obex`). `BlueZ` is only read and driven from one
+//! actor on the I/O thread, its objects cached from `GetManagedObjects` and
+//! kept by their signals.
 
 use crate::i18n::fl;
 use std::collections::HashMap;
@@ -38,7 +39,7 @@ pub mod qobject {
         #[qproperty(bool, discoverable, READ, WRITE = set_discoverable, NOTIFY)]
         #[qproperty(QString, adapter_name, cxx_name = "adapterName", READ, NOTIFY)]
         /// Each device as a map: address, name, alias, paired, connected,
-        /// trusted, rssi and icon.
+        /// trusted, rssi, icon and objectPush (it takes files).
         #[qproperty(QList_QVariant, devices, READ, NOTIFY)]
         #[qproperty(
             QList_QVariant,
@@ -133,6 +134,7 @@ pub struct BluetoothRust {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools, reason = "BlueZ's Device1 flags")]
 struct Device {
     path: String,
     address: String,
@@ -143,6 +145,7 @@ struct Device {
     trusted: bool,
     rssi: i16,
     icon: &'static str,
+    object_push: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -181,7 +184,9 @@ impl cxx_qt::Initialize for Bluetooth {
     fn initialize(mut self: Pin<&mut Self>) {
         let (tx, rx) = async_channel::bounded(32);
         let (answer, answers) = async_channel::bounded(4);
-        io::spawn(run(self.qt_thread(), rx, answer.clone(), answers));
+        let qt = self.qt_thread();
+        let asker = answer.clone();
+        io::each_system_bus(move |_| run(qt.clone(), rx.clone(), asker.clone(), answers.clone()));
         let mut rust = self.as_mut().rust_mut();
         rust.actor = Some(tx);
         rust.answers = Some(answer);
@@ -231,6 +236,7 @@ impl cxx_qt::Initialize for Bluetooth {
                 qt: self.qt_thread(),
             },
         );
+        crate::obex::start();
     }
 }
 
@@ -396,6 +402,11 @@ impl Device {
             "Trusted" => self.trusted = flag(),
             "RSSI" => self.rssi = value.downcast_ref::<i16>().unwrap_or(0),
             "Icon" => self.icon = icon(&text()),
+            "UUIDs" => {
+                self.object_push = matches!(value, Value::Array(uuids) if uuids.iter().any(
+                    |u| <&str>::try_from(u).is_ok_and(|u| u.eq_ignore_ascii_case(OBJECT_PUSH))
+                ));
+            }
             _ => {}
         }
     }
@@ -421,6 +432,10 @@ impl Device {
         map.insert(QString::from("connected"), QVariant::from(&self.connected));
         map.insert(QString::from("trusted"), QVariant::from(&self.trusted));
         map.insert(QString::from("rssi"), QVariant::from(&i32::from(self.rssi)));
+        map.insert(
+            QString::from("objectPush"),
+            QVariant::from(&self.object_push),
+        );
         map
     }
 
@@ -434,6 +449,7 @@ impl Device {
             ("connected".to_owned(), value(self.connected)),
             ("trusted".to_owned(), value(self.trusted)),
             ("rssi".to_owned(), value(i32::from(self.rssi))),
+            ("objectPush".to_owned(), value(self.object_push)),
         ]))
     }
 }
@@ -459,6 +475,7 @@ fn state(bt: &Bluetooth) -> State {
     ])
 }
 
+#[derive(Clone)]
 struct Bluetooth1 {
     qt: cxx_qt::CxxQtThread<Bluetooth>,
 }
@@ -581,6 +598,8 @@ fn to_list<'a>(devices: impl Iterator<Item = &'a Device>) -> QList<QVariant> {
     }
     list
 }
+
+const OBJECT_PUSH: &str = "00001105-0000-1000-8000-00805f9b34fb";
 
 /// `BlueZ`'s icon name as a Lucide one.
 fn icon(raw: &str) -> &'static str {
@@ -736,8 +755,14 @@ async fn run(
                     interface.as_str(),
                     actor.devices.iter_mut().find(|d| d.path == path.as_str()),
                 ) {
+                    // While scanning, every advertisement brings RSSI and
+                    // advertising data; nothing shows them, so they publish nothing.
+                    let mut was = device.clone();
                     values.for_each(|(k, v)| device.set(k, v));
-                    actor.publish_devices();
+                    was.rssi = device.rssi;
+                    if *device != was {
+                        actor.publish_devices();
+                    }
                 }
             }
             Event::Added { path, interfaces } => {
@@ -931,21 +956,17 @@ impl Actor {
     }
 
     async fn signals(&self) -> stream::Boxed<Event> {
-        let rule = |interface: &'static str, member: &'static str| {
-            MatchRule::builder()
-                .msg_type(MessageType::Signal)
-                .sender(BLUEZ)
-                .interface(interface)
-                .member(member)
-                .build()
-        };
         let stream = |rule: zbus::Result<MatchRule<'static>>| async {
             MessageStream::for_match_rule(rule.ok()?, &self.bus, std::num::NonZeroUsize::new(64))
                 .await
                 .ok()
         };
         let mut merged = stream::empty().boxed();
-        if let Some(s) = stream(rule("org.freedesktop.DBus.Properties", "PropertiesChanged")).await
+        if let Some(s) = stream(bluez_signals(
+            "org.freedesktop.DBus.Properties",
+            "PropertiesChanged",
+        ))
+        .await
         {
             merged = merged
                 .or(s.filter_map(|m| {
@@ -961,7 +982,7 @@ impl Actor {
                 }))
                 .boxed();
         }
-        if let Some(s) = stream(rule(
+        if let Some(s) = stream(bluez_signals(
             "org.freedesktop.DBus.ObjectManager",
             "InterfacesAdded",
         ))
@@ -974,7 +995,7 @@ impl Actor {
                 }))
                 .boxed();
         }
-        if let Some(s) = stream(rule(
+        if let Some(s) = stream(bluez_signals(
             "org.freedesktop.DBus.ObjectManager",
             "InterfacesRemoved",
         ))
@@ -997,6 +1018,26 @@ impl Actor {
         }
         merged
     }
+}
+
+/// `BlueZ`'s `member` signals of `interface`. zbus can't match a well-known
+/// sender, so without the path the stream takes every service's, and once
+/// it is full the whole system bus connection stops reading.
+fn bluez_signals(
+    interface: &'static str,
+    member: &'static str,
+) -> zbus::Result<MatchRule<'static>> {
+    let rule = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(BLUEZ)
+        .interface(interface)
+        .member(member);
+    if interface == "org.freedesktop.DBus.ObjectManager" {
+        rule.path("/")
+    } else {
+        rule.path_namespace("/org/bluez")
+    }
+    .build()
 }
 
 async fn device_call(bus: &zbus::Connection, path: &str, method: &str) -> zbus::Result<()> {
@@ -1103,10 +1144,17 @@ mod agent {
 use agent::Agent;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use zbus::Variant as Value;
+    use std::collections::HashMap;
+    use std::time::Duration;
 
-    use super::{address_of, icon, Device};
+    use futures_lite::{future, StreamExt};
+    use marathon_rt::testing::PrivateBus;
+    use zbus::message::Type as MessageType;
+    use zbus::{MatchRule, MessageStream, Variant as Value};
+
+    use super::{address_of, bluez_signals, icon, Device};
 
     #[test]
     fn a_device_follows_its_own_changes() {
@@ -1126,6 +1174,17 @@ mod tests {
     }
 
     #[test]
+    fn a_device_takes_files_when_it_lists_object_push() {
+        let mut phone = Device::default();
+        let uuids =
+            |list: &[&str]| Value::from(list.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>());
+        phone.set("UUIDs", &uuids(&["0000110a-0000-1000-8000-00805f9b34fb"]));
+        assert!(!phone.object_push);
+        phone.set("UUIDs", &uuids(&["00001105-0000-1000-8000-00805F9B34FB"]));
+        assert!(phone.object_push);
+    }
+
+    #[test]
     fn icons_and_addresses_read_from_bluez() {
         assert_eq!(icon("audio-headphones"), "music");
         assert_eq!(icon("input-keyboard"), "keyboard");
@@ -1134,5 +1193,97 @@ mod tests {
             address_of("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"),
             "AA:BB:CC:DD:EE:FF"
         );
+    }
+
+    #[test]
+    fn bluez_streams_take_only_bluez_signals() {
+        let signal = |sender: &str, path: &str, interface: &str, member: &str| {
+            zbus::Message::signal(path, interface, member)
+                .sender(sender)
+                .build(&())
+                .unwrap()
+        };
+        let changed =
+            bluez_signals("org.freedesktop.DBus.Properties", "PropertiesChanged").unwrap();
+        let added = bluez_signals("org.freedesktop.DBus.ObjectManager", "InterfacesAdded").unwrap();
+        let properties = |sender, path| {
+            signal(
+                sender,
+                path,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+            )
+        };
+        let objects = |sender, path| {
+            signal(
+                sender,
+                path,
+                "org.freedesktop.DBus.ObjectManager",
+                "InterfacesAdded",
+            )
+        };
+        assert!(changed
+            .matches(&properties(":1.4", "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF"))
+            .unwrap());
+        assert!(!changed
+            .matches(&properties(":1.13", "/org/freedesktop/NetworkManager"))
+            .unwrap());
+        assert!(added.matches(&objects(":1.4", "/")).unwrap());
+        assert!(!added
+            .matches(&objects(":1.13", "/org/freedesktop"))
+            .unwrap());
+    }
+
+    // The shell's system bus connection, with Wi-Fi's signals coming in
+    // while the Bluetooth actor waits on a call: a call still gets through.
+    #[test]
+    fn other_services_signals_dont_stop_the_connection() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        async_io::block_on(async {
+            let shell = bus.connect().await.unwrap();
+            let network = bus.connect().await.unwrap();
+            let wifi = MatchRule::builder()
+                .msg_type(MessageType::Signal)
+                .interface("org.freedesktop.DBus.Properties")
+                .member("PropertiesChanged")
+                .path("/org/freedesktop/NetworkManager")
+                .build()
+                .unwrap();
+            let mut wifi = MessageStream::for_match_rule(wifi, &shell, None)
+                .await
+                .unwrap();
+            let rule = bluez_signals("org.freedesktop.DBus.Properties", "PropertiesChanged");
+            let _unread = MessageStream::for_match_rule(rule.unwrap(), &shell, None)
+                .await
+                .unwrap();
+            for _ in 0..200 {
+                network
+                    .emit_signal(
+                        None::<&str>,
+                        "/org/freedesktop/NetworkManager",
+                        "org.freedesktop.DBus.Properties",
+                        "PropertiesChanged",
+                        &(
+                            "org.freedesktop.NetworkManager",
+                            HashMap::<String, Value<'_>>::new(),
+                            Vec::<String>::new(),
+                        ),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let call = async {
+                let dbus = zbus::fdo::DBusProxy::new(&shell).await.unwrap();
+                marathon_rt::io::timeout(Duration::from_secs(5), dbus.get_id()).await
+            };
+            let drain = async {
+                while wifi.next().await.is_some() {}
+                None
+            };
+            let id = future::or(call, drain).await;
+            assert!(matches!(id, Some(Ok(_))), "the connection stopped reading");
+        });
     }
 }

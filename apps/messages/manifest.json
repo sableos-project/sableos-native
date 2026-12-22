@@ -2,10 +2,12 @@
   "manifestVersion": 1,
   "id": "messages",
   "name": "Messages",
+  "description": "Text messages: read conversations and send texts",
   "version": "1.0.0",
   "entryPoint": "MessagesApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
+  "dbus": { "talk": ["org.freedesktop.Tracker3.Miner.Files"] },
   "permissions": ["sms", "telephony", "contacts", "notifications", "storage"],
   "permissionReasons": {
     "sms": "Sends and receives your text messages",

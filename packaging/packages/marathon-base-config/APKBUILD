@@ -2,7 +2,7 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
 pkgname=marathon-base-config
 pkgver=1.0.0
-pkgrel=64
+pkgrel=84
 pkgdesc="Marathon OS base system configuration and tuning"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="all"
@@ -43,12 +43,13 @@ depends="
 	ttf-dejavu
         greetd
 	gpg
-	tuned-ppd
+	plymouth
+	marathon-plymouth-theme
+	nftables
 "
-# tuned-ppd: power profiles (Battery Saver) over power-profiles-daemon's
-# D-Bus API, with tuned owning the CPU governor through the profiles below.
-# power-profiles-daemon itself has no driver for these SoCs' cpufreq
-# (placeholder only), so its power-saver would change nothing.
+# These moved here from marathon-phone and the device overlays.
+replaces="marathon-phone device-oneplus-enchilada-marathon device-pine64-pinephone-marathon
+ device-purism-librem5-marathon device-raspberry-pi5-marathon"
 # font-noto-cjk, font-noto-devanagari: Chinese, Japanese, Korean and Hindi
 # text, which otherwise renders as boxes. Noto Sans/Serif CJK are Android's
 # CJK fonts; font-noto-cjk is Regular and Bold only (93 MB installed;
@@ -81,21 +82,38 @@ source="
 	marathon-session.target
 	marathon-portals.conf
 	50-marathon-timedate.rules
+	50-marathon-power.rules
 	50-marathon-watchdog.conf
 	marathon-sleep-log
 	marathon-modem-sleep
 	marathon-modem-sleep.service
-	marathon-power-profiles.service
-	marathon-power-profiles.timer
+	marathon-wifi-country
+	marathon-wifi-country.service
+	marathon-wifi-country.timer
+	61-marathon-wifi-country.rules
 	marathon-flatpak-gc.service
 	marathon-flatpak-gc.timer
-	marathon-power-profiles-on-demand.conf
-	tuned-balanced.conf
-	tuned-balanced-battery.conf
-	tuned-powersave.conf
-	tuned-throughput-performance.conf
+	20-marathon-connectivity.conf
+	marathon-pstore-keep
+	apns-conf.xml
+	marathon-base.preset
+	marathon-base-logind.conf
+	marathon-base-hardening.sysctl
+	marathon-base-firewall.nft
+	marathon-base-firewall.service
+	marathon-splash-handover
+	marathon-splash-handover.service
+	marathon-splash-greetd.conf
+	marathon-splash-plymouth-start.conf
+	marathon-splash-plymouth-quit.conf
+	marathon-splash-plymouth-quit-wait.conf
+	marathon-plymouth.files
+	marathon-plymouth-newroot.hook
 "
 package() {
+	install -Dm644 "$srcdir/apns-conf.xml" "$pkgdir/usr/share/marathon/apns-conf.xml"
+	install -Dm644 "$srcdir/20-marathon-connectivity.conf" \
+		"$pkgdir/usr/lib/NetworkManager/conf.d/20-marathon-connectivity.conf"
 	install -Dm644 "$srcdir/50-marathon-watchdog.conf" \
 		"$pkgdir/etc/systemd/system.conf.d/50-marathon-watchdog.conf"
 	install -Dm755 "$srcdir/marathon-sleep-log" \
@@ -106,35 +124,23 @@ package() {
 		"$pkgdir/usr/libexec/marathon-modem-sleep"
 	install -Dm644 "$srcdir/marathon-modem-sleep.service" \
 		"$pkgdir/usr/lib/systemd/system/marathon-modem-sleep.service"
+	install -Dm755 "$srcdir/marathon-wifi-country" \
+		"$pkgdir/usr/libexec/marathon-wifi-country"
+	install -Dm644 "$srcdir/marathon-wifi-country.service" \
+		"$pkgdir/usr/lib/systemd/system/marathon-wifi-country.service"
+	install -Dm644 "$srcdir/marathon-wifi-country.timer" \
+		"$pkgdir/usr/lib/systemd/system/marathon-wifi-country.timer"
+	install -d "$pkgdir/usr/lib/systemd/system/timers.target.wants"
+	ln -sf ../marathon-wifi-country.timer \
+		"$pkgdir/usr/lib/systemd/system/timers.target.wants/marathon-wifi-country.timer"
+	install -Dm644 "$srcdir/61-marathon-wifi-country.rules" \
+		"$pkgdir/usr/lib/udev/rules.d/61-marathon-wifi-country.rules"
 	install -Dm644 "$srcdir/99-marathon.conf" \
 		"$pkgdir/etc/sysctl.d/99-marathon.conf"
 	install -Dm644 "$srcdir/50-marathon-zram.conf" \
 		"$pkgdir/etc/systemd/zram-generator.conf.d/50-marathon.conf"
 	install -Dm644 "$srcdir/60-marathon-cpufreq.rules" \
 		"$pkgdir/etc/udev/rules.d/60-marathon-cpufreq.rules"
-	# tuned-ppd maps power-saver/balanced/performance to these tuned profile
-	# names (balanced becomes balanced-battery on battery). /etc/tuned/profiles
-	# overrides the stock ones, which also touch USB autosuspend, disks and
-	# the like; these set only the CPU governor.
-	local _profile
-	for _profile in balanced balanced-battery powersave throughput-performance; do
-		install -Dm644 "$srcdir/tuned-$_profile.conf" \
-			"$pkgdir/etc/tuned/profiles/$_profile/tuned.conf"
-	done
-	# tuned takes about twelve seconds to import its Python plugins on the
-	# CM5. It remains D-Bus activatable, but starts after the shell instead
-	# of holding multi-user.target and graphical.target open.
-	install -Dm644 "$srcdir/marathon-power-profiles.timer" \
-		"$pkgdir/usr/lib/systemd/system/marathon-power-profiles.timer"
-	install -Dm644 "$srcdir/marathon-power-profiles.service" \
-		"$pkgdir/usr/lib/systemd/system/marathon-power-profiles.service"
-	for _unit in tuned tuned-ppd; do
-		install -Dm644 "$srcdir/marathon-power-profiles-on-demand.conf" \
-			"$pkgdir/usr/lib/systemd/system/$_unit.service.d/marathon-on-demand.conf"
-	done
-	install -d "$pkgdir/usr/lib/systemd/system/timers.target.wants"
-	ln -sf ../marathon-power-profiles.timer \
-		"$pkgdir/usr/lib/systemd/system/timers.target.wants/marathon-power-profiles.timer"
 	# In /usr: udev's coldplug runs before the /etc confext merges, so a rule
 	# in /etc took the image's old copy at boot. 61 sorts after that copy.
 	install -Dm644 "$srcdir/61-marathon-iosched.rules" \
@@ -192,8 +198,22 @@ package() {
 		"$pkgdir/usr/share/xdg-desktop-portal/marathon-portals.conf"
 	install -Dm644 "$srcdir/50-marathon-timedate.rules" \
 		"$pkgdir/usr/share/polkit-1/rules.d/50-marathon-timedate.rules"
+	install -Dm644 "$srcdir/50-marathon-power.rules" \
+		"$pkgdir/usr/share/polkit-1/rules.d/50-marathon-power.rules"
 	install -Dm644 "$srcdir/greetd-marathon.toml" \
 		"$pkgdir/etc/greetd/config.toml"
+	# The shell runs outside any logind session, so polkit judges it by the
+	# user's display session. Registered as wayland rather than tty, greetd's
+	# session always wins that over an SSH login, even one older than it.
+	install -d "$pkgdir/etc/pam.d"
+	cat > "$pkgdir/etc/pam.d/greetd" <<'EOF'
+#%PAM-1.0
+auth include base-auth
+account include base-account
+password include base-password
+session include base-session-noninteractive
+session optional pam_systemd.so type=wayland
+EOF
 	install -d "$pkgdir"/etc/systemd/system/graphical.target.wants
 	ln -sf /usr/lib/systemd/system/greetd.service \
 		"$pkgdir/etc/systemd/system/graphical.target.wants/greetd.service"
@@ -226,11 +246,6 @@ disable NetworkManager-wait-online.service
 # both daemons race for nl80211 on the same wiphy. wpa_supplicant
 # stays enabled.
 disable iwd.service
-
-# Power profiles are available shortly after login, without making TuneD's
-# Python startup a prerequisite for the display manager.
-disable tuned.service
-disable tuned-ppd.service
 PRESET
 
 	# User-scope preset: no socket-activated gnome-keyring. The session
@@ -338,17 +353,104 @@ After=NetworkManager.service
 Wants=NetworkManager.service
 EOF
 
+	# A restart that hangs (a wedged Wi-Fi driver held one on the Q25)
+	# is forced after 30 s instead of 30 min; a normal one takes ~11 s.
+	# The journal is written out as shutdown starts, so a hang that ends
+	# in a forced reset still leaves its record.
+	for unit in reboot poweroff halt; do
+		install -d "$pkgdir/usr/lib/systemd/system/$unit.target.d"
+		printf '[Unit]\nJobTimeoutSec=30s\n' \
+			> "$pkgdir/usr/lib/systemd/system/$unit.target.d/50-marathon-timeout.conf"
+		install -d "$pkgdir/usr/lib/systemd/system/$unit.target.wants"
+		ln -s ../marathon-shutdown-sync.service \
+			"$pkgdir/usr/lib/systemd/system/$unit.target.wants/marathon-shutdown-sync.service"
+	done
+	cat > "$pkgdir/usr/lib/systemd/system/marathon-shutdown-sync.service" <<'EOF'
+[Unit]
+Description=Write the journal to disk as shutdown starts
+DefaultDependencies=no
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/journalctl --sync
+EOF
+
+	# Commit ext4 journals once a minute: at the 5 s default an idle phone
+	# woke its storage every few seconds. The root is loop-mounted by the
+	# initramfs, so no fstab line can set it.
+	install -d "$pkgdir/usr/libexec/marathon"
+	cat > "$pkgdir/usr/libexec/marathon/ext4-commit" <<'EOF'
+#!/bin/sh
+awk '$3 == "ext4" { print $2 }' /proc/mounts | while read -r m; do
+	mount -o remount,commit=60 "$m"
+done
+EOF
+	chmod 755 "$pkgdir/usr/libexec/marathon/ext4-commit"
+	cat > "$pkgdir/usr/lib/systemd/system/marathon-ext4-commit.service" <<'EOF'
+[Unit]
+Description=Commit the ext4 journals once a minute
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/marathon/ext4-commit
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+	ln -sf ../marathon-ext4-commit.service \
+		"$pkgdir/usr/lib/systemd/system/multi-user.target.wants/marathon-ext4-commit.service"
+
+	# A hang panics, so the kernel's log reaches pstore before the hardware
+	# watchdog resets the phone. Device overlays (60-*) can override.
+	install -d "$pkgdir/usr/lib/sysctl.d"
+	cat > "$pkgdir/usr/lib/sysctl.d/50-marathon-crash.conf" <<'EOF'
+kernel.panic = 10
+kernel.panic_on_rcu_stall = 1
+kernel.softlockup_panic = 1
+-kernel.hardlockup_panic = 1
+-kernel.hung_task_panic = 1
+EOF
+	# RT tasks (psimon, the irq threads, PipeWire) wake often; at the
+	# kernel's default each wakeup runs its cluster at fmax.
+	cat > "$pkgdir/usr/lib/sysctl.d/50-marathon-power.conf" <<'EOF'
+-kernel.sched_util_clamp_min_rt_default = 0
+# Fewer idle wakeups: the per-CPU VM statistics every 10 s, not every 1 s.
+vm.stat_interval = 10
+EOF
+	install -Dm755 "$srcdir/marathon-pstore-keep" \
+		"$pkgdir/usr/libexec/marathon/pstore-keep"
+	cat > "$pkgdir/usr/lib/systemd/system/marathon-pstore-keep.service" <<'EOF'
+[Unit]
+Description=Keep each boot's pstore records apart
+DefaultDependencies=no
+After=systemd-pstore.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/systemd/pstore
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/marathon/pstore-keep
+EOF
+	install -d "$pkgdir/usr/lib/systemd/system/sysinit.target.wants"
+	ln -sf ../marathon-pstore-keep.service \
+		"$pkgdir/usr/lib/systemd/system/sysinit.target.wants/marathon-pstore-keep.service"
+
 	# Persistent journald. A volatile journal lost every hang's record on
 	# the reboot that followed it. After a long-press power-off journald
 	# reports the last file "uncleanly shut down", sets it aside and
-	# starts a fresh one; at most the last seconds are lost. Synced often
-	# so the lines before a hang reach the disk.
+	# starts a fresh one. Synced every 15 min so an idle phone's storage
+	# can sleep; crit and emerg lines are still written at once.
 	install -d "$pkgdir/usr/lib/systemd/journald.conf.d"
 	cat > "$pkgdir/usr/lib/systemd/journald.conf.d/50-marathon.conf" <<'EOF'
 [Journal]
 Storage=persistent
 SystemMaxUse=200M
-SyncIntervalSec=15s
+SyncIntervalSec=15min
 RuntimeMaxUse=32M
 RuntimeKeepFree=64M
 RuntimeMaxFileSize=8M
@@ -375,34 +477,72 @@ EOF
 	# Enable graphical target by default
 	ln -sf /usr/lib/systemd/system/graphical.target \
 		"$pkgdir/etc/systemd/system/default.target"
+
+	local sd="$pkgdir/usr/lib/systemd/system"
+	install -Dm644 "$srcdir/marathon-base.preset" "$pkgdir/usr/lib/systemd/system-preset/06-marathon-base.preset"
+	# The shell handles the keys; greetd owns tty1 and nothing else is a console.
+	install -Dm644 "$srcdir/marathon-base-logind.conf" "$pkgdir/usr/lib/systemd/logind.conf.d/40-marathon-base.conf"
+	install -Dm644 "$srcdir/marathon-base-hardening.sysctl" "$pkgdir/usr/lib/sysctl.d/60-marathon-hardening.conf"
+	# Default-deny inbound.
+	install -Dm644 "$srcdir/marathon-base-firewall.nft" "$pkgdir/usr/share/marathon/firewall.nft"
+	install -Dm644 "$srcdir/marathon-base-firewall.service" "$sd/marathon-base-firewall.service"
+	ln -sf ../marathon-base-firewall.service "$sd/sysinit.target.wants/marathon-base-firewall.service"
+
+	# One Plymouth from the initramfs to the shell, which takes its frame
+	# over. It outlives switch_root, so its font and plugins come from the
+	# real root.
+	install -Dm644 "$srcdir/marathon-plymouth.files" "$pkgdir/usr/share/mkinitfs/files/50-marathon-plymouth.files"
+	install -Dm755 "$srcdir/marathon-plymouth-newroot.hook" "$pkgdir/usr/share/mkinitfs/hooks-cleanup/90-marathon-plymouth-newroot.sh"
+	install -d "$pkgdir/usr/share/fonts"
+	ln -s marathon/Sora-Regular.ttf "$pkgdir/usr/share/fonts/Plymouth.ttf"
+	install -Dm644 "$srcdir/marathon-splash-plymouth-start.conf" "$sd/plymouth-start.service.d/60-marathon-initramfs.conf"
+	install -Dm644 "$srcdir/marathon-splash-greetd.conf" "$sd/greetd.service.d/60-marathon-splash.conf"
+	install -Dm644 "$srcdir/marathon-splash-plymouth-quit.conf" "$sd/plymouth-quit.service.d/60-marathon-splash.conf"
+	install -Dm644 "$srcdir/marathon-splash-plymouth-quit-wait.conf" "$sd/plymouth-quit-wait.service.d/60-marathon-splash.conf"
+	install -Dm644 "$srcdir/marathon-splash-handover.service" "$sd/marathon-splash-handover.service"
+	install -Dm755 "$srcdir/marathon-splash-handover" "$pkgdir/usr/libexec/marathon/marathon-splash-handover"
 }
 sha512sums="
-6adf88d527f653bf562520a4cb3307c19c8c916e99d6a43d4c2fb1ecc1ea24ca24634f3cc009d2c26804a25473c35cee350d6c5d25e3341bb33c32694455b888  99-marathon.conf
+ddede24b5c65f4bef7321411de88b2e571e7fd6cbca5576a44e9984252e582eb754631addb5e4fe097353e5781991d7d77bad04d1384156e22a489a2b68ba79b  99-marathon.conf
 68ec412f971bd5e77394f75c617e9d00de495dac37b4f1ceba102a116475d20a6d6752bd85cd997fe422e4436461453b804b0f6a145ad3a321b8720f9e12c4eb  50-marathon-zram.conf
-a2cd824ccd1d9eda1f781f0fe00abc0a18112c03388b21c1ce04847ed790b7c83f6896642e3b42be2cbbbf0b68829124991dda217879cc94fe68a99b564ab35f  60-marathon-cpufreq.rules
+d0dcb170f75eae48d8f7a5ad34f05878834d49b522b5eba0799c695d22f2c088e85b915ea78c221389ad1884b32eaf44a6dda26847d27d44a810d45c35a52c8a  60-marathon-cpufreq.rules
 73ef62b855c99c444597be0d9bfd85d0539240968d1921df295cf3fdac0f7c15564b74a70a2d11684f53cd32314ae0b156dc7be53745b6d8622b847ef8a6644a  61-marathon-iosched.rules
 40ad9b1ad62ab31ab2e2a7b8497b4d87b9f906f079d0987e090a456164a93100f5630fa90c97b8fdc90e14f62f637c828883f872919bce5e310456f707264488  60-gpu-acceleration.rules
 a50ccf62ea599793e1fd1dea46ed3f545087ccb9a6a4a23f0ebe5a2c188c9a3cbfdf9521534f31fbab0c64361daaecfcf542ae5cbee12a353b6ccba3ea325a47  50-marathon-limits.conf
 80d4b35fc079fe96d3fe6672427765b7c884481551cf09af6da7c1de095ecd0aba8bacdf53f8c3b4f9c69ccfcb6ceea8a3dc44fa4ce9f98c8880384145edcf5b  50-pipewire-priority.conf
 eeb74e7d904d8a4fe5f50924b3c81abf180630b9adf624ed0197bc5bcdea3382e72397d2af7b5339aaf6d34ec664b0d41b0f2e823ba37a5bdc3d8e2f8285fcdf  50-modemmanager-priority.conf
-96917c37fb11e918dd3f58fa3d3fdcf4e4d77b39f7d9d54eac83913bf38406220ecbcb40465ad5d2a8b56e9f38e888a3ecead9047d883b4389f7ee99b1714dfb  device-profile.conf
+b86c3d0084e913ffd769b65c28291ff76713ff9803cbb57f20795a58915198af9fcf8f42d2d8adc01369ed2a4f993648913df354b494fcd57bb12761c262ba2d  device-profile.conf
 a608d0847faf9cf09f64602add5b994dfa04b4314e5cd4e9d315cd93c83ac02e6cec185379873fcb42b16994af9bed4506491d49f47504b8ffd4981f40d38a2e  20-modesetting.conf
 962a78c489bb610e2725017dd41aeaaa7c031477a32c07148fe11277d0155c2b1d7b203f60294ff976e5004ba8311ce769ce4f2e5bf67d1aa5ec0d677018e63a  greetd-marathon.toml
 c1aab585b38acb3ed6ec7807fc741a2e28fd5bf3ad159703478eb81fe2c5359b0e897b632260e7382dfe277f28ea569785ff141407bee282cc0e95d5bbd5fa11  marathon.slice
 c02b29a3a33e11c1d9605ff96f272c5026d7958dd7acf6fff79a3826e5a83960c815707485e93259b8e47a813c91a9c5ac2cbe55e7eeb678c5c0968a1274ad41  marathon-session.target
-0f9e7c832400f91f2a136c3d8acb5c3499bcff8d122575e9a73d81e13c40d23c1631bb0fbdbffc145f67cf28091bfabdb3fe268ee46927232543253b1a42b173  marathon-portals.conf
-1e39a3388046f760a23b9722803184e84210b99c97c2a0d42b72fd2e8380e6e85b148f379d8326ee2fb24f4c454a90c606bfb0a32afd5f3fce0828c7d02f0794  50-marathon-timedate.rules
+b148c49bccda50e83dcd8fa92341c21f3d277132c06979913cbc358956f9ebf66427763d663b0aa62588dac0263a6dcc34540cca5bbfd3d41e939e73e3e688b0  marathon-portals.conf
+5e17a41e1c7dcde522ae54e7a31a12917dbf8f042980144c74d35218b31bb7b04360dec2f256cd8e4649bcf67fe78851d6298d250382570a810edcb4bba1cdd7  50-marathon-timedate.rules
+553682fc68efdc8998f84f688eadd02d67f37e2ad734868e1e0e01064d3ecf8e3811e89f780dc805c424f16c14bd6524672d7733e307f1f1eaf21571326034b8  50-marathon-power.rules
 db146f0f6ec6a0d78ce2436e2f390edd7d0c9c43b8857eb04b6d63d100da2a4e76dcfb95a58f91fe89a0c33ae3649d72ac553439cc95c4b64c77ef2df59b2445  50-marathon-watchdog.conf
 7179719bb41b61f57043bbaa1591d3a087a434f71374d80a1950aedce01c53df15bcda89a05d3abe45b03a3f967a1792067534e6548f706b9063daf098f6c73a  marathon-sleep-log
 59389161ed320b918a42ea453f384546bfc6e648fafa35681f7b08299e8a3e64589a88bb1b111ec441b6cc1384c6792d180f79972ac7707ada76f4e8fcb8a41c  marathon-modem-sleep
 d10016488f9eb217cae82aa0274f2b388f54bb9aefc47e340b3ddff7cb341912638b626800293013c86ef95f90442e802732809f798ec07fff7bc8c093377bd3  marathon-modem-sleep.service
-SKIP  marathon-power-profiles.service
-SKIP  marathon-power-profiles.timer
+f80b03157c49ebf6ee3055de72c0150a4ff192caa519a3fa898af5ca8cf20c68ac827c19e72e603804eaf60a7aeb146366b40748ccb952dd2e60935a1cc2702f  marathon-wifi-country
+389bc08d6f09ea9f4c2d52e3d4e0d5907bd34ed4259b1c5ad0d909bc1d15becae032e3c047f44e3ec4e3990eb866cb8f841c1104be37fb61e58e12f08551aeaf  marathon-wifi-country.service
+f1e0655baeafe3aa1ca6e96a291991fc4096277fcaf43c3a5898cb0bf0ab6f2b3e1db9792f263e7a09da20df3fa62b7ec4f677e4bdb2bb09c97196259c892183  marathon-wifi-country.timer
+7983b675c574ed96390d54dc3b57fbaf3e159f3460862f177e8768e796312d8509907f5b097d03d7b5eacbf85eb4c31224f405a7f402551e5f3c304fd00a876b  61-marathon-wifi-country.rules
 28704136f277805371f0c0b68e610994a5e7d58c2aba9e9c567836216fa5fe90c96061e0d470a076604f04563288a916720d5c524ba421056b60a66e54b16712  marathon-flatpak-gc.service
 593a9a00f4291e3d502934f1ebb74546602a50f16e4ad681cda0565f9515d76d3ff4545040d0afbfdd84f3b857fe3970b0bc7048759ed3cbee9a2c9e4ae413ff  marathon-flatpak-gc.timer
-SKIP  marathon-power-profiles-on-demand.conf
-fa7bec3a2a7175f9b0651201f3687f1555054c4140ff310c331474d02466ea169057b5f131db490be3b6459413761f859a5291084ec901df59c0476221b693bc  tuned-balanced.conf
-c459546fda45f9cf56f2c49e6816f3f56597abffcc8ff9de2bc453cc390a5e34bee5628c9dd572f89f15f488ad839657a763c06421a12d9d3facb867c5d5de0c  tuned-balanced-battery.conf
-7308f130022acbf3ee1b21b187119234d058a65f0568d7a99516acc777a4d3abe777e9d3013796f8eae84d2d15c6f20126a1032e9acd39bebfcae57c5489e654  tuned-powersave.conf
-428a11fbf32962de19d580ec832b415bd79e37f797f0e31687738e4dd832db44fa8614efe63d2bd266fce541a265bc8c932dd5cbff5aa69d51d1a6788c533c96  tuned-throughput-performance.conf
+8bc62ab94330af78f4d7ed3e3a791cb9bbfed7839e053a793cd4c68e12d8643d01cc1b625e2fba911c97535b407e6df41db7e4f84ddc1c1e979c1c310b73d8af  20-marathon-connectivity.conf
+7e2fbb2ed0275f8f7c8f25e401b198b7fe0490b225d9ffea3373b39c69908570a78c33b5c0ea37eaa0114e1305456452c2403bdbdef5947d78e56b34a8276a4d  marathon-pstore-keep
+d51fdc2245aec58ceb32710ba0c0934926d338798a90c6c5e1f26c964c350ef33259501eece5563e6d73b074e55b1e117097633ed4e04b5bc4583fa5dea99bc9  apns-conf.xml
+6865eac41e7dc4f5dd0f4bcf51d98ea6b78c87b258fefdd354c3405ce2b69b8c65d9656a2d70bcb83052371d29a76a1081166b562775ef6f63959d5319fe0282  marathon-base.preset
+52da4450bd540b49a63978b3a6273149d32fa796d2ac31f22fad8e1b341c86d42d03d97c63fd7973504f987c5c5eb472d66da153f724b29372dd2d6941caba3b  marathon-base-logind.conf
+b4050a65776b94ad632fa843bdfcb053963b071590c45f6ec9c288062a9be7bf8833f326be50ca41bf5ee02f2308343a80264dff191fc7f736ae3c657277f53a  marathon-base-hardening.sysctl
+fdc10a7dbffd2fded1bda6268bbe18664b00c9d052c8f9734fa849d666a06738716d82d22df59e89c68d282b697d11f971a153c6ef407f5b697c0da4b28726cc  marathon-base-firewall.nft
+2c65951606387f953039dc7304362b75eb6a002f10ca842d6a4290b4647b6d0dde3a07e4c1921743cefd22b13a0f3812d02f0fa9a63d5476e538e3610aadf778  marathon-base-firewall.service
+d22db7423b5b697f612346ac442dd81ea74e5197bc130faeed193f99081c8ccfddf517c7fc6e9619d8fc2ceccab0e5195524ca5798383a140750b45b4970c817  marathon-splash-handover
+825c5e69f59215133daae73ef8b9e2c35fd573e524250e6a1b2f1f1eceee24a86759f13373bbf215ad7521a06471c06cd0149390e12c96ba6e69d258a0a53fa1  marathon-splash-handover.service
+566e7b05d61133b0b6906e3aef0809e2f281b64443d827419357cf9611f23e128f7a81fc15b8bb6e73526a1455eb13cc58b1a2aa101e8bdb5e88670631c154b7  marathon-splash-greetd.conf
+67c79f7cb55b382310c1215dc6390384f3c46fb3ac604bec8753f1bdd7fab91a257804099e4d005dd5d90496d3b335b904af45f33718698442d3e1c74e4eb98b  marathon-splash-plymouth-start.conf
+f3a4f40d7c8a9ae2b3c501d90ecffee176800ab95054a258495810b50b460555bb639fb1d890d6f9bcab28e95021e4f9bf2fd8512df0bf50df36afe648d65ad3  marathon-splash-plymouth-quit.conf
+c92a9422c1a2307be62d18c41d91b5e884c26e44c589387f834d64dc0d1c9fb7bc878e8deb616cbdc4bb3b0f19a94a6cb8ff06e4c2d2855be2f38ba39ca5f3a3  marathon-splash-plymouth-quit-wait.conf
+44b5f5563b44f0e32aa6b01ff64a1fa5deeac76e4bc691aede0dd1358bcaaa35ca06e8f40f63632ff7b98a338255d43d9c192bcb59035816b5f5b10dac5c5eb4  marathon-plymouth.files
+6c907f0a9b1f9f7f7f12be4465737ed92d6be0ba360c390f5420d0e7636a87538930206beabd0057846977d634df526c3b97965ca364ab3453dd5ddb141dfe91  marathon-plymouth-newroot.hook
 "

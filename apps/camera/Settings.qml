@@ -7,9 +7,12 @@
 pragma Singleton
 import QtQuick 2.0
 import Nemo.Configuration 1.0
+import Sailfish.Silica 1.0 as S
 import MarathonApp.Camera 1.0
 
 SettingsBase {
+    id: root
+
     // DeclarativeSettings::StoragePathStatus of the Jolla Camera, for
     // Settings.storagePathStatus (always NotSet: no memory card support).
     enum StoragePathStatus {
@@ -24,11 +27,11 @@ SettingsBase {
     // Camera change goes here, CaptureView updates to global.deviceId
     property string deviceId: global.deviceId
 
-    // A mode with no stored ratio: 4:3 for photos, 16:9 for video. The
-    // group's Component.onCompleted below stores one only for the mode open
-    // at start, so video used to get the photo's 4:3 viewfinder and record
-    // a 16:9 frame that was not the one shown.
-    readonly property int aspectRatio: mode.aspectRatio !== -1 ? mode.aspectRatio : (global.captureMode === "image" ? CameraConfigs.AspectRatio_4_3 : CameraConfigs.AspectRatio_16_9)
+    // Video takes the camera's shape; a photo mode with no stored ratio
+    // takes photoAspectRatio.
+    readonly property int aspectRatio: global.captureMode !== "image" ? CameraConfigs.videoAspectRatio : mode.aspectRatio !== -1 ? mode.aspectRatio : photoAspectRatio
+    // A square screen takes square photos: the viewfinder fills it.
+    readonly property int photoAspectRatio: S.Screen.width === S.Screen.height ? CameraConfigs.AspectRatio_1_1 : CameraConfigs.AspectRatio_4_3
     property var viewfinderGridValues: ["none", "thirds"]
 
     readonly property var settingsDefaults: ({
@@ -39,7 +42,7 @@ SettingsBase {
             "flash": ((globalSettings.captureMode == "image") && (globalSettings.position === Camera.BackFace) ? Camera.FlashAuto : Camera.FlashOff)
         })
 
-    readonly property bool defaultSettings: modeSettings.iso === settingsDefaults["iso"] && modeSettings.timer === settingsDefaults["timer"] && modeSettings.viewfinderGrid === settingsDefaults["viewfinderGrid"] && modeSettings.exposureMode === settingsDefaults["exposureMode"] && modeSettings.flash == settingsDefaults["flash"]
+    readonly property bool defaultSettings: modeSettings.iso === settingsDefaults["iso"] && modeSettings.timer === settingsDefaults["timer"] && globalSettings.viewfinderGrid === settingsDefaults["viewfinderGrid"] && modeSettings.exposureMode === settingsDefaults["exposureMode"] && modeSettings.flash == settingsDefaults["flash"]
 
     function reset() {
         var basePath = globalSettings.path + "/" + modeSettings.path;
@@ -108,6 +111,7 @@ SettingsBase {
 
         property var exposureCompensationValues: [4, 3, 2, 1, 0, -1, -2, -3, -4]
         property string viewfinderGrid: "none"
+        property bool hardwareIsp: false
 
         ConfigurationGroup {
             id: modeSettings
@@ -138,7 +142,7 @@ SettingsBase {
                     "exposureMode": Camera.ExposureManual,
                     "meteringMode": Camera.MeteringMatrix,
                     "timer": 0,
-                    "aspectRatio": globalSettings.captureMode === "image" ? CameraConfigs.AspectRatio_4_3 : CameraConfigs.AspectRatio_16_9,
+                    "aspectRatio": globalSettings.captureMode === "image" ? root.photoAspectRatio : CameraConfigs.AspectRatio_16_9,
                     "enableHighres": false
                 };
                 for (var key in defaults) {
@@ -200,6 +204,10 @@ SettingsBase {
 
     function timerIcon(timer) {
         return timer > 0 ? "image://theme/icon-camera-timer-" + timer + "s" : "image://theme/icon-camera-timer";
+    }
+
+    function aspectRatioText(ratio) {
+        return ratio === CameraConfigs.AspectRatio_1_1 ? qsTr("Square photos") : qsTr("4:3 photos");
     }
 
     function timerText(timer) {

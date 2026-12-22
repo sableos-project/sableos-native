@@ -45,7 +45,7 @@ restricted permissions.
 | `tested-on` | each width in `testedOn.widths` is laid out by a test under `tests/` (`width: N`), and `keyboard` is only declared when a test sends key events |
 | `id-cmake` | `add_marathon_app(...)` and `install_keel_actions(...)` in `CMakeLists.txt` use the app id, which names the install directory and the `org.marathonos.<id>` D-Bus name |
 | `id-keel-actions` | the Keel Actions manifest's `appId` is `org.marathonos.<id>` |
-| `id-directory` | with `--system-app`, the app's directory is named after its id |
+| `id-directory` | with `--system-app`, the app's directory is named after its id; an app from Shipwright keeps its id in a directory without the `shipwright-` or `shoal-` prefix (`apps/pacific` holds `shipwright-pacific`) |
 | `id-package` | (warning) the package is named `<id>.marathon` or `<id>-<version>.marathon` |
 | `package` | the package extracts (the installer's archive rules: no symlinks, no paths outside the app) |
 
@@ -105,8 +105,10 @@ Required: `manifestVersion`, `id`, `name`, `version`, `entryPoint`, `icon`,
 | `searchKeywords` | array | Extra search terms for the app. |
 | `deepLinks` | object | Route → `{ title, description, keywords }`, indexed by search (below). |
 | `backgroundCapabilities` | array | Categories the app may hold `AppLifecycle1.BeginBackgroundTask` for: `active-call`, `active-navigation`, `audio-playback`, `countdown-timer`, `download`, `location-tracking`, `periodic-sync`, `recording`. |
-| `requiresQtModules` | array | `webengine`: the runner loads QtWebEngine before the app starts. |
-| `chromiumFlags` | string | Space-separated Chromium switches over the device default. Needs `requiresQtModules: ["webengine"]`. |
+| `requiresQtModules` | array | No longer used: Marathon ships no QtWebEngine. Web content uses `webEngine: webkit`. |
+| `chromiumFlags` | string | No longer used. |
+| `webEngine` | `webkit` | The app embeds WPE WebKit, whose web processes run in a bubblewrap sandbox of their own: the runner keeps user namespaces, mounts and every path (no Landlock file rules), and never comes from the pool. |
+| `environment` | object | Variable → value, set for the app's runner. Only engine and Qt Quick tuning: names start with `WEBKIT_`, `JSC_`, `QSG_` or `QML_` and contain none of `PATH`, `PLUGIN`, `PRELOAD`, `LIBRARY`; the shell drops any other (`marathon_apps::apps::environment_allowed`). |
 | `testedOn` | object | Below. |
 | `dataLifecycle` | object | Below. |
 

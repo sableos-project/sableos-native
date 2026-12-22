@@ -22,6 +22,9 @@ QtObject {
     // sandbox always rendered at 1× while the shell rendered at DPI/baseDPI.
     property real dpi: (typeof ScreenMetricsCpp !== "undefined" && ScreenMetricsCpp && ScreenMetricsCpp.dpi > 0) ? ScreenMetricsCpp.dpi : (typeof MARATHON_DPI !== "undefined" && MARATHON_DPI > 0) ? MARATHON_DPI : baseDPI
     readonly property real baseDPI: 160
+    // The encrypted /home's PIN pad has no session: SettingsManagerCpp is
+    // declared there but has no instance, and reading it throws.
+    readonly property bool noSession: typeof MARATHON_NO_SESSION !== "undefined"
     // userScaleFactor source order: shell's SettingsManagerCpp (live —
     // re-evaluates on userScaleFactorChanged) → marathon-app-runner's
     // MARATHON_USER_SCALE context property → 1.0 default.
@@ -32,7 +35,7 @@ QtObject {
     // condition was met — in practice it didn't always re-fire on
     // SettingsManagerCpp.userScaleFactorChanged in Qt 6.10, so OOBE's
     // scale write never reached the live shell.
-    property real userScaleFactor: (typeof SettingsManagerCpp !== "undefined" && SettingsManagerCpp) ? SettingsManagerCpp.userScaleFactor : ((typeof MARATHON_USER_SCALE !== "undefined" && MARATHON_USER_SCALE > 0) ? MARATHON_USER_SCALE : 1)
+    property real userScaleFactor: (!noSession && typeof SettingsManagerCpp !== "undefined" && SettingsManagerCpp) ? SettingsManagerCpp.userScaleFactor : ((typeof MARATHON_USER_SCALE !== "undefined" && MARATHON_USER_SCALE > 0) ? MARATHON_USER_SCALE : 1)
     readonly property real scaleFactor: (dpi / baseDPI) * userScaleFactor
 
     // GPU capability gates exposed by C++ (shell/main.cpp + runner/main.cpp)
@@ -44,6 +47,11 @@ QtObject {
     // v3d on Pi 5).
     readonly property int layerSamples: (typeof MARATHON_LAYER_SAMPLES !== "undefined") ? MARATHON_LAYER_SAMPLES : 4
     readonly property bool gpuHdr: (typeof MARATHON_GPU_HDR !== "undefined") ? MARATHON_GPU_HDR : false
+    // Quick Settings and the Hub frost what is behind them live
+    // (FrostedBackdrop); off, they lie on the ambience image.
+    // qmllint disable missing-property
+    readonly property bool liveBlur: typeof DeviceProfile === "undefined" || DeviceProfile.liveBlur !== false
+    // qmllint enable missing-property
     readonly property real baseHeight: 800
     readonly property real heightScaleFactor: screenHeight / baseHeight
     readonly property real tallScreenRatio: 1.2
@@ -65,6 +73,8 @@ QtObject {
     readonly property int zIndexQuickSettingsOverlay: 1300
     readonly property int zIndexNavBarApp: 1600
     readonly property int zIndexStatusBarDrag: 1700
+    // Over the bars; under calls, alarms and alerts.
+    readonly property int zIndexNightshade: 1900
     readonly property int zIndexModalOverlay: 2000
     readonly property int zIndexModal: zIndexModalOverlay
     readonly property int zIndexKeyboard: 3000
@@ -92,19 +102,22 @@ QtObject {
     // 720 px panel. compactLayout drops the base 64/70 to 48/56 so the
     // dock keeps a tappable height (still ≥ Apple HIG 44pt @1×) without
     // eating the rest of the screen.
-    readonly property real statusBarHeight: Math.round(28 * scaleFactor)
-    // 64 × scaleFactor = 128 px on the L5. Lower the design value so the
-    // combined dock + navBar doesn't dominate the bottom of the panel.
-    // On the Librem 5 (1440×720, scaleFactor ≈ 1.8) a 56 design-px nav
-    // bar lands ≈ 100 actual-px, which combined with the bottomBar reads
-    // as too much bottom chrome. Drop to 48 — still ≥ 44 px touch target
-    // even at scaleFactor 1.0 (so OOBE on small screens stays tappable).
-    readonly property real navBarHeight: (isSquareScreen || screenHeight < 800) ? Math.max(44, Math.round(30 * scaleFactor)) : Math.round(48 * scaleFactor)
+    // qmllint disable missing-property
+    readonly property rect displayCutout: typeof DeviceProfile !== "undefined" && DeviceProfile.cutout ? DeviceProfile.cutout : Qt.rect(0, 0, 0, 0)
+    // qmllint enable missing-property
+    readonly property real statusBarHeight: Math.max(Math.round(28 * scaleFactor), displayCutout.width > 0 ? displayCutout.y + displayCutout.height : 0)
+    // At least 44 px, so OOBE on small screens stays tappable.
+    readonly property real navBarHeight: Math.max(44, Math.round(30 * scaleFactor))
     // Same DPI math as navBarHeight — 56 design-px × 1.8 scale = 100 actual.
     // 44 lands ≈ 80 actual, restoring iOS-like dock proportions on the L5.
     readonly property real bottomBarHeight: Math.round((isSquareScreen || screenHeight < 800 ? 44 : 44) * scaleFactor)
     readonly property real safeAreaTop: statusBarHeight
-    readonly property real safeAreaBottom: navBarHeight
+    // Off at home and in apps where the phone's keys go back, home and to the
+    // switcher and Settings hides it (DeviceProfile.navigationKeys).
+    // qmllint disable missing-property
+    readonly property bool navBarShown: typeof DeviceProfile === "undefined" || !DeviceProfile.navigationKeys || noSession || typeof SettingsManagerCpp === "undefined" || SettingsManagerCpp.showNavigationBar !== false
+    // qmllint enable missing-property
+    readonly property real safeAreaBottom: navBarShown ? navBarHeight : 0
     readonly property real safeAreaLeft: 0
     readonly property real safeAreaRight: 0
     readonly property real pageIndicatorSizeInactive: Math.round(16 * scaleFactor)
@@ -112,7 +125,13 @@ QtObject {
     readonly property real touchTargetMedium: Math.round(70 * scaleFactor)
     readonly property real touchTargetSmall: Math.round(60 * scaleFactor)
     readonly property real touchTargetIndicator: Math.round(50 * scaleFactor)
-    readonly property real touchTargetMinimum: Math.max(44, Math.round(45 * scaleFactor))
+    // Physical px per mm: the panel's true pitch where the profile knows it
+    // (the shell), else the screen's (apps get it from wl_output), else dpi.
+    // qmllint disable missing-property
+    readonly property real pixelsPerMm: typeof DeviceProfile !== "undefined" && DeviceProfile.panelDpi > 0 ? DeviceProfile.panelDpi / 25.4 : (Qt.application.screens.length > 0 && Qt.application.screens[0].pixelDensity > 0 ? Qt.application.screens[0].pixelDensity : dpi / 25.4)
+    // qmllint enable missing-property
+    // 7 mm: Apple's 44 pt, Material's 48 dp. Hit areas reach it, visuals needn't.
+    readonly property real touchTargetMinimum: Math.round(7 * pixelsPerMm)
     readonly property real inputHeight: Math.round(48 * scaleFactor)
     readonly property real hubHeaderHeight: Math.round(80 * scaleFactor)
     readonly property real appIconSize: Math.round(64 * scaleFactor)
