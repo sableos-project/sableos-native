@@ -127,6 +127,11 @@ put "$here/backlight/sable-q25-backlight.service" /usr/lib/systemd/system/sable-
 wants=/usr/lib/systemd/system/sysinit.target.wants/sable-q25-backlight.service
 debugfs -w -R "symlink $wants ../sable-q25-backlight.service" "$root" >/dev/null 2>&1
 debugfs -R "stat $wants" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "the backlight service is not enabled"
+# The shell keeps the brightness itself. systemd would restore a level saved on
+# another scale: 20 of 20 is full, 20 of 2047 is black.
+mask="/usr/lib/systemd/system/systemd-backlight@backlight:14013000.dsi.0.service"
+debugfs -w -R "symlink $mask /dev/null" "$root" >/dev/null 2>&1
+debugfs -R "stat $mask" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "systemd still restores the brightness"
 
 # Updates come from SableOS, so a newer Marathon does not replace it.
 transfer=/usr/lib/sysupdate.d/marathon-10-q25-root.transfer
