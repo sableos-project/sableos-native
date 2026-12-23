@@ -41,6 +41,8 @@
 #define PIN_MODE_MASK		GENMASK(18, 16)
 #define PIN_MODE_PWM		BIT(16)
 
+#define CLOCK_HZ		26000000UL
+
 #define LEVEL_MAX		2047
 #define BIAS_DEFAULT		14	/* 5.4 V, which the fixed supplies give */
 #define ATTACH_TRIES		120
@@ -262,6 +264,19 @@ static int __init q25_backlight_init(void)
 	}
 	of_node_put(np);
 
+	/*
+	 * The bootloader leaves the PWM on the SoC's low-power oscillator, which
+	 * this kernel does not describe: its rate reads 0, and a period of 0
+	 * cycles is a light that never comes on. The 26 MHz crystal it does know.
+	 */
+	ret = clk_set_rate(q25.clk_mm, CLOCK_HZ);
+	if (ret || clk_get_rate(q25.clk_main) != CLOCK_HZ) {
+		pr_err("the PWM's clock runs at %lu Hz (%d); left as it was\n",
+		       clk_get_rate(q25.clk_main), ret);
+		ret = ret ?: -EINVAL;
+		goto err_clk_mm;
+	}
+
 	schedule_delayed_work(&attach_work, 0);
 	return 0;
 
@@ -271,6 +286,11 @@ err_pwm:
 	iounmap(q25.pwm);
 err_node:
 	of_node_put(np);
+	goto err_pio;
+err_clk_mm:
+	clk_put(q25.clk_mm);
+	clk_put(q25.clk_main);
+	iounmap(q25.pwm);
 err_pio:
 	iounmap(q25.pio);
 	return ret;
