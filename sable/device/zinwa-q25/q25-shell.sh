@@ -126,6 +126,19 @@ build() {
                 for app in $apps; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
+                # The browser: its plugin has the pages compiled in, so it is
+                # built whenever they change. The engine stays the image'"'"'s.
+                (cd /src && CARGO_TARGET_DIR=/work/build-pacific QMAKE=/usr/lib/qt6/bin/qmake \
+                    /usr/local/bin/cargo-aarch64 build --release --locked --manifest-path apps/pacific/app/Cargo.toml)
+                browser=/work/system/usr/share/marathon-apps/shipwright-pacific
+                module=/work/system/usr/lib/qt6/qml/Shipwright/Pacific
+                install -D -m 755 /work/build-pacific/release/libshipwright_pacific.so \
+                    "$module/libShipwright_Pacific.so"
+                install -m 644 /work/build-pacific/cxxqt/qml_modules/Shipwright/Pacific/qmldir \
+                    /work/build-pacific/cxxqt/qml_modules/Shipwright/Pacific/plugin.qmltypes "$module/"
+                install -D -m 644 /src/apps/pacific/manifest.json "$browser/manifest.json"
+                mkdir -p "$browser/ui"
+                cp -rL /src/apps/pacific/ui/qml "$browser/ui/qml"
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
                 for daemon in marathon-radiod marathon-maild; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
