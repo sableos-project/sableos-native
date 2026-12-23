@@ -15,6 +15,10 @@
 #                                   settings stay. The phone goes back by
 #                                   itself if the image fails to start 3 times
 #   q25-shell.sh uninstall <phone>  back to Marathon
+#   q25-shell.sh backlight <phone> try|keep|off
+#                                   dim the screen with the PWM, for deeper
+#                                   blacks. "try" restarts the phone with it
+#                                   for one start; "keep" makes it stay
 #
 # <phone> is its address, such as 192.168.1.20, with Remote connection on.
 # ssh and sudo ask for the phone's password; it is not stored.
@@ -226,10 +230,31 @@ uninstall_image() {
     ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh /tmp/sable-install.sh uninstall"
 }
 
+backlight() {
+    case $2 in
+    try) echo "The phone restarts with the PWM backlight. If the screen stays dark, restart it again: that undoes it." ;;
+    keep | off) ;;
+    *) usage; exit 2 ;;
+    esac
+    connect "$1"
+    ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh -c '
+        /usr/libexec/marathon/sable-q25-backlight $2 || exit 1
+        [ $2 = keep ] || systemd-run --quiet --on-active=3 systemctl reboot'"
+    case $2 in
+    try) echo "If the screen is right after the restart: $0 backlight $1 keep" ;;
+    keep) echo "The PWM backlight stays on from now on." ;;
+    off) echo "The phone restarts with the panel driver's own brightness." ;;
+    esac
+}
+
 case "${1:-}" in
 build) build dev-fast ;;
 image) make_image ;;
 check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;;
+backlight)
+    [ $# -eq 3 ] || { usage; exit 2; }
+    backlight "$2" "$3"
+    ;;
 deploy | revert | install | uninstall)
     [ $# -eq 2 ] || { usage; exit 2; }
     case $1 in

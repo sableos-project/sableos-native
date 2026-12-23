@@ -20,9 +20,9 @@ New SableOS names use `org.sableos.*` (D-Bus) and `sable-*` (packages, crates).
 
 | Where | Status |
 |---|---|
-| Boot splash and logo | To do |
+| Boot splash and logo | Done on the Q25 (`sable/device/zinwa-q25/image/splash`) |
 | OOBE (setup) welcome text | To do |
-| Settings > About device: product name | To do |
+| Settings > About device: product name | Done |
 | OS release file (`/etc/os-release` NAME, ID) | To do |
 | Store and update channel names | To do |
 | Image and release file names (`sableos-native-*`) | To do |

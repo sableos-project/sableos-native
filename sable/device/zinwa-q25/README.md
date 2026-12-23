@@ -42,11 +42,20 @@ over. After three starts that fail the phone goes back to the system before.
 change, without which the screen of our phone stays black: the OCP2131 screen
 power chip (I2C 0x3e) is taken out, and the panel's two supplies are fixed 5.4 V
 regulators on the same pin (GPIO 84). The brightness slider does nothing with
-it. `make-image.sh` refuses a base image with another device tree.
+it: on this phone GPIO 84 is the backlight, always at its brightest, so black
+glows. `make-image.sh` refuses a base image with another device tree.
+
+`backlight/` is the cure: a kernel module that dims GPIO 84 with the display PWM,
+as SableOS 2.0 for Android does. It is in the image but off, because a wrong
+backlight leaves the screen dark. `q25-shell.sh backlight <phone address> try`
+starts the phone with it once, `keep` makes it stay, and `off` ends it.
+`backlight/build.sh` builds the module that `image/backlight` keeps.
+
+The startup screen shows the SableOS shield (`image/splash/`).
 
 Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the
 phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
 before AAC, unless another codec was chosen for the headphones.
 
 Not in the image yet: a SableOS update feed (Settings > Software updates finds
-nothing) and the SableOS start screen.
+nothing).

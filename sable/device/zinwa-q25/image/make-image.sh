@@ -98,6 +98,35 @@ get $dtb
 	die "the base image's device tree is not 26121101's; make the screen change again for it"
 put "$here/${dtb##*/}" $dtb 644
 
+# The startup screen: the SableOS shield in place of Marathon's mark. Plymouth
+# starts in the initramfs, so its copy changes too: a second archive behind the
+# first, whose files the kernel writes over the first's.
+theme=/usr/share/plymouth/themes/marathon
+get $theme/marathon.script
+sed -i 's/Image\.Text("M A R A T H O N", \(.*\), "Sans 14")/Image.Text("SableOS", \1, "Sans 20")/' "$tmp/marathon.script"
+grep -q '"SableOS".*"Sans 20"' "$tmp/marathon.script" || die "the startup screen is not as expected"
+mkdir -p "$tmp/early$theme"
+cp "$here"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
+for file in "$tmp/early$theme"/*; do
+	put "$file" "$theme/${file##*/}" 644
+done
+get /boot/initramfs
+zstd -q -dc "$tmp/initramfs" >"$tmp/initramfs.cpio"
+(cd "$tmp/early" && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 2>/dev/null) >>"$tmp/initramfs.cpio"
+zstd -q -19 -T0 -f "$tmp/initramfs.cpio" -o "$tmp/initramfs.new"
+put "$tmp/initramfs.new" /boot/initramfs 644
+
+# The screen's PWM backlight (backlight/), off until the owner tries it.
+kernel=/usr/lib/modules/7.0.0-q25
+debugfs -R "stat $kernel/extra" "$root" 2>/dev/null | grep -q 'Type: directory' ||
+	die "the base image's kernel is not 7.0.0-q25; build the backlight module for it"
+put "$here/backlight/sable-q25-backlight.ko" $kernel/extra/sable-q25-backlight.ko 644
+put "$here/backlight/sable-q25-backlight" /usr/libexec/marathon/sable-q25-backlight 755
+put "$here/backlight/sable-q25-backlight.service" /usr/lib/systemd/system/sable-q25-backlight.service 644
+wants=/usr/lib/systemd/system/sysinit.target.wants/sable-q25-backlight.service
+debugfs -w -R "symlink $wants ../sable-q25-backlight.service" "$root" >/dev/null 2>&1
+debugfs -R "stat $wants" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "the backlight service is not enabled"
+
 # Updates come from SableOS, so a newer Marathon does not replace it.
 transfer=/usr/lib/sysupdate.d/marathon-10-q25-root.transfer
 get $transfer
