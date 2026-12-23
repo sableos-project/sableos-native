@@ -26,10 +26,14 @@ import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Shipwright.Pacific 1.0
 import "../js/logic.js" as Logic
+import "../sable"
 
 SilicaItem {
     id: bar
 
+    // SableOS's bar over this one, which stays as its state.
+    property bool sable: true
+    readonly property string siteText: !view || Logic.displayUrl(pageUrl, "") === "" ? "" : tab && tab.readerMode && tab.url.indexOf("http") === 0 ? Pacific.siteOf(tab.url) : Logic.barText(pageUrl, "", site)
     property var browser
     property var tab: browser ? browser.currentTab : null
     readonly property bool privateTab: browser ? browser.privateMode : false
@@ -71,7 +75,15 @@ SilicaItem {
     readonly property bool reader: (readable && problem === null) || (tab !== null && tab.readerMode)
 
     // The stock browser's toolbar height (108 px at pixel ratio 1).
-    height: Math.round(108 * Theme.pixelRatio)
+    height: sable ? face.height : Math.round(108 * Theme.pixelRatio)
+
+    SableBar {
+        id: face
+        z: 1
+        width: parent.width
+        visible: bar.sable
+        over: bar
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -140,6 +152,7 @@ SilicaItem {
             verticalCenter: parent.verticalCenter
         }
         height: bar.height
+        visible: !bar.sable
 
         // The count in a flat rounded square; for private tabs, the
         // incognito icon with the count inside it.

@@ -17,11 +17,14 @@ import Shipwright.Pacific 1.0
 import Shipwright.Pacific.WebView 1.0
 import "../components"
 import "../js/logic.js" as Logic
+import "../sable" as Sable
 
 Page {
     id: page
     objectName: "browserPage"
 
+    // SableOS's bar, menus, tabs and keys (../sable).
+    property bool sable: true
     property var browser
     readonly property var tab: browser ? browser.currentTab : null
     readonly property bool showNewTab: !tab || tab.newTabPage
@@ -404,9 +407,14 @@ Page {
     // appears in (made then, its cards and pictures held that frame back
     // by 80 ms on the Jolla Phone).
     Component {
-        id: tabsPageComponent
+        id: marathonTabsPage
         TabsPage {}
     }
+    Component {
+        id: sableTabsPage
+        Sable.TabsPage {}
+    }
+    readonly property Component tabsPageComponent: sable ? sableTabsPage : marathonTabsPage
     property var _tabsIncubator: null
     function _prepareTabs(): void {
         if (!_tabsIncubator)
@@ -733,8 +741,19 @@ Page {
             visible: page.showNewTab
             color: Theme.rgba(Theme.overlayBackgroundColor, 1.0)
             clip: true // its long content never runs under the toolbar
+            Sable.StartView {
+                anchors.fill: parent
+                visible: page.sable && parent.visible
+                browser: page.browser
+                onSearchClicked: page.openAddress()
+                onOpenUrl: url => page.browser.open(url, {
+                        transition: "bookmark"
+                    })
+                onPushPage: name => page.push(name)
+            }
             NewTabView {
                 anchors.fill: parent
+                visible: !page.sable && parent.visible
                 browser: page.browser
                 onSearchClicked: page.openAddress()
                 onOpenUrl: function (url) {
@@ -1037,6 +1056,7 @@ Page {
     AddressBar {
         id: toolbar
         objectName: "toolbar"
+        sable: page.sable
         anchors {
             left: parent.left
             right: parent.right
@@ -1115,7 +1135,11 @@ Page {
         onLoaded: item.parent = page
         active: page._deferred
         asynchronous: true
-        sourceComponent: PageMenu {
+        sourceComponent: page.sable ? sablePageMenu : marathonPageMenu
+    }
+    Component {
+        id: marathonPageMenu
+        PageMenu {
             objectName: "pageMenu"
             maxHeight: page.height - Theme.paddingLarge
             browser: page.browser
@@ -1137,7 +1161,11 @@ Page {
         onLoaded: item.parent = page
         active: page._deferred
         asynchronous: true
-        sourceComponent: TabsMenu {
+        sourceComponent: page.sable ? sableTabsMenu : marathonTabsMenu
+    }
+    Component {
+        id: marathonTabsMenu
+        TabsMenu {
             objectName: "tabsMenu"
             browser: page.browser
             remorseParent: page
@@ -1193,4 +1221,53 @@ Page {
             menu.visible = !!(info.linkUrl || info.imageUrl || info.selectionText || info.misspelled);
         }
     }
+
+    // ---- SableOS: a key for everything -----------------------------------
+
+    // The letters go to the page instead, for one with keys of its own.
+    property bool siteKeys: false
+    readonly property bool _covered: addressSheet.shown || finding || (pageMenu && pageMenu.open) || (tabsMenu && tabsMenu.open) || (linkMenu && linkMenu.visible) || false
+
+    Component {
+        id: sablePageMenu
+        Sable.BrowserMenu {
+            objectName: "pageMenu"
+            front: page
+        }
+    }
+    Component {
+        id: sableTabsMenu
+        Sable.BrowserMenu {
+            objectName: "tabsMenu"
+            tabs: true
+            front: page
+        }
+    }
+    Sable.PageKeys {
+        objectName: "pageKeys"
+        active: page.sable && page.status === PageStatus.Active && !page._covered && !page.browser.fullscreen && !(page.siteKeys && !page.showNewTab) && !(page.tab && page.tab.webView.editableFocused === true)
+        blank: page.showNewTab
+        onPressed: key => page.act(key)
+        onTyped: letter => {
+            page.openAddress();
+            addressSheet.type(letter);
+        }
+    }
+    Sable.PageActions {
+        id: actions
+        front: page
+    }
+    function act(key: var): void {
+        actions.act(key);
+    }
+    function closeAllTabs(): void {
+        actions.closeAllTabs();
+    }
+    function find(): void {
+        finding = true;
+        findBar.start();
+    }
+    // The find bar's hidden field would keep the keys.
+    onFindingChanged: if (sable && !finding)
+        page.forceActiveFocus()
 }
