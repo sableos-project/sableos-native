@@ -2,7 +2,9 @@ import QtQuick
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
+import Sailfish.Share 1.0
 import "sable"
+import "sable/ui"
 
 // Contacts, the address book on its own. Its pages are Phone's
 // (apps/phone/sable), linked here; a call goes to Phone, which asks once
@@ -15,6 +17,21 @@ ApplicationWindow {
 
     property var desk: Desk {
         host: root
+    }
+    // Reads contact files.
+    property var files: Service {
+        name: "Contacts"
+    }
+
+    // From the share sheet, as Files offers for a .vcf.
+    function receiveShare(resources) {
+        const file = resources.find(r => r.filePath);
+        activate();
+        requestContacts();
+        if (file)
+            desk.page("ImportPage.qml", {
+                path: String(file.filePath)
+            });
     }
 
     function requestContacts() {
@@ -40,6 +57,12 @@ ApplicationWindow {
     }
 
     appId: "contacts"
+
+    ShareProvider {
+        method: "vcard"
+        capabilities: ["text/vcard", "text/x-vcard", "text/directory"]
+        onTriggered: resources => root.receiveShare(resources)
+    }
 
     cover: Component {
         CoverBackground {

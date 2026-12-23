@@ -10,9 +10,11 @@ ListRow {
     id: row
 
     property var contact
+    // As listed: "Chen, Maya" by last name.
+    property string name: contact ? contact.name : ""
 
     contentHeight: 50 * u
-    title: contact ? contact.name || Phone.format(contact.phone) : ""
+    title: contact ? name || Phone.format(contact.phone) : ""
     detail: {
         const list = contact ? People.numbers(contact) : [];
         return list.length > 1 ? qsTr("%1 numbers").arg(list.length) : list.length === 1 && contact.name ? Phone.format(list[0].value) : "";

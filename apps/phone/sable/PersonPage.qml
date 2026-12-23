@@ -74,7 +74,7 @@ SablePage {
         case "delete":
             return deleting.execute(qsTr("Deleted %1").arg(contact.name), () => {
                 Contacts.deleteContact(page.contactId);
-                page.pageStack.pop();
+                pageStack.pop();
             });
         }
     }
