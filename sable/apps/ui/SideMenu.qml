@@ -14,6 +14,8 @@ Item {
     property var items: [] // [{ icon, name, act }]
     property Item _before: null
     readonly property bool open: items.length > 0
+    property alias current: list.currentIndex
+    property int last: 0 // the item picked last
 
     // `items` without the null ones, which stand for what does not apply.
     function show(title, items) {
@@ -33,6 +35,7 @@ Item {
     }
 
     function pick(index) {
+        last = index;
         const act = items[index].act;
         close();
         act();

@@ -1,0 +1,410 @@
+import QtQuick
+import QtTest
+import Sailfish.Silica 1.0
+import ".."
+import "../Reading.js" as Reading
+
+// Reader at the Zinwa Q25's app size, over a book in memory.
+TestCase {
+    id: suite
+
+    name: "Reader"
+    when: windowShown
+    visible: true
+    width: 720
+    height: 604
+
+    // A folder for pictures of the pages; none unless asked for.
+    property string shots
+    // What sabled answered for real books, for those pictures.
+    property var real: null
+
+    function initTestCase() {
+        if (shots === "")
+            return;
+        const request = new XMLHttpRequest();
+        request.open("GET", "file://" + shots + "/books.json", false);
+        request.send();
+        real = JSON.parse(request.responseText);
+    }
+
+    component Shelf: QtObject {
+        property var books: [
+            {
+                path: "/b/tale.epub",
+                title: "A Tale",
+                author: "Ann Author",
+                cover: "",
+                fault: "",
+                progress: 0,
+                opened: 0
+            },
+            {
+                path: "/b/whale.epub",
+                title: "The Whale",
+                author: "Herman",
+                cover: "",
+                fault: "",
+                progress: 0.4,
+                opened: 50
+            },
+            {
+                path: "/b/bad.epub",
+                title: "Broken",
+                author: "",
+                cover: "",
+                fault: "no",
+                progress: 0,
+                opened: 0
+            }
+        ]
+        property var place: ({
+                chapter: 0,
+                block: 0,
+                part: 0
+            })
+        property var marks: []
+        property real progress: 0
+        property bool comic: false
+
+        function text(n) {
+            const blocks = [
+                {
+                    kind: "title",
+                    text: "Chapter " + (n + 1)
+                }
+            ];
+            for (let i = 0; i < 40; i++)
+                blocks.push({
+                    kind: "text",
+                    text: "Paragraph " + i + " of <i>chapter</i> " + (n + 1) + ". " + "It goes on for some time. ".repeat(6),
+                    ids: i === 20 ? ["mid"] : []
+                });
+            return blocks;
+        }
+
+        function ask(method, types, values, done, failed) {
+            const answer = value => (done || (() => {}))(value);
+            switch (method) {
+            case "List":
+                return answer(JSON.stringify(books));
+            case "Open":
+                return answer(JSON.stringify({
+                    title: "A Tale",
+                    author: "Ann Author",
+                    comic: comic,
+                    contents: comic ? [] : [
+                        {
+                            title: "Chapter 1",
+                            chapter: 0,
+                            id: "",
+                            depth: 0
+                        },
+                        {
+                            title: "The middle",
+                            chapter: 1,
+                            id: "mid",
+                            depth: 1
+                        }
+                    ],
+                    sizes: [100, 100, 200],
+                    place: place,
+                    marks: marks
+                }));
+            case "Chapter":
+                return answer(JSON.stringify(comic ? [
+                    {
+                        kind: "image",
+                        image: "",
+                        width: 700,
+                        height: 1000
+                    }
+                ] : text(values[1])));
+            case "SetPlace":
+                place = JSON.parse(values[1]);
+                progress = values[2];
+                return answer();
+            case "SetMarks":
+                marks = JSON.parse(values[1]);
+                return answer();
+            case "Search":
+                return answer(JSON.stringify([
+                    {
+                        chapter: 2,
+                        block: 7,
+                        text: "…a <b>whale</b>…"
+                    }
+                ]));
+            }
+        }
+    }
+    component Real: QtObject {
+        property var all
+        property string path: "/sb/books/Books/moby.epub"
+
+        function ask(method, types, values, done, failed) {
+            const book = all.books[values[0]];
+            if (method === "List")
+                (done)(JSON.stringify(all.list));
+            else if (method === "Open")
+                done(JSON.stringify(book.open));
+            else if (method === "Chapter")
+                done(JSON.stringify(book.chapters[values[1]] || []));
+            else if (method === "Search")
+                done(JSON.stringify(book.search));
+            else if (done)
+                done();
+        }
+    }
+    Component {
+        id: readerApp
+
+        ReaderApp {
+            width: 720
+            height: 604
+            kept: QtObject {
+                property var value: "{}"
+            }
+            service: Shelf {}
+        }
+    }
+    Component {
+        id: realApp
+
+        ReaderApp {
+            width: 720
+            height: 604
+            kept: QtObject {
+                property var value: "{}"
+            }
+            service: Real {
+                all: suite.real
+            }
+        }
+    }
+
+    function makeApp(of) {
+        const app = createTemporaryObject(of || readerApp, suite);
+        onPage(app, "shelfPage").forceActiveFocus();
+        return app;
+    }
+
+    function onPage(app, name) {
+        tryVerify(() => app.pageStack.currentPage && app.pageStack.currentPage.objectName === name && app.pageStack.currentPage.status === PageStatus.Active && !app.pageStack.busy);
+        return app.pageStack.currentPage;
+    }
+
+    function shot(app, name) {
+        wait(400);
+        grabImage(app).save(shots + "/" + name + ".png");
+    }
+
+    function openTale(app) {
+        app.pageStack.currentPage.open(app.books[0]);
+        const page = onPage(app, "bookPage");
+        tryCompare(findChild(page, "text"), "count", 41);
+        wait(50);
+        return page;
+    }
+
+    function test_theShelfShowsWhatIsBegunFirst() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        compare(page.shown, "reading");
+        compare(page.books.map(b => b.title), ["The Whale"]);
+        keyClick(Qt.Key_Right);
+        compare(page.books.map(b => b.title), ["Broken", "A Tale", "The Whale"]);
+        keyClick(Qt.Key_Left);
+        for (const c of "ann")
+            keyClick(c);
+        compare(page.books.map(b => b.title), ["A Tale"]);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        const book = onPage(app, "bookPage");
+        compare(book.path, "/b/tale.epub");
+        compare(app.reading, "A Tale");
+    }
+
+    function test_pagesTurnThroughTheBook() {
+        const app = makeApp();
+        const page = openTale(app);
+        const list = findChild(page, "text");
+        const turned = [list.contentY];
+        for (let i = 0; i < 100 && page.chapter === 0; i++) {
+            keyClick(Qt.Key_Space);
+            wait(1);
+            if (page.chapter === 0)
+                turned.push(list.contentY);
+        }
+        compare(page.chapter, 1);
+        verify(turned.length > 3);
+        for (let i = 1; i < turned.length; i++)
+            verify(turned[i] > turned[i - 1] && turned[i] - turned[i - 1] < list.height);
+        tryVerify(() => list.atYBeginning);
+        // Back over the start is the end of the chapter before.
+        keyClick(Qt.Key_Left);
+        tryCompare(page, "chapter", 0);
+        tryVerify(() => list.atYEnd);
+        keyClick(Qt.Key_N);
+        keyClick(Qt.Key_N);
+        tryCompare(page, "chapter", 2);
+        keyClick(Qt.Key_N);
+        compare(page.chapter, 2);
+        keyClick(Qt.Key_B);
+        tryCompare(findChild(page, "progress"), "text", "100%");
+    }
+
+    function test_thePlaceIsKept() {
+        const app = makeApp();
+        const page = openTale(app);
+        page.go(1, {
+            block: 20,
+            part: 0.5
+        });
+        tryCompare(page, "chapter", 1);
+        wait(50);
+        const at = page.place();
+        compare(at.block, 20);
+        fuzzyCompare(at.part, 0.5, 0.05);
+        app.pageStack.pop();
+        onPage(app, "shelfPage");
+        compare(app.service.place.block, 20);
+        verify(app.service.progress > 0.25 && app.service.progress < 0.5, app.service.progress);
+        // And found again, with larger letters too.
+        const again = openTale(app);
+        compare(again.place().block, 20);
+        keyClick(Qt.Key_I);
+        wait(50);
+        compare(app.look.size, 20);
+        compare(again.place().block, 20);
+    }
+
+    function test_contentsAndSearchLeadThere() {
+        const app = makeApp();
+        const page = openTale(app);
+        keyClick(Qt.Key_C);
+        const places = onPage(app, "placesPage");
+        compare(places.rows.length, 2);
+        compare(findChild(places, "places").currentIndex, 0);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        onPage(app, "bookPage");
+        tryCompare(page, "chapter", 1);
+        wait(50);
+        compare(page.place().block, 21);
+        compare(findChild(page, "where").text, "The middle");
+
+        keyClick(Qt.Key_S);
+        const search = onPage(app, "placesPage");
+        tryVerify(() => findChild(search, "words").activeFocus);
+        for (const c of "whale")
+            keyClick(c);
+        keyClick(Qt.Key_Return);
+        compare(search.rows.length, 1);
+        keyClick(Qt.Key_Return);
+        onPage(app, "bookPage");
+        tryCompare(page, "chapter", 2);
+        wait(50);
+        compare(page.foundBlock, 7);
+        const list = findChild(page, "text");
+        verify(list.itemAtIndex(7).y >= list.contentY - 1 && list.itemAtIndex(7).y < list.contentY + list.height);
+    }
+
+    function test_bookmarks() {
+        const app = makeApp();
+        const page = openTale(app);
+        page.go(0, {
+            block: 5
+        });
+        wait(50);
+        verify(!findChild(page, "marked").visible);
+        keyClick(Qt.Key_M);
+        verify(findChild(page, "marked").visible);
+        compare(app.service.marks.length, 1);
+        verify(/^Paragraph 4 of chapter 1/.test(app.service.marks[0].text));
+        page.openList("marks");
+        const places = onPage(app, "placesPage");
+        compare(places.rows.length, 1);
+        keyClick(Qt.Key_D);
+        compare(app.service.marks, []);
+    }
+
+    function test_howItLooks() {
+        const app = makeApp();
+        const page = openTale(app);
+        compare(app.look.theme, "night");
+        keyClick(Qt.Key_L);
+        const menu = page.menu;
+        verify(menu.open);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(app.look.theme, "sepia");
+        // Still there, on the same line, for the next paper.
+        verify(menu.open);
+        keyClick(Qt.Key_Return);
+        compare(app.look.theme, "day");
+        compare(Reading.look("junk"), Reading.look('{"size":999,"theme":"x"}'));
+    }
+
+    function test_aComicGoesByPage() {
+        const app = makeApp();
+        app.service.comic = true;
+        app.pageStack.currentPage.open(app.books[0]);
+        const page = onPage(app, "bookPage");
+        const list = findChild(page, "text");
+        tryCompare(list, "count", 1);
+        wait(50);
+        compare(findChild(page, "where").text, "Page 1 of 3");
+        // Wider than high: down the page first.
+        keyClick(Qt.Key_Space);
+        compare(page.chapter, 0);
+        verify(list.contentY > 0);
+        keyClick(Qt.Key_Space);
+        tryCompare(page, "chapter", 1);
+        page.wide = false;
+        tryVerify(() => list.contentHeight <= list.height + 1);
+        keyClick(Qt.Key_Space);
+        tryCompare(page, "chapter", 2);
+    }
+
+    function test_pictures() {
+        if (!real)
+            skip("only for pictures");
+        const app = makeApp(realApp);
+        const shelf = app.pageStack.currentPage;
+        shelf.show("all");
+        keyClick(Qt.Key_Down);
+        shot(app, "reader-shelf");
+        shelf.open(app.books.find(b => /moby/.test(b.path)));
+        const page = onPage(app, "bookPage");
+        page.go(6);
+        tryCompare(page, "chapter", 6);
+        shot(app, "reader-page");
+        app.setLook("theme", "sepia");
+        keyClick(Qt.Key_Space);
+        shot(app, "reader-sepia");
+        app.setLook("theme", "night");
+        keyClick(Qt.Key_L);
+        shot(app, "reader-look");
+        keyClick(Qt.Key_Escape);
+        keyClick(Qt.Key_C);
+        onPage(app, "placesPage");
+        shot(app, "reader-contents");
+        const places = app.pageStack.currentPage;
+        places.show("search");
+        findChild(places, "words").text = "queen";
+        places.find();
+        shot(app, "reader-search");
+        app.pageStack.pop();
+        onPage(app, "bookPage");
+        app.pageStack.pop();
+        onPage(app, "shelfPage").open(app.books.find(b => /alice/.test(b.path)));
+        const alice = onPage(app, "bookPage");
+        alice.go(3);
+        tryCompare(alice, "chapter", 3);
+        app.setLook("theme", "day");
+        keyClick(Qt.Key_Space);
+        shot(app, "reader-picture");
+    }
+}
