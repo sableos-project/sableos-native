@@ -164,4 +164,10 @@ QtObject {
     function glyph(appId) {
         return _glyphs[(appId || "").replace(/^work-/, "")] || "";
     }
+
+    // The same for an icon file of an installed app, by the folder it is in.
+    function glyphAt(path) {
+        const found = /\/marathon-apps\/([^\/]+)\//.exec(path || "");
+        return found ? glyph(found[1]) : "";
+    }
 }

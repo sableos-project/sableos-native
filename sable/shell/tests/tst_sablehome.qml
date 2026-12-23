@@ -306,6 +306,23 @@ TestCase {
         compare(SableLook.glyph("deckard.org.example"), "");
     }
 
+    // An app opening, its card and its search result name its icon's file.
+    function test_theIconFileOfASystemAppGivesItsLineIcon() {
+        const icon = createTemporaryQmlObject("import MarathonOS.Shell; MAppIcon {}", tc);
+        icon.source = "/usr/share/marathon-apps/shipwright-pacific/icons/shipwright-pacific.svg";
+        compare(icon.shown, "globe");
+        verify(!icon.isImage);
+        icon.source = "/usr/share/icons/hicolor/scalable/apps/other.svg";
+        compare(icon.shown, icon.source);
+        verify(icon.isImage);
+        icon.source = "";
+        compare(icon.shown, "");
+        const notice = createTemporaryQmlObject("import MarathonOS.Shell; NotificationIcon {}", tc);
+        notice.source = "marathon-mark";
+        verify(!notice.isMark && notice.isGlyph);
+        compare(notice.glyph, "device-mobile");
+    }
+
     function test_theLookIgnoresTheWallpaper() {
         fakeService.seedChanged();
         const map = fakeService.published;
