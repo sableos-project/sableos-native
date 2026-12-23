@@ -147,7 +147,8 @@ SablePage {
                 act: () => desk.page("NumberDialog.qml", {
                         purpose: "voicemail"
                     })
-            }, calls && phone.callHistory.length > 0 ? {
+            },
+            calls && phone.callHistory.length > 0 ? {
                 icon: "delete",
                 name: qsTr("Clear all calls"),
                 act: () => clearing.execute(qsTr("Cleared calls"), () => CallHistory.clearHistory())

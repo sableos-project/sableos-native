@@ -159,8 +159,7 @@ QtObject {
 
     function personActions(contact) {
         const first = People.numbers(contact)[0];
-        return [
-            first ? callLine(first.value) : null,
+        return [first ? callLine(first.value) : null,
             {
                 icon: "book",
                 name: qsTr("Open contact"),
