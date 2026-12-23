@@ -10,6 +10,8 @@ import "sable/ui"
 ApplicationWindow {
     id: root
 
+    property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
+    property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
     property var books: []
     property bool loaded: false
     property string problem
@@ -37,8 +39,37 @@ ApplicationWindow {
         kept.value = Reading.changed(look, key, value);
     }
 
+    // A file another app opens: Files, or a print in Print To Go.
+    function openRoute(route, params) {
+        if (route !== "/book")
+            return;
+        const path = JSON.parse(params || "{}").path;
+        if (!path)
+            return;
+        pageStack.pop(pageStack.find(p => p.objectName === "shelfPage"), PageStackAction.Immediate);
+        pageStack.push(Qt.resolvedUrl("BookPage.qml"), {
+            app: root,
+            path: path
+        }, PageStackAction.Immediate);
+    }
+
     appId: "reader"
-    Component.onCompleted: refresh()
+    Component.onCompleted: {
+        refresh();
+        openRoute(route, routeParams);
+    }
+
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route, params) {
+            if (appId !== root.appId)
+                return;
+            root.activate();
+            root.openRoute(route, JSON.stringify(params || {}));
+        }
+    }
 
     cover: Component {
         CoverBackground {

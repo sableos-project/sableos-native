@@ -24,8 +24,10 @@ SablePage {
     property var target: null
     property var lastPlace: ({})
     readonly property var colors: Reading.themes[app.look.theme]
-    readonly property bool comic: book !== null && book.comic
-    property bool wide: true // a comic's page as wide as the screen, or whole
+    readonly property bool paged: book !== null && book.paged === true
+    // A picture page: 1 as wide as the screen, 0 whole on it, more for a part.
+    property real zoom: 1
+    property real pan: 0 // how far to the right of it, 0 to 1
 
     objectName: "bookPage"
     Component.onCompleted: app.service.ask("Open", "s", [path], json => {
@@ -58,6 +60,9 @@ SablePage {
             page.chapter = n;
             page.blocks = JSON.parse(json);
             page.problem = "";
+            // The next page is drawn meanwhile.
+            if (page.paged && n + 1 < page.book.sizes.length)
+                app.service.ask("Chapter", ["s", "u"], [path, n + 1]);
             Qt.callLater(page.settle);
         }, () => page.problem = qsTr("This chapter could not be read."));
         return true;
@@ -125,7 +130,7 @@ SablePage {
     // The top of the line that lies across `y`, or `y` where none does.
     function lineTop(y) {
         const item = list.itemAt(1, y);
-        if (comic || !item || !(item.lineStep > 0))
+        if (paged || !item || !(item.lineStep > 0))
             return y;
         const line = Math.floor((y - item.y - item.firstLine) / item.lineStep);
         return line < 0 || line >= item.lines ? y : item.y + item.firstLine + line * item.lineStep;
@@ -165,6 +170,20 @@ SablePage {
         app.setLook(key, value);
         target = at;
         Qt.callLater(settle);
+    }
+
+    function magnify(by) {
+        zoom = Reading.step([0, 1, 1.5, 2, 3], zoom, by);
+        if (zoom <= 1)
+            pan = 0;
+    }
+
+    // Sideways on a page wider than the screen; elsewhere another page.
+    function side(by) {
+        if (zoom <= 1 || (by > 0 ? pan >= 1 : pan <= 0))
+            return turn(by);
+        pan = Math.max(0, Math.min(1, pan + by * 0.34));
+        return true;
     }
 
     readonly property int markHere: {
@@ -238,7 +257,7 @@ SablePage {
     }
 
     function openMenu() {
-        menu.show(book ? book.title : "", [comic ? null : {
+        menu.show(book ? book.title : "", [paged ? null : {
                 icon: "contents",
                 name: qsTr("Contents (C)"),
                 act: () => openList("contents")
@@ -253,14 +272,18 @@ SablePage {
                 name: qsTr("Bookmarks"),
                 act: () => openList("marks")
             },
-            comic ? null : {
+            paged ? null : {
                 icon: "search",
                 name: qsTr("Search in the book (S)"),
                 act: () => openList("search")
-            }, comic ? {
+            }, paged ? {
                 icon: "switch",
-                name: wide ? qsTr("Show the whole page") : qsTr("As wide as the screen"),
-                act: () => wide = !wide
+                name: zoom === 0 ? qsTr("As wide as the screen") : qsTr("The whole page"),
+                act: () => zoom = zoom === 0 ? 1 : 0
+            } : null, paged ? {
+                icon: "search",
+                name: qsTr("Larger (I)"),
+                act: () => magnify(1)
             } : {
                 icon: "text-size",
                 name: qsTr("How it looks (L)"),
@@ -268,7 +291,7 @@ SablePage {
             },
             {
                 icon: "next",
-                name: comic ? qsTr("Next page (N)") : qsTr("Next chapter (N)"),
+                name: paged ? qsTr("Next page (N)") : qsTr("Next chapter (N)"),
                 act: () => go(chapter + 1)
             },
             {
@@ -285,12 +308,16 @@ SablePage {
             turn(event.modifiers & Qt.ShiftModifier ? -1 : 1);
             return true;
         case Qt.Key_Right:
+            side(1);
+            return true;
+        case Qt.Key_Left:
+            side(-1);
+            return true;
         case Qt.Key_PageDown:
         case Qt.Key_Return:
         case Qt.Key_Enter:
             turn(1);
             return true;
-        case Qt.Key_Left:
         case Qt.Key_PageUp:
             turn(-1);
             return true;
@@ -324,16 +351,18 @@ SablePage {
             return true;
         case Qt.Key_I:
         case Qt.Key_O:
-            if (!comic)
+            if (paged)
+                magnify(event.key === Qt.Key_I ? 1 : -1);
+            else
                 restyle("size", Reading.step(Reading.sizes, app.look.size, event.key === Qt.Key_I ? 1 : -1));
             return true;
         case Qt.Key_C:
         case Qt.Key_S:
-            if (!comic)
+            if (!paged)
                 openList(event.key === Qt.Key_C ? "contents" : "search");
             return true;
         case Qt.Key_L:
-            if (!comic)
+            if (!paged)
                 styles();
             return true;
         }
@@ -342,7 +371,7 @@ SablePage {
 
     Rectangle {
         anchors.fill: parent
-        color: page.comic ? Look.black : page.colors.paper
+        color: page.paged ? Look.black : page.colors.paper
     }
     ListView {
         id: list
@@ -362,9 +391,9 @@ SablePage {
         model: page.blocks
         header: Item {
             width: 1
-            height: page.comic ? 0 : 14 * page.u
+            height: page.paged ? 0 : 14 * page.u
         }
-        delegate: page.comic ? comicPage : words
+        delegate: page.paged ? picturePage : words
         onMovementEnded: later.restart()
         onContentYChanged: {
             page.lastPlace = page.place();
@@ -387,16 +416,16 @@ SablePage {
             }
         }
         Component {
-            id: comicPage
+            id: picturePage
 
             Image {
                 required property var modelData
                 readonly property real ratio: modelData.width > 0 ? modelData.height / modelData.width : 1.5
-                readonly property real fit: page.wide ? list.width : Math.min(list.width, list.height / ratio)
+                readonly property real fit: page.zoom > 0 ? list.width * page.zoom : Math.min(list.width, list.height / ratio)
 
-                objectName: "comicPage"
-                x: (list.width - fit) / 2
-                width: list.width
+                objectName: "picturePage"
+                x: fit > list.width ? (list.width - fit) * page.pan : (list.width - fit) / 2
+                width: fit
                 height: fit * ratio
                 fillMode: Image.PreserveAspectFit
                 source: modelData.image ? "file://" + modelData.image : ""
@@ -425,7 +454,7 @@ SablePage {
         width: parent.width
         height: cut
         color: page.colors.paper
-        visible: !page.comic
+        visible: !page.paged
     }
     Timer {
         id: later
@@ -456,7 +485,7 @@ SablePage {
         Rectangle {
             width: parent.width
             height: 1
-            color: page.comic ? Look.line : page.colors.line
+            color: page.paged ? Look.line : page.colors.line
         }
         Text {
             objectName: "where"
@@ -466,14 +495,14 @@ SablePage {
             text: {
                 if (!page.book || page.chapter < 0)
                     return "";
-                if (page.comic)
+                if (page.paged)
                     return qsTr("Page %1 of %2").arg(page.chapter + 1).arg(page.book.sizes.length);
                 const at = Reading.heading(page.book.contents, page.chapter);
                 return at >= 0 ? page.book.contents[at].title : page.book.title;
             }
             textFormat: Text.PlainText
             elide: Text.ElideRight
-            color: page.comic ? Look.muted : page.colors.soft
+            color: page.paged ? Look.muted : page.colors.soft
             font.family: Theme.fontFamily
             font.pixelSize: 12 * page.u
         }
@@ -502,7 +531,7 @@ SablePage {
                     list.atYEnd;
                     return page.chapter >= 0 ? Reading.percent(page.progress()) : "";
                 }
-                color: page.comic ? Look.muted : page.colors.soft
+                color: page.paged ? Look.muted : page.colors.soft
                 font.family: Theme.fontFamily
                 font.pixelSize: 12 * page.u
             }

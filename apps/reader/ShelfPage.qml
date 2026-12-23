@@ -149,7 +149,7 @@ SablePage {
             u: page.u
             visible: page.app.loaded && list.count === 0
             title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
-            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, CBZ or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card.") : qsTr("The book you are in shows here.")
+            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card.") : qsTr("The book you are in shows here.")
         }
     }
     ActionBar {

@@ -65,7 +65,7 @@ TestCase {
             })
         property var marks: []
         property real progress: 0
-        property bool comic: false
+        property bool paged: false
 
         function text(n) {
             const blocks = [
@@ -92,8 +92,8 @@ TestCase {
                 return answer(JSON.stringify({
                     title: "A Tale",
                     author: "Ann Author",
-                    comic: comic,
-                    contents: comic ? [] : [
+                    paged: paged,
+                    contents: paged ? [] : [
                         {
                             title: "Chapter 1",
                             chapter: 0,
@@ -112,7 +112,7 @@ TestCase {
                     marks: marks
                 }));
             case "Chapter":
-                return answer(JSON.stringify(comic ? [
+                return answer(JSON.stringify(paged ? [
                     {
                         kind: "image",
                         image: "",
@@ -349,7 +349,7 @@ TestCase {
 
     function test_aComicGoesByPage() {
         const app = makeApp();
-        app.service.comic = true;
+        app.service.paged = true;
         app.pageStack.currentPage.open(app.books[0]);
         const page = onPage(app, "bookPage");
         const list = findChild(page, "text");
@@ -362,10 +362,25 @@ TestCase {
         verify(list.contentY > 0);
         keyClick(Qt.Key_Space);
         tryCompare(page, "chapter", 1);
-        page.wide = false;
+        keyClick(Qt.Key_I);
+        compare(page.zoom, 1.5);
+        keyClick(Qt.Key_Right);
+        compare(page.chapter, 1);
+        verify(page.pan > 0);
+        page.zoom = 0;
         tryVerify(() => list.contentHeight <= list.height + 1);
         keyClick(Qt.Key_Space);
         tryCompare(page, "chapter", 2);
+    }
+
+    function test_anotherAppOpensABook() {
+        const app = makeApp();
+        app.openRoute("/book", '{"path":"/b/whale.epub"}');
+        const page = onPage(app, "bookPage");
+        compare(page.path, "/b/whale.epub");
+        app.openRoute("/book", '{"path":"/b/tale.epub"}');
+        compare(onPage(app, "bookPage").path, "/b/tale.epub");
+        compare(app.pageStack.depth, 2);
     }
 
     function test_pictures() {

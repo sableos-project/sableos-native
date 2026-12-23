@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 1,
+  "id": "printtogo",
+  "name": "Print To Go",
+  "description": "Prints from a computer, kept on the phone",
+  "version": "1.0.0",
+  "entryPoint": "PrintToGoApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Print"
+    ]
+  },
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Productivity"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "print",
+    "printer",
+    "pdf",
+    "print to go"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}
