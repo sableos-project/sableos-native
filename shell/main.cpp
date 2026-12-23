@@ -467,13 +467,13 @@ static int plymouthDeviceScale() {
 // touch and theme, and nothing from the session, which lives on /home.
 static int runHomeUnlock(const QStringList &command) {
     const marathon::device::Profile device = marathon::device::profile();
-    // Silica at the shell's scale (Ambience::setScale) in the default
-    // ambience's highlight (Meridian's); the person's own is on /home. The
+    // Silica at the shell's scale (Ambience::setScale) in SableOS's blue
+    // (SableLook.accent); the person's own settings are on /home. The
     // device's interface size too, so the pad lands on the lock screen's.
     qputenv("KEEL_THEME_PIXEL_RATIO",
             QByteArray::number(ScreenMetrics::computeDpi(QGuiApplication::primaryScreen()) / 320 *
                                device.ui_scale));
-    qputenv("KEEL_THEME_HIGHLIGHT_COLOR", "#7df0d4");
+    qputenv("KEEL_THEME_HIGHLIGHT_COLOR", "#2E9BD6");
     QQuickWindow::setTextRenderType(QQuickWindow::QtTextRendering);
 
     QQmlApplicationEngine engine;

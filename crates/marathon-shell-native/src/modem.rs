@@ -481,16 +481,19 @@ impl Modem {
         }
     }
 
+    #[allow(clippy::unused_self, reason = "the QObject's method")]
     fn set_call_rules(&self, json: &QString) {
         if let Err(e) = call_rules::set(&json.to_string()) {
             log::warn("modem", format_args!("call rules: {e}"));
         }
     }
 
+    #[allow(clippy::unused_self, reason = "the QObject's method")]
     fn is_quiet_caller(&self, number: &QString) -> bool {
         call_rules::verdict(&number.to_string(), now_ms()) == Verdict::Quiet
     }
 
+    #[allow(clippy::unused_self, reason = "the QObject's method")]
     fn is_blocked_sender(&self, number: &QString) -> bool {
         call_rules::sender_blocked(&number.to_string())
     }

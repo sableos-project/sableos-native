@@ -131,6 +131,6 @@ mod tests {
                 codec(3, "AAC", false)
             ]
         );
-        assert!(find(&dump, "00:00:00:00:00:00").is_empty());
+        assert_eq!(find(&dump, "00:00:00:00:00:00"), []);
     }
 }
