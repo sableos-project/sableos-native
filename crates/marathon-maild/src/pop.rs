@@ -260,9 +260,11 @@ mod tests {
                         }
                         _ => "+OK\r\n".to_owned(),
                     };
-                    out.write_all(reply.as_bytes()).unwrap();
                     if verb == "QUIT" {
                         mail.lock().unwrap().retain(|m| !doomed.contains(&m.0));
+                    }
+                    out.write_all(reply.as_bytes()).unwrap();
+                    if verb == "QUIT" {
                         break;
                     }
                 }
@@ -337,12 +339,13 @@ mod tests {
     }
 
     async fn fresh_id(store: &Shared<Store>) -> i64 {
-        let rows = store.with(|s| s.uids(1, "INBOX")).await.unwrap();
-        let newest = *rows.keys().max().unwrap();
         store
-            .with(move |s| s.find(1, "INBOX", newest, 0))
+            .with(|s| s.messages(1, "INBOX"))
             .await
             .unwrap()
+            .iter()
+            .map(|m| <&str>::try_from(&m["messageId"]).unwrap().parse().unwrap())
+            .max()
             .unwrap()
     }
 
