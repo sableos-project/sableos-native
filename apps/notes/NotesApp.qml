@@ -8,9 +8,17 @@ import Sailfish.Share 1.0
 import "NotesStore.js" as Store
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: app
+
+    // SableOS's pages (sable/); Marathon's own without.
+    property bool sable: true
+    property var sortSetting: ConfigurationValue {
+        key: "/apps/notes/sort"
+        defaultValue: "date"
+    }
 
     // SableOS: the copy in the Work space keeps its own.
     readonly property bool inWork: typeof MARATHON_APP_PATH !== "undefined" && MARATHON_APP_PATH.includes("/work-notes/")
@@ -64,22 +72,53 @@ ApplicationWindow {
         if (!save(next))
             return;
         activate();
-        pageStack.push(Qt.resolvedUrl("pages/NoteEditorPage.qml"), {
+        openNote(next[0].id);
+    }
+
+    function openNote(id) {
+        pageStack.push(Qt.resolvedUrl(sable ? "sable/NotePage.qml" : "pages/NoteEditorPage.qml"), {
             store: app,
-            noteId: next[0].id
+            noteId: id
         });
     }
 
-    function newNote() {
-        pageStack.push(Qt.resolvedUrl("pages/NoteEditorPage.qml"), {
+    // For SableOS's page, a new one can start in a folder and with some text.
+    function newNote(folder, start) {
+        if (!sable)
+            return openNote(-1);
+        pageStack.push(Qt.resolvedUrl("sable/NotePage.qml"), {
             store: app,
-            noteId: -1
+            folder: folder || "",
+            start: start || ""
         });
+    }
+
+    // Asks on `menu` which folder the note goes into.
+    function moveNote(id, menu) {
+        const current = Store.tagOf(notes.find(n => n.id === id));
+        const to = tag => save(Store.edit(notes, id, {
+                tag: tag
+            }));
+        menu.show(qsTr("Move to a folder"), Store.folders(notes).filter(f => f.tag !== "").map(f => ({
+                    icon: f.tag === current ? "check" : "folder",
+                    name: f.tag,
+                    act: () => to(f.tag)
+                })).concat([
+            {
+                icon: "new-folder",
+                name: qsTr("New folder"),
+                act: () => pageStack.push(Qt.resolvedUrl("sable/FolderForm.qml")).named.connect(to)
+            },
+            current !== "" ? {
+                icon: "close",
+                name: qsTr("No folder"),
+                act: () => to("")
+            } : null]));
     }
 
     appId: "notes"
     onApplicationActiveChanged: {
-        const page = pageStack.currentPage as NoteEditorPage;
+        const page = pageStack.currentPage;
         if (!applicationActive && page && page.commit)
             page.commit();
     }
@@ -87,7 +126,9 @@ ApplicationWindow {
         if (saved && saved.legacy)
             save(notes);
         importLegacy();
-        if (route === "/folders" || route === "/tasks")
+        if (sable && (route === "/folders" || route === "/tasks"))
+            pageStack.currentPage.show(route.slice(1));
+        else if (route === "/folders" || route === "/tasks")
             pageStack.push(Qt.resolvedUrl(route === "/folders" ? "pages/FoldersPage.qml" : "pages/TasksPage.qml"), {
                 store: app
             }, PageStackAction.Immediate);
@@ -113,7 +154,18 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? sableHome : marathonNotes
+
+    Component {
+        id: sableHome
+
+        NotesHome {
+            store: app
+        }
+    }
+    Component {
+        id: marathonNotes
+
         NotesPage {
             store: app
         }
