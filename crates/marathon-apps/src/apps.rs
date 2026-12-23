@@ -274,6 +274,8 @@ pub fn superseded() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+
     use super::*;
 
     fn app(version: &str, is_system: bool, min_image: &str) -> App {
