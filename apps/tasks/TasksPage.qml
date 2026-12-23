@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import "Agenda.js" as Agenda
 import "sable/ui"
 import "sable/ui/Look.js" as Look

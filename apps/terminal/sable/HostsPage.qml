@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import "Hosts.js" as Hosts
 import "ui"
 import "ui/Look.js" as Look

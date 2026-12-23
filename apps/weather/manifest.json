@@ -18,7 +18,7 @@
   "minShellVersion": "1.0.0",
   "protected": true,
   "categories": [
-    "Utilities"
+    "Utility"
   ],
   "handlesUriSchemes": [],
   "defaultFor": [],
