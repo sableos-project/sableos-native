@@ -86,17 +86,23 @@ FocusScope {
         const aspect = r.width > 0 && r.height > 0 ? r.height / r.width : (Settings.aspectRatio === CameraConfigs.AspectRatio_16_9 ? 9 / 16 : 3 / 4);
         return camera.controller.viewfinderRotation % 180 !== 0 ? 1 / aspect : aspect;
     }
+    // SableOS on a square window (sable/CameraDeck.qml): the buttons in a strip
+    // on the right, the picture beside it.
+    property bool sable: true
+    readonly property bool deck: sable && width < height * 1.3 && height < width * 1.3
+    readonly property real railWidth: deck ? Math.round(width * 92 / 412) : 0
+    readonly property real _room: width - railWidth
     // The picture fills the width, and may run a little past the window's
     // top and bottom (a square picture on a square phone's window); one much
     // taller than the window shows whole, fitting its height.
-    readonly property real _frameWidth: width * _frameAspect <= height * 1.15 ? width : Math.min(width, height / _frameAspect)
+    readonly property real _frameWidth: _room * _frameAspect <= height * 1.15 ? _room : Math.min(_room, height / _frameAspect)
     readonly property real _frameHeight: _frameWidth * _frameAspect
     // Under the toggles where the bands fit around it; elsewhere centred,
     // with the controls over it.
-    readonly property real _frameY: isPortrait && height - _frameHeight >= barSize + deckSize ? barSize : (height - _frameHeight) / 2
+    readonly property real _frameY: isPortrait && !deck && height - _frameHeight >= barSize + deckSize ? barSize : (height - _frameHeight) / 2
     readonly property real viewfinderOffset: _frameY - (height - _frameHeight) / 2
     // Where the picture shows, in this item.
-    readonly property rect frameRect: Qt.rect((width - _frameWidth) / 2, _frameY, _frameWidth, _frameHeight)
+    readonly property rect frameRect: Qt.rect((_room - _frameWidth) / 2, _frameY, _frameWidth, _frameHeight)
     readonly property bool countingDown: captureTimer.running
     // The newest photo or video poster, for the thumbnail.
     property url lastCapture: captureModel && captureModel.count > 0 ? _thumbnailOf(captureModel.get(0, "filePath")) : ""
@@ -176,7 +182,8 @@ FocusScope {
         _snapScale = r.width > 0 ? r.width / frameRect.width : 0.1;
         // The snapshot is this view's size, the picture in its middle, and
         // scales about that.
-        _snapX = r.x + r.width / 2 - width / 2;
+        const aside = _snapScale * (frameRect.x + frameRect.width / 2 - width / 2);
+        _snapX = r.x + r.width / 2 - width / 2 - aside;
         _snapY = r.y + r.height / 2 - height / 2;
     }
 

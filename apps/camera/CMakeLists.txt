@@ -2,8 +2,9 @@
 
 set(APP_NAME camera)
 
-file(GLOB_RECURSE QML_FILES
+file(GLOB_RECURSE QML_FILES FOLLOW_SYMLINKS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.js"
 )
 list(FILTER QML_FILES EXCLUDE REGEX "/tests/")
 set_source_files_properties(Settings.qml CameraConfigs.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -27,6 +28,7 @@ add_marathon_app(${APP_NAME}
     VERSION "1.0"
     QML_FILES ${QML_FILES}
     SOURCES ${SOURCES}
+    RESOURCES sable/ui/fonts/SableIcons.ttf
 )
 
 

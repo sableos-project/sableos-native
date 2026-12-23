@@ -27,6 +27,34 @@ PagedView {
     readonly property bool playing: !!currentItem && !currentItem.isImage && !!currentItem.item && currentItem.item.playing
     property int _oldCount
 
+    // Left is older. A key of the pictures; true when it was one.
+    function keyed(event) {
+        switch (event.key) {
+        case Qt.Key_Left:
+            if (currentIndex < count - 1)
+                moveTo(currentIndex + 1);
+            return true;
+        case Qt.Key_Right:
+            if (currentIndex > 0)
+                moveTo(currentIndex - 1);
+            return true;
+        case Qt.Key_Backspace:
+        case Qt.Key_Delete:
+            if (!event.isAutoRepeat && currentItem)
+                overlay.remove();
+            return true;
+        case Qt.Key_S:
+            if (!event.isAutoRepeat)
+                overlay.shareNow();
+            return true;
+        case Qt.Key_G:
+            if (!event.isAutoRepeat)
+                page.returnToCaptureMode();
+            return true;
+        }
+        return false;
+    }
+
     function _positionViewAtBeginning() {
         moveTo(0, PagedView.Immediate);
     }

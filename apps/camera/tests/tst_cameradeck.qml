@@ -1,0 +1,192 @@
+import QtQuick
+import QtTest
+import Sailfish.Silica 1.0
+import MarathonApp.Camera 1.0
+
+// SableOS's camera on the Q25: the strip of buttons and the keys.
+TestCase {
+    id: testCase
+
+    name: "CameraDeck"
+    when: windowShown
+    visible: true
+    width: 720
+    height: 650
+
+    property var app
+    property var overlay
+    property var deck
+    // A folder for pictures; none unless asked for.
+    property string shots
+
+    Component {
+        id: appComponent
+        CameraApp {}
+    }
+
+    function init() {
+        Settings.global.backCameraLabels = [];
+        Settings.global.position = Camera.BackFace;
+        Settings.global.deviceId = "back";
+        Settings.global.captureMode = "image";
+        Settings.global.viewfinderGrid = "none";
+        Settings.mode.timer = 0;
+        Settings.mode.aspectRatio = -1;
+        Settings.deviceId = Qt.binding(() => Settings.global.deviceId);
+        app = createTemporaryObject(appComponent, testCase, {
+            width: 720,
+            height: 650
+        });
+        tryVerify(() => app.cameraPage && app.cameraPage.captureView.captureOverlay, 5000);
+        overlay = app.cameraPage.captureView.captureOverlay;
+        tryVerify(() => app.camera.controller.active && overlay.opacity === 1, 5000);
+        deck = overlay.deck;
+        verify(deck);
+        tryVerify(() => findChild(app, "shutter").enabled);
+        app.cameraPage.forceActiveFocus();
+    }
+
+    function shot(name) {
+        if (shots === "")
+            return;
+        wait(100);
+        grabImage(app).save(shots + "/camera-" + name + ".png");
+    }
+
+    function photos() {
+        return app.camera.controller.photos.length;
+    }
+
+    function test_theStripIsBesideThePicture() {
+        const frame = app.cameraPage.captureView.frameRect;
+        let y = 0;
+        for (const name of ["cameraSwitch", "shutter", "cameraRoll", "railMore"]) {
+            const item = findChild(app, name);
+            verify(item.visible, name);
+            const p = item.mapToItem(overlay, 0, 0);
+            verify(p.x >= frame.x + frame.width, name + " is beside the picture");
+            verify(p.x + item.width <= overlay.width, name + " is on the screen");
+            verify(p.y >= y, name + " has its own place");
+            y = p.y + item.height;
+        }
+        verify(y <= overlay.height);
+        verify(!findChild(app, "timerToggle").visible);
+        verify(!findChild(app, "imageMode").visible);
+        compare(findChild(app, "deckMessage").text, "Trackpad click takes the photo");
+        shot("deck");
+    }
+
+    function test_theTrackpadAndSpaceTakePhotos() {
+        for (const key of [Qt.Key_Return, Qt.Key_Space]) {
+            const before = photos();
+            keyClick(key);
+            tryVerify(() => photos() === before + 1);
+            tryVerify(() => !app.cameraPage.captureView.captureBusy);
+        }
+    }
+
+    function test_vRecordsAndStops() {
+        keyClick(Qt.Key_V);
+        tryVerify(() => app.camera.controller.isRecording, 3000);
+        verify(!findChild(app, "railMore").visible || findChild(app, "railMore").opacity < 1);
+        const zoom = overlay.zoom;
+        keyClick(Qt.Key_Z);
+        tryVerify(() => overlay.zoom > zoom);
+        keyClick(Qt.Key_M);
+        compare(app.mode, "video", "the mode stays while it records");
+        keyClick(Qt.Key_V);
+        tryVerify(() => !app.camera.controller.isRecording);
+        keyClick(Qt.Key_M);
+        compare(app.mode, "photo");
+    }
+
+    function test_exposureStepsHoldsAndResets() {
+        const controller = app.camera.controller;
+        keyClick(Qt.Key_E);
+        compare(controller.exposureCompensation, 0.5);
+        shot("exposure");
+        keyClick(Qt.Key_D);
+        keyClick(Qt.Key_D);
+        compare(controller.exposureCompensation, -0.5);
+        keyClick(Qt.Key_F);
+        compare(controller.exposureCompensation, -0.5, "a new focus point keeps it");
+        verify(overlay._ringShown);
+        keyPress(Qt.Key_E);
+        tryVerify(() => controller.exposureLocked);
+        keyRelease(Qt.Key_E);
+        compare(controller.exposureCompensation, -0.5, "held is not pressed");
+        keyPress(Qt.Key_F);
+        tryVerify(() => overlay.locked);
+        keyRelease(Qt.Key_F);
+        keyClick(Qt.Key_A);
+        verify(!overlay.locked && !controller.exposureLocked);
+        compare(controller.exposureCompensation, 0);
+    }
+
+    function test_threeExposures() {
+        const before = photos();
+        keyClick(Qt.Key_B);
+        compare(app.camera.controller.exposureCompensation, -1);
+        tryVerify(() => photos() === before + 3, 6000);
+        tryCompare(app.camera.controller, "exposureCompensation", 0);
+        compare(deck.bracket.length, 0);
+    }
+
+    function test_zoomStops() {
+        keyClick(Qt.Key_Up);
+        compare(overlay.zoomGoal, 1, "a brush of the trackpad does nothing");
+        keyClick(Qt.Key_Z);
+        tryCompare(overlay, "zoom", 1.5);
+        keyClick(Qt.Key_Up);
+        tryCompare(overlay, "zoom", 2);
+        shot("zoom");
+        keyClick(Qt.Key_X);
+        keyClick(Qt.Key_X);
+        tryCompare(overlay, "zoom", 1);
+        keyClick(Qt.Key_X);
+        compare(overlay.zoom, 1);
+    }
+
+    function test_theOtherSettings() {
+        keyClick(Qt.Key_T);
+        compare(Settings.mode.timer, 3);
+        keyClick(Qt.Key_N);
+        compare(Settings.global.viewfinderGrid, "thirds");
+        const ratio = Settings.aspectRatio;
+        keyClick(Qt.Key_R);
+        verify(Settings.aspectRatio !== ratio);
+        shot("43");
+        keyClick(Qt.Key_L);
+        compare(deck.message, "This camera has no flash");
+        keyClick(Qt.Key_C);
+        compare(Settings.deviceId, "front");
+    }
+
+    function test_menuAndKeys() {
+        mouseClick(findChild(app, "railMore"));
+        const menu = findChild(app, "deckMenu");
+        verify(menu.open);
+        shot("menu");
+        verify(app.handleBack());
+        verify(!menu.open);
+        keyClick(Qt.Key_H);
+        verify(deck.legend);
+        shot("keys");
+        keyClick(Qt.Key_H);
+        verify(!deck.legend);
+        keyClick(Qt.Key_H);
+        const before = photos();
+        keyClick(Qt.Key_Space);
+        verify(!deck.legend, "any key closes the list");
+        tryVerify(() => photos() === before + 1, 5000, "and still does its own");
+    }
+
+    function test_theLastPicture() {
+        keyClick(Qt.Key_Space);
+        tryVerify(() => !app.cameraPage.captureView.captureBusy);
+        keyClick(Qt.Key_G);
+        tryVerify(() => app.galleryActive, 3000);
+        keyClick(Qt.Key_G);
+        tryVerify(() => app.cameraPage.captureModeActive);
+    }
+}
