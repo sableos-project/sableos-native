@@ -33,6 +33,27 @@ Page {
         switcherView.returnToCaptureMode();
     }
 
+    // The keyboard (sable/CameraDeck.qml), and the last pictures'.
+    readonly property Item _deck: captureView.captureOverlay ? captureView.captureOverlay.deck : null
+    Keys.forwardTo: [sableKeys]
+
+    Item {
+        id: sableKeys
+
+        Keys.onPressed: event => {
+            if (!captureView.sable)
+                return;
+            if (page.galleryActive)
+                event.accepted = !!galleryLoader.item && (galleryLoader.item as GalleryView).keyed(event);
+            else if (page.captureModeActive && page._deck)
+                event.accepted = page._deck.press(event);
+        }
+        Keys.onReleased: event => {
+            if (captureView.sable && page._deck && page._deck.release(event))
+                event.accepted = true;
+        }
+    }
+
     palette.colorScheme: Theme.LightOnDark
 
     _opaqueBackground: true
@@ -177,7 +198,7 @@ Page {
                 Binding {
                     target: captureView.viewfinder
                     property: "x"
-                    value: captureView.isPortrait ? captureView._viewfinderPosition : 0
+                    value: (captureView.isPortrait ? captureView._viewfinderPosition : 0) - captureView.railWidth / 2
                 }
 
                 Binding {

@@ -22,6 +22,11 @@ Item {
 
     signal remove
 
+    function shareNow() {
+        if (KeelShareService.available())
+            share.trigger();
+    }
+
     function remorseAction(text, callback) {
         remorse.execute(text, callback);
     }

@@ -52,7 +52,8 @@ TestCase {
     function makeApp(data) {
         const app = createTemporaryObject(appComponent, testCase, {
             width: data.width,
-            height: data.height
+            height: data.height,
+            sable: false
         });
         tryVerify(() => app.cameraPage && app.cameraPage.captureView.captureOverlay, 5000);
         const overlay = app.cameraPage.captureView.captureOverlay;

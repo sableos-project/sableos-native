@@ -15,6 +15,8 @@ ApplicationWindow {
     property int galleryIndex
 
     property CameraPage cameraPage
+    // SableOS's keys and layout; Marathon's own without.
+    property bool sable: true
     readonly property Camera camera: cameraPage ? cameraPage.captureView.camera : null
     // Cameras are only enumerated once the camera first starts.
     readonly property bool noCamera: !!camera && camera.controller.discovered && camera.controller.cameraCount === 0
@@ -70,6 +72,8 @@ ApplicationWindow {
         if (capturing && !recording)
             cancelCapture(qsTr("the person left the camera"));
         const overlay = cameraPage ? cameraPage.captureView.captureOverlay : null;
+        if (overlay && overlay.deck && overlay.deck.back())
+            return true;
         if (overlay && (overlay.topMenuOpen || overlay.inButtonLayout)) {
             overlay.closeMenus();
             return true;
@@ -164,6 +168,7 @@ ApplicationWindow {
             viewfinder: videoOutput
             galleryView: Qt.resolvedUrl("gallery/MainGalleryView.qml")
             captureView.cameraAllowed: app.firstFrameShown
+            captureView.sable: app.sable
 
             Component.onCompleted: app.cameraPage = page
 
