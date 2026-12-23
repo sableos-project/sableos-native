@@ -13,6 +13,8 @@ blocking = "1.7.0"
 dirs = "7.0.0"
 flate2 = "1.1.10"
 futures-lite = "2.6.1"
+hayro = "0.10.0"
+if-addrs = "0.15.0"
 imagesize = { version = "0.15.0", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 jiff = { version = "0.2.38", features = ["serde"] }
 marathon-rt = { path = "../../../crates/marathon-rt" }

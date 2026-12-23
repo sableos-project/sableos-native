@@ -10,6 +10,7 @@
 //!   the owner signs in.
 
 mod notify;
+mod print;
 mod reader;
 mod service;
 mod tasks;
@@ -23,6 +24,7 @@ type Fault = Box<dyn std::error::Error + Send + Sync>;
 async fn run(job: &str) -> Result<(), Fault> {
     match job {
         "tasks" => tasks::serve().await,
+        "print" => print::serve().await,
         "reader" => reader::serve().await,
         "tools" => tools::serve().await,
         "remind" => tasks::remind().await,

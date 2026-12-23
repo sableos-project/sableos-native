@@ -236,6 +236,20 @@ impl Navigation1 {
             launched("gallery", "gallery", ok);
             return Ok(());
         }
+        // SableOS: a book or a PDF, to Reader.
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["epub", "pdf", "cbz"].contains(&e.to_ascii_lowercase().as_str()))
+        {
+            let params = serde_json::json!({ "path": path }).to_string();
+            let ok = ipc::on_gui(&self.qt, move |obj| {
+                obj.launch_app_with_route(&q("reader"), &q("/book"), &q(&params))
+            })
+            .await?;
+            launched("reader", "reader", ok);
+            return Ok(());
+        }
         let file = std::fs::File::open(&path).map_err(|e| fdo::Error::Failed(e.to_string()))?;
         let fd = zbus::Fd::from(std::os::fd::OwnedFd::from(file));
         bus.call_method(

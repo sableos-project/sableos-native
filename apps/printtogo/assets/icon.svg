@@ -1,0 +1,7 @@
+<!-- Print To Go: a printer, over a tile. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="86" height="86" viewBox="0 0 86 86">
+  <rect width="86" height="86" fill="#2E9BD6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M28 34V20h30v14M28 56h-8V34h46v22h-8M28 48h30v18H28zM56 41h2"/>
+  </g>
+</svg>

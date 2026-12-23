@@ -72,7 +72,8 @@ struct Listed<'a> {
 struct Opened<'a> {
     title: &'a str,
     author: &'a str,
-    comic: bool,
+    /// Its chapters are pages.
+    paged: bool,
     contents: &'a [Entry],
     sizes: &'a [u64],
     place: &'a Place,
@@ -98,7 +99,7 @@ struct Shelf {
 fn is_book(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| ["epub", "cbz", "txt"].contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| ["epub", "pdf", "cbz", "txt"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 fn find(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
@@ -129,6 +130,25 @@ fn key(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+/// Puts a picture in `folder` of the cache, where the Reader sees it, once.
+fn put(
+    folder: &Path,
+    name: &str,
+    bytes: impl FnOnce() -> Result<Vec<u8>, Fault>,
+) -> Result<String, Fault> {
+    let ending = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| e.len() <= 4 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "img".into());
+    let path = folder.join(format!("{}.{ending}", key(name)));
+    if !path.exists() {
+        marathon_rt::fs::write_private(&path, &bytes()?)?;
+    }
+    Ok(path.to_string_lossy().into_owned())
 }
 
 impl Shelf {
@@ -167,29 +187,6 @@ impl Shelf {
         }
     }
 
-    /// Puts a picture where the Reader sees it, once.
-    fn put(
-        &self,
-        folder: &str,
-        name: &str,
-        bytes: impl FnOnce() -> Result<Vec<u8>, Fault>,
-    ) -> Result<String, Fault> {
-        let ending = Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .filter(|e| e.len() <= 4 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
-            .unwrap_or_else(|| "img".into());
-        let path = self
-            .cache
-            .join(folder)
-            .join(format!("{}.{ending}", key(name)));
-        if !path.exists() {
-            marathon_rt::fs::write_private(&path, &bytes()?)?;
-        }
-        Ok(path.to_string_lossy().into_owned())
-    }
-
     /// Every book there is, new ones read for their names and covers.
     fn list(&mut self) -> Result<String, Fault> {
         let mut found = Vec::new();
@@ -216,27 +213,30 @@ impl Shelf {
             }
             let mut kept = before.cloned().unwrap_or_default();
             (kept.size, kept.changed) = (meta.len(), time);
+            // Should reading it end this service, it is not tried again.
+            kept.title = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            kept.fault = "this file could not be read".into();
+            self.books.insert(name.to_owned(), kept.clone());
+            self.save()?;
             match Book::open(&path) {
                 Ok(mut book) => {
                     kept.title.clone_from(&book.title);
                     kept.author.clone_from(&book.author);
+                    let covers = self.cache.join("covers");
                     kept.cover = book
                         .cover()
                         .and_then(|(file, bytes)| {
-                            self.put("covers", &format!("{name}{file}"), || Ok(bytes))
-                                .ok()
+                            // Of this version of the file.
+                            put(&covers, &format!("{time}{name}{file}"), || Ok(bytes)).ok()
                         })
                         .unwrap_or_default();
                     kept.fault = String::new();
                 }
-                Err(e) => {
-                    kept.title = path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    kept.fault = e.to_string();
-                }
+                Err(e) => kept.fault = e.to_string(),
             }
             self.books.insert(name.to_owned(), kept);
             changed = true;
@@ -287,7 +287,7 @@ impl Shelf {
         Ok(serde_json::to_string(&Opened {
             title: &book.title,
             author: &book.author,
-            comic: book.comic_pages(),
+            paged: book.paged(),
             contents: &book.contents,
             sizes: &book.sizes,
             place: &kept.place,
@@ -296,21 +296,19 @@ impl Shelf {
     }
 
     fn chapter(&mut self, path: &str, n: usize) -> Result<String, Fault> {
-        let mut blocks = self.book(path)?.chapter(n)?;
-        let folder = key(path);
+        let folder = self.cache.join(key(path));
+        let book = self.book(path)?;
+        let mut blocks = book.chapter(n)?;
         for block in blocks.iter_mut().filter(|b| b.kind == Kind::Image) {
-            let name = std::mem::take(&mut block.image);
-            let Some((_, book)) = &mut self.open else {
-                continue;
-            };
             // One that is missing leaves an empty block: places count them.
-            let Ok(bytes) = book.image(&name) else {
+            let name = std::mem::take(&mut block.image);
+            let Ok(file) = put(&folder, &name, || book.image(&name)) else {
                 continue;
             };
-            if let Ok(size) = imagesize::blob_size(&bytes) {
+            if let Ok(size) = imagesize::size(&file) {
                 (block.width, block.height) = (size.width, size.height);
             }
-            block.image = self.put(&folder, &name, || Ok(bytes)).unwrap_or_default();
+            block.image = file;
         }
         Ok(serde_json::to_string(&blocks)?)
     }
@@ -459,7 +457,7 @@ mod tests {
         book::tests::epub(&path, &[]);
         fs::write(dir.path().join("Books/broken.epub"), "no zip").unwrap();
         fs::write(dir.path().join("Books/.hidden.txt"), "x").unwrap();
-        fs::write(dir.path().join("Books/list.pdf"), "x").unwrap();
+        fs::write(dir.path().join("Books/list.doc"), "x").unwrap();
 
         let list: serde_json::Value = serde_json::from_str(&shelf.list().unwrap()).unwrap();
         assert_eq!(list.as_array().unwrap().len(), 2);

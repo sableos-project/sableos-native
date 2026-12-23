@@ -1,10 +1,14 @@
-//! One book file: EPUB, comic archive (CBZ) or plain text.
+//! One book file: EPUB, comic archive (CBZ), PDF or plain text.
 
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Read as _};
 use std::path::Path;
 
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
@@ -17,6 +21,11 @@ use crate::Fault;
 /// archive can claim to hold far more than it is long.
 const TEXT_LIMIT: u64 = 32 << 20;
 const IMAGE_LIMIT: u64 = 64 << 20;
+const PDF_LIMIT: u64 = 256 << 20;
+/// A PDF's page is drawn this wide, two and a half screens, so that it can be
+/// made larger; its cover as wide as the shelf shows it.
+const PAGE: f32 = 1800.0;
+const COVER: f32 = 240.0;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +43,7 @@ enum Body {
     /// Its pages' files.
     Comic(ZipArchive<BufReader<File>>, Vec<String>),
     Text(Vec<(String, Vec<Block>)>),
+    Pdf(Box<Pdf>),
 }
 
 pub struct Book {
@@ -138,6 +148,29 @@ fn percent(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Page `n` as a PNG, `wide` pixels wide.
+fn draw(pdf: &Pdf, n: usize, wide: f32) -> Result<Vec<u8>, Fault> {
+    let page = pdf.pages().get(n).ok_or("no such page")?;
+    let (width, height) = page.render_dimensions();
+    // A banner as long as a street would not fit in memory.
+    let scale = (wide / width).min(3.0 * wide / height);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("this page has no size".into());
+    }
+    let picture = hayro::render(
+        page,
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    Ok(picture.into_png()?)
+}
+
 fn is_image(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let hidden =
@@ -185,6 +218,7 @@ impl Book {
         let mut book = match extension.as_str() {
             "epub" => Self::epub(path)?,
             "cbz" => Self::comic(path)?,
+            "pdf" => Self::pdf(path)?,
             _ => Self::text(path)?,
         };
         if book.title.is_empty() {
@@ -218,6 +252,39 @@ impl Book {
                 .collect(),
             cover: None,
             body: Body::Text(chapters),
+        })
+    }
+
+    fn pdf(path: &Path) -> Result<Self, Fault> {
+        if path.metadata()?.len() > PDF_LIMIT {
+            return Err("this PDF is too large".into());
+        }
+        let pdf = Pdf::new(std::fs::read(path)?).map_err(|e| match e {
+            hayro::hayro_syntax::LoadPdfError::Decryption(_) => "this PDF has a password",
+            _ => "this PDF is damaged",
+        })?;
+        if pdf.pages().is_empty() {
+            return Err("this PDF has no pages".into());
+        }
+        let of = |field: &Option<Box<[u8]>>| {
+            let text = field.as_deref().map_or_default(text::decode);
+            let text = text.trim_matches(|c: char| c.is_control() || c.is_whitespace());
+            // What a program put there for want of a name.
+            let real =
+                !text.is_empty() && !text.starts_with("Microsoft Word") && text != "untitled";
+            if real {
+                text.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        Ok(Self {
+            title: of(&pdf.metadata().title),
+            author: of(&pdf.metadata().author),
+            contents: Vec::new(),
+            sizes: vec![1; pdf.pages().len()],
+            cover: Some("cover.png".into()),
+            body: Body::Pdf(Box::new(pdf)),
         })
     }
 
@@ -355,8 +422,9 @@ impl Book {
         })
     }
 
-    pub fn comic_pages(&self) -> bool {
-        matches!(self.body, Body::Comic(..))
+    /// Its chapters are pages, each a picture.
+    pub fn paged(&self) -> bool {
+        matches!(self.body, Body::Comic(..) | Body::Pdf(_))
     }
 
     /// The blocks of chapter `n`; a comic's is its page. Pictures have their
@@ -369,6 +437,12 @@ impl Book {
                 image: pages.get(n).ok_or("no such page")?.clone(),
                 ..Block::default()
             }]),
+            Body::Pdf(pdf) if n < pdf.pages().len() => Ok(vec![Block {
+                kind: Kind::Image,
+                image: format!("{n}.png"),
+                ..Block::default()
+            }]),
+            Body::Pdf(_) => Err("no such page".into()),
             Body::Epub(zip, chapters) => {
                 let file = chapters.get(n).ok_or("no such chapter")?;
                 let html = text::decode(&read(zip, file, TEXT_LIMIT)?);
@@ -389,6 +463,13 @@ impl Book {
     pub fn image(&mut self, name: &str) -> Result<Vec<u8>, Fault> {
         match &mut self.body {
             Body::Text(_) => Err("a text has no pictures".into()),
+            Body::Pdf(pdf) => {
+                let (n, wide) = match name.trim_end_matches(".png") {
+                    "cover" => (0, COVER),
+                    n => (n.parse()?, PAGE),
+                };
+                draw(pdf, n, wide)
+            }
             Body::Comic(zip, _) | Body::Epub(zip, _) => read(zip, name, IMAGE_LIMIT),
         }
     }
