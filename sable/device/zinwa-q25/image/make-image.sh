@@ -62,6 +62,14 @@ sed -i -E -e "s/^(ro\.sf\.lcd_density *= *).*/\1$((dpi * 3 / 4))/" \
 grep -q "^ro.sf.lcd_density = $((dpi * 3 / 4))\$" "$tmp/deckard.cfg" || die "deckard.cfg sets no density"
 put "$tmp/deckard.cfg" /usr/share/marathon/deckard.cfg 644
 
+# Sound: music at its own sample rate, and the best Bluetooth codec.
+put "$here/50-sable-rates.conf" /usr/share/pipewire/pipewire.conf.d/50-sable-rates.conf 644
+for app in client pipewire-pulse; do
+	debugfs -w -R "mkdir /usr/share/pipewire/$app.conf.d" "$root" >/dev/null 2>&1
+	put "$here/50-sable-resample.conf" "/usr/share/pipewire/$app.conf.d/50-sable-resample.conf" 644
+done
+put "$here/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.conf.d/64-sable-bluetooth.conf 644
+
 # The panel's supplies as this phone needs them (image/README.md). The base's
 # file must be the one the change was made to.
 dtb=/boot/dtbs/mediatek/mt8781-zinwa-q25.dtb

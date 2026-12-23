@@ -44,5 +44,9 @@ power chip (I2C 0x3e) is taken out, and the panel's two supplies are fixed 5.4 V
 regulators on the same pin (GPIO 84). The brightness slider does nothing with
 it. `make-image.sh` refuses a base image with another device tree.
 
+Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the
+phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
+before AAC, unless another codec was chosen for the headphones.
+
 Not in the image yet: a SableOS update feed (Settings > Software updates finds
 nothing) and the SableOS start screen.
