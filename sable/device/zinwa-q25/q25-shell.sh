@@ -14,6 +14,7 @@
 #                                   on the phone and restart into it. Files and
 #                                   settings stay. The phone goes back by
 #                                   itself if the image fails to start 3 times
+#   q25-shell.sh update <phone>     all of it: the newest source, image, install
 #   q25-shell.sh uninstall <phone>  back to Marathon
 #   q25-shell.sh backlight <phone> try|keep|off
 #                                   dim the screen with the PWM, for deeper
@@ -258,6 +259,16 @@ check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;
 backlight)
     [ $# -eq 3 ] || { usage; exit 2; }
     backlight "$2" "$3"
+    ;;
+update | update-pulled)
+    [ $# -eq 2 ] || { usage; exit 2; }
+    # Started again after the pull, which may have changed this script.
+    if [ "$1" = update ]; then
+        git -C "$root" pull --ff-only && exec "$0" update-pulled "$2"
+        exit 1
+    fi
+    make_image
+    install_image "$2"
     ;;
 deploy | revert | install | uninstall)
     [ $# -eq 2 ] || { usage; exit 2; }
