@@ -15,6 +15,10 @@ make -s -C "$linux" ARCH=arm64 LLVM=1 olddefconfig
 make -s -C "$linux" ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
 cp "$here/Kbuild" "$here/sable-q25-backlight.c" "$out/"
 make -C "$linux" ARCH=arm64 LLVM=1 M="$out" KBUILD_MODPOST_WARN=1 modules
+# A changed tree adds to the release name, and the phone then refuses the module.
+grep -aq 'vermagic=7\.0\.0-q25 ' "$out/sable-q25-backlight.ko" || {
+	echo "built for another kernel release; is LINUX_SOURCE a clean v7.0?" >&2
+	exit 1
+}
 llvm-strip --strip-debug "$out/sable-q25-backlight.ko" -o "$out/stripped.ko"
 mv "$out/stripped.ko" "$here/../image/backlight/sable-q25-backlight.ko"
-modinfo -F vermagic "$here/../image/backlight/sable-q25-backlight.ko"

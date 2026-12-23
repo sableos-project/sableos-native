@@ -19,6 +19,7 @@
 #include <linux/backlight.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/io.h>
 #include <linux/math64.h>
 #include <linux/module.h>
@@ -228,6 +229,33 @@ static void attach(struct work_struct *work)
 	}
 }
 
+/*
+ * The bootloader leaves the PWM on the SoC's low-power oscillator, which this
+ * kernel does not describe: its rate reads 0, and a period of 0 cycles is a
+ * light that never comes on. The first parent is the 26 MHz crystal. Not by
+ * clk_set_rate(), which asks every parent and crashes in the oscillator's
+ * dividers, as those have no parent themselves.
+ */
+static int use_crystal(struct clk *mux, struct clk *out)
+{
+	struct clk_hw *hw = clk_hw_get_parent_by_index(__clk_get_hw(mux), 0);
+	struct clk *crystal;
+	int ret;
+
+	if (!hw || clk_hw_get_rate(hw) != CLOCK_HZ)
+		return -ENODEV;
+
+	crystal = clk_hw_get_clk(hw, KBUILD_MODNAME);
+	if (IS_ERR(crystal))
+		return PTR_ERR(crystal);
+	ret = clk_set_parent(mux, crystal);
+	clk_put(crystal);
+	if (ret)
+		return ret;
+
+	return clk_get_rate(out) == CLOCK_HZ ? 0 : -EINVAL;
+}
+
 static int __init q25_backlight_init(void)
 {
 	struct device_node *np;
@@ -264,16 +292,10 @@ static int __init q25_backlight_init(void)
 	}
 	of_node_put(np);
 
-	/*
-	 * The bootloader leaves the PWM on the SoC's low-power oscillator, which
-	 * this kernel does not describe: its rate reads 0, and a period of 0
-	 * cycles is a light that never comes on. The 26 MHz crystal it does know.
-	 */
-	ret = clk_set_rate(q25.clk_mm, CLOCK_HZ);
-	if (ret || clk_get_rate(q25.clk_main) != CLOCK_HZ) {
+	ret = use_crystal(q25.clk_mm, q25.clk_main);
+	if (ret) {
 		pr_err("the PWM's clock runs at %lu Hz (%d); left as it was\n",
 		       clk_get_rate(q25.clk_main), ret);
-		ret = ret ?: -EINVAL;
 		goto err_clk_mm;
 	}
 
