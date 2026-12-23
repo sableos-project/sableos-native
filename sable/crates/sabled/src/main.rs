@@ -3,12 +3,13 @@
 //! One program, started for one job at a time, so that a job's fault or
 //! memory is its own:
 //!
-//! - `tasks`, `tools`, `reader`, `print`, `work`: a service on the session
-//!   bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
+//! - `tasks`, `tools`, `reader`, `print`, `work`, `contacts`: a service on the
+//!   session bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
 //!   nothing has called it for a while.
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
 
+mod contacts;
 mod notify;
 mod print;
 mod reader;
@@ -24,6 +25,7 @@ type Fault = Box<dyn std::error::Error + Send + Sync>;
 
 async fn run(job: &str) -> Result<(), Fault> {
     match job {
+        "contacts" => contacts::serve().await,
         "tasks" => tasks::serve().await,
         "print" => print::serve().await,
         "reader" => reader::serve().await,

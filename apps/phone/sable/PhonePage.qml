@@ -18,7 +18,7 @@ SablePage {
     readonly property var phone: desk.host
     property string tab: "calls"
     readonly property bool calls: tab === "calls"
-    readonly property var rows: search.text.trim() !== "" ? People.searchRows(desk.contacts, phone.callHistory, desk.names, search.text) : People.callRows(phone.callHistory, desk.names, "")
+    readonly property var rows: search.text.trim() !== "" ? People.searchRows(desk.contacts, phone.callHistory, desk.names, search.text, desk.byLast) : People.callRows(phone.callHistory, desk.names, "")
 
     // As PhoneApp asks for Marathon's page: 0 is the dialer, 1 the calls.
     readonly property QtObject tabs: QtObject {

@@ -35,6 +35,12 @@ QtObject {
         key: "/apps/phone/voicemailNumber"
         defaultValue: ""
     }
+    // "last" lists "Chen, Maya" under C; else "Maya Chen" under M.
+    property var orderStore: ConfigurationValue {
+        key: "/apps/phone/nameOrder"
+        defaultValue: "first"
+    }
+    readonly property bool byLast: orderStore.value === "last"
     readonly property string voicemail: String(voicemailStore.value || "")
 
     function contactOf(number) {
@@ -63,6 +69,10 @@ QtObject {
             contact: contact || null,
             number: number || ""
         });
+    }
+
+    function setByLast(on) {
+        orderStore.value = on ? "last" : "first";
     }
 
     function setSpeedKey(letter, number, name) {

@@ -4,7 +4,7 @@
 
 mod book;
 mod markup;
-mod text;
+pub mod text;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,7 +25,6 @@ use markup::{Block, Kind};
 const FILE: &str = "books.json";
 /// Folders into folders that are looked through, and books that are listed.
 const DEPTH: usize = 5;
-const MOST: usize = 5000;
 /// Places a search tells.
 const HITS: usize = 200;
 
@@ -102,30 +101,6 @@ fn is_book(path: &Path) -> bool {
         .is_some_and(|e| ["epub", "pdf", "cbz", "txt"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn find(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if found.len() >= MOST {
-            return;
-        }
-        // Not through links, which could lead round in a circle.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        if kind.is_dir() && depth > 0 {
-            find(&path, depth - 1, found);
-        } else if kind.is_file() && is_book(&path) {
-            found.push(path);
-        }
-    }
-}
-
 fn key(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
@@ -191,7 +166,7 @@ impl Shelf {
     fn list(&mut self) -> Result<String, Fault> {
         let mut found = Vec::new();
         for folder in &self.folders {
-            find(folder, DEPTH, &mut found);
+            service::find(folder, DEPTH, is_book, &mut found);
         }
         let mut changed = false;
         let mut present = Vec::new();

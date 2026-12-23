@@ -32,6 +32,7 @@ service Tools "weather and compass"
 service Reader "books"
 service Print "printer"
 service Work "Work space"
+service Contacts "contact files"
 
 cat >"$units/sable-arm.service" <<-EOF
 	[Unit]

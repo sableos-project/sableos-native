@@ -274,6 +274,6 @@ SablePage {
                 off: !page.ready
             }
         ]
-        onPicked: id => id === "save" ? page.save() : page.pageStack.pop()
+        onPicked: id => id === "save" ? page.save() : pageStack.pop()
     }
 }

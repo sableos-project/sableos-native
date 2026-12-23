@@ -16,7 +16,7 @@ SablePage {
     property var desk
     readonly property var app: desk.host
     property bool favourites: false
-    readonly property var rows: People.bookRows(desk.contacts, search.text, favourites)
+    readonly property var rows: People.bookRows(desk.contacts, search.text, favourites, desk.byLast)
     readonly property var starts: People.letters(rows)
 
     objectName: "contactsPage"
@@ -54,6 +54,22 @@ SablePage {
                 name: qsTr("New contact"),
                 act: () => desk.edit()
             },
+            {
+                icon: "letters",
+                name: desk.byLast ? qsTr("List by first name") : qsTr("List by last name"),
+                act: () => desk.setByLast(!desk.byLast)
+            },
+            {
+                icon: "copy",
+                name: qsTr("Merge duplicates"),
+                act: () => desk.page("MergePage.qml")
+            },
+            // Contacts reads files, Phone does not.
+            app.files ? {
+                icon: "folder",
+                name: qsTr("Import from a file"),
+                act: () => desk.page("ImportPage.qml")
+            } : null,
             {
                 icon: "speed",
                 name: qsTr("Speed dial"),
@@ -161,6 +177,7 @@ SablePage {
                 width: list.width
                 u: page.u
                 contact: modelData.contact
+                name: modelData.name
                 onClicked: page.desk.openPerson(contact)
                 onMenuRequested: page.menu.show(contact.name, page.desk.personActions(contact))
             }

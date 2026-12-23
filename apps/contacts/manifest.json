@@ -7,6 +7,7 @@
   "entryPoint": "ContactsApp.qml",
   "icon": "assets/icon.svg",
   "author": "SableOS",
+  "dbus": { "talk": ["org.sableos.Contacts"] },
   "permissions": ["contacts"],
   "permissionReasons": {
     "contacts": "Shows and edits your contacts"
@@ -16,7 +17,10 @@
   "categories": ["Communication"],
   "handlesUriSchemes": [],
   "defaultFor": [],
-  "searchKeywords": ["contacts", "people", "address book", "friends"],
+  "searchKeywords": ["contacts", "people", "address book", "friends", "import", "vcf", "duplicates"],
+  "shareMethods": [
+    { "name": "vcard", "title": "Import contacts", "mimeTypes": ["text/vcard", "text/x-vcard", "text/directory"] }
+  ],
   "deepLinks": {},
   "testedOn": { "widths": [720], "inputModes": ["touch", "keyboard"] },
   "dataLifecycle": { "appData": "remove", "cache": "remove" }

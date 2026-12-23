@@ -79,6 +79,34 @@ fn listed(list: &str, key: &str, home: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Files a search ends at.
+const MOST_FILES: usize = 5000;
+
+/// The `wanted` files in `folder` and `depth` folders down.
+pub fn find(folder: &Path, depth: usize, wanted: fn(&Path) -> bool, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if found.len() >= MOST_FILES {
+            return;
+        }
+        // Not through links, which could lead round in a circle.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if kind.is_dir() && depth > 0 {
+            find(&path, depth - 1, wanted, found);
+        } else if kind.is_file() && wanted(&path) {
+            found.push(path);
+        }
+    }
+}
+
 /// The JSON in `file`, or the default when it is missing or not readable.
 /// One that no longer parses is kept beside it rather than written over.
 pub fn load<T: DeserializeOwned + Default>(file: &str) -> T {
