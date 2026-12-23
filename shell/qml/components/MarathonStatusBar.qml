@@ -50,10 +50,11 @@ Item {
                 "glyph": "moon",
                 "label": qsTr("Do not disturb")
             });
-        if (SystemStatusStore.isSilent)
+        const profile = SableLook.on ? SableLook.soundProfile : null;
+        if (profile ? profile.id !== "normal" : SystemStatusStore.isSilent)
             shown.push({
-                "glyph": "bell-slash",
-                "label": qsTr("Silent")
+                "glyph": profile ? profile.glyph : "bell-slash",
+                "label": profile ? profile.name : qsTr("Silent")
             });
         // The privacy switch is cutting the microphones, cameras or location.
         if (Privacy.blocked.length > 0)

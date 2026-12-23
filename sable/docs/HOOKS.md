@@ -10,7 +10,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 |---|---|---|---|---|
 | `CMakeLists.txt` | `add_subdirectory(sable)` after `add_subdirectory(crates)` | Registers SableOS tests (`sable/CMakeLists.txt`) with CTest, so Marathon's CI runs them and `Lint_TestReachability` passes | No (SableOS only) | 2026-11-15 |
 | `shell/CMakeLists.txt` | `include(sable/shell/SableShell.cmake)` after `QML_FILES`; `${SABLE_UI_RESOURCES}` in the module's `RESOURCES` | Adds SableOS's QML and the Phosphor Light font to the `MarathonOS.Shell` module | No (SableOS only) | 2026-12-23 |
-| `shell/qml/MarathonShell.qml` | Swipe up or Home goes to Frames, or to the apps with nothing open; swipe right drives the Hub peek; no left-edge peek inside apps; `SableDock` in place of `MarathonBottomBar`, pushed out by the Hub page; the peek's Frames button; no wallpaper | The approved navigation and look | The navigation, as a setting | 2026-12-23 |
+| `shell/qml/MarathonShell.qml` | Swipe up or Home goes to Frames, or to the apps with nothing open; swipe right drives the Hub peek; no left-edge peek inside apps; `SableDock` in place of `MarathonBottomBar`, pushed out by the Hub page; the peek's Frames button; no wallpaper; `SableProfiles` over the home screen, and Q held for it; Phone's call rules handed to `Modem`; no sound or vibration where the rules or the profile say so | The approved navigation and look | The navigation, as a setting | 2026-12-23 |
 | `shell/qml/components/MarathonNavBar.qml` | `peekEnabled` with `peekStarted`, `peekMoved`, `peekEnded`; `pillOnly` | Hub peek from the bottom bar: right, or up then right | Yes: off by default | 2026-12-23 |
 | `shell/qml/components/MarathonPeek.qml` | No left-edge peek inside apps; the Hub lies still and is uncovered, with no stop at the icons; `framesRequested` | The left edge belongs to the app; the approved peek | The navigation, as a setting | 2026-12-23 |
 | `shell/qml/components/MarathonPageView.qml` | Grid page size; closing the Hub goes to the home page; `hubShown` | Six apps across on the Q25; Frames as home | No | 2026-12-23 |
@@ -23,7 +23,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonHomeUnlock.qml` | The same keys and line on the startup PIN pad | Readable on the Q25 | The key size | 2026-12-23 |
 | `shell/qml/components/KeelAmbienceBackground.qml` | Black in place of the wallpaper, behind native apps and system sheets | The approved look | No | 2026-12-23 |
 | `shell/qml/components/MarathonBootSplash.qml` | "SableOS" under the mark, on the Marathon releases that draw it as text | The startup screen is SableOS's | The name | 2026-12-23 |
-| `shell/qml/components/MarathonStatusBar.qml` | Larger icons, texts and clock | Readable on the Q25 | No | 2026-12-23 |
+| `shell/qml/components/MarathonStatusBar.qml` | Larger icons, texts and clock; the sound profile's icon | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
 | `shell/qml/ui/GlyphIcon.qml` | Phosphor Light in place of Thin | The approved icon weight | No | 2026-12-23 |
@@ -35,7 +35,12 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/settings/pages/AboutPage.qml` | Names SableOS, based on Marathon OS, when os-release does | The version is SableOS's | No | 2026-12-23 |
 | `apps/settings/pages/BluetoothPage.qml`, `apps/settings/tests/tst_connectivity.qml` | Named devices first, by signal, the others behind a switch; Codec in a connected device's menu, with `BluetoothCodecPage.qml` and `BluetoothCodecs.js` | Readable pairing; a choice of sound quality | Yes | 2026-12-23 |
 | `crates/marathon-shell-native/src/bluetooth.rs`, `lib.rs` | `Codecs` and `SetCodec` on `Shell.Bluetooth1`, from `bluetooth_codecs.rs` | Same | Yes | 2026-12-23 |
-| `tests/ui/stubs/MarathonOS/Shell/` | `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
+| `apps/phone/PhoneApp.qml`, `apps/phone/CMakeLists.txt` | With `sable` on, its default, the first page is Sable Phone's (`apps/phone/sable/`, with `sable/apps/ui/` linked in); `desk` holds what its pages share | The approved Phone; blocking, speed dial and search | No | 2026-12-23 |
+| `apps/phone/tests/` | `sable: false` in the suites that test Marathon's pages | Same | No | 2026-12-23 |
+| `apps/CMakeLists.txt` | `add_subdirectory(contacts)` | Contacts, an app of its own on Phone's pages | No | 2026-12-23 |
+| `crates/marathon-shell-native/src/modem.rs`, `contacts.rs`, `lib.rs` | A caller the rules block (`call_rules.rs`) is hung up on before it rings and logged as `blocked`; `setCallRules`, `isQuietCaller`, `isBlockedSender`; a second for the network to name a caller, only while a rule for hidden ones is on | Blocked numbers | Yes | 2026-12-23 |
+| `crates/marathon-shell-native/src/audio.rs`, `notifications.rs`, `settings.rs`, `lib.rs` | What rings, sounds and vibrates follows `sound_profiles.rs`, with `calls` and `bedside` added; a silent profile no longer mutes music and alarms, and Loud leaves the volume alone; `buzzes` | Sound profiles for calls and alerts | Yes | 2026-12-23 |
+| `tests/ui/stubs/MarathonOS/Shell/` | What the hooks above call, on the `Modem`, `Display`, `AudioManagerCpp` and `SettingsManagerCpp` stubs; `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

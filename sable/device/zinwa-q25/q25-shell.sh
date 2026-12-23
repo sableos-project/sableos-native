@@ -115,9 +115,10 @@ build() {
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
-                cmake --build /work/build-apps --target music musicplugin settings settingsplugin
+                cmake --build /work/build-apps --target \
+                    music musicplugin settings settingsplugin phone phoneplugin contacts contactsplugin
                 rm -rf /work/system
-                for app in music settings; do
+                for app in music settings phone contacts; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json

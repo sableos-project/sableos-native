@@ -47,6 +47,7 @@ TestCase {
 
     function makeApp(props, component) {
         const app = createTemporaryObject(component || appComponent, testCase, Object.assign({
+            sable: false,
             callLogSeen: seenStub
         }, props || {}));
         tryVerify(() => app.pageStack.currentPage !== null);

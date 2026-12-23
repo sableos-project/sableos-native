@@ -5,6 +5,11 @@ import QtQml
 QtObject {
     property real dim: 1
     property bool screenOn: true
+    property real brightness: 0.6
+    property bool autoBrightness: true
+    function setBrightness(level) {
+        brightness = level;
+    }
     property bool nightshade: false
     property bool lightAvailable: true
     property bool rotationAvailable: true

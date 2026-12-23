@@ -25,7 +25,7 @@ up=../../../../..
 sed -e "s|^GlyphIcon .*|GlyphIcon 1.0 $up/shell/qml/ui/GlyphIcon.qml|" \
 	-e "s|^MAppIcon .*|MAppIcon 1.0 $up/shell/qml/ui/MAppIcon.qml|" \
 	"$root/tests/ui/stubs/MarathonOS/Shell/qmldir" >"$module/qmldir"
-echo "SableDock 1.0 $up/sable/shell/qml/SableDock.qml" >>"$module/qmldir"
+for type in SableDock SableProfiles; do echo "$type 1.0 $up/sable/shell/qml/$type.qml"; done >>"$module/qmldir"
 
 KEEL_DCONF_FILE=$stage/dconf.json QML_NO_TOUCH_COMPRESSION=1 QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen "$runner" \
 	-import "$root/marathon-silica" -import "$stage/tests/ui/stubs" ${KEEL_QML:+-import "$KEEL_QML"} -input "${1:-$here}"

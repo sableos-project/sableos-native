@@ -16,6 +16,7 @@ Item {
     signal appLaunched(var app)
     // -2 is the Hub, -1 Frames, 0 and up a page of apps.
     signal pageNavigationRequested(int page)
+    signal profilesRequested
 
     height: Constants.bottomBarHeight
 
@@ -124,6 +125,17 @@ Item {
                 }
             }
         }
+    }
+
+    // The sound profile in use; a press shows them all.
+    DockButton {
+        objectName: "dockProfile"
+        // Between the pages' buttons and the camera.
+        x: Math.round((dock.width / 2 + SableLook.dp(64) + dock.width - SableLook.dp(68)) / 2 - width / 2)
+        page: false
+        iconName: SableLook.soundProfile.glyph
+        name: qsTr("Sound profile, %1").arg(SableLook.soundProfile.name)
+        onClicked: dock.profilesRequested()
     }
 
     DockButton {

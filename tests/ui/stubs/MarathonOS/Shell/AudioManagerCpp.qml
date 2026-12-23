@@ -12,4 +12,11 @@ QtObject {
     }
     function playAlarmSound() {
     }
+    property int alertsPlayed: 0
+    function playNotificationSound() {
+        alertsPlayed++;
+    }
+    function buzzes(call) {
+        return true;
+    }
 }

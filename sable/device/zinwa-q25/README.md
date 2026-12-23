@@ -31,7 +31,8 @@ whole build and test locally.
 ## The whole system, as an image
 
 `q25-shell.sh image` makes a root image out of the Marathon release the phone
-runs, with the SableOS shell, Media, Settings and configuration in it; `image/make-image.sh` lists
+runs, with the SableOS shell, Media, Phone, Contacts, Settings and configuration
+in it; `image/make-image.sh` lists
 the changes. `q25-shell.sh install <phone address>` copies it over ssh and
 installs it the way a Marathon update installs: next to the system on the phone,
 with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
