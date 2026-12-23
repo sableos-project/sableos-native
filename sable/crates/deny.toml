@@ -32,6 +32,11 @@ allow = [
     "CC0-1.0",
 ]
 confidence-threshold = 0.9
+exceptions = [
+    # Mozilla's list of certificate authorities, as data: permissive, and
+    # what every TLS client in Rust ships.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
 unused-allowed-license = "allow"
 
 # One version of each crate where possible; no wildcard version requirements.
