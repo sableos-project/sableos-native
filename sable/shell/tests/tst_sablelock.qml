@@ -98,6 +98,30 @@ TestCase {
         shot("lock");
     }
 
+    // As the approved screen has it: the time left, the battery right.
+    function test_theStatusBarHasTheTimeFirst() {
+        const clock = findChild(lock, "statusClock");
+        const battery = findChild(lock, "statusBattery");
+        const radios = findChild(lock, "statusRadios");
+        SessionStore.isOnLockScreen = true;
+        verify(clock.x < 60);
+        verify(clock.x + clock.width < radios.x);
+        verify(radios.x + radios.width <= battery.x);
+        verify(battery.x + battery.width > win.width - 60);
+    }
+
+    function test_sendersWithoutAnAppShareOneBell() {
+        add(5, "org.example.Sync", "Sync", "Finished", 3);
+        add(6, "Marathon", "Welcome", "Swipe in from the left edge", 200);
+        tryVerify(() => counts().length === 4);
+        const bell = counts().find(c => c.plain);
+        waitForRendering(lock);
+        shot("lock-bell");
+        mouseClick(bell);
+        compare(lock.expandedApp, bell.appId);
+        shot("lock-bell-open");
+    }
+
     function test_todaysNextEventShows() {
         const now = new Date();
         const pad = n => String(n).padStart(2, "0");

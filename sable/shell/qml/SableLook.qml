@@ -91,13 +91,13 @@ QtObject {
     readonly property var soundProfiles: [
         {
             id: "normal",
-            glyph: "bell",
+            glyph: "speaker-low",
             name: qsTr("Normal"),
             detail: qsTr("Rings and alerts at your volume")
         },
         {
             id: "loud",
-            glyph: "bell-ringing",
+            glyph: "speaker-high",
             name: qsTr("Loud"),
             detail: qsTr("Rings and alerts at full volume")
         },
@@ -115,7 +115,7 @@ QtObject {
         },
         {
             id: "silent",
-            glyph: "bell-slash",
+            glyph: "speaker-slash",
             name: qsTr("All alerts off"),
             detail: qsTr("Nothing rings or vibrates, alarms still sound")
         },
@@ -127,6 +127,9 @@ QtObject {
         }
     ]
     // The PIN pad before /home is unlocked has no settings.
+    // SableProfiles shows them all.
+    signal profilesRequested
+
     readonly property var soundProfile: soundProfiles.find(p => !Constants.noSession && p.id === SettingsManagerCpp.audioProfile) || soundProfiles[0]
 
     // Marathon's own apps draw as plain line icons, without a tile.

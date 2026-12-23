@@ -26,7 +26,13 @@ TestCase {
             anchors.bottom: parent.bottom
             width: 720
             currentPage: 0
-            onProfilesRequested: picker.show()
+        }
+        SableHomeHeader {
+            id: header
+
+            y: Constants.statusBarHeight + 7
+            x: 24
+            width: 672
         }
         SableProfiles {
             id: picker
@@ -55,12 +61,16 @@ TestCase {
         waitForRendering(win.contentItem, 500);
     }
 
-    function test_theDocksBellShowsThem() {
-        const bell = findChild(dock, "dockProfile");
-        const camera = findChild(dock, "dockCamera");
-        const search = findChild(dock, "dockSearch");
-        verify(bell.x + bell.width <= search.x && search.x + search.width <= camera.x, "nothing overlaps");
-        mouseClick(bell);
+    function test_theSpeakerOverFramesShowsThem() {
+        if (shots !== "") {
+            WeatherClient.forecast = WeatherClient.sample();
+            dock.totalPages = 2;
+            dock.currentPage = -1;
+            wait(200);
+            grabImage(win.contentItem).save(shots + "/home.png");
+            dock.totalPages = 1;
+        }
+        mouseClick(findChild(header, "homeProfile"));
         verify(picker.open);
         const list = findChild(picker, "profileList");
         compare(list.count, 6);
@@ -78,7 +88,7 @@ TestCase {
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         compare(SettingsManagerCpp.audioProfile, "vibrate");
-        compare(findChild(dock, "dockProfile").iconName, "vibrate");
+        compare(findChild(header, "homeProfileIcon").name, "vibrate");
         verify(!picker.open);
         compare(closed.count, 1);
         compare(AudioManagerCpp.alertsPlayed, 1);
