@@ -37,6 +37,20 @@ revert() {
 	systemctl restart greetd
 }
 
+# Android measures the screen as it starts, so it must start again at a new DPI.
+# The 26121101 release pins its screen to 480x422 units, right at 240 DPI only;
+# without the pin it follows the shell, as in Marathon's later packages.
+restart_android() {
+	android=/var/lib/deckard
+	[ -f $android/deckard.cfg ] || return 0
+	timeout 10 lxc-attach -P $android/lxc -n deckard --clear-env -- /system/bin/sh -c \
+		'setprop persist.deckard.width ""; setprop persist.deckard.height ""' >/dev/null 2>&1 || true
+	for file in $android/deckard.cfg $android/deckard_base.prop; do
+		[ ! -f "$file" ] || sed -i -E '/^persist\.deckard\.(width|height) *=/d' "$file"
+	done
+	systemctl try-restart deckard-container || echo "Android did not restart; its apps may not fit until the phone does."
+}
+
 case $1 in
 deploy)
 	unmount
@@ -58,10 +72,12 @@ deploy)
 		journalctl -b -t marathon-shell-session -t marathon-shell-bin -t greetd --no-pager 2>/dev/null | tail -n 30
 		exit 1
 	fi
+	restart_android
 	echo "The phone runs the SableOS shell until you restart it or run revert."
 	;;
 revert)
 	revert
+	restart_android
 	echo "The phone runs the installed shell."
 	;;
 esac
