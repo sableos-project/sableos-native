@@ -24,9 +24,9 @@ pub type Stream = Either<Async<TcpStream>, TlsStream<Async<TcpStream>>>;
 pub type Imap = Session<Compat<Stream>>;
 
 /// The newest messages of a folder the phone keeps.
-const WINDOW: u32 = 200;
+pub const WINDOW: u32 = 200;
 /// Larger messages keep only their headers until opened.
-const WHOLE_BELOW: u32 = 8 << 20;
+pub const WHOLE_BELOW: u32 = 8 << 20;
 
 /// Why a connection failed, as `MailService`'s signals name it.
 #[derive(Debug)]
@@ -89,7 +89,7 @@ fn tls() -> TlsConnector {
     TlsConnector::from(Arc::clone(&CONFIG))
 }
 
-async fn tcp(host: &str, port: u16) -> Result<Async<TcpStream>, Failure> {
+pub async fn tcp(host: &str, port: u16) -> Result<Async<TcpStream>, Failure> {
     let target = format!("{host}:{port}");
     let addrs: Vec<_> =
         blocking::unblock(move || target.to_socket_addrs().map(Iterator::collect)).await?;
@@ -106,13 +106,13 @@ async fn tcp(host: &str, port: u16) -> Result<Async<TcpStream>, Failure> {
     Err(last)
 }
 
-async fn wrap(host: &str, plain: Async<TcpStream>) -> Result<Stream, Failure> {
+pub async fn wrap(host: &str, plain: Async<TcpStream>) -> Result<Stream, Failure> {
     let name = ServerName::try_from(host.to_owned()).map_err(|e| Failure::Server(e.to_string()))?;
     Ok(Either::Right(tls().connect(name, plain).await?))
 }
 
 /// One line from the server, before TLS.
-async fn line(s: &mut Async<TcpStream>) -> Result<String, Failure> {
+pub async fn line(s: &mut Async<TcpStream>) -> Result<String, Failure> {
     let mut out = Vec::new();
     let mut byte = [0u8];
     while out.last() != Some(&b'\n') {
