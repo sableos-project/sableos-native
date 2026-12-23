@@ -1,6 +1,6 @@
 set(APP_NAME email)
 
-file(GLOB_RECURSE QML_FILES
+file(GLOB_RECURSE QML_FILES FOLLOW_SYMLINKS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.qml"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.js"
 )
@@ -10,6 +10,7 @@ add_marathon_app(${APP_NAME}
     URI "MarathonApp.Email"
     VERSION "1.0"
     QML_FILES ${QML_FILES}
+    RESOURCES sable/ui/fonts/SableIcons.ttf
 )
 
 install_keel_actions(${APP_NAME} keel-actions.json)
