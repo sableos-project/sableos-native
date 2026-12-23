@@ -6,7 +6,8 @@ import "sable/ui/Look.js" as Look
 // BlackBerry's compass: a thick ring that stays level while the phone tilts
 // under it. The dark body is a stack of discs, each a little further from
 // the eye, so its side comes into view as it leans; the card and the needle
-// turn on top of it, the needle standing off the card with a shadow.
+// turn on top of it, the needle standing off the card with a shadow. It is
+// seen from the front as well as from above, so it has depth lying flat too.
 Item {
     id: dial
 
@@ -17,9 +18,9 @@ Item {
             z: 1
         })
     property color north: Look.accent
-    readonly property var lean: Heading.lean(up)
+    readonly property var lean: Heading.lean(Heading.seen(up))
     property real _turn: 0
-    readonly property real thick: width * 0.11
+    readonly property real thick: width * 0.09
 
     onHeadingChanged: _turn = Heading.near(_turn, heading)
 
@@ -57,9 +58,33 @@ Item {
             depth: dial.thick * (1 - k)
 
             Rectangle {
+                id: side
+
                 anchors.fill: parent
                 radius: width / 2
-                color: Qt.rgba(0.07 + 0.13 * parent.k, 0.08 + 0.14 * parent.k, 0.09 + 0.16 * parent.k, 1)
+                // Turned metal: light from the left, a groove near the top
+                // and the foot.
+                readonly property real k: parent.k > 0.72 && parent.k < 0.8 ? 0.1 : parent.k < 0.1 ? 0.55 : 0.35 + 0.65 * parent.k
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+
+                    GradientStop {
+                        position: 0
+                        color: Qt.rgba(0.16 * side.k, 0.18 * side.k, 0.2 * side.k, 1)
+                    }
+                    GradientStop {
+                        position: 0.28
+                        color: Qt.rgba(0.58 * side.k, 0.63 * side.k, 0.68 * side.k, 1)
+                    }
+                    GradientStop {
+                        position: 0.6
+                        color: Qt.rgba(0.24 * side.k, 0.27 * side.k, 0.3 * side.k, 1)
+                    }
+                    GradientStop {
+                        position: 1
+                        color: Qt.rgba(0.1 * side.k, 0.11 * side.k, 0.13 * side.k, 1)
+                    }
+                }
             }
         }
     }
@@ -92,7 +117,7 @@ Item {
     }
     Plane {
         // The card lies a little inside the rim.
-        depth: dial.thick * 0.18
+        depth: dial.thick * 0.14
 
         Item {
             id: card
@@ -160,7 +185,7 @@ Item {
         }
     }
     Plane {
-        depth: -dial.thick * 0.35
+        depth: -dial.thick * 0.6
 
         Needle {
             anchors.fill: parent

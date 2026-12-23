@@ -22,6 +22,16 @@ function near(from, to) {
     return from + wrap(to - from + 180) - 180;
 }
 
+// The dial is looked at from the front as well as from above, so that it stands
+// as a body on a phone lying flat too: `up` with that view in it.
+function seen(up) {
+    return {
+        x: up.x,
+        y: up.y + 0.55 * (1 - Math.abs(up.y)),
+        z: up.z
+    };
+}
+
 // How far the dial leans for the way up `up` (x right, y to the screen's
 // top, z out of it): level with the ground, but never so far that it cannot
 // be read. Degrees about the screen's x and y axes.
