@@ -143,6 +143,7 @@ const glyphs = {
     "share": "\uE408",
     "shots": "\uE468",
     "show": "\uE220",
+    "shuffle": "\uE422",
     "sort": "\uE444",
     "speaker": "\uE44A",
     "speed": "\uE2DE",

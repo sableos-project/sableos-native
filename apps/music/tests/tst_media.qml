@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import QtMultimedia
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import ".."
@@ -279,6 +280,212 @@ TestCase {
         shot("lists");
         page.show("albums");
         shot("albums");
+    }
+
+    // sabled for the tests: `calls` is what it was asked.
+    Component {
+        id: serviceStub
+        QtObject {
+            property var calls: []
+            property var answers: ({})
+
+            function ask(method, types, values, done, failed) {
+                calls = calls.concat([[method].concat(values || []).map(v => JSON.stringify(v)).join(" ")]);
+                const answer = answers[method];
+                if (done)
+                    done(answer instanceof Function ? answer(...values) : answer);
+            }
+        }
+    }
+
+    function episode(n, more) {
+        return Object.assign({
+            feed: "https://pod.example/f",
+            show: "Harbour Tales",
+            art: "",
+            saving: -1,
+            id: "e" + n,
+            title: ["The lighthouse keeper", "Storm warning", "What the tide brought in"][n],
+            date: 1796630400 - n * 604800,
+            length: 3120 - n * 400,
+            url: "https://pod.example/" + n + ".mp3",
+            notes: "Ann walks the harbour wall with the last keeper of the light.\nMusic by the Pier Band.",
+            file: "",
+            place: 0,
+            heard: false
+        }, more);
+    }
+
+    function podcasts() {
+        const service = createTemporaryObject(serviceStub, suite);
+        service.answers = {
+            Shows: JSON.stringify([
+                {
+                    feed: "https://pod.example/f",
+                    name: "Harbour Tales",
+                    author: "Ann Example",
+                    art: "",
+                    fault: "",
+                    new: 2,
+                    latest: 1796630400
+                },
+                {
+                    feed: "https://pod.example/g",
+                    name: "Small Machines",
+                    author: "Workshop Radio",
+                    art: "",
+                    fault: "",
+                    new: 0,
+                    latest: 1796000000
+                }
+            ]),
+            Episodes: JSON.stringify([episode(0), episode(1, {
+                    place: 700,
+                    file: "/home/user/Music/Podcasts/Harbour Tales/Storm warning.mp3"
+                }), episode(2, {
+                    heard: true
+                })]),
+            Search: JSON.stringify([
+                {
+                    feed: "https://pod.example/n",
+                    name: "Night Harbour",
+                    author: "Someone",
+                    art: ""
+                }
+            ]),
+            Refresh: false
+        };
+        app.center.podcasts.service = service;
+        app.center.podcasts.speedStore = createTemporaryObject(storeStub, suite, {
+            value: "1"
+        });
+        return service;
+    }
+
+    function current(name) {
+        tryVerify(() => app.pageStack.currentPage.objectName === name && app.pageStack.currentPage.status === PageStatus.Active);
+        return app.pageStack.currentPage;
+    }
+
+    function test_podcasts() {
+        const service = podcasts();
+        page.show("podcasts");
+        compare(page.rows.map(r => r.item.name).join(), "New episodes,Harbour Tales,Small Machines");
+        shot("podcasts");
+        page.open(page.rows[1], 1);
+        const show = current("showPage");
+        const list = findChild(show, "episodes");
+        compare(list.count, 3);
+        verify(!app.mediaPageActive || !findChild(app, "nowPlayingPanel").open);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_D);
+        verify(service.calls.indexOf('"Save" "https://pod.example/f" "e0"') >= 0);
+        app.center.podcasts.busy = false;
+        keyClick(Qt.Key_Down);
+        shot("episodes");
+        keyClick(Qt.Key_Return);
+        compare(app.center.now.kind, "podcast");
+        compare(app.center.now.title, "Storm warning");
+        compare(String(app.player.media.source), "file:///home/user/Music/Podcasts/Harbour Tales/Storm warning.mp3");
+        app.player.media.mediaStatus = MediaPlayer.LoadedMedia;
+        compare(app.player.position, 700000);
+        // On by half a minute, and its place is kept once it pauses.
+        keyClick(Qt.Key_Right);
+        compare(app.player.position, 730000);
+        keyClick(Qt.Key_S);
+        tryVerify(() => Math.abs(app.player.media.playbackRate - 1.2) < 0.01);
+        keyClick(Qt.Key_Space);
+        verify(service.calls.some(c => c === '"Keep" "https://pod.example/f" "e1" 730 2720 false'));
+        keyClick(Qt.Key_M);
+        verify(show.menu.open);
+        shot("episode-menu");
+        keyClick(Qt.Key_M);
+        keyClick(Qt.Key_I);
+        current("notesPage");
+        shot("notes");
+        // A song plays at its own speed.
+        app.center.podcasts.speedStore.value = "1.5";
+        app.center.playTracks(app.tracks, 0);
+        compare(app.player.media.playbackRate, 1);
+    }
+
+    function test_findingAPodcast() {
+        const service = podcasts();
+        page.show("podcasts");
+        keyClick(Qt.Key_N);
+        keyClick(Qt.Key_I);
+        tryVerify(() => page.rows.length === 1 && page.rows[0].item.follow === true);
+        shot("podcast-search");
+        page.open(page.rows[0], 0);
+        verify(service.calls.indexOf('"Follow" "https://pod.example/n"') >= 0);
+        current("showPage");
+    }
+
+    function test_soundAndEqualizer() {
+        const service = createTemporaryObject(serviceStub, suite);
+        service.answers = {
+            Outputs: JSON.stringify([
+                {
+                    id: "a",
+                    name: "Built-in audio",
+                    kind: "headphones",
+                    used: true
+                },
+                {
+                    id: "b",
+                    name: "Bose QC Headphones",
+                    kind: "bluetooth",
+                    used: false
+                }
+            ]),
+            Equalizer: JSON.stringify({
+                on: false,
+                preset: "",
+                gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            })
+        };
+        const sound = app.center.sound;
+        sound.service = service;
+        keyClick(Qt.Key_Menu);
+        const front = current("soundPage");
+        shot("sound");
+        compare(sound.kind, "headphones");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        tryVerify(() => front.rows()[1].activeFocus);
+        keyClick(Qt.Key_Return);
+        verify(service.calls.indexOf('"UseOutput" "b"') >= 0);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        current("equalizerPage");
+        keyClick(Qt.Key_N);
+        compare(sound.preset, "bass");
+        verify(sound.on);
+        keyClick(Qt.Key_Right);
+        keyClick(Qt.Key_Up);
+        compare(sound.gains[1], 6);
+        compare(sound.preset, "");
+        shot("equalizer");
+        tryVerify(() => service.calls.some(c => c === '"SetEqualizer" true "" [6,6,4,2,0,0,0,0,0,0]'));
+        keyClick(Qt.Key_P);
+        shot("presets");
+        keyClick(Qt.Key_Escape);
+        keyClick(Qt.Key_Space);
+        verify(!sound.on);
+    }
+
+    function test_nowPlaying() {
+        app.center.playTracks(app.tracks, 0);
+        page.openNow();
+        const now = current("playingPage");
+        compare(findChild(now, "playingTitle").text, app.tracks[0].title);
+        shot("playing");
+        keyClick(Qt.Key_N);
+        compare(app.player.index, 1);
+        keyClick(Qt.Key_Space);
+        verify(!app.player.playing);
+        keyClick(Qt.Key_R);
+        compare(app.player.repeatMode, "all");
     }
 
     function test_data() {
