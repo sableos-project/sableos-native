@@ -143,7 +143,7 @@ TestCase {
         for (const size of [testCase.tall, testCase.square]) {
             const app = createTemporaryObject(appComponent, testCase, {
                 sable: false,
-            callLogSeen: seenStub,
+                callLogSeen: seenStub,
                 width: size.width,
                 height: size.height
             });
