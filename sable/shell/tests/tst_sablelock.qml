@@ -64,7 +64,7 @@ TestCase {
         };
         NotificationService.clear();
         lock.openStack("");
-        CalendarEventsClient.events = [];
+        SettingsManagerCpp.set("calendar/events", []);
         add(1, "messages", "Jamie Lee", "Thanks, see you tomorrow.", 60);
         add(2, "messages", "Alex Rivera", "Dinner at 6? I can book a table.", 5);
         add(3, "email", "Morgan Chen", "Project update", 20);
@@ -101,14 +101,15 @@ TestCase {
     function test_todaysNextEventShows() {
         const now = new Date();
         const pad = n => String(n).padStart(2, "0");
-        CalendarEventsClient.events = [
+        SettingsManagerCpp.set("calendar/events", [
             {
                 "title": "Planning call",
                 "date": now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()),
                 "time": "23:58",
                 "endTime": "23:59"
             }
-        ];
+        ]);
+        SystemStatusStore.timeString = "tick";
         const next = findChild(lock, "sableLockNext");
         tryVerify(() => next.visible);
         shot("lock-next");
