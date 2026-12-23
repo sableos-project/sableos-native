@@ -178,7 +178,8 @@ TestCase {
         keyClick(Qt.Key_T);
         compare(page.view, "timer");
         tryVerify(() => page.item.activeFocus);
-        type("530");
+        // On the Q25: D, R and 0.
+        type("dr0");
         compare(findChild(page, "timerText").text, "00:05:30");
         compare(findChild(page, "timerHint").text, "5 min 30 s");
         shot("timer");
