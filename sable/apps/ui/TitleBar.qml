@@ -2,7 +2,7 @@ import QtQuick
 import Sailfish.Silica 1.0
 import "Look.js" as Look
 
-// A page's title, with a short note or an icon to press at its right.
+// A page's title, with a short note or an icon or two to press at its right.
 Rectangle {
     id: bar
 
@@ -11,8 +11,11 @@ Rectangle {
     property string note
     property string icon
     property string iconName
+    property string icon2
+    property string icon2Name
 
     signal iconClicked
+    signal icon2Clicked
 
     height: 46 * u
     color: Look.black
@@ -48,22 +51,35 @@ Rectangle {
             font.family: Theme.fontFamily
             font.pixelSize: 14 * bar.u
         }
-        MouseArea {
+        PressIcon {
             objectName: "titleIcon"
-            visible: bar.icon !== ""
-            width: 40 * bar.u
-            height: 44 * bar.u
-            onClicked: bar.iconClicked()
-            Accessible.role: Accessible.Button
+            name: bar.icon
             Accessible.name: bar.iconName
-            Accessible.onPressAction: clicked(null)
+            onClicked: bar.iconClicked()
+        }
+        PressIcon {
+            objectName: "titleIcon2"
+            name: bar.icon2
+            Accessible.name: bar.icon2Name
+            onClicked: bar.icon2Clicked()
+        }
+    }
 
-            SableIcon {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                name: bar.icon
-                size: 23 * bar.u
-            }
+    component PressIcon: MouseArea {
+        property alias name: glyph.name
+
+        visible: name !== ""
+        width: 40 * bar.u
+        height: 44 * bar.u
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: clicked(null)
+
+        SableIcon {
+            id: glyph
+
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            size: 23 * bar.u
         }
     }
     Rectangle {

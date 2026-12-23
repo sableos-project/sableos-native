@@ -9,15 +9,25 @@ import Sailfish.Share 1.0
 import "MessagesLogic.js" as Logic
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: root
+
+    // SableOS's pages for the chats (sable/).
+    property bool sable: true
+    property var desk: Desk {
+        host: root
+    }
 
     // Pins, archive and drafts are client-side; Sms has no store for them.
     property var store: ConfigurationValue {
         key: "/apps/messages/state"
         defaultValue: "{}"
     }
+    readonly property url chatPage: Qt.resolvedUrl(sable ? "sable/ChatPage.qml" : "pages/ConversationPage.qml")
+    readonly property url newPage: Qt.resolvedUrl(sable ? "sable/NewChatPage.qml" : "pages/NewMessagePage.qml")
+    readonly property string owner: sable ? "desk" : "app"
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
     readonly property var conversations: Sms.conversations
@@ -86,15 +96,16 @@ ApplicationWindow {
     }
 
     function openConversation(conversation) {
-        pageStack.push(Qt.resolvedUrl("pages/ConversationPage.qml"), {
-            app: root,
+        pageStack.push(chatPage, {
+            [owner]: sable ? desk : root,
             conversation: conversation
         });
     }
 
-    function newMessage() {
-        pageStack.push(Qt.resolvedUrl("pages/NewMessagePage.qml"), {
-            app: root
+    function newMessage(text) {
+        pageStack.push(newPage, {
+            [owner]: sable ? desk : root,
+            sharedText: text || ""
         });
     }
 
@@ -122,8 +133,8 @@ ApplicationWindow {
             return;
         activate();
         popForRoute();
-        pageStack.push(Qt.resolvedUrl("pages/NewMessagePage.qml"), {
-            app: root,
+        pageStack.push(newPage, {
+            [owner]: sable ? desk : root,
             sharedText: text,
             sharedAttachments: pictures
         });
@@ -133,8 +144,8 @@ ApplicationWindow {
     function startConversation(number, name, text, attachments) {
         if (text)
             addToDraft(conversationFor(number, name).id, text);
-        pageStack.replace(Qt.resolvedUrl("pages/ConversationPage.qml"), {
-            app: root,
+        pageStack.replace(chatPage, {
+            [owner]: sable ? desk : root,
             conversation: conversationFor(number, name),
             attachments: attachments || []
         });
@@ -150,8 +161,8 @@ ApplicationWindow {
             return;
         popForRoute();
         if (number === "") {
-            pageStack.push(Qt.resolvedUrl("pages/NewMessagePage.qml"), {
-                app: root,
+            pageStack.push(newPage, {
+                [owner]: sable ? desk : root,
                 sharedText: body
             }, operation);
             return;
@@ -160,8 +171,8 @@ ApplicationWindow {
         const conversation = conversationFor(number, contact ? contact.name : "");
         if (body !== "")
             addToDraft(conversation.id, body);
-        pageStack.push(Qt.resolvedUrl("pages/ConversationPage.qml"), {
-            app: root,
+        pageStack.push(chatPage, {
+            [owner]: sable ? desk : root,
             conversation: conversation
         }, operation);
     }
@@ -178,7 +189,18 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? chatsPage : conversationsPage
+
+    Component {
+        id: chatsPage
+
+        ChatsPage {
+            desk: root.desk
+        }
+    }
+    Component {
+        id: conversationsPage
+
         ConversationsPage {
             app: root
         }
