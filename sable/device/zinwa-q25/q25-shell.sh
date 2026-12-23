@@ -113,6 +113,9 @@ build() {
                 -DMARATHON_CARGO_PROFILE="$2" -DMARATHON_VERSION="$1"
             cmake --build /work/build --target marathon-shell-bin
             if [ "$2" = release ]; then
+                # Mail'"'"'s Outlook sign-in; public, as in any app for a phone.
+                MARATHON_DEFAULT_MICROSOFT_CLIENT_ID=$(cat /sable/sable/device/zinwa-q25/microsoft-client-id 2>/dev/null || true)
+                export MARATHON_DEFAULT_MICROSOFT_CLIENT_ID
                 cmake --build /work/build --target marathon-app-runner marathon-radiod_cargo marathon-maild_cargo
                 cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
                     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \

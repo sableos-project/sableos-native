@@ -84,5 +84,10 @@ pub async fn credential(account: &Account) -> Result<String, String> {
     if account.provider.is_empty() {
         return Ok(secret);
     }
-    crate::oauth::access_token(&account.provider, account.id, &secret).await
+    let (token, renewed) =
+        crate::oauth::access_token(&account.provider, account.id, &secret).await?;
+    if let Some(renewed) = renewed {
+        store(account.id, &renewed).await?;
+    }
+    Ok(token)
 }

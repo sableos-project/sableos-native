@@ -19,8 +19,8 @@ use crate::systemd::SystemdManagerProxy;
 const UNIT: &str = "deckard-session.service";
 /// Its media sessions, as `deckard-bridge` shows them.
 const PLAYERS: &str = "org.mpris.MediaPlayer2.deckard_";
-const UNUSED: Duration = Duration::from_secs(10 * 60);
-const EVERY: Duration = Duration::from_secs(2 * 60);
+const UNUSED: Duration = Duration::from_mins(10);
+const EVERY: Duration = Duration::from_mins(2);
 
 /// How long Android has gone unused.
 #[derive(Default)]
@@ -118,6 +118,7 @@ impl Tasks {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
 
@@ -129,7 +130,7 @@ mod tests {
         assert!(!idle.over(false, start + UNUSED / 2));
         assert!(!idle.over(true, start + UNUSED));
         assert!(!idle.over(false, start + UNUSED));
-        assert!(!idle.over(false, start + UNUSED * 2 - EVERY));
+        assert!(!idle.over(false, start + (UNUSED * 2).saturating_sub(EVERY)));
         assert!(idle.over(false, start + UNUSED * 2));
     }
 
