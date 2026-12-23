@@ -1,4 +1,5 @@
 import QtQuick
+import "Printed.js" as Printed
 
 // A row with a value that Left and Right change, digits type and Enter picks
 // from a longer choice.
@@ -23,8 +24,8 @@ ListRow {
             digits = "";
             stepped(event.key === Qt.Key_Left ? -1 : 1);
             event.accepted = true;
-        } else if (wanted > 0 && /^[0-9]$/.test(event.text)) {
-            const now = digits + event.text;
+        } else if (wanted > 0 && !event.isAutoRepeat && Printed.digit(event.text) !== "") {
+            const now = digits + Printed.digit(event.text);
             digits = now.length < wanted ? now : "";
             if (now.length === wanted)
                 typed(now);

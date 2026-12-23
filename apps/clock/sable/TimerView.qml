@@ -5,9 +5,11 @@ import Sailfish.Silica 1.0
 import "../ClockLogic.js" as Logic
 import "Typed.js" as Typed
 import "ui/Look.js" as Look
+import "ui/Printed.js" as Printed
 
 // The timer: type how long, as on a microwave, Enter starts it, Space or
-// Enter pauses it and R clears it. Up and Down add and take off a minute.
+// Enter pauses it and R clears it. Up and Down add and take off a minute. The
+// letters type their digits, without Alt.
 FocusScope {
     id: view
 
@@ -87,9 +89,10 @@ FocusScope {
     }
 
     function keyed(event) {
-        if (/^[0-9]$/.test(event.text) && idle) {
-            if (digits.length < 6 && (digits !== "" || event.text !== "0"))
-                digits += event.text;
+        const digit = idle ? Printed.digit(event.text) : "";
+        if (digit !== "") {
+            if (digits.length < 6 && (digits !== "" || digit !== "0"))
+                digits += digit;
             return true;
         }
         switch (event.key) {
