@@ -37,6 +37,7 @@ TestCase {
     Component {
         id: appComponent
         NotesApp {
+            sable: false
             width: 540
             height: 1140
         }

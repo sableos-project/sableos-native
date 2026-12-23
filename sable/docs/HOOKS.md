@@ -59,6 +59,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/email/EmailApp.qml`, `CMakeLists.txt`, `tests/tst_mailpages.qml`, `tst_emailapp.qml` | SableOS's pages (`apps/email/sable/`) unless `sable` is false, as in Marathon's tests; reply to all, an account by POP | The approved look and a key for every action | No | 2026-12-23 |
 | `apps/camera/`: `CameraApp.qml`, `CameraPage.qml`, `capture/`, `gallery/`, `CMakeLists.txt`, `tests/run.sh`, `tests/tst_camerapage.qml` | On a square screen the picture beside a strip of buttons, `apps/camera/sable/CameraDeck.qml`, and a key for every control; keys for the last pictures; `sable: false` in Marathon's tests | The approved Camera, with Sable Camera's keys, exposure steps, held focus and exposure, and three exposures | No | 2026-12-23 |
 | `apps/calendar/CalendarApp.qml`, `CMakeLists.txt`, `tests/tst_calendarapp.qml` | SableOS's pages (`apps/calendar/sable/`) unless `sable` is false, as in Marathon's tests | The approved Calendar; week and day views, an event with keys alone | No | 2026-12-23 |
+| `apps/notes/NotesApp.qml`, `CMakeLists.txt`, `tests/tst_notesapp.qml`, `tests/tst_notespages.qml` | SableOS's pages (`apps/notes/sable/`) unless `sable` is false, as in Marathon's tests; a note can be started in a folder | The approved Notes; tasks ticked in the text, everything by keys | No | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
