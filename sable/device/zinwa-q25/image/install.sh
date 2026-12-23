@@ -27,11 +27,12 @@ is_ours() { [ -f "$ours" ] && grep -qxF "$1" "$ours"; }
 # SableOS images that no start entry names and that do not run.
 prune() {
 	[ -f "$ours" ] || return 0
-	while read -r image; do
-		if [ -f "$images/$image" ] && [ "$image" != "$(root_of "$cmdline")" ] &&
-			! grep -qsF "/$image" "$entries"/*.conf; then
-			rm -f "$images/$image"
-			echo "Removed the older $image"
+	# Not `image`: sh has one scope, and install's would be gone.
+	while read -r old; do
+		if [ -f "$images/$old" ] && [ "$old" != "$(root_of "$cmdline")" ] &&
+			! grep -qsF "/$old" "$entries"/*.conf; then
+			rm -f "$images/$old"
+			echo "Removed the older $old"
 		fi
 	done <"$ours"
 }
@@ -92,7 +93,7 @@ uninstall() {
 	sync
 	[ "$remount" = 0 ] || mount -o remount,ro "$esp"
 	# The updater would try them again. A running one goes when the phone restarts.
-	while read -r image; do rm -f "$images/$image"; done <"$ours"
+	while read -r image; do [ -z "$image" ] || rm -f "$images/$image"; done <"$ours"
 	rm -f "$ours"
 	sync
 }
