@@ -1,0 +1,3 @@
+# SableOS's settings for Android, once each (sable-setup).
+on property:sys.boot_completed=1
+    exec_background - root root -- /system/bin/sable-setup

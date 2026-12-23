@@ -1,0 +1,6 @@
+#!/system/bin/sh
+# Text a quarter larger, as SableOS's own is. Only once, so that a size chosen
+# later in Android's Settings stays.
+done=/data/deckard/sable-text
+[ ! -e "$done" ] || exit 0
+/system/bin/settings put system font_scale 1.25 && : >"$done"
