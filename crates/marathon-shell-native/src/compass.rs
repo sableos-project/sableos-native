@@ -140,6 +140,9 @@ struct Reading {
     /// The smoothed heading as a unit vector, east and north.
     smoothed: Option<(f64, f64)>,
     sent: Option<(i32, bool)>,
+    /// The smoothed direction away from the ground, and what was sent of it.
+    up: Option<Vector>,
+    sent_up: Option<[i32; 3]>,
 }
 
 async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = Ask>) {
@@ -152,6 +155,8 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
         miss: 0.0,
         smoothed: None,
         sent: None,
+        up: None,
+        sent_up: None,
     };
     let sensors = std::sync::Arc::new((field, gravity));
     loop {
@@ -170,6 +175,7 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
             Some(Event::Ask(Ask::Hold(name))) => {
                 // A new holder hears the heading as it is.
                 state.sent = None;
+                state.sent_up = None;
                 holders.insert(name);
             }
             Some(Event::Ask(Ask::Release(name) | Ask::Left(name))) => {
@@ -188,12 +194,15 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
         if (holders.is_empty() || !screen_on) && reading {
             state.smoothed = None;
             state.sent = None;
+            state.up = None;
+            state.sent_up = None;
         }
     }
 }
 
 impl Reading {
     fn take(&mut self, raw: Vector, up: Vector) {
+        self.level(up);
         if self.learner.add(raw) {
             if let Some(better) = self.learner.fit(self.calibration.as_ref()) {
                 // Dips about 67° down in Ireland: a frame that dips up has the
@@ -233,6 +242,25 @@ impl Reading {
         });
         self.smoothed = Some((se, sn));
         self.send(se.atan2(sn).to_degrees().rem_euclid(360.0), fresh);
+    }
+
+    /// How the phone lies, for a dial that stays level: the direction away
+    /// from the ground, of length 1, in hundredths.
+    fn level(&mut self, up: Vector) {
+        let length = up.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if length < f64::EPSILON {
+            return;
+        }
+        let old = self.up.unwrap_or(up.map(|v| v / length));
+        let new = [0, 1, 2].map(|i| old[i] + SMOOTHING * (up[i] / length - old[i]));
+        self.up = Some(new);
+        #[allow(clippy::cast_possible_truncation, reason = "at most 100")]
+        let shown = new.map(|v| (v * 100.0).round() as i32);
+        if self.sent_up != Some(shown) {
+            self.sent_up = Some(shown);
+            let [x, y, z] = shown.map(|v| f64::from(v) / 100.0);
+            ipc::signal("Sensor", "UpChanged", (x, y, z));
+        }
     }
 
     /// Only whole-degree changes go on the bus.

@@ -1,0 +1,8 @@
+<!-- Weather: the sun behind a cloud, over a tile. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="86" height="86" viewBox="0 0 86 86">
+  <rect width="86" height="86" fill="#2E9BD6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M35 60a11 11 0 1 1 2.6-21.7A15 15 0 1 1 52 60Z"/>
+    <path d="M27 34a10 10 0 0 1 14-9M22 21l4 4M35 14v5M48 20l-3 4M15 34h5"/>
+  </g>
+</svg>

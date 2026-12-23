@@ -1,0 +1,46 @@
+{
+  "manifestVersion": 1,
+  "id": "tasks",
+  "name": "Tasks",
+  "description": "What you have to do, with reminders",
+  "version": "1.0.0",
+  "entryPoint": "TasksApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Tasks"
+    ]
+  },
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Productivity"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "tasks",
+    "to do",
+    "todo",
+    "reminders",
+    "list",
+    "checklist"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}
