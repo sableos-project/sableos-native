@@ -18,6 +18,23 @@ QtObject {
     readonly property int gridRows: 4
     readonly property real launcherIconSize: 34
     readonly property real labelSize: 13
+    readonly property int barIconSize: 22
+    readonly property real barTextSize: 16
+    readonly property real barClockSize: 19
+    readonly property color outline: "#4D4D4D"
+    readonly property color alert: "#FF5C52"
+    readonly property var prioritySenders: []
+
+    function senderKey(appId, title) {
+        return "";
+    }
+
+    function isPriority(appId, title) {
+        return false;
+    }
+
+    function setPriority(appId, title, on) {
+    }
 
     function homePage(openApps) {
         return 2;

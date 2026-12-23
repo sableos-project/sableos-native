@@ -28,7 +28,7 @@ Item {
         // The page shown now is lit; the other pages are muted.
         property bool page: true
 
-        width: SableLook.dp(56)
+        width: SableLook.dp(64)
         height: dock.height
         Accessible.role: Accessible.Button
         Accessible.name: name
@@ -37,7 +37,7 @@ Item {
         GlyphIcon {
             anchors.centerIn: parent
             name: button.iconName
-            size: SableLook.dp(23)
+            size: SableLook.dp(29)
             color: button.pressed ? SableLook.accent : button.selected || !button.page ? SableLook.ink : SableLook.muted
         }
 
@@ -77,8 +77,8 @@ Item {
 
         SableSplat {
             objectName: "hubSplat"
-            x: parent.width / 2 + SableLook.dp(8)
-            y: parent.height / 2 - SableLook.dp(16)
+            x: parent.width / 2 + SableLook.dp(10)
+            y: parent.height / 2 - SableLook.dp(20)
             visible: dock.unread
         }
     }

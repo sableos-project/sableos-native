@@ -17,7 +17,7 @@ Item {
     // How far a surface drawn under it (the shade) covers it, 0..1: the
     // cutout's band gives way to it, so the bar sits on the shade.
     property real underlay: 0
-    readonly property int iconSize: Silica.Theme.iconSizeExtraSmall
+    readonly property int iconSize: SableLook.on ? SableLook.barIconSize : Silica.Theme.iconSizeExtraSmall
 
     // The modes in force, in the order shown.
     readonly property var modes: {
@@ -241,7 +241,7 @@ Item {
             text: visible ? SystemStatusStore.batteryLevel + "%" : ""
             color: leftTone.glyph
             font.family: Silica.Theme.fontFamily
-            font.pixelSize: Silica.Theme.fontSizeExtraSmall
+            font.pixelSize: SableLook.on ? SableLook.barTextSize : Silica.Theme.fontSizeExtraSmall
             font.features: ({
                     "tnum": 1
                 })
@@ -353,7 +353,7 @@ Item {
             text: SystemStatusStore.timeString
             color: centerTone.glyph
             font.family: Silica.Theme.fontFamily
-            font.pixelSize: Silica.Theme.fontSizeSmall
+            font.pixelSize: SableLook.on ? SableLook.barClockSize : Silica.Theme.fontSizeSmall
             font.features: ({
                     "tnum": 1
                 })
@@ -376,7 +376,7 @@ Item {
             visible: SessionStore.isOnLockScreen
             opacity: SessionStore.isOnLockScreen ? 1 : 0
             name: SessionStore.isLocked ? "lock" : "lock-open"
-            size: Silica.Theme.iconSizeExtraSmall
+            size: statusBar.iconSize
             color: centerTone.glyph
             scale: SessionStore.isAnimatingLock ? 0.8 : 1
             rotation: {
@@ -438,7 +438,7 @@ Item {
         id: dataTypeMetrics
 
         font.family: Silica.Theme.fontFamily
-        font.pixelSize: Silica.Theme.fontSizeTiny
+        font.pixelSize: SableLook.on ? SableLook.barTextSize : Silica.Theme.fontSizeTiny
         text: SystemStatusStore.dataType
     }
 

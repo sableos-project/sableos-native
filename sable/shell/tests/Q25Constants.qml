@@ -15,13 +15,13 @@ QtObject {
     readonly property bool isSquareScreen: true
     property bool isTallScreen: false
     property rect displayCutout: Qt.rect(0, 0, 0, 0)
-    readonly property real statusBarHeight: 49
+    readonly property real statusBarHeight: 63
     readonly property real navBarHeight: 53
     readonly property real quickSettingsDismissThreshold: 0.3
     readonly property bool liveBlur: true
     readonly property bool gpuHdr: false
     readonly property int animationSlow: 0
-    readonly property real bottomBarHeight: 77
+    readonly property real bottomBarHeight: 98
     readonly property bool enableAnimations: false
     readonly property real safeAreaTop: 0
     readonly property real safeAreaLeft: 0
