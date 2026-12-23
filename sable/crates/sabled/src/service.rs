@@ -1,7 +1,7 @@
 //! What the services share: serving one interface until it falls idle, the
 //! files they keep, and timers that wake the phone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -48,6 +48,35 @@ pub async fn serve<I: Interface>(name: &str, iface: I) -> Result<(), Fault> {
 /// SableOS's own files in the owner's data folder.
 pub fn data(file: &str) -> PathBuf {
     marathon_rt::dirs::data().join("sable").join(file)
+}
+
+/// One of the owner's own folders, as `xdg-user-dirs` keeps them:
+/// `DOCUMENTS` and its usual name.
+pub fn folder(key: &str, usual: &str) -> PathBuf {
+    let home = marathon_rt::dirs::home();
+    std::fs::read_to_string(marathon_rt::dirs::config().join("user-dirs.dirs"))
+        .ok()
+        .and_then(|list| listed(&list, key, &home))
+        .unwrap_or_else(|| home.join(usual))
+}
+
+/// `key`'s folder in the text of `user-dirs.dirs`; `$HOME` alone says that
+/// there is none.
+fn listed(list: &str, key: &str, home: &Path) -> Option<PathBuf> {
+    let value = list.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("XDG_")?
+            .strip_prefix(key)?
+            .strip_prefix("_DIR=\"")?
+            .strip_suffix('"')
+    })?;
+    match value.strip_prefix("$HOME") {
+        Some(rest) => {
+            let rest = rest.trim_matches('/');
+            (!rest.is_empty()).then(|| home.join(rest))
+        }
+        None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
+    }
 }
 
 /// The JSON in `file`, or the default when it is missing or not readable.
@@ -157,4 +186,21 @@ pub async fn property(
         .await?;
     let value: zbus::OwnedVariant = reply.body().deserialize()?;
     Ok(String::try_from(value)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_owners_folders() {
+        let list = "# made by xdg-user-dirs\nXDG_DOCUMENTS_DIR=\"$HOME/Papers\"\n\
+                    XDG_DOWNLOAD_DIR=\"/run/media/card\"\nXDG_MUSIC_DIR=\"$HOME/\"\n";
+        let home = Path::new("/home/user");
+        let folder = |key| listed(list, key, home);
+        assert_eq!(folder("DOCUMENTS"), Some("/home/user/Papers".into()));
+        assert_eq!(folder("DOWNLOAD"), Some("/run/media/card".into()));
+        assert_eq!(folder("MUSIC"), None);
+        assert_eq!(folder("VIDEOS"), None);
+    }
 }

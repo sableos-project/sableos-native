@@ -158,8 +158,8 @@ impl Shelf {
         Self {
             folders: vec![
                 home.join("Books"),
-                dirs::document_dir().unwrap_or_else(|| home.join("Documents")),
-                dirs::download_dir().unwrap_or_else(|| home.join("Downloads")),
+                service::folder("DOCUMENTS", "Documents"),
+                service::folder("DOWNLOAD", "Downloads"),
                 PathBuf::from("/run/media").join(user),
             ],
             cache: marathon_rt::dirs::cache().join("marathon-apps/reader/books"),

@@ -91,9 +91,7 @@ struct Said {
 }
 
 fn folder() -> PathBuf {
-    dirs::document_dir()
-        .unwrap_or_else(|| marathon_rt::dirs::home().join("Documents"))
-        .join("Print To Go")
+    service::folder("DOCUMENTS", "Documents").join("Print To Go")
 }
 
 /// The printer's name on the computers.
