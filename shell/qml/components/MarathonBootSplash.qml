@@ -1,4 +1,5 @@
 import QtQuick
+import MarathonOS.Shell
 
 // Plymouth's boot splash (marathon.script) at Plymouth's device scale: the same
 // images at the same pixels, so the PIN pad and the shell take over its frame
@@ -42,10 +43,10 @@ Item {
         Text {
             // Plymouth's "Sans 14" in its font (Plymouth.ttf, Sora) through
             // FreeType: these measure the same glyph boxes on the panel.
-            text: "M A R A T H O N" // i18n: literal
+            text: SableLook.on ? "SableOS" : "M A R A T H O N" // i18n: literal
             color: "white"
             font.family: "Sora"
-            font.pixelSize: 18
+            font.pixelSize: SableLook.on ? 26 : 18
             font.letterSpacing: 0.15
             opacity: root.chromeOpacity
             x: Math.floor(plymouth.width / 2 - width / 2)

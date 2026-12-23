@@ -16,6 +16,9 @@ Page {
         dialog.accepted.connect(() => Settings.deviceName = dialog.name.trim());
     }
 
+    // os-release's name: SableOS says so there, and what it is based on here.
+    readonly property bool sable: SettingsController.osVersion.startsWith("SableOS")
+
     StorageInfo {
         id: storage
     }
@@ -66,13 +69,13 @@ Page {
             }
             DetailItem {
                 objectName: "versionItem"
-                label: qsTr("Marathon OS version")
+                label: page.sable ? SettingsController.osVersion : qsTr("Marathon OS version")
                 value: Updates.osVersion || qsTr("Unknown")
             }
             DetailItem {
                 objectName: "baseItem"
-                label: qsTr("OS base")
-                value: SettingsController.osVersion
+                label: page.sable ? qsTr("Based on") : qsTr("OS base")
+                value: page.sable ? "Marathon OS" : SettingsController.osVersion
             }
             DetailItem {
                 label: qsTr("Kernel")

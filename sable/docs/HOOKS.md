@@ -20,6 +20,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonHub.qml` | Black background, no frosted wallpaper; a loader for `SableHub` over Marathon's list, which takes the trackpad; `framesRequested` | The approved Hub | No | 2026-12-23 |
 | `shell/qml/components/MarathonLockScreen.qml` | No wallpaper | The approved look | No | 2026-12-23 |
 | `shell/qml/components/MarathonPinScreen.qml` | On a square screen, larger keys and one line for the title, the dots and the message; black background | Readable on the Q25 | The key size | 2026-12-23 |
+| `shell/qml/components/MarathonHomeUnlock.qml` | The same keys and line on the startup PIN pad | Readable on the Q25 | The key size | 2026-12-23 |
+| `shell/qml/components/KeelAmbienceBackground.qml` | Black in place of the wallpaper, behind native apps and system sheets | The approved look | No | 2026-12-23 |
+| `shell/qml/components/MarathonBootSplash.qml` | "SableOS" under the mark, on the Marathon releases that draw it as text | The startup screen is SableOS's | The name | 2026-12-23 |
 | `shell/qml/components/MarathonStatusBar.qml` | Larger icons, texts and clock | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
@@ -29,6 +32,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/music/tests/tst_musicapp.qml`, `tst_playlistpages.qml` | `sable: false`: they test Marathon's pages | Same | No | 2026-12-23 |
 | `apps/radio/manifest.json` | Named World Radio | It is the globe of online stations; FM is in Media | No | 2026-12-23 |
 | `crates/marathon-radiod/` | `recorder.rs` with `Record`, `StopRecording`, `DeleteRecording` and `recordingSince`; `PlayOnline`; US call signs from the RDS code | FM recordings; an online station that never turns into FM | Yes | 2026-12-23 |
+| `apps/settings/pages/AboutPage.qml` | Names SableOS, based on Marathon OS, when os-release does | The version is SableOS's | No | 2026-12-23 |
 | `apps/settings/pages/BluetoothPage.qml`, `apps/settings/tests/tst_connectivity.qml` | Named devices first, by signal, the others behind a switch; Codec in a connected device's menu, with `BluetoothCodecPage.qml` and `BluetoothCodecs.js` | Readable pairing; a choice of sound quality | Yes | 2026-12-23 |
 | `crates/marathon-shell-native/src/bluetooth.rs`, `lib.rs` | `Codecs` and `SetCodec` on `Shell.Bluetooth1`, from `bluetooth_codecs.rs` | Same | Yes | 2026-12-23 |
 | `tests/ui/stubs/MarathonOS/Shell/` | `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |

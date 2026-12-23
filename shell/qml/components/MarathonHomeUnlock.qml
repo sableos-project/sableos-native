@@ -27,13 +27,16 @@ Item {
     // MarathonPinScreen's sizes, compact on short or square screens.
     readonly property bool compactLayout: Constants.isSquareScreen || Constants.screenHeight < 800
     readonly property real compactUnit: Constants.screenHeight / 720 / Constants.scaleFactor
-    readonly property real keyButtonSize: compactLayout ? Math.round(72 * compactUnit) : 64
+    // SableOS: MarathonPinScreen's large keys and one line on a square screen.
+    readonly property bool oneLine: SableLook.on && compactLayout
+    readonly property real keyGrowth: oneLine ? 98 / 72 : 1
+    readonly property real keyButtonSize: compactLayout ? Math.round(72 * keyGrowth * compactUnit) : 64
     readonly property real keyCellPadding: compactLayout ? 6 * compactUnit : 12
     readonly property real cellSize: Math.round(keyButtonSize * Constants.scaleFactor) + Math.round(keyCellPadding * Constants.scaleFactor)
     readonly property real rowSpacing: Math.round((compactLayout ? 6 * compactUnit : 12) * Constants.scaleFactor)
     readonly property real columnSpacing: Math.round((compactLayout ? 14 * compactUnit : 16) * Constants.scaleFactor)
-    readonly property int digitSize: compactLayout ? Math.round(28 * compactUnit) : 28
-    readonly property int glyphSize: compactLayout ? Math.round(24 * compactUnit) : 24
+    readonly property int digitSize: compactLayout ? Math.round(28 * keyGrowth * compactUnit) : 28
+    readonly property int glyphSize: compactLayout ? Math.round(24 * keyGrowth * compactUnit) : 24
 
     // A quick PIN is 4-6 digits; only the 6th submits by itself.
     function type(digit) {
@@ -128,11 +131,12 @@ Item {
         opacity: root.lift
         enabled: root.lift === 1
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: root.compactLayout ? Math.round((Constants.statusBarHeight - Constants.navBarHeight - Silica.Theme.itemSizeSmall) / 2) : Math.round(-20 * Constants.scaleFactor)
+        anchors.verticalCenterOffset: root.compactLayout ? (root.oneLine ? 0 : Math.round((Constants.statusBarHeight - Constants.navBarHeight - Silica.Theme.itemSizeSmall) / 2)) : Math.round(-20 * Constants.scaleFactor)
         spacing: Math.round((root.compactLayout ? 8 * root.compactUnit : 24) * Constants.scaleFactor)
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
+            visible: !root.oneLine
             text: qsTr("Enter PIN")
             color: Silica.Theme.highlightColor
             font.family: Silica.Theme.fontFamily
@@ -144,7 +148,22 @@ Item {
         Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.max(keypad.width, Math.round((6 * 14 + 5 * 16 + 2 * (root.keyButtonSize + root.keyCellPadding)) * Constants.scaleFactor))
-            height: Math.round(root.keyButtonSize * (root.compactLayout ? 0.7 : 1) * Constants.scaleFactor)
+            height: Math.round(root.keyButtonSize * (root.oneLine ? 0.55 : root.compactLayout ? 0.7 : 1) * Constants.scaleFactor)
+
+            // The title until a digit is typed, or what went wrong.
+            Text {
+                objectName: "unlockLine"
+                anchors.centerIn: parent
+                width: root.width - 2 * Silica.Theme.paddingLarge
+                visible: root.oneLine && root.pin.length === 0 && !root.unlock.busy
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: root.error || qsTr("Enter PIN")
+                color: root.error !== "" ? Silica.Theme.errorColor : SableLook.ink
+                font.family: Silica.Theme.fontFamily
+                font.pixelSize: Silica.Theme.fontSizeMedium
+                renderType: Text.QtRendering
+            }
 
             Row {
                 anchors.centerIn: parent
@@ -178,7 +197,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "backspace"
                 iconSize: root.glyphSize
-                buttonSize: root.keyButtonSize
+                buttonSize: root.oneLine ? root.keyButtonSize * 0.6 : root.keyButtonSize
                 variant: "secondary"
                 iconColor: MColors.textSecondary
                 //: Accessible name of the PIN pad delete key
@@ -198,6 +217,7 @@ Item {
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
+            visible: !root.oneLine
             text: root.error
             color: Silica.Theme.errorColor
             font.family: Silica.Theme.fontFamily
