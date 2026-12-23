@@ -9,7 +9,8 @@
 
 class SableSilica : public QObject, public QQmlAbstractUrlInterceptor {
   public:
-    explicit SableSilica(QQmlEngine *engine) : QObject(engine) {
+    explicit SableSilica(QQmlEngine *engine)
+        : QObject(engine) {
         engine->addUrlInterceptor(this);
     }
 

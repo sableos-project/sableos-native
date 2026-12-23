@@ -479,7 +479,7 @@ static int runHomeUnlock(const QStringList &command) {
 
     QQmlApplicationEngine engine;
     new SableSilica(&engine);
-    QQmlContext          *ctx = engine.rootContext();
+    QQmlContext *ctx = engine.rootContext();
     ctx->setContextProperty(QStringLiteral("DeviceProfile"), deviceProfileMap(device));
     ctx->setContextProperty(QStringLiteral("MARATHON_LAYER_SAMPLES"), device.hw_msaa_samples);
     ctx->setContextProperty(QStringLiteral("MARATHON_USER_SCALE"), device.ui_scale);
