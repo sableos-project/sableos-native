@@ -62,9 +62,17 @@ pub mod qobject {
         fn role_names(self: &FolderModel) -> QHash_i32_QByteArray;
 
         /// The media folders, then mounted removable storage:
-        /// [{id, path, removable}].
+        /// [{id, path, removable, count}], count what is in it.
         #[qinvokable]
         fn places(self: &FolderModel) -> QList_QVariant;
+        /// SableOS: the entry at `row`, by the roles' names.
+        #[qinvokable]
+        fn get(self: &FolderModel, row: i32) -> QMap_QString_QVariant;
+        /// SableOS: the files under `folder` (every media folder with "")
+        /// whose name has `query` in it, and with "" the newest ones:
+        /// [{name, path, url, isDir, size, modified, mimeType}].
+        #[qinvokable]
+        fn find(self: &FolderModel, folder: &QString, query: &QString) -> QList_QVariant;
         /// Renames `path` to `name` in its folder; "" or why not.
         #[qinvokable]
         fn rename(self: &FolderModel, path: &QString, name: &QString) -> QString;
@@ -208,6 +216,33 @@ fn entry(path: PathBuf, meta: &std::fs::Metadata) -> Entry {
     }
 }
 
+/// `e`'s value for the role at `index` of `ROLES`.
+fn role_value(e: &Entry, index: usize) -> QVariant {
+    let text = |s: &str| QVariant::from(&QString::from(s));
+    match index {
+        0 => text(&e.name),
+        1 => text(&e.path.to_string_lossy()),
+        2 => text(&url::Url::from_file_path(&e.path).map_or_default(String::from)),
+        3 => QVariant::from(&e.dir),
+        4 => QVariant::from(&i64::try_from(e.size).unwrap_or(i64::MAX)),
+        5 => QVariant::from(
+            &e.modified
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
+        ),
+        6 => text(&e.mime),
+        _ => QVariant::default(),
+    }
+}
+
+fn roles_of(e: &Entry) -> QMap<QMapPair_QString_QVariant> {
+    let mut m = QMap::<QMapPair_QString_QVariant>::default();
+    for (role, name) in ROLES.iter().enumerate() {
+        m.insert(QString::from(*name), role_value(e, role));
+    }
+    m
+}
+
 fn list(folder: &Path, sort: &str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = std::fs::read_dir(folder)
         .into_iter()
@@ -222,6 +257,40 @@ fn list(folder: &Path, sort: &str) -> Vec<Entry> {
         .collect();
     sort_entries(&mut entries, sort);
     entries
+}
+
+/// How many files a search answers with.
+const FOUND: usize = 100;
+
+/// SableOS: the files under `roots` with `query` in their name, a folder too;
+/// without one, the newest files alone.
+fn find(roots: &[PathBuf], query: &str) -> Vec<Entry> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<Entry> = roots
+        .iter()
+        .flat_map(|root| {
+            walkdir::WalkDir::new(root)
+                .min_depth(1)
+                .max_depth(8)
+                .into_iter()
+                .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .filter_map(Result::ok)
+        })
+        .filter(|e| {
+            if query.is_empty() {
+                e.file_type().is_file()
+            } else {
+                e.file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&query)
+            }
+        })
+        .filter_map(|e| e.metadata().ok().map(|m| entry(e.path().to_owned(), &m)))
+        .collect();
+    found.sort_by_key(|e| std::cmp::Reverse(e.modified));
+    found.truncate(FOUND);
+    found
 }
 
 fn sort_entries(entries: &mut [Entry], sort: &str) {
@@ -539,21 +608,8 @@ impl FolderModel {
         else {
             return QVariant::default();
         };
-        let text = |s: &str| QVariant::from(&QString::from(s));
-        match role - USER_ROLE - 1 {
-            0 => text(&e.name),
-            1 => text(&e.path.to_string_lossy()),
-            2 => text(&url::Url::from_file_path(&e.path).map_or_default(String::from)),
-            3 => QVariant::from(&e.dir),
-            4 => QVariant::from(&i64::try_from(e.size).unwrap_or(i64::MAX)),
-            5 => QVariant::from(
-                &e.modified
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-            ),
-            6 => text(&e.mime),
-            _ => QVariant::default(),
-        }
+        usize::try_from(role - USER_ROLE - 1)
+            .map_or_else(|_| QVariant::default(), |r| role_value(e, r))
     }
 
     fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
@@ -573,6 +629,8 @@ impl FolderModel {
                 QVariant::from(&QString::from(&*path.to_string_lossy())),
             );
             m.insert(QString::from("removable"), QVariant::from(&is_removable));
+            let count = i32::try_from(list(path, "name").len()).unwrap_or(i32::MAX);
+            m.insert(QString::from("count"), QVariant::from(&count));
             QVariant::from(&m)
         };
         let mut out = QList::<QVariant>::default();
@@ -584,6 +642,27 @@ impl FolderModel {
             out.append(place(&name.unwrap_or_default(), &path, true));
         }
         out
+    }
+
+    fn find(&self, folder: &QString, query: &QString) -> QList<QVariant> {
+        let roots = if folder.is_empty() {
+            media().into_iter().map(|(_, path)| path).collect()
+        } else {
+            vec![PathBuf::from(folder.to_string())]
+        };
+        let mut out = QList::<QVariant>::default();
+        for e in find(&roots, &query.to_string()) {
+            out.append(QVariant::from(&roles_of(&e)));
+        }
+        out
+    }
+
+    fn get(&self, row: i32) -> QMap<QMapPair_QString_QVariant> {
+        usize::try_from(row)
+            .ok()
+            .and_then(|r| self.entries.get(r))
+            .map(roles_of)
+            .unwrap_or_default()
     }
 
     fn rename(&self, path: &QString, name: &QString) -> QString {
@@ -707,7 +786,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Instant;
 
-    use super::{free_name, list, preview, valid_name, Job};
+    use super::{find, free_name, list, preview, valid_name, Job};
 
     fn job(cancel: bool) -> Job {
         Job {
@@ -730,6 +809,25 @@ mod tests {
             |sort| -> Vec<String> { list(dir.path(), sort).into_iter().map(|e| e.name).collect() };
         assert_eq!(names("name"), ["z", "A.txt", "b.txt"]);
         assert_eq!(names("size"), ["z", "b.txt", "A.txt"]);
+    }
+
+    #[test]
+    fn finds_by_name_and_the_newest_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Trips/.cache")).unwrap();
+        std::fs::write(dir.path().join("Trips/Leeds trip.txt"), "1").unwrap();
+        std::fs::write(dir.path().join("Trips/.cache/trip"), "1").unwrap();
+        let old = std::fs::File::create(dir.path().join("rota.pdf")).unwrap();
+        old.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        let roots = [dir.path().to_owned()];
+        let names = |query| -> Vec<String> {
+            let mut names: Vec<String> = find(&roots, query).into_iter().map(|e| e.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names("TRIP"), ["Leeds trip.txt", "Trips"]);
+        assert_eq!(find(&roots, "")[0].name, "Leeds trip.txt");
+        assert_eq!(names(""), ["Leeds trip.txt", "rota.pdf"]);
     }
 
     #[test]
