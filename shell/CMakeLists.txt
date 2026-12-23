@@ -296,7 +296,7 @@ if(NOT PAM_LIBRARY)
 endif()
 message(STATUS "Found PAM library: ${PAM_LIBRARY}")
 
-qt6_add_executable(marathon-shell ${SOURCES})
+qt6_add_executable(marathon-shell ${SOURCES} ${SABLE_SILICA_RCC})
 target_compile_definitions(marathon-shell PRIVATE MARATHON_VERSION="${MARATHON_VERSION}")
 # A static plugin compiled into the shell; Q_IMPORT_PLUGIN in main.cpp.
 set_source_files_properties(src/managers/marathoninputcontext.cpp PROPERTIES

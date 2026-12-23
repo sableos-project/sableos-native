@@ -77,12 +77,14 @@ build() {
     local profile=$1
     mkdir -p "$work/build" "$work/cargo"
     if [ -e "$work/src/.git" ]; then
-        git -C "$work/src" checkout -q --detach "$(git -C "$root" rev-parse "$ref^{commit}")"
+        # Its own copy, where the names below are written over.
+        git -C "$work/src" checkout -q --force --detach "$(git -C "$root" rev-parse "$ref^{commit}")"
     else
         git -C "$root" worktree prune
         git -C "$root" worktree add -q --detach "$work/src" "$ref"
     fi
     echo "== Source: $(git -C "$work/src" log -1 --format='%h %s')"
+    python3 "$root/sable/scripts/name-sableos.py" "$work/src"
 
     local context
     context=$(mktemp -d)
@@ -111,13 +113,13 @@ build() {
                 -DMARATHON_CARGO_PROFILE="$2" -DMARATHON_VERSION="$1"
             cmake --build /work/build --target marathon-shell-bin
             if [ "$2" = release ]; then
-                cmake --build /work/build --target marathon-radiod_cargo
+                cmake --build /work/build --target marathon-app-runner marathon-radiod_cargo marathon-maild_cargo
                 cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
                     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
-                apps="music settings phone contacts notes terminal
+                apps="music settings phone contacts messages email notes terminal
                     compass weather tasks reader printtogo vault spaces"
                 cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
                 rm -rf /work/system
@@ -125,8 +127,11 @@ build() {
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
-                install -D -m 755 /work/build/crates/cargo/release/marathon-radiod \
-                    /work/system/usr/bin/marathon-radiod
+                for daemon in marathon-radiod marathon-maild; do
+                    install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
+                done
+                install -D -m 755 "$(find /work/build -name marathon-app-runner -type f | head -n 1)" \
+                    /work/system/usr/bin/marathon-app-runner
                 (cd /sable/sable/crates && CARGO_TARGET_DIR=/work/build-sabled \
                     /usr/local/bin/cargo-aarch64 build --release --locked -p sabled)
                 install -D -m 755 /work/build-sabled/release/sabled /work/system/usr/bin/sabled

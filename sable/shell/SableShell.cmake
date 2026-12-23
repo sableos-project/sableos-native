@@ -18,3 +18,6 @@ set(_sable_font ${_sable_shell_dir}/fonts/Phosphor-Light.ttf)
 set_source_files_properties(${_sable_font} PROPERTIES
     QT_RESOURCE_ALIAS qml/fonts/Phosphor-Light.ttf)
 set(SABLE_UI_RESOURCES ${_sable_font})
+
+# SableOS's controls in place of Silica's (sable/silica/sablesilica.h).
+qt_add_resources(SABLE_SILICA_RCC ${_sable_shell_dir}/../silica/silica.qrc)
