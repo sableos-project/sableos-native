@@ -11,11 +11,13 @@
 # ssh and sudo ask for the phone's password; it is not stored.
 #
 # The first build makes a container image with every package CI and the phone
-# build need (a download of about 3.3 GB, 10 GB unpacked). Later builds compile only what changed.
+# build need (a download of about 3.3 GB, 10 GB unpacked). Later
+# builds compile only what changed.
 #
 # Env: SABLE_WORK  build folder (default ~/.cache/sable-q25)
 #      SABLE_REF   branch or commit to build (default: the Q25 branch below)
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
@@ -38,7 +40,7 @@ else
 fi
 
 usage() {
-    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 apkbuild() {
@@ -110,7 +112,9 @@ deploy() {
     connect "$1"
     local ours theirs sum
     ours=$(cat "$work/qt-version")
-    theirs=$(on_phone "apk list -I qt6-qtdeclarative 2>/dev/null" | sed -n 's/^qt6-qtdeclarative-\([0-9.]*\)-r.*/\1/p')
+    # From the library's name: the phone's image need not have apk.
+    theirs=$(on_phone 'ls /usr/lib/libQt6Qml.so.6.*' | sed -n 's/.*\.so\.\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p')
+    echo "== Connected. The phone has Qt $theirs; the shell was built for $ours"
     if [ "$ours" != "$theirs" ]; then
         echo "The phone has Qt '$theirs' and this shell was built for $ours, so it would not start. Nothing was changed." >&2
         exit 1
