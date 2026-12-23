@@ -1810,7 +1810,6 @@ Item {
                     totalPages: shell.totalPages
                     onAppLaunched: app => Tasks.launchApp(app.id)
                     onPageNavigationRequested: page => pageView.navigateToPage(page)
-                    onProfilesRequested: soundProfiles.show()
                 }
 
                 // Management's way out, where the thumb already is.

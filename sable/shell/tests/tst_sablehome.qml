@@ -256,6 +256,25 @@ TestCase {
         }
     }
 
+    // Two numbers that follow the page, and dots for the other pages.
+    function test_moreThanTwoPagesShowAsDots() {
+        const row = createTemporaryQmlObject("import MarathonOS.Shell; SableDock { width: 720 }", tc);
+        const earlier = findChild(row, "dockEarlier");
+        const later = findChild(row, "dockLater");
+        row.totalPages = 2;
+        compare([earlier.width, later.width], [0, 0]);
+        row.totalPages = 5;
+        for (const [page, before, first, after] of [[-1, 0, 0, 3], [1, 0, 0, 3], [2, 1, 1, 2], [4, 3, 3, 0], [3, 3, 3, 0], [2, 2, 2, 1], [-2, 0, 0, 3]]) {
+            row.currentPage = page;
+            compare([earlier.hidden, row.firstNumber, later.hidden], [before, first, after], "page " + page);
+            if (page >= 0)
+                verify(findChild(row, "dockApps" + page).selected);
+        }
+        compare(later.nearest, 2);
+        row.totalPages = 1;
+        compare([row.firstNumber, later.hidden], [0, 0]);
+    }
+
     function test_theHubIconCarriesASplatForNewNotifications() {
         verify(!findChild(dock, "hubSplat").visible);
         NotificationService.notifications = [
@@ -275,10 +294,12 @@ TestCase {
         tryCompare(grid, "count", 3);
         const date = findChild(pages, "homeDate");
         verify(date.visible);
+        verify(findChild(date.parent, "homeProfile").visible);
         compare(date.text, Qt.formatDate(new Date(), "dddd, MMMM d"));
         verify(findChild(pages, "homeWeather").text.length > 0);
         verify(grid.y >= date.parent.y + date.parent.height, "the cards start under the date");
-        const edge = findChild(grid, "cardEdge");
+        let edge = null;
+        tryVerify(() => (edge = findChild(grid, "cardEdge")) !== null);
         verify(edge.visible);
         compare(edge.radius, 0);
     }

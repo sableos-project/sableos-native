@@ -108,9 +108,9 @@ QtObject {
     readonly property real statusBarHeight: Math.max(Math.round(36 * scaleFactor), displayCutout.width > 0 ? displayCutout.y + displayCutout.height : 0)
     // At least 44 px, so OOBE on small screens stays tappable.
     readonly property real navBarHeight: Math.max(44, Math.round(30 * scaleFactor))
-    // SableOS: 36 for the status bar and 70 here, over Marathon's 28 and 44.
+    // SableOS: 36 for the status bar and 56 here, over Marathon's 28 and 44.
     // Plain numbers, as marathon-app-runner has this file without SableLook.
-    readonly property real bottomBarHeight: Math.round(70 * scaleFactor)
+    readonly property real bottomBarHeight: Math.round(56 * scaleFactor)
     readonly property real safeAreaTop: statusBarHeight
     // Off at home and in apps where the phone's keys go back, home and to the
     // switcher and Settings hides it (DeviceProfile.navigationKeys).
@@ -122,7 +122,7 @@ QtObject {
     readonly property real safeAreaRight: 0
     readonly property real pageIndicatorSizeInactive: Math.round(16 * scaleFactor)
     readonly property real touchTargetLarge: Math.round(90 * scaleFactor)
-    readonly property real touchTargetMedium: Math.round(70 * scaleFactor)
+    readonly property real touchTargetMedium: Math.round(56 * scaleFactor)
     readonly property real touchTargetSmall: Math.round(60 * scaleFactor)
     readonly property real touchTargetIndicator: Math.round(50 * scaleFactor)
     // Physical px per mm: the panel's true pitch where the profile knows it

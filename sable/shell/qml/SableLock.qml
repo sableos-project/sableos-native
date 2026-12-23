@@ -44,7 +44,13 @@ Item {
     }
 
     function glyphFor(appId, icon) {
-        return icon === "phone-x" ? icon : SableLook.glyph(appId) || "bell";
+        return icon === "phone-x" ? icon : SableLook.glyph(appId);
+    }
+
+    // Who a notification is from: the app's name, or what a sender without
+    // an app calls itself ("org.example.Sync" is Sync).
+    function nameOf(appId) {
+        return AppModel.findById(appId)?.name || appId.split(".").pop();
     }
 
     onVisibleChanged: {
@@ -85,17 +91,34 @@ Item {
         property string name
         property bool lit: false
 
-        width: SableLook.dp(52)
+        // The name beside the icon.
+        property bool labelled: false
+
+        width: labelled ? footIcon.width + SableLook.dp(40) + footText.implicitWidth : SableLook.dp(52)
         height: parent.height
         Accessible.role: Accessible.Button
         Accessible.name: name
         Accessible.onPressAction: footButton.clicked(null)
 
         GlyphIcon {
-            anchors.centerIn: parent
+            id: footIcon
+
+            x: footButton.labelled ? SableLook.dp(16) : (parent.width - width) / 2
+            anchors.verticalCenter: parent.verticalCenter
             name: footButton.iconName
-            size: SableLook.dp(26)
+            size: SableLook.dp(footButton.labelled ? 20 : 26)
             color: footButton.pressed || footButton.lit ? SableLook.accent : SableLook.ink
+        }
+        Label {
+            id: footText
+
+            anchors.left: footIcon.right
+            anchors.leftMargin: SableLook.dp(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: footButton.name
+            color: footIcon.color
+            font.pixelSize: SableLook.dp(15)
+            visible: footButton.labelled
         }
     }
 
@@ -107,9 +130,12 @@ Item {
         required property int stackSize
         required property string appId
         required property string icon
+        readonly property string glyph: root.glyphFor(appId, icon)
+        // Neither a line icon nor one of its own: a bell stands for it.
+        readonly property bool plain: glyph === "" && !AppModel.findById(appId)?.icon
 
         Accessible.role: Accessible.Button
-        Accessible.name: (AppModel.findById(appId)?.name || appId) + ", " + qsTr("%n new", "", stackSize)
+        Accessible.name: root.nameOf(appId) + ", " + qsTr("%n new", "", stackSize)
         Accessible.onPressAction: count.clicked(null)
         onClicked: {
             HapticManager.light();
@@ -118,16 +144,41 @@ Item {
         }
     }
 
-    Column {
+    // The icon of the app a count is for.
+    component CountIcon: Item {
+        id: countIcon
+
+        required property Count count
+        property color color: SableLook.ink
+
+        height: width
+
+        GlyphIcon {
+            name: countIcon.count.glyph || "bell"
+            size: countIcon.width
+            color: countIcon.color
+            visible: countIcon.count.glyph !== "" || countIcon.count.plain
+        }
+        MAppIcon {
+            size: countIcon.width
+            source: visible ? AppModel.findById(countIcon.count.appId).icon : ""
+            visible: countIcon.count.glyph === "" && !countIcon.count.plain
+        }
+    }
+
+    Item {
         id: clockBlock
 
         x: root.margin
         y: SableLook.dp(root.square ? 4 : 56)
         width: parent.width - 2 * x
+        height: root.peeking ? clock.height : date.y + date.height
 
         Label {
+            id: clock
+
             objectName: "sableLockClock"
-            width: parent.width
+            width: root.peeking ? implicitWidth : parent.width
             text: SystemStatusStore.timeString
             horizontalAlignment: root.square ? Text.AlignLeft : Text.AlignHCenter
             fontSizeMode: Text.HorizontalFit
@@ -142,13 +193,18 @@ Item {
             elide: Text.ElideNone
         }
         Label {
+            id: date
+
             objectName: "sableLockDate"
-            width: parent.width
+            // Beside the clock over the messages, under it otherwise.
+            x: root.peeking ? clock.width + SableLook.dp(16) : 0
+            y: root.peeking ? clock.baselineOffset - baselineOffset : clock.height
+            width: parent.width - x
             //: Qt date format pattern: weekday, month and day on the lock screen, e.g. Tuesday, December 22
             text: Qt.formatDate(root.today, qsTr("dddd, MMMM d"))
-            horizontalAlignment: root.square ? Text.AlignLeft : Text.AlignHCenter
+            horizontalAlignment: root.square || root.peeking ? Text.AlignLeft : Text.AlignHCenter
             color: root.peeking ? SableLook.muted : SableLook.ink
-            font.pixelSize: SableLook.dp(18)
+            font.pixelSize: SableLook.dp(root.peeking ? 16 : 18)
             font.weight: Font.Light
         }
     }
@@ -231,22 +287,43 @@ Item {
         spacing: SableLook.dp(26)
         visible: !root.peeking
 
+        // Everything without an icon of its own is one bell.
+        property int changes: 0
+        readonly property var plain: {
+            const all = {
+                "first": null,
+                "size": 0
+            };
+            for (let i = 0; changes >= 0 && i < stacks.count; ++i) {
+                const count = stacks.itemAt(i);
+                if (count?.stackIndex !== 0 || !count.plain)
+                    continue;
+                all.first = all.first || count;
+                all.size += count.stackSize;
+            }
+            return all;
+        }
+
         Repeater {
+            id: stacks
+
             model: root.showsNew ? NotificationStacks : null
+            onItemAdded: counts.changes += 1
+            onItemRemoved: counts.changes += 1
 
             Count {
                 id: rowCount
 
                 width: countGlyph.width + SableLook.dp(8) + countText.width
                 height: counts.height
-                visible: stackIndex === 0 && x + width <= root.width - 2 * root.margin
+                visible: stackIndex === 0 && (!plain || counts.plain.first === this) && x + width <= root.width - 2 * root.margin
 
-                GlyphIcon {
+                CountIcon {
                     id: countGlyph
 
                     anchors.verticalCenter: parent.verticalCenter
-                    name: root.glyphFor(rowCount.appId, rowCount.icon)
-                    size: SableLook.dp(26)
+                    count: rowCount
+                    width: SableLook.dp(26)
                     color: rowCount.pressed ? SableLook.accent : SableLook.ink
                 }
                 Label {
@@ -254,7 +331,7 @@ Item {
 
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    text: rowCount.stackSize
+                    text: rowCount.plain ? counts.plain.size : rowCount.stackSize
                     font.pixelSize: SableLook.dp(18)
                 }
             }
@@ -286,7 +363,7 @@ Item {
                 id: railColumn
 
                 width: parent.width
-                spacing: SableLook.dp(4)
+                spacing: SableLook.dp(6)
 
                 Repeater {
                     model: root.showsNew && root.peeking ? NotificationStacks : null
@@ -297,7 +374,7 @@ Item {
                         readonly property bool chosen: root.lock.expandedApp === appId
 
                         width: rail.width
-                        height: SableLook.dp(58)
+                        height: SableLook.dp(68)
                         visible: stackIndex === 0
 
                         Rectangle {
@@ -311,11 +388,18 @@ Item {
                             anchors.centerIn: parent
                             spacing: SableLook.dp(1)
 
-                            GlyphIcon {
+                            CountIcon {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                name: root.glyphFor(railCount.appId, railCount.icon)
-                                size: SableLook.dp(24)
+                                count: railCount
+                                width: SableLook.dp(24)
                                 color: railCount.chosen ? SableLook.ink : SableLook.muted
+                            }
+                            Label {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: Math.min(implicitWidth, rail.width - SableLook.dp(8))
+                                text: root.nameOf(railCount.appId)
+                                color: railCount.chosen ? SableLook.ink : SableLook.muted
+                                font.pixelSize: SableLook.dp(12)
                             }
                             Label {
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -355,7 +439,7 @@ Item {
             header: Label {
                 width: messages.width
                 height: implicitHeight + SableLook.dp(4)
-                text: AppModel.findById(root.lock.expandedApp)?.name || ""
+                text: root.nameOf(root.lock.expandedApp)
                 color: SableLook.muted
                 font.pixelSize: SableLook.dp(13)
                 font.weight: Font.DemiBold
@@ -462,6 +546,7 @@ Item {
             objectName: "sableLockCollapse"
             iconName: "caret-down"
             name: qsTr("Collapse")
+            labelled: true
             visible: root.peeking
             onClicked: {
                 root.lock.engaged();
@@ -472,7 +557,7 @@ Item {
             objectName: "sableLockHint"
             anchors.centerIn: parent
             // The fingerprint has its own mark there.
-            visible: root.lock.comboLength === 0 && !root.lock.fingerprintReady
+            visible: root.lock.comboLength === 0 && !root.lock.fingerprintReady && !root.peeking
             text: root.lock.fingerprintNote || (root.square ? qsTr("Type your PIN to unlock") : qsTr("Swipe up to unlock"))
             color: SableLook.muted
             font.pixelSize: SableLook.dp(14)
@@ -490,6 +575,7 @@ Item {
             anchors.right: parent.right
             iconName: "lock-simple"
             name: qsTr("Unlock")
+            labelled: true
             visible: root.peeking
             onClicked: root.lock.unlockRequested()
         }

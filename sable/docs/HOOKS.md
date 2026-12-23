@@ -17,7 +17,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonPageView.qml` | Grid page size; closing the Hub goes to the home page; `hubShown`; pages settle a little slower | Six apps across on the Q25; Frames as home | No | 2026-12-23 |
 | `shell/qml/components/MarathonAppGrid.qml` | Columns, rows, icon size, line icons, star badge | The approved launcher | No | 2026-12-23 |
 | `shell/qml/ui/MAppIcon.qml`, `NotificationIcon.qml` | `shown`: a system app's icon file becomes its line icon, the updater's mark a phone | The same icon while an app opens, on its card, in search and in the Hub | No | 2026-12-23 |
-| `shell/qml/components/MarathonTaskSwitcher.qml` | Date and weather over the cards; square cards with a banner | Frames as home | No | 2026-12-23 |
+| `shell/qml/components/MarathonTaskSwitcher.qml` | Date, weather and the sound profile over the cards; square cards with a banner | Frames as home | No | 2026-12-23 |
 | `shell/qml/components/TaskCard.qml` | Square card, edge line, banner without the icon | Frames as home | No | 2026-12-23 |
 | `shell/qml/components/MarathonHub.qml` | Black background, no frosted wallpaper; a loader for `SableHub` over Marathon's list, which takes the trackpad; `framesRequested` | The approved Hub | No | 2026-12-23 |
 | `shell/qml/components/MarathonLockScreen.qml` | No wallpaper; a loader for `SableLock` in place of the clock, the cards and the buttons | The approved look | No | 2026-12-23 |
@@ -25,8 +25,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonHomeUnlock.qml` | The same keys and line on the startup PIN pad | Readable on the Q25 | The key size | 2026-12-23 |
 | `shell/qml/components/KeelAmbienceBackground.qml` | Black in place of the wallpaper, behind native apps and system sheets | The approved look | No | 2026-12-23 |
 | `shell/qml/components/MarathonBootSplash.qml` | "SableOS" under the mark, on the Marathon releases that draw it as text | The startup screen is SableOS's | The name | 2026-12-23 |
-| `shell/qml/components/MarathonStatusBar.qml` | Larger icons, texts and clock; the sound profile's icon | Readable on the Q25 | No | 2026-12-23 |
-| `shell/qml/core/Constants.qml` | Status bar 36 and dock 70 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
+| `shell/qml/components/MarathonStatusBar.qml` | The time left, on the lock screen too, the radios and the battery right; larger icons, texts and clock; the sound profile's icon | The approved look, readable on the Q25 | No | 2026-12-23 |
+| `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
 | `shell/qml/ui/GlyphIcon.qml` | Phosphor Light in place of Thin | The approved icon weight | No | 2026-12-23 |
 | `apps/music/MusicApp.qml` | With `sable` on, its default, the first page is Sable Media's (`apps/music/sable/`); `radio`, `center` and `recordings` for it; FM recordings are kept out of the songs | Songs, FM and online radio in one app | No | 2026-12-23 |
@@ -56,6 +56,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/main.cpp`, `shell/CMakeLists.txt`, `tools/marathon-app-runner/main.cpp`, `tools/marathon-app-runner/CMakeLists.txt` | `sable/silica/sablesilica.h` on each QML engine, and its files as resources | Plain switches, sliders, progress lines and a back arrow in place of Silica's glowing dots, without changing the Silica library | No | 2026-12-23 |
 | `apps/settings/cover/SettingsCover.qml` | No battery line on a wide card | It lay under the card's buttons | Yes | 2026-12-23 |
 | `crates/marathon-maild/src/main.rs`, `store.rs`, `imap.rs` | POP3 accounts, in `pop.rs` and `store/pop.rs`: the incoming server's security counts 10 more for POP3 and 20 more when mail is also deleted there | Mail providers without IMAP | Yes | 2026-12-23 |
+| `apps/email/EmailApp.qml`, `CMakeLists.txt`, `tests/tst_mailpages.qml`, `tst_emailapp.qml` | SableOS's pages (`apps/email/sable/`) unless `sable` is false, as in Marathon's tests; reply to all, an account by POP | The approved look and a key for every action | No | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
