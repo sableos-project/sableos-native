@@ -12,6 +12,7 @@ add_marathon_app(${APP_NAME}
     URI "MarathonApp.Music"
     VERSION "1.0"
     QML_FILES ${QML_FILES}
+    RESOURCES sable/fonts/MediaIcons.ttf sable/fonts/MediaIconsFill.ttf
 )
 
 install_keel_actions(${APP_NAME} keel-actions.json)

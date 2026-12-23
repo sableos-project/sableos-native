@@ -32,6 +32,7 @@ TestCase {
     Component {
         id: appComponent
         MusicApp {
+            sable: false
             width: 540
             height: 1140
         }
