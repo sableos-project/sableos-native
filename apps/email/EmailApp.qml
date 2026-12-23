@@ -9,10 +9,14 @@ import Sailfish.Share 1.0
 import "MailLogic.js" as Logic
 import "pages"
 import "cover"
+import "sable"
+import "sable/Mail.js" as Mail
 
 ApplicationWindow {
     id: app
 
+    // SableOS's pages (sable/).
+    property bool sable: true
     property var mail: MailService
     property var draftStore: ConfigurationValue {
         key: "/apps/email/drafts"
@@ -74,7 +78,7 @@ ApplicationWindow {
     }
 
     function compose(properties) {
-        return pageStack.push(Qt.resolvedUrl("pages/MailComposePage.qml"), Object.assign({
+        return pageStack.push(Qt.resolvedUrl(sable ? "sable/ComposePage.qml" : "pages/MailComposePage.qml"), Object.assign({
             mail: mail,
             draftStore: draftStore,
             draftKey: "new-" + Date.now()
@@ -98,7 +102,7 @@ ApplicationWindow {
             return compose({
                 draftKey: drafts[0].key
             });
-        return pageStack.push(Qt.resolvedUrl("pages/DraftsPage.qml"), {
+        return pageStack.push(Qt.resolvedUrl(sable ? "sable/DraftsPage.qml" : "pages/DraftsPage.qml"), {
             app: app
         });
     }
@@ -124,10 +128,57 @@ ApplicationWindow {
 
     function openMessage(id) {
         mail.markAsRead(id, true);
-        return pageStack.push(Qt.resolvedUrl("pages/MailMessagePage.qml"), {
+        return pageStack.push(Qt.resolvedUrl(sable ? "sable/MessagePage.qml" : "pages/MailMessagePage.qml"), {
             app: app,
             messageId: id
         });
+    }
+
+    function saveDraft() {
+        const page = pageStack.currentPage;
+        if (page && page.edited === true)
+            page.persistDraft();
+    }
+
+    // The address mail of the open account comes to.
+    readonly property string ownAddress: {
+        const a = mail.accountList.find(x => String(x.id) === String(mail.currentAccountId));
+        return a ? a.address || "" : "";
+    }
+
+    // Writes a "reply", "replyAll" or "forward" to a message. Each has a draft
+    // of its own.
+    function answer(id, how) {
+        const message = mail.openMessage(id);
+        if (!message.from && !message.subject)
+            return Notices.show(qsTr("That message is no longer here"));
+        const date = message.date ? Qt.formatDateTime(message.date, Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "";
+        const text = how === "forward" ? Logic.forwardPrefill(message, date) : how === "replyAll" ? Mail.replyAll(message, date, ownAddress) : Mail.reply(message, date);
+        return compose(Object.assign({
+            draftKey: how + "-" + id
+        }, text));
+    }
+
+    function addAccount() {
+        pageStack.push(Qt.resolvedUrl("sable/AddAccountPage.qml"), {
+            app: app
+        });
+    }
+
+    function openInbox() {
+        const account = mail.accountList.find(a => String(a.id) === String(mail.currentAccountId));
+        const inbox = account ? (account.folders || []).find(f => f.kind === "inbox") : null;
+        if (inbox)
+            openFolder(account.id, inbox.id, "inbox");
+    }
+
+    // The message `by` rows after one in the open folder, or "".
+    function neighbour(id, by) {
+        const rows = latest.items;
+        for (let i = 0; i < rows.count; ++i)
+            if (String(rows.get(i).model.messageId) === id)
+                return i + by >= 0 && i + by < rows.count ? String(rows.get(i + by).model.messageId) : "";
+        return "";
     }
 
     function updateLatest() {
@@ -138,9 +189,8 @@ ApplicationWindow {
 
     appId: "email"
     onApplicationActiveChanged: {
-        const page = pageStack.currentPage as MailComposePage;
-        if (!applicationActive && page && page.edited)
-            page.persistDraft();
+        if (!applicationActive)
+            saveDraft();
     }
     onHasAccountChanged: {
         if (hasAccount)
@@ -228,7 +278,18 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? sableInbox : marathonInbox
+
+    Component {
+        id: sableInbox
+
+        SableInboxPage {
+            app: app
+        }
+    }
+    Component {
+        id: marathonInbox
+
         InboxPage {
             app: app
         }
