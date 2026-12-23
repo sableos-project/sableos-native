@@ -20,8 +20,8 @@ RUN mkdir -p /sysroot/etc/apk \
  && ln -s /sysroot/usr/lib/rustlib/aarch64-alpine-linux-musl /usr/lib/rustlib/
 
 COPY cargo-aarch64 /usr/local/bin/
-RUN printf '#!/bin/sh\nexec clang --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld "$@"\n' >/usr/local/bin/clang-aarch64 \
- && printf '#!/bin/sh\nexec clang++ --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld "$@"\n' >/usr/local/bin/clang++-aarch64 \
+RUN printf '#!/bin/sh\nexec clang --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld -Wno-unused-command-line-argument "$@"\n' >/usr/local/bin/clang-aarch64 \
+ && printf '#!/bin/sh\nexec clang++ --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld -Wno-unused-command-line-argument "$@"\n' >/usr/local/bin/clang++-aarch64 \
  && printf '[Paths]\nPrefix=/usr\nHostPrefix=/usr\nHostBinaries=lib/qt6/bin\nHostLibraryExecutables=lib/qt6/libexec\nHeaders=include/qt6\nLibraries=lib\nArchData=lib/qt6\nData=share/qt6\nSysroot=/sysroot\nSysrootifyPrefix=true\n' >/usr/local/share/qt-aarch64.conf \
  && printf '#!/bin/sh\nexec /usr/lib/qt6/bin/qmake -qtconf /usr/local/share/qt-aarch64.conf "$@"\n' >/usr/local/bin/qmake-aarch64 \
  && chmod +x /usr/local/bin/*

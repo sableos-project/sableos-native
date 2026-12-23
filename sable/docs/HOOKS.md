@@ -24,6 +24,11 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
 | `shell/qml/ui/GlyphIcon.qml` | Phosphor Light in place of Thin | The approved icon weight | No | 2026-12-23 |
+| `apps/music/MusicApp.qml` | With `sable` on, its default, the first page is Sable Media's (`apps/music/sable/`); `radio`, `center` and `recordings` for it; FM recordings are kept out of the songs | Songs, FM and online radio in one app | No | 2026-12-23 |
+| `apps/music/manifest.json`, `apps/music/CMakeLists.txt` | Named Media; may talk to the radio service and load logos; the icon fonts | Same | No | 2026-12-23 |
+| `apps/music/tests/tst_musicapp.qml`, `tst_playlistpages.qml` | `sable: false`: they test Marathon's pages | Same | No | 2026-12-23 |
+| `apps/radio/manifest.json` | Named World Radio | It is the globe of online stations; FM is in Media | No | 2026-12-23 |
+| `crates/marathon-radiod/` | `recorder.rs` with `Record`, `StopRecording`, `DeleteRecording` and `recordingSince`; `PlayOnline`; US call signs from the RDS code | FM recordings; an online station that never turns into FM | Yes | 2026-12-23 |
 | `tests/ui/stubs/MarathonOS/Shell/` | `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):

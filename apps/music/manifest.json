@@ -1,25 +1,26 @@
 {
   "manifestVersion": 1,
   "id": "music",
-  "name": "Music",
-  "description": "Play and control the music on your phone",
+  "name": "Media",
+  "description": "Your music, FM radio and online radio in one place",
   "version": "1.0.0",
   "entryPoint": "MusicApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
-  "dbus": { "own": ["org.mpris.MediaPlayer2.music"] },
-  "permissions": ["storage"],
+  "dbus": { "own": ["org.mpris.MediaPlayer2.music"], "talk": ["org.marathonos.Radio"] },
+  "permissions": ["storage", "network"],
   "permissionReasons": {
-    "storage": "Plays the music in your Music folder"
+    "storage": "Plays the music in your Music folder",
+    "network": "Shows online stations' logos"
   },
   "minShellVersion": "1.0.0",
   "protected": true,
   "categories": ["Entertainment"],
   "handlesUriSchemes": [],
   "defaultFor": ["music"],
-  "searchKeywords": ["music", "audio", "songs", "player", "playlist"],
+  "searchKeywords": ["music", "audio", "songs", "player", "playlist", "media", "radio", "fm", "station", "tuner"],
   "deepLinks": {},
   "backgroundCapabilities": ["audio-playback"],
-  "testedOn": { "widths": [540], "inputModes": ["touch", "keyboard"] },
+  "testedOn": { "widths": [540, 720], "inputModes": ["touch", "keyboard"] },
   "dataLifecycle": { "appData": "remove", "cache": "remove", "userFiles": "preserve" }
 }

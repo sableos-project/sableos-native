@@ -59,6 +59,23 @@ pub fn rds_names(ps: &str, station: &str) -> bool {
         .all(|w| name.contains(w) || joined.contains(w))
 }
 
+/// The call letters a US station's RDS code stands for (RBDS, annex D):
+/// four letters counted from KAAA and WAAA. Codes below 0x2000 are also given
+/// to networks and translators, so they name nobody.
+pub fn call_sign(pi: u16) -> Option<String> {
+    let (first, mut n) = match pi {
+        0x2000..=0x54A7 => ('K', pi - 0x1000),
+        0x54A8..=0x994F => ('W', pi - 0x54A8),
+        _ => return None,
+    };
+    let mut letters = ['A'; 3];
+    for l in letters.iter_mut().rev() {
+        *l = char::from(b'A' + u8::try_from(n % 26).ok()?);
+        n /= 26;
+    }
+    Some(std::iter::once(first).chain(letters).collect())
+}
+
 /// An RDS name as a station's name: "SUNSHINE" as "Sunshine", but short
 /// all-capital words ("RTE", "FM") are acronyms and stay.
 pub fn title_case(ps: &str) -> String {
@@ -114,5 +131,16 @@ mod tests {
         assert_eq!(title_case("RTE 2FM"), "RTE 2FM");
         assert_eq!(title_case("CLASSIC."), "Classic");
         assert_eq!(title_case("Today FM"), "Today FM");
+    }
+
+    #[test]
+    fn an_rds_code_gives_a_us_call_sign() {
+        assert_eq!(call_sign(0x54A8).as_deref(), Some("WAAA"));
+        assert_eq!(call_sign(0x994F).as_deref(), Some("WZZZ"));
+        assert_eq!(call_sign(0x54A7).as_deref(), Some("KZZZ"));
+        // 0x1000 + 10 * 676 + 4 * 26 + 23 letters after KAAA.
+        assert_eq!(call_sign(0x1000 + 6887).as_deref(), Some("KKEX"));
+        assert_eq!(call_sign(0x1694), None);
+        assert_eq!(call_sign(0xC201), None);
     }
 }

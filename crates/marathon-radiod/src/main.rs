@@ -16,6 +16,7 @@ mod library;
 mod logos;
 mod matching;
 mod mpris;
+mod recorder;
 mod route;
 mod stream;
 
@@ -38,6 +39,7 @@ use catalogue::{Catalogue, Station};
 use fm::{Fm, Rds};
 use library::Library;
 use mpris::{Player, Root};
+use recorder::Recording;
 use route::Route;
 use stream::{Event, Stream, Tx};
 
@@ -158,6 +160,9 @@ struct Radio {
     seen: HashMap<String, Station>,
     /// The list the station was played from: Next and Previous go through it.
     context: Vec<String>,
+    /// Whether the station was asked for from the internet, FM or not.
+    internet: bool,
+    recording: Option<Recording>,
     generation: u64,
     events: async_channel::Sender<(u64, Event)>,
 }
@@ -306,6 +311,11 @@ impl Radio {
             .and_then(|f| self.band.names.get(&f))
             .map_or("", |(_, ps)| ps.trim());
         put(&mut d, "rds", rds.into());
+        let call = fm
+            .filter(|_| self.country.eq_ignore_ascii_case("us"))
+            .and_then(|f| self.band.names.get(&f))
+            .and_then(|(pi, _)| matching::call_sign(*pi));
+        put(&mut d, "call", call.unwrap_or_default().into());
         put(&mut d, "favourite", self.library.is_favourite(&s.id).into());
         if s.located() {
             put(&mut d, "lat", s.lat.into());
@@ -352,6 +362,9 @@ impl Radio {
         put(&mut s, "title", self.title.as_str().into());
         put(&mut s, "artist", self.artist.as_str().into());
         put(&mut s, "scanning", self.scanning.into());
+        // Milliseconds since 1970, as QML's Date counts; 0 when not.
+        let since = self.recording.as_ref().map_or(0, |r| r.since);
+        put(&mut s, "recordingSince", since.into());
         put(&mut s, "catalogue", self.catalogue_state.into());
         if let Some(st) = &self.station {
             put(&mut s, "station", Variant::from(self.dict(st)));
@@ -367,6 +380,7 @@ impl Radio {
     }
 
     fn stop(&mut self) {
+        self.finish_recording();
         self.generation += 1;
         if let Some(Source::Fm { fm, route }) = self.source.take() {
             drop(route);
@@ -376,6 +390,27 @@ impl Radio {
         self.title.clear();
         self.artist.clear();
         self.rds = None;
+    }
+
+    /// Starts recording what FM plays.
+    fn record(&mut self) -> std::io::Result<()> {
+        if self.recording.is_some() {
+            return Ok(());
+        }
+        if self.tuner().is_none() {
+            return Err(std::io::Error::other("only FM can be recorded"));
+        }
+        let name = self.station.as_ref().map_or("", |s| s.name.as_str());
+        self.recording = Some(Recording::start(self.frequency, name)?);
+        Ok(())
+    }
+
+    fn finish_recording(&mut self) {
+        if let Some(r) = self.recording.take() {
+            if let Err(e) = r.finish() {
+                log::warn("marathon-radiod", format_args!("the recording: {e}"));
+            }
+        }
     }
 
     fn pause(&mut self) {
@@ -396,6 +431,10 @@ impl Radio {
     }
 
     fn play_fm(&mut self, freq: u16, station: Station) -> std::io::Result<()> {
+        if self.tuner().is_some() && self.frequency != freq {
+            // A recording is of one station.
+            self.finish_recording();
+        }
         if let Some(fm) = self.tuner() {
             self.frequency = fm.tune(freq)?;
             self.library.played(&station);
@@ -434,7 +473,7 @@ impl Radio {
     }
 
     /// Plays station `id`: over FM when it is a local one and the aerial is
-    /// in, else from the internet.
+    /// in and `internet` was not asked for, else from the internet.
     fn play(&mut self, id: &str) -> std::io::Result<()> {
         if let Some(khz) = id.strip_prefix(FM_PREFIX) {
             let freq = fm_id(khz).ok_or_else(|| std::io::Error::other("no such FM station"))?;
@@ -444,7 +483,7 @@ impl Radio {
             .find(id)
             .ok_or_else(|| std::io::Error::other("no such station"))?;
         match self.fm_for(&station) {
-            Some(freq) if route::headset() && Path::new("/dev/fm").exists() => {
+            Some(freq) if !self.internet && route::headset() && Path::new("/dev/fm").exists() => {
                 let mut fm = station;
                 fm.codec = "FM".into();
                 self.play_fm(freq, fm)
@@ -492,6 +531,15 @@ impl Radio {
             return self.play_fm(freq, self.fm_station(freq));
         }
         Ok(())
+    }
+
+    /// Plays `id` as chosen from `list`.
+    fn choose(&mut self, id: &str, list: Vec<String>, internet: bool) -> std::io::Result<()> {
+        if !list.is_empty() {
+            self.context = list;
+        }
+        self.internet = internet;
+        self.play(id)
     }
 
     /// Runs `work` on the tuner, powering it up for the call if it is off.
@@ -610,6 +658,22 @@ impl Core {
 }
 
 struct Service(Core);
+
+impl Service {
+    /// A station from a list given before this daemon started (an update, a
+    /// restart) is looked up in the directory, outside the lock.
+    async fn know(&self, id: &str) {
+        let probe = id.to_owned();
+        let known =
+            id.starts_with(FM_PREFIX) || self.0.radio.with(move |r| r.find(&probe).is_some()).await;
+        if !known {
+            let lookup = id.to_owned();
+            if let Some(s) = blocking::unblock(move || catalogue::by_id(&lookup)).await {
+                self.0.radio.with(move |r| r.remember(&s)).await;
+            }
+        }
+    }
+}
 
 #[interface(name = "org.marathonos.Radio1")]
 impl Service {
@@ -767,25 +831,36 @@ impl Service {
     /// Plays station `id`; `list` is the list it was chosen from, which
     /// Next and Previous then go through.
     async fn play(&self, id: String, list: Vec<String>) -> fdo::Result<()> {
-        // A station from a list given before this daemon started (an update,
-        // a restart) is looked up in the directory, outside the lock.
-        let probe = id.clone();
-        let known =
-            id.starts_with(FM_PREFIX) || self.0.radio.with(move |r| r.find(&probe).is_some()).await;
-        if !known {
-            let lookup = id.clone();
-            if let Some(s) = blocking::unblock(move || catalogue::by_id(&lookup)).await {
-                self.0.radio.with(move |r| r.remember(&s)).await;
-            }
-        }
+        self.know(&id).await;
+        self.0.act(move |r| r.choose(&id, list, false)).await
+    }
+
+    /// As `Play`, but from the internet, for a person who chose an online
+    /// station, also where it is on FM.
+    async fn play_online(&self, id: String, list: Vec<String>) -> fdo::Result<()> {
+        self.know(&id).await;
+        self.0.act(move |r| r.choose(&id, list, true)).await
+    }
+
+    /// Records the FM station playing until it is stopped, paused or left.
+    async fn record(&self) -> fdo::Result<()> {
+        self.0.act(Radio::record).await
+    }
+
+    async fn stop_recording(&self) -> fdo::Result<()> {
         self.0
-            .act(move |r| {
-                if !list.is_empty() {
-                    r.context = list;
-                }
-                r.play(&id)
+            .act(|r| {
+                r.finish_recording();
+                Ok(())
             })
             .await
+    }
+
+    /// Deletes a recording, by its file name.
+    async fn delete_recording(&self, name: String) -> fdo::Result<()> {
+        blocking::unblock(move || recorder::delete(&name))
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
     /// Plays FM at `frequency` kHz.
@@ -839,6 +914,9 @@ impl Service {
     async fn scan(&self) -> fdo::Result<()> {
         self.0
             .act(|r| {
+                if r.recording.is_some() {
+                    return Err(std::io::Error::other("recording"));
+                }
                 r.scanning = true;
                 Ok(())
             })
@@ -905,6 +983,19 @@ async fn rds(core: Core, fm_started: async_channel::Receiver<()>) {
             return;
         }
         Timer::after(Duration::from_secs(1)).await;
+        let ended = core
+            .radio
+            .with(|r| {
+                let ended = r.recording.as_mut().is_some_and(Recording::ended);
+                if ended {
+                    r.finish_recording();
+                }
+                ended
+            })
+            .await;
+        if ended {
+            core.changed().await;
+        }
         let changed = core
             .radio
             .with(|r| {
@@ -1085,9 +1176,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         country: home.map_or_else(String::new, |h| h.country),
         seen: HashMap::new(),
         context: Vec::new(),
+        internet: false,
+        recording: None,
         generation: 0,
         events: tx,
     };
+    blocking::unblock(recorder::recover).await;
     let bus = io::session_bus().await?;
     let (fm_started, fm_wakes) = async_channel::bounded(1);
     let core = Core {
