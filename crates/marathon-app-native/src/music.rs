@@ -61,7 +61,12 @@ pub mod qobject {
 
 use qobject::MusicLibrary;
 
-const AUDIO: &[&str] = &["mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "wma"];
+const AUDIO: &[&str] = &[
+    "mp3", "m4a", "flac", "ogg", "opus", "wav", "aac", "wma",
+    // SableOS: the rest that FFmpeg plays: Monkey's Audio, WavPack, DSD,
+    // AIFF, Matroska and films' sound.
+    "ape", "wv", "dsf", "dff", "aif", "aiff", "oga", "mka", "ac3", "eac3", "dts",
+];
 
 #[derive(Default)]
 pub struct MusicLibraryRust {
@@ -343,6 +348,15 @@ mod tests {
             .map(|t| (t.artist.as_str(), t.album.as_str(), t.title.as_str()))
             .collect();
         assert_eq!(titles, [("Ava", "Sky", "Blue"), ("Bo", "Ice", "Cold")]);
+    }
+
+    #[test]
+    fn lossless_and_dsd_files_are_songs() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["a.ape", "b.wv", "c.dsf", "d.DFF", "e.aiff", "f.eac3"] {
+            touch(dir.path(), file);
+        }
+        assert_eq!(scan(dir.path()).len(), 6);
     }
 
     #[test]
