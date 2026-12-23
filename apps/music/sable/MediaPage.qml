@@ -27,7 +27,9 @@ Page {
     property string query
 
     readonly property bool dialShown: tab === "fm" && !stationsShown
-    readonly property bool searchable: tab === "songs" || tab === "radio" || tab === "podcasts"
+    readonly property bool searchable: tab === "songs" || tab === "radio" || shows
+    // Podcasts and audiobooks: found, followed and opened the same way.
+    readonly property bool shows: tab === "podcasts" || tab === "books"
 
     readonly property var tabs: [
         {
@@ -60,6 +62,10 @@ Page {
             name: qsTr("Podcasts")
         },
         {
+            id: "books",
+            name: qsTr("Audiobooks")
+        },
+        {
             id: "recordings",
             name: qsTr("Recordings"),
             needsTuner: true
@@ -82,7 +88,7 @@ Page {
         _found = [];
         if (tab === "starred")
             center.reloadStars();
-        else if (tab === "podcasts")
+        else if (tab === "podcasts" || tab === "books")
             center.podcasts.refresh(false);
     }
 
@@ -112,6 +118,8 @@ Page {
             return _wrap("station", query.trim().length > 1 ? _found : Media.unique(center.recents.concat(center.nearby)));
         case "podcasts":
             return _wrap("show", query.trim().length > 1 ? _found : _shows());
+        case "books":
+            return _wrap("show", query.trim().length > 1 ? _found : center.podcasts.books);
         case "recordings":
             return _wrap("recording", music.recordings);
         }
@@ -144,7 +152,7 @@ Page {
         return out;
     }
 
-    onQueryChanged: if (tab === "radio" || tab === "podcasts") {
+    onQueryChanged: if (tab === "radio" || shows) {
         _finding = query.trim().length > 1;
         findLater.restart();
     }
@@ -154,16 +162,22 @@ Page {
         interval: 350
         onTriggered: {
             const asked = page.query;
-            if (page.tab === "podcasts" && asked.trim().length > 1)
-                return page.center.podcasts.search(asked, (list, problem) => {
+            const book = page.tab === "books";
+            if (page.shows && asked.trim().length > 1) {
+                const podcasts = page.center.podcasts;
+                const mine = book ? podcasts.books.filter(b => (b.name + " " + b.author).toLowerCase().includes(asked.trim().toLowerCase())) : [];
+                (book ? podcasts.searchBooks : podcasts.search)(asked, (list, problem) => {
                     if (asked !== page.query)
                         return;
-                    page._found = list.map(s => page.center.podcasts.shows.find(f => f.feed === s.feed) || Object.assign({
-                            follow: true
-                        }, s));
+                    page._found = mine.concat(list.filter(s => !mine.some(m => m.feed === s.feed)).map(s => podcasts.all.find(f => f.feed === s.feed) || Object.assign({
+                            follow: true,
+                            book: book
+                        }, s)));
                     page._finding = false;
                     page._problem = problem;
                 });
+                return;
+            }
             if (page.tab !== "radio" || asked.trim().length < 2)
                 return;
             page.radio.search(asked, list => {
@@ -222,7 +236,8 @@ Page {
         pageStack.push(Qt.resolvedUrl("ShowPage.qml"), {
             podcasts: center.podcasts,
             feed: show.feed,
-            name: show.name
+            name: show.name,
+            book: show.book === true
         });
     }
 
@@ -347,6 +362,14 @@ Page {
                     name: center.podcasts.busy ? qsTr("Looking") : qsTr("Look again"),
                     on: center.podcasts.busy,
                     off: center.podcasts.shows.length === 0
+                }
+            ]);
+        case "books":
+            return list.concat([search,
+                {
+                    id: "songs",
+                    icon: "song",
+                    name: qsTr("Songs")
                 }
             ]);
         case "recordings":
@@ -520,6 +543,8 @@ Page {
             return qsTr("Type to search · Enter play · Space pause");
         case "podcasts":
             return qsTr("Type to find a show · Enter open · Space pause");
+        case "books":
+            return qsTr("Type to find a book · Enter open · Space pause");
         case "lists":
             return qsTr("Enter open · N new list · F star · D delete");
         case "starred":
@@ -734,7 +759,7 @@ Page {
 
             anchors.verticalCenter: parent.verticalCenter
             visible: search.text === ""
-            text: page.tab === "radio" ? qsTr("Station, genre or place") : page.tab === "podcasts" ? qsTr("Show, person or subject") : qsTr("Song, artist or album")
+            text: page.tab === "radio" ? qsTr("Station, genre or place") : page.tab === "podcasts" ? qsTr("Show, person or subject") : page.tab === "books" ? qsTr("Title or author") : qsTr("Song, artist or album")
             color: Look.muted
             font: search.font
         }
@@ -861,6 +886,12 @@ Page {
                     if (page.query.trim().length > 1)
                         return [qsTr("Nothing found"), page._problem !== "" ? page._problem : qsTr("Try a show's name, or put its feed's address here.")];
                     return page.center.podcasts.loaded ? [qsTr("No podcasts yet"), qsTr("Type a show's name to find it.")] : ["", ""];
+                case "books":
+                    if (page._finding)
+                        return [qsTr("Searching…"), ""];
+                    if (page.query.trim().length > 1)
+                        return [qsTr("Nothing found"), page._problem !== "" ? page._problem : qsTr("Try the title's first word, or the author's last name.")];
+                    return page.center.podcasts.loaded ? [qsTr("No audiobooks yet"), qsTr("Type a title or an author to find a free one at LibriVox, or put a book's files in a folder in Music/Audiobooks.")] : ["", ""];
                 case "radio":
                     if (page._finding)
                         return [qsTr("Searching…"), ""];

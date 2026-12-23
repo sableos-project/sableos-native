@@ -147,6 +147,21 @@ context.modules = [
     }
 }
 
+/// `WirePlumber`'s settings for LDAC at its highest rate, which it does not
+/// choose by itself: 990 kbit/s, and gaps where the radio cannot keep up.
+const LDAC: &str = r#"# Written by sabled from the Media app's sound page.
+monitor.bluez.rules = [
+  {
+    matches = [ { device.name = "~bluez_card.*" } ]
+    actions = { update-props = { bluez5.a2dp.ldac.quality = "hq" } }
+  }
+]
+"#;
+
+fn ldac_file() -> std::path::PathBuf {
+    marathon_rt::dirs::config().join("wireplumber/wireplumber.conf.d/80-sable-ldac.conf")
+}
+
 /// After sign-in: the equalizer as it was.
 pub async fn arm() -> Result<(), Fault> {
     let equalizer = blocking::unblock(|| service::load::<Equalizer>(FILE)).await;
@@ -237,6 +252,33 @@ impl Sound {
         )
         .await?;
         Ok(())
+    }
+
+    /// Whether LDAC headphones get its highest rate, whatever the signal.
+    async fn best_ldac(&self) -> bool {
+        service::used();
+        blocking::unblock(|| ldac_file().exists()).await
+    }
+
+    /// Changes that. Bluetooth headphones drop out for a moment.
+    async fn set_best_ldac(&self, on: bool) -> fdo::Result<()> {
+        service::used();
+        blocking::unblock(move || {
+            let file = ldac_file();
+            if on {
+                marathon_rt::fs::write_private(&file, LDAC.as_bytes())
+            } else if file.exists() {
+                std::fs::remove_file(file)
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .map_err(failed)?;
+        service::async_command(&["systemctl", "--user", "restart", "wireplumber.service"])
+            .await
+            .map(drop)
+            .map_err(failed)
     }
 
     /// Whether the equalizer is on, its preset and its ten bands in dB, as

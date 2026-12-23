@@ -68,7 +68,9 @@ M.ListItem {
         case "recording":
             return Media.duration(item.track.duration);
         case "show":
-            return item.follow ? qsTr("Follow") : item.new > 0 ? qsTr("%1 new").arg(item.new) : "";
+            if (item.book && !item.follow)
+                return item.new === 0 ? qsTr("Heard") : item.new === item.all ? "" : qsTr("%1 of %2").arg(item.all - item.new).arg(item.all);
+            return item.follow ? item.book ? qsTr("Add") : qsTr("Follow") : item.new > 0 ? qsTr("%1 new").arg(item.new) : "";
         case "album":
         case "artist":
             return item.trackCount === 1 ? qsTr("1 song") : qsTr("%1 songs").arg(item.trackCount);
@@ -134,7 +136,7 @@ M.ListItem {
         SableIcon {
             anchors.centerIn: parent
             visible: art.status !== Image.Ready && row.kind === "show"
-            name: "podcast"
+            name: row.item.book ? "books" : "podcast"
             size: 21 * row.u
             color: row.lit ? Look.ink : Look.accent
         }

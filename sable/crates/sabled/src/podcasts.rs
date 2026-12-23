@@ -1,6 +1,9 @@
 //! `org.sableos.Podcasts`: the shows the owner follows, their episodes and
 //! where the owner is in each. Shows are found in Apple's public directory,
 //! which needs no account; everything else comes from the show itself.
+//!
+//! An audiobook is a show too, its chapters in order: one of `LibriVox`'s,
+//! which has a feed for each, or a folder of files in Music/Audiobooks.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,12 +16,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zbus::{fdo, interface};
 
-use crate::reader::markup;
+use crate::reader::{book::natural, markup};
 use crate::service::{self, failed};
 use crate::{web, Fault};
 
 const FILE: &str = "podcasts.json";
 const DIRECTORY: &str = "https://itunes.apple.com/search?media=podcast&limit=40&term=";
+const LIBRIVOX: &str = "https://librivox.org/api/feed/audiobooks/?format=json&limit=30&";
+/// What an audiobook in a folder has for a feed, before the folder.
+const FOLDER: &str = "folder:";
+const SOUNDS: [&str; 9] = [
+    "mp3", "m4a", "m4b", "aac", "ogg", "opus", "mp4", "flac", "wav",
+];
 /// Episodes kept of a show, the newest.
 const KEPT: usize = 300;
 /// The longest episode saved, in bytes.
@@ -55,7 +64,9 @@ struct Show {
     checked: i64,
     /// Why it could not be read the last time, or "".
     fault: String,
-    /// The newest first.
+    /// An audiobook.
+    book: bool,
+    /// The newest first; an audiobook's in order.
     episodes: Vec<Episode>,
 }
 
@@ -68,8 +79,10 @@ struct Listed<'a> {
     author: &'a str,
     art: &'a str,
     fault: &'a str,
+    book: bool,
     /// Episodes not heard.
     new: usize,
+    all: usize,
     latest: i64,
 }
 
@@ -168,6 +181,7 @@ fn read(feed: &str) -> Result<Show, Fault> {
         about: words(&web::said(channel, "description")),
         checked: Timestamp::now().as_second(),
         fault: String::new(),
+        book: false,
         episodes,
     })
 }
@@ -176,7 +190,7 @@ impl Show {
     /// What a feed says now, with what the owner did with its episodes. Of a
     /// show followed just now only the newest episode counts as new.
     fn update(&mut self, mut now: Self) {
-        let first = self.checked == 0;
+        let first = self.checked == 0 && !now.book;
         for (n, episode) in now.episodes.iter_mut().enumerate() {
             match self.episodes.iter().find(|e| e.id == episode.id) {
                 Some(old) => {
@@ -203,6 +217,144 @@ impl Show {
 
     fn episode(&mut self, id: &str) -> Option<&mut Episode> {
         self.episodes.iter_mut().find(|e| e.id == id)
+    }
+}
+
+/// A feed of `LibriVox`'s is a book, the chapters in the order they are read.
+fn show_at(feed: &str) -> Result<Show, Fault> {
+    let mut show = read(&web::text(feed)?)?;
+    if feed.contains("://librivox.org/") || feed.contains("://www.librivox.org/") {
+        show.book = true;
+        show.episodes.reverse();
+        // One day for all of them: then the feed's own order is the book's.
+        if show
+            .episodes
+            .iter()
+            .all(|e| e.date == show.episodes[0].date)
+        {
+            show.episodes.reverse();
+        }
+    }
+    Ok(show)
+}
+
+fn is_sound(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| SOUNDS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The books in `folder`: each folder in it, and each file by itself.
+fn books_in(folder: &Path) -> Vec<(String, Show)> {
+    let mut found = Vec::new();
+    service::find(folder, 4, is_sound, &mut found);
+    let mut books: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    for file in found {
+        let of = file
+            .strip_prefix(folder)
+            .ok()
+            .and_then(|p| p.components().next())
+            .map(|first| folder.join(first));
+        books.entry(of.unwrap_or_default()).or_default().push(file);
+    }
+    let stem = |p: &Path| {
+        p.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    books
+        .into_iter()
+        .map(|(book, mut files)| {
+            files.sort_by_cached_key(|f| natural(&f.to_string_lossy()));
+            let name = if book.is_dir() {
+                book.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                stem(&book)
+            };
+            let show = Show {
+                name,
+                book: true,
+                checked: Timestamp::now().as_second(),
+                episodes: files
+                    .iter()
+                    .map(|file| Episode {
+                        id: file.to_string_lossy().into_owned(),
+                        title: stem(file),
+                        file: file.to_string_lossy().into_owned(),
+                        ..Episode::default()
+                    })
+                    .collect(),
+                ..Show::default()
+            };
+            (format!("{FOLDER}{}", book.display()), show)
+        })
+        .collect()
+}
+
+/// Takes in the audiobooks in the owner's folder, and lets go of those that
+/// are not there any more.
+fn take_books(shows: &mut Shows, folder: &Path) {
+    let books = books_in(folder);
+    shows.retain(|feed, _| !feed.starts_with(FOLDER) || books.iter().any(|(f, _)| f == feed));
+    for (feed, now) in books {
+        let show = shows.entry(feed).or_default();
+        // Its files are what it is: `update` would keep those that went.
+        show.episodes
+            .retain(|e| now.episodes.iter().any(|n| n.id == e.id));
+        show.update(now);
+    }
+}
+
+/// `LibriVox`'s answer.
+fn volumes(json: &str) -> Result<Vec<Found>, Fault> {
+    let answer: Value = serde_json::from_str(json)?;
+    let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_owned();
+    Ok(answer["books"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|book| Found {
+            feed: text(book, "url_rss"),
+            name: text(book, "title"),
+            author: book["authors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| format!("{} {}", text(a, "first_name"), text(a, "last_name")))
+                .collect::<Vec<_>>()
+                .join(", "),
+            art: String::new(),
+        })
+        .filter(|f| !f.feed.is_empty())
+        .collect())
+}
+
+/// Free audiobooks by title, and by their author's last name.
+fn search_books(words: &str) -> Result<Vec<Found>, Fault> {
+    let words = web::query(words);
+    let mut books: Vec<Found> = Vec::new();
+    let mut fault = None;
+    for by in [format!("title=%5E{words}"), format!("author={words}")] {
+        match web::text(&format!("{LIBRIVOX}{by}")).and_then(|json| volumes(&json)) {
+            Ok(more) => {
+                for book in more {
+                    if books.iter().all(|b| b.feed != book.feed) {
+                        books.push(book);
+                    }
+                }
+            }
+            // It answers 404 when it has none.
+            Err(e) if e.to_string() == web::GONE => {}
+            Err(e) => fault = Some(e),
+        }
+    }
+    match fault {
+        Some(e) if books.is_empty() => Err(e),
+        _ => Ok(books),
     }
 }
 
@@ -293,7 +445,7 @@ impl Podcasts {
         for feed in feeds {
             service::used();
             let address = feed.clone();
-            let now = blocking::unblock(move || read(&web::text(&address)?)).await;
+            let now = blocking::unblock(move || show_at(&address)).await;
             shows
                 .with(move |shows| {
                     // It may have been left in the meantime.
@@ -312,16 +464,13 @@ impl Podcasts {
     }
 }
 
-fn percent(done: u64, whole: u64) -> i32 {
-    i32::try_from((done * 100).checked_div(whole).unwrap_or(0).min(99)).unwrap_or(0)
-}
-
 #[interface(name = "org.sableos.Podcasts1")]
 impl Podcasts {
     /// The shows followed as a JSON list, the one with the newest episode
     /// first.
     async fn shows(&self) -> fdo::Result<String> {
         self.with(|shows| {
+            take_books(shows, &service::folder("MUSIC", "Music").join("Audiobooks"));
             let mut listed: Vec<Listed<'_>> = shows
                 .iter()
                 .map(|(feed, show)| Listed {
@@ -330,7 +479,9 @@ impl Podcasts {
                     author: &show.author,
                     art: &show.art,
                     fault: &show.fault,
+                    book: show.book,
                     new: show.episodes.iter().filter(|e| !e.heard).count(),
+                    all: show.episodes.len(),
                     latest: show.episodes.first().map_or(0, |e| e.date),
                 })
                 .collect();
@@ -351,7 +502,13 @@ impl Podcasts {
         self.with(move |shows| {
             let mut told: Vec<Told<'_>> = shows
                 .iter()
-                .filter(|(f, _)| feed.is_empty() || **f == feed)
+                .filter(|(f, show)| {
+                    if feed.is_empty() {
+                        !show.book
+                    } else {
+                        **f == feed
+                    }
+                })
                 .flat_map(|(feed, show)| {
                     let saving = &saving;
                     show.episodes.iter().map(move |episode| Told {
@@ -367,7 +524,9 @@ impl Podcasts {
                 })
                 .filter(|t| !feed.is_empty() || !t.episode.heard)
                 .collect();
-            told.sort_by_key(|t| std::cmp::Reverse(t.episode.date));
+            if feed.is_empty() {
+                told.sort_by_key(|t| std::cmp::Reverse(t.episode.date));
+            }
             told.truncate(KEPT);
             Ok(serde_json::to_string(&told)?)
         })
@@ -396,11 +555,22 @@ impl Podcasts {
         .map_err(failed)
     }
 
+    /// Free audiobooks with this title or author, as a JSON list like
+    /// `search`'s.
+    async fn search_books(&self, words: String) -> fdo::Result<String> {
+        service::used();
+        blocking::unblock(move || {
+            Ok::<_, Fault>(serde_json::to_string(&search_books(words.trim())?)?)
+        })
+        .await
+        .map_err(failed)
+    }
+
     /// Follows the show at `feed`, once it can be read.
     async fn follow(&self, feed: String) -> fdo::Result<()> {
         service::used();
         let address = feed.clone();
-        let now = blocking::unblock(move || read(&web::text(&address)?))
+        let now = blocking::unblock(move || show_at(&address))
             .await
             .map_err(failed)?;
         self.change(move |shows| {
@@ -411,7 +581,11 @@ impl Podcasts {
     }
 
     /// Follows it no more. What was saved of it goes too.
+    /// A folder's files are the owner's own, and stay.
     async fn leave(&self, feed: String) -> fdo::Result<()> {
+        if feed.starts_with(FOLDER) {
+            return Err(failed("this audiobook is a folder on the phone"));
+        }
         self.saving
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -436,7 +610,9 @@ impl Podcasts {
             .with(move |shows| {
                 Ok(shows
                     .iter()
-                    .filter(|(_, s)| all || s.checked < before)
+                    .filter(|(feed, _)| !feed.starts_with(FOLDER))
+                    // A book does not change.
+                    .filter(|(_, s)| !s.book && (all || s.checked < before))
                     .map(|(feed, _)| feed.clone())
                     .collect::<Vec<_>>())
             })
@@ -495,7 +671,7 @@ impl Podcasts {
                 let mut saving = saving.lock().unwrap_or_else(PoisonError::into_inner);
                 match saving.get_mut(&key) {
                     Some(now) => {
-                        *now = percent(done, whole);
+                        *now = web::percent(done, whole);
                         false
                     }
                     None => true,
@@ -522,6 +698,9 @@ impl Podcasts {
 
     /// Deletes an episode's file, or stops saving it.
     async fn drop_file(&self, feed: String, id: String) -> fdo::Result<()> {
+        if feed.starts_with(FOLDER) {
+            return Err(failed("this audiobook is a folder on the phone"));
+        }
         self.saving
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -645,6 +824,56 @@ mod tests {
     }
 
     #[test]
+    fn folders_are_audiobooks() {
+        let told = tempfile::tempdir().map_err(Fault::from).and_then(|dir| {
+            let dir = dir.path();
+            for file in [
+                "Whale/2 b.mp3",
+                "Whale/10 c.mp3",
+                "Whale/1 a.mp3",
+                "Alone.m4b",
+                "x.txt",
+            ] {
+                marathon_rt::fs::write_private(&dir.join(file), b"x")?;
+            }
+            let mut shows = Shows::default();
+            take_books(&mut shows, dir);
+            let told: Vec<_> = shows
+                .values()
+                .map(|s| {
+                    let titles: Vec<_> = s.episodes.iter().map(|e| e.title.as_str()).collect();
+                    format!("{}: {}", s.name, titles.join(","))
+                })
+                .collect();
+            assert_eq!(told, ["Alone: Alone", "Whale: 1 a,2 b,10 c"]);
+            assert!(shows.values().all(|s| s.episodes.iter().all(|e| !e.heard)));
+            // What was heard stays so; what is gone goes.
+            for show in shows.values_mut() {
+                show.episodes[0].heard = true;
+            }
+            std::fs::remove_file(dir.join("Alone.m4b"))?;
+            std::fs::remove_file(dir.join("Whale/10 c.mp3"))?;
+            take_books(&mut shows, dir);
+            Ok(shows.into_values().map(|s| s.episodes).collect::<Vec<_>>())
+        });
+        let told = told.unwrap_or_default();
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            told[0].iter().map(|e| e.heard).collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+
+    #[test]
+    fn reads_librivox() {
+        let books = volumes(
+            r#"{"books":[{"title":"Moby Dick","url_rss":"https://librivox.org/rss/1",
+            "authors":[{"first_name":"Herman","last_name":"Melville"}]}]}"#,
+        );
+        assert!(books.is_ok_and(|b| b[0].author == "Herman Melville" && b.len() == 1));
+    }
+
+    #[test]
     fn reads_the_directory() {
         let shows = found(
             r#"{"resultCount":2,"results":[
@@ -661,7 +890,5 @@ mod tests {
             file(Path::new("/none"), episode),
             Path::new("/none/One & only.mp3")
         );
-        assert_eq!(percent(50, 200), 25);
-        assert_eq!(percent(50, 0), 0);
     }
 }

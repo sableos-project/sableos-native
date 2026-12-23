@@ -1,6 +1,7 @@
 #!/bin/sh
-# Copies the files of extras.txt's packages into SYSTEM, from the arm64 tree
-# they were installed in (shell/Containerfile), with their licences' names.
+# Copies the files of extras.txt's packages, with their licences' names, and
+# the dictionary into SYSTEM, from the arm64 tree they were installed in
+# (shell/Containerfile).
 #
 #   extras.sh TREE SYSTEM
 set -eu
@@ -21,4 +22,7 @@ grep -v '^#\|^$' "$here/extras.txt" | while read -r package; do
 	apk --root "$tree" info --license "$package" | sed -n '1s/ license:$//;1h;2{H;x;s/\n/: /;p}' \
 		>>"$system/usr/share/sable/packages.txt"
 done
+mkdir -p "$system/usr/share/sable"
+cp -r "$tree/usr/share/sable/dictionary" "$system/usr/share/sable/"
+echo "WordNet 3.1: WordNet" >>"$system/usr/share/sable/packages.txt"
 cp -r "$here/files/." "$system/"

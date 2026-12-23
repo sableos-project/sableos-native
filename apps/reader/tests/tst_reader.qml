@@ -66,6 +66,8 @@ TestCase {
         property var marks: []
         property real progress: 0
         property bool paged: false
+        property string asked
+        property int parts: 0
 
         function text(n) {
             const blocks = [
@@ -127,6 +129,71 @@ TestCase {
             case "SetMarks":
                 marks = JSON.parse(values[1]);
                 return answer();
+            case "Words":
+                return answer(JSON.stringify(["chapel", "chapter", "chapters"].filter(w => w.startsWith(values[0].toLowerCase()))));
+            case "Define":
+                return answer(JSON.stringify(values[0] === "Zz" ? {
+                    word: "",
+                    senses: []
+                } : {
+                    word: "chapter",
+                    senses: [
+                        {
+                            kind: "noun",
+                            meaning: "a subdivision of a written work; usually numbered and titled",
+                            examples: ["he read a chapter every night before falling asleep"],
+                            same: []
+                        },
+                        {
+                            kind: "noun",
+                            meaning: "any distinct period in history or in a person's life",
+                            examples: ["the industrial revolution opened a new chapter in British history"],
+                            same: ["phase"]
+                        }
+                    ]
+                }));
+            case "Catalog":
+            case "SearchCatalog":
+                asked = method + " " + values.join(" ");
+                if (/broken/.test(asked))
+                    return failed("E", "this is not a catalog");
+                return answer(JSON.stringify({
+                    title: "Pier Library",
+                    search: "https://pier.example/search.xml",
+                    next: /page=2/.test(asked) ? "" : "https://pier.example/?page=2",
+                    entries: [
+                        {
+                            title: "Newest",
+                            author: "",
+                            about: "The latest books",
+                            cover: "",
+                            page: "https://pier.example/new",
+                            files: []
+                        },
+                        {
+                            title: "The Keeper",
+                            author: "Ann Example",
+                            about: "A light story, told by the one who kept the lamp.",
+                            cover: "",
+                            page: "",
+                            files: [
+                                {
+                                    url: "https://pier.example/1.epub",
+                                    kind: "epub"
+                                },
+                                {
+                                    url: "https://pier.example/1.txt",
+                                    kind: "txt"
+                                }
+                            ]
+                        }
+                    ]
+                }));
+            case "GetBook":
+                asked = values.join(" ");
+                return answer("/home/user/Books/The Keeper.epub");
+            case "Got":
+                return answer(++parts * 50);
             case "Search":
                 return answer(JSON.stringify([
                     {
@@ -165,6 +232,9 @@ TestCase {
             kept: QtObject {
                 property var value: "{}"
             }
+            catalogStore: QtObject {
+                property var value: "[]"
+            }
             service: Shelf {}
         }
     }
@@ -197,6 +267,18 @@ TestCase {
     function shot(app, name) {
         wait(400);
         grabImage(app).save(shots + "/" + name + ".png");
+    }
+
+    // One only for a look at it.
+    function picture(app, name) {
+        if (shots !== "")
+            shot(app, name);
+    }
+
+    // The page over `before`, once it is there.
+    function nextPage(app, before) {
+        tryVerify(() => app.pageStack.currentPage !== before && app.pageStack.currentPage.status === PageStatus.Active && !app.pageStack.busy);
+        return app.pageStack.currentPage;
     }
 
     function openTale(app) {
@@ -371,6 +453,96 @@ TestCase {
         tryVerify(() => list.contentHeight <= list.height + 1);
         keyClick(Qt.Key_Space);
         tryCompare(page, "chapter", 2);
+    }
+
+    function test_aWordIsLookedUp() {
+        const app = makeApp();
+        openTale(app);
+        keyClick(Qt.Key_D);
+        const page = onPage(app, "lookupPage");
+        tryVerify(() => findChild(page, "word").activeFocus);
+        verify(page.near.includes("Paragraph"));
+        verify(!page.near.includes("for"));
+        for (const c of "chapt")
+            keyClick(c);
+        // The one on the page before the dictionary's, and once.
+        compare(page.rows.map(r => r.word), ["Chapter", "chapters"]);
+        compare(page.rows[0].here, true);
+        picture(app, "reader-words");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(page.entry.word, "chapter");
+        compare(findChild(page, "rows").count, 2);
+        picture(app, "reader-meaning");
+        // Typing goes on to another.
+        keyClick("Z");
+        keyClick("z");
+        compare(page.entry, null);
+        keyClick(Qt.Key_Return);
+        compare(page.entry.senses, []);
+        compare(Reading.plain("a<b>&"), "a&lt;b&gt;&amp;");
+    }
+
+    function test_aBookComesFromACatalog() {
+        const app = makeApp();
+        const shelf = app.pageStack.currentPage;
+        keyClick(Qt.Key_Menu);
+        verify(shelf.menu.open);
+        keyClick(Qt.Key_Return);
+        const home = onPage(app, "catalogPage");
+        compare(home.rows.map(r => r.title), ["Project Gutenberg"]);
+        // One of the owner's own.
+        keyClick(Qt.Key_N);
+        const address = findChild(home, "address");
+        address.text = "broken.example";
+        keyClick(Qt.Key_Return);
+        compare(app.service.asked, "Catalog https://broken.example");
+        compare(home.problem, "this is not a catalog");
+        address.text = "pier.example";
+        keyClick(Qt.Key_Return);
+        compare(app.catalogs, [
+            {
+                title: "Pier Library",
+                url: "https://pier.example"
+            }
+        ]);
+        compare(home.problem, "");
+        picture(app, "reader-catalogs");
+        tryCompare(findChild(home, "entries"), "currentIndex", 1);
+        keyClick(Qt.Key_Return);
+        const pier = nextPage(app, home);
+        compare(pier.rows.length, 3);
+        picture(app, "reader-catalog");
+        pier.open(pier.rows[2]);
+        compare(app.service.asked, "Catalog https://pier.example/?page=2");
+        compare(pier.rows.length, 4);
+        for (const c of "keep")
+            keyClick(c);
+        keyClick(Qt.Key_Return);
+        const found = nextPage(app, pier);
+        compare(app.service.asked, "SearchCatalog https://pier.example/search.xml keep");
+        found.open(found.rows[1]);
+        const offer = onPage(app, "offerPage");
+        picture(app, "reader-offer");
+        keyClick(Qt.Key_Return);
+        compare(app.service.asked, "https://pier.example/1.epub The Keeper epub");
+        compare(offer.got, 50);
+        tryVerify(() => offer.ready);
+        keyClick(Qt.Key_Return);
+        compare(onPage(app, "bookPage").path, "/home/user/Books/The Keeper.epub");
+    }
+
+    function test_ownCatalogsCanGo() {
+        const app = makeApp();
+        app.catalogStore.value = '[{"title":"Mine","url":"https://mine.example"}]';
+        app.pageStack.currentPage.pick("catalogs");
+        const home = onPage(app, "catalogPage");
+        keyClick(Qt.Key_D);
+        compare(home.rows.length, 2);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_D);
+        compare(home.rows.length, 1);
+        compare(Reading.catalogs("junk"), []);
     }
 
     function test_anotherAppOpensABook() {

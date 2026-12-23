@@ -7,13 +7,17 @@ import "Media.js" as Media
 import "ui"
 import "ui/Look.js" as Look
 
-// A show's episodes, or with no feed the new ones of all shows.
+// A show's episodes, or with no feed the new ones of all shows; or an
+// audiobook's chapters.
 SablePage {
     id: page
 
     property var podcasts
     property string feed
     property string name
+    property bool book: false
+    // Of the owner's own files: they are not deleted here.
+    readonly property bool own: feed.startsWith("folder:")
     property var episodes: []
     property bool loaded: false
     readonly property var current: list.currentIndex >= 0 ? episodes[list.currentIndex] || null : null
@@ -28,11 +32,20 @@ SablePage {
     function load() {
         podcasts.episodes(feed, list => {
             const had = current;
+            const first = !loaded;
             episodes = list;
             loaded = true;
-            if (had)
+            // In a book, where one is.
+            if (book && first)
+                select(upNext());
+            else if (had)
                 select(list.findIndex(e => e.id === had.id));
         });
+    }
+
+    // The chapter to go on with: the first not heard.
+    function upNext() {
+        return Math.max(0, episodes.findIndex(e => !e.heard));
     }
 
     function select(index) {
@@ -70,7 +83,10 @@ SablePage {
     }
 
     function play(episode) {
-        podcasts.play(episode);
+        if (book)
+            podcasts.play(episode, episodes);
+        else
+            podcasts.play(episode);
     }
 
     function isPlaying(episode) {
@@ -86,7 +102,7 @@ SablePage {
                 key: "Enter",
                 act: () => play(episode)
             },
-            {
+            own ? null : {
                 icon: episode.file !== "" ? "delete" : episode.saving >= 0 ? "stop" : "download",
                 name: episode.file !== "" ? qsTr("Delete from phone") : episode.saving >= 0 ? qsTr("Stop saving") : qsTr("Save on phone"),
                 key: "D",
@@ -98,13 +114,12 @@ SablePage {
                 key: "H",
                 act: () => mark(episode)
             },
-            {
+            own ? null : {
                 icon: "contents",
-                name: qsTr("About this episode"),
+                name: book ? qsTr("About this chapter") : qsTr("About this episode"),
                 key: "I",
                 act: () => notes(episode)
-            }
-        ] : [];
+            }] : [];
         menu.show(episode ? episode.title : name, items.concat([
             {
                 icon: "speed",
@@ -112,15 +127,14 @@ SablePage {
                 key: "S",
                 act: () => podcasts.stepSpeed(podcasts.speed >= 2 ? -5 : 1)
             },
-            {
+            book ? null : {
                 icon: "refresh",
                 name: qsTr("Look for new episodes"),
                 key: "R",
                 act: () => podcasts.refresh(true)
-            },
-            feed !== "" ? {
+            }, feed !== "" && !own ? {
                 icon: "close",
-                name: qsTr("Stop following"),
+                name: book ? qsTr("Remove this book") : qsTr("Stop following"),
                 act: leave
             } : null]));
     }
@@ -128,7 +142,7 @@ SablePage {
     function leave() {
         const podcasts = page.podcasts;
         const feed = page.feed;
-        Remorse.popupAction(page, qsTr("No longer following"), () => {
+        Remorse.popupAction(page, book ? qsTr("Removing the book") : qsTr("No longer following"), () => {
             podcasts.leave(feed);
             if (page.status === PageStatus.Active)
                 pageStack.pop();
@@ -136,12 +150,12 @@ SablePage {
     }
 
     function detail(episode) {
-        const parts = [episode.date > 0 ? Qt.formatDate(new Date(episode.date * 1000), "d MMM") : ""];
+        const parts = [!book && episode.date > 0 ? Qt.formatDate(new Date(episode.date * 1000), "d MMM") : ""];
         if (feed === "")
             parts.unshift(episode.show);
         if (episode.saving >= 0)
             parts.push(qsTr("saving %1%").arg(episode.saving));
-        else if (episode.file !== "")
+        else if (episode.file !== "" && !own)
             parts.push(qsTr("on phone"));
         return Media.joined(parts);
     }
@@ -168,7 +182,7 @@ SablePage {
             if (podcasts.track)
                 podcasts.player.toggle();
             else if (episodes.length > 0)
-                play(current || episodes[0]);
+                play(current || episodes[book ? upNext() : 0]);
             return true;
         case Qt.Key_Left:
             podcasts.skip(-15);
@@ -180,20 +194,23 @@ SablePage {
             podcasts.stepSpeed(event.modifiers & Qt.ShiftModifier ? -1 : 1);
             return true;
         case Qt.Key_R:
-            podcasts.refresh(true);
+            if (!book)
+                podcasts.refresh(true);
             return true;
         }
         if (!current || event.isAutoRepeat)
             return false;
         switch (event.key) {
         case Qt.Key_D:
-            swap(current);
+            if (!own)
+                swap(current);
             return true;
         case Qt.Key_H:
             mark(current);
             return true;
         case Qt.Key_I:
-            notes(current);
+            if (!own)
+                notes(current);
             return true;
         }
         return false;
@@ -278,7 +295,7 @@ SablePage {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        text: qsTr("Enter play · D save · H heard · I about · Left/Right skip · S speed")
+        text: page.own ? qsTr("Enter play · H heard · Left/Right skip · S speed") : qsTr("Enter play · D save · H heard · I about · Left/Right skip · S speed")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * page.u

@@ -409,6 +409,75 @@ TestCase {
         compare(app.player.media.playbackRate, 1);
     }
 
+    function test_audiobooks() {
+        const service = podcasts();
+        const feed = "folder:/home/user/Music/Audiobooks/Whale";
+        const chapter = (n, more) => Object.assign(episode(n), {
+                feed: feed,
+                show: "Whale",
+                title: "Chapter " + (n + 1),
+                url: "",
+                file: "/home/user/Music/Audiobooks/Whale/" + n + ".mp3",
+                date: 0
+            }, more);
+        service.answers = Object.assign({}, service.answers, {
+            Shows: JSON.stringify([
+                {
+                    feed: feed,
+                    name: "Whale",
+                    author: "",
+                    art: "",
+                    fault: "",
+                    book: true,
+                    new: 2,
+                    all: 3,
+                    latest: 0
+                }
+            ]),
+            Episodes: JSON.stringify([chapter(0, {
+                    heard: true
+                }), chapter(1, {
+                    place: 60
+                }), chapter(2)]),
+            SearchBooks: JSON.stringify([
+                {
+                    feed: "https://librivox.org/rss/1",
+                    name: "Whales of the North",
+                    author: "Someone",
+                    art: ""
+                }
+            ])
+        });
+        app.openRoute("/books");
+        compare(page.tab, "books");
+        compare(page.rows.length, 1);
+        compare(app.center.podcasts.shows.length, 0);
+        shot("audiobooks");
+        page.open(page.rows[0], 0);
+        const show = current("showPage");
+        compare(findChild(show, "episodes").currentIndex, 1);
+        shot("chapters");
+        // Its files are the owner's own.
+        keyClick(Qt.Key_D);
+        verify(!service.calls.some(c => c.startsWith('"DropFile"')));
+        keyClick(Qt.Key_Return);
+        compare(app.center.now.title, "Chapter 2");
+        app.player.shuffle = true;
+        app.player.repeatMode = "one";
+        app.player.media.mediaStatus = MediaPlayer.EndOfMedia;
+        compare(app.center.now.title, "Chapter 3");
+        app.player.media.mediaStatus = MediaPlayer.LoadedMedia;
+        app.player.media.mediaStatus = MediaPlayer.EndOfMedia;
+        compare(app.center.now.title, "Chapter 3");
+        verify(!app.player.playing);
+        app.pageStack.pop();
+        current("mediaPage");
+        for (const c of "whale")
+            keyClick(c);
+        tryVerify(() => page.rows.length === 2);
+        compare(page.rows.map(r => !!r.item.follow), [false, true]);
+    }
+
     function test_findingAPodcast() {
         const service = podcasts();
         page.show("podcasts");

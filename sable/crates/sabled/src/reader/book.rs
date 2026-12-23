@@ -182,7 +182,7 @@ fn is_image(name: &str) -> bool {
 }
 
 /// "page 10" after "page 9".
-fn natural(name: &str) -> Vec<(String, u64)> {
+pub fn natural(name: &str) -> Vec<(String, u64)> {
     let mut parts = Vec::new();
     let (mut word, mut number) = (String::new(), String::new());
     for c in name.to_lowercase().chars() {

@@ -29,8 +29,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
 | `shell/qml/ui/GlyphIcon.qml` | Phosphor Light in place of Thin | The approved icon weight | No | 2026-12-23 |
-| `apps/music/MusicApp.qml` | With `sable` on, its default, the first page is Sable Media's (`apps/music/sable/`); `radio`, `center` and `recordings` for it; FM recordings are kept out of the songs | Songs, FM and online radio in one app | No | 2026-12-23 |
-| `apps/music/Player.qml` | `rate`, `resumeAt()`, and a track's own `art` | Podcasts: their speed, place and picture | No | 2026-12-23 |
+| `apps/music/MusicApp.qml` | With `sable` on, its default, the first page is Sable Media's (`apps/music/sable/`); `radio`, `center`, `recordings` and `openRoute()` for it; FM recordings are kept out of the songs | Songs, FM and online radio in one app | No | 2026-12-23 |
+| `apps/music/Player.qml` | `rate`, `resumeAt()`, a track's own `art`, and `ended` | Podcasts: their speed, place and picture, and an audiobook's next chapter | No | 2026-12-23 |
 | `apps/music/manifest.json`, `apps/music/CMakeLists.txt` | Named Media; may talk to the radio, podcast and sound services and load logos; the icon fonts | Same | No | 2026-12-23 |
 | `apps/music/tests/tst_musicapp.qml`, `tst_playlistpages.qml` | `sable: false`: they test Marathon's pages | Same | No | 2026-12-23 |
 | `apps/radio/manifest.json` | Named World Radio | It is the globe of online stations; FM is in Media | No | 2026-12-23 |

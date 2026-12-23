@@ -23,6 +23,11 @@ ApplicationWindow {
         key: "/apps/reader/look"
         defaultValue: "{}"
     }
+    property QtObject catalogStore: ConfigurationValue {
+        key: "/apps/reader/catalogs"
+        defaultValue: "[]"
+    }
+    readonly property var catalogs: Reading.catalogs(catalogStore.value)
     readonly property var look: Reading.look(kept.value)
 
     function refresh() {
@@ -37,6 +42,11 @@ ApplicationWindow {
     }
     function setLook(key, value) {
         kept.value = Reading.changed(look, key, value);
+    }
+
+    // Audiobooks play in Media, with the headphones' keys and the lock screen.
+    function listen() {
+        Navigation.launchAppWithRoute("music", "/books", "{}");
     }
 
     // A file another app opens: Files, or a print in Print To Go.

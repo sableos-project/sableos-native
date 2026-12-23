@@ -2,7 +2,9 @@
 //! chapter at a time, and where the owner is in each. The Reader itself sees
 //! none of the owner's files: pictures it shows are put in its cache.
 
-mod book;
+pub mod book;
+mod catalog;
+mod dictionary;
 pub mod markup;
 pub mod text;
 
@@ -348,6 +350,16 @@ fn around(text: &str, words: &str) -> Option<String> {
 
 struct Reader(Shared<Shelf>);
 
+/// What `work` finds, as JSON, while the books stay free.
+async fn answer<R: Serialize + Send + 'static>(
+    work: impl FnOnce() -> Result<R, Fault> + Send + 'static,
+) -> fdo::Result<String> {
+    service::used();
+    blocking::unblock(move || Ok::<_, Fault>(serde_json::to_string(&work()?)?))
+        .await
+        .map_err(failed)
+}
+
 impl Reader {
     async fn on<R: Send + 'static>(
         &self,
@@ -393,6 +405,44 @@ impl Reader {
             shelf.keep(&path, |kept| kept.marks = marks)
         })
         .await
+    }
+
+    /// What `word` means, as JSON: the word as the dictionary has it, or "",
+    /// and its senses.
+    async fn define(&self, word: String) -> fdo::Result<String> {
+        answer(move || dictionary::define(Path::new(dictionary::FOLDER), &word)).await
+    }
+
+    /// The dictionary's words that begin with `start`, as a JSON list.
+    async fn words(&self, start: String) -> fdo::Result<String> {
+        answer(move || dictionary::like(Path::new(dictionary::FOLDER), &start)).await
+    }
+
+    /// A page of an online catalog, as JSON.
+    async fn catalog(&self, url: String) -> fdo::Result<String> {
+        answer(move || catalog::page(&url)).await
+    }
+
+    /// What a catalog has for `words`; `at` is its page's `search`.
+    async fn search_catalog(&self, at: String, words: String) -> fdo::Result<String> {
+        answer(move || catalog::search(&at, &words)).await
+    }
+
+    /// Begins to take a catalog's book into Books. The file it will be.
+    async fn get_book(&self, url: String, title: String, kind: String) -> fdo::Result<String> {
+        service::used();
+        let folder = marathon_rt::dirs::home().join("Books");
+        blocking::unblock(move || catalog::get(&folder, url, &title, &kind))
+            .await
+            .map_err(failed)
+    }
+
+    /// How much of that file has come in, in percent.
+    async fn got(&self, file: String) -> fdo::Result<i32> {
+        service::used();
+        blocking::unblock(move || catalog::got(Path::new(&file)))
+            .await
+            .map_err(failed)
     }
 
     /// Where `words` are, as a JSON list of chapter, block and text.

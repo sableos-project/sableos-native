@@ -194,7 +194,7 @@ SablePage {
 
     function mark() {
         const at = place();
-        const words = ((blocks[at.block] || {}).text || "").replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+        const words = Reading.bare((blocks[at.block] || {}).text || "");
         const next = markHere >= 0 ? marks.filter((m, i) => i !== markHere) : marks.concat([Object.assign(at, {
                 text: words.slice(0, 120)
             })]).sort((a, b) => a.chapter - b.chapter || a.block - b.block);
@@ -210,6 +210,15 @@ SablePage {
         pageStack.push(Qt.resolvedUrl("PlacesPage.qml"), {
             reader: page,
             view: view
+        });
+    }
+
+    // The dictionary, with the words on the page at hand.
+    function lookUp() {
+        const last = list.indexAt(1, list.contentY + list.height - 2);
+        pageStack.push(Qt.resolvedUrl("LookupPage.qml"), {
+            app: app,
+            near: paged ? [] : Reading.wordsOf(blocks.slice(place().block, last < 0 ? undefined : last + 1))
         });
     }
 
@@ -276,7 +285,13 @@ SablePage {
                 icon: "search",
                 name: qsTr("Search in the book (S)"),
                 act: () => openList("search")
-            }, paged ? {
+            },
+            {
+                icon: "dictionary",
+                name: qsTr("Look up a word (D)"),
+                act: lookUp
+            },
+            paged ? {
                 icon: "switch",
                 name: zoom === 0 ? qsTr("As wide as the screen") : qsTr("The whole page"),
                 act: () => zoom = zoom === 0 ? 1 : 0
@@ -345,6 +360,9 @@ SablePage {
             return true;
         case Qt.Key_B:
             toEnd();
+            return true;
+        case Qt.Key_D:
+            lookUp();
             return true;
         case Qt.Key_M:
             mark();
