@@ -1,0 +1,47 @@
+{
+  "manifestVersion": 1,
+  "id": "reader",
+  "name": "Reader",
+  "description": "Books in EPUB, comics and plain text",
+  "version": "1.0.0",
+  "entryPoint": "ReaderApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Reader"
+    ]
+  },
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Books"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "reader",
+    "books",
+    "epub",
+    "ebook",
+    "comics",
+    "cbz",
+    "read"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}
