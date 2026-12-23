@@ -55,7 +55,7 @@ TestCase {
         property color baseColor: "#a04010"
         property bool light: true
         property string wallpaperUrl: "file:///wallpaper.jpg"
-        property real pixelRatio: 0.75
+        property real pixelRatio: 0.875
         property var published: null
 
         signal seedChanged

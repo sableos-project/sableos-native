@@ -16,6 +16,7 @@
 #
 # Env: SABLE_WORK  build folder (default ~/.cache/sable-q25)
 #      SABLE_REF   branch or commit to build (default: the Q25 branch below)
+#      SABLE_DPI   the phone's DPI (default 280, the design's; Marathon's is 240)
 set -Eeuo pipefail
 trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
 
@@ -26,6 +27,8 @@ work=${SABLE_WORK:-$HOME/.cache/sable-q25}
 # the services installed beside it.
 ref=${SABLE_REF:-origin/q25/26121101-first-slice}
 image=sable-q25-shell
+dpi=${SABLE_DPI:-280}
+[[ $dpi =~ ^[1-9][0-9]{2}$ ]] || { echo "SABLE_DPI is a number such as 280" >&2; exit 2; }
 bin=$work/build/shell/marathon-shell-bin
 
 if command -v podman >/dev/null; then
@@ -40,7 +43,7 @@ else
 fi
 
 usage() {
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 apkbuild() {
@@ -104,7 +107,7 @@ on_phone() {
 root_on_phone() {
     on_phone 'cat >/tmp/sable-phone.sh' <"$here/shell/phone.sh"
     ssh -t "${ssh_opts[@]}" "user@$phone" \
-        "\$(command -v sudo || command -v doas) sh /tmp/sable-phone.sh $1"
+        "\$(command -v sudo || command -v doas) sh /tmp/sable-phone.sh $*"
 }
 
 deploy() {
@@ -126,7 +129,7 @@ deploy() {
         echo "The copy on the phone is damaged. Nothing was changed; run deploy again." >&2
         exit 1
     fi
-    root_on_phone deploy
+    root_on_phone deploy "$dpi"
 }
 
 case "${1:-}" in

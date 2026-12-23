@@ -1,15 +1,30 @@
 #!/bin/sh
 # Runs on the phone as root, sent by q25-shell.sh: puts the copied shell over
-# the installed one with a bind mount, which a restart takes away, and goes
-# back by itself if the new shell does not stay up.
+# the installed one, at the given DPI, with bind mounts, which a restart takes
+# away. Goes back by itself if the new shell does not stay up.
 set -eu
 installed=/usr/bin/marathon-shell-bin
-ours=/var/lib/marathon/dev/marathon-shell-bin
+dev=/var/lib/marathon/dev
+ours=$dev/marathon-shell-bin
+# The Q25's session scripts, which set the screen's DPI for the shell and apps.
+sessions=/usr/libexec/marathon/q25-shell-session
 
 unmount() {
-	# Lazily: the running shell holds it.
-	while grep -q " $installed " /proc/self/mountinfo; do
-		umount -l "$installed"
+	for file in "$installed" "$sessions.gpu" "$sessions.software"; do
+		# Lazily: the running shell holds it.
+		while grep -q " $file " /proc/self/mountinfo; do
+			umount -l "$file"
+		done
+	done
+}
+
+# The session scripts with the design's DPI in place of Marathon's.
+set_dpi() {
+	for file in "$sessions.gpu" "$sessions.software"; do
+		[ -f "$file" ] || continue
+		sed "s/^export MARATHON_FORCE_DPI=.*/export MARATHON_FORCE_DPI=$1/" "$file" >"$dev/${file##*/}"
+		chmod 755 "$dev/${file##*/}"
+		mount --bind "$dev/${file##*/}" "$file"
 	done
 }
 
@@ -25,10 +40,11 @@ revert() {
 case $1 in
 deploy)
 	unmount
-	mkdir -p "${ours%/*}"
+	mkdir -p "$dev"
 	install -m 755 /tmp/marathon-shell-bin.sable "$ours"
 	rm -f /tmp/marathon-shell-bin.sable
 	mount --bind "$ours" "$installed"
+	set_dpi "$2"
 	systemctl restart greetd
 	echo "Starting the SableOS shell. Checking for 30 seconds that it stays up..."
 	sleep 15
