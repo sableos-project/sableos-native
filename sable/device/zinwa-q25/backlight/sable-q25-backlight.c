@@ -76,15 +76,17 @@ static void update(void __iomem *reg, u32 mask, u32 value)
 
 /*
  * The share of the period the light is on, out of LEVEL_MAX. The eye sees
- * light by its ratio, and the shell keeps its slider above 28% of the
- * levels, so the fourth power: 28% gives 0.6% of the light, half gives 6%.
+ * light by its ratio, so it follows the cube of the level. A 25th of the light
+ * always stays, so that no setting looks like a screen that is off: the
+ * shell's lowest, 28% of the levels, gives 6% of the light, and half 16%.
  */
 static u32 duty(u32 level)
 {
-	u64 square = (u64)level * level;
+	u32 least = LEVEL_MAX / 25;
+	u64 cube = (u64)level * level * level;
 
-	return max_t(u32, 1, div_u64(div_u64(square * square, LEVEL_MAX * LEVEL_MAX),
-				     LEVEL_MAX));
+	return least + div_u64(cube * (LEVEL_MAX - least),
+			       LEVEL_MAX * LEVEL_MAX) / LEVEL_MAX;
 }
 
 static int pwm_on(int level)
@@ -103,6 +105,8 @@ static int pwm_on(int level)
 			return ret;
 		}
 		q25.lit = true;
+		/* Rare, as the screen turns on, and all there is to go by when it stays dark. */
+		pr_info("light on, level %d\n", level);
 	}
 
 	cycles = div_u64((u64)clk_get_rate(q25.clk_main) * period_ns, NSEC_PER_SEC);
@@ -126,6 +130,7 @@ static void pwm_off(void)
 	clk_disable_unprepare(q25.clk_mm);
 	clk_disable_unprepare(q25.clk_main);
 	q25.lit = false;
+	pr_info("light off\n");
 }
 
 /* The panel driver turns the display itself on and off; its bias stays put. */
