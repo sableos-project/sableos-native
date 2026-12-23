@@ -136,7 +136,9 @@ function wordsOf(blocks) {
 
 const GUTENBERG = {
     title: qsTr("Project Gutenberg"),
-    url: "https://m.gutenberg.org/ebooks.opds/"
+    url: "https://www.gutenberg.org/ebooks.opds/",
+    // The description of its search that its pages point to is not there.
+    search: "https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}"
 };
 
 // The catalogs the owner added: [{ title, url }].

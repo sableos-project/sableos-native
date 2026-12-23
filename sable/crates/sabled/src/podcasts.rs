@@ -225,6 +225,14 @@ fn show_at(feed: &str) -> Result<Show, Fault> {
     let mut show = read(&web::text(feed)?)?;
     if feed.contains("://librivox.org/") || feed.contains("://www.librivox.org/") {
         show.book = true;
+        // "Moby Dick by Herman Melville (1819 - 1891) | LibriVox"
+        let name = show.name.trim_end_matches(" | LibriVox").to_owned();
+        if let Some((title, author)) = name.rsplit_once(" by ") {
+            show.name = title.to_owned();
+            show.author = author.split(" (").next().unwrap_or(author).to_owned();
+        } else {
+            show.name = name;
+        }
         show.episodes.reverse();
         // One day for all of them: then the feed's own order is the book's.
         if show

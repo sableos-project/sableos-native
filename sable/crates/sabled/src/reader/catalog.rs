@@ -78,13 +78,26 @@ fn entry(node: Node<'_, '_>, base: &str) -> Entry {
         .map(|b| markup::plain(&b.text))
         .collect::<Vec<_>>()
         .join("\n");
+    // Gutenberg's is a list of facts, with this among them.
+    if let Some((_, summary)) = entry.about.split_once("Summary: ") {
+        let end = [" (This is an automatically", " Reading Level:"]
+            .iter()
+            .filter_map(|after| summary.find(after))
+            .min();
+        entry.about = summary[..end.unwrap_or(summary.len())].into();
+    }
     let mut small = String::new();
     for link in web::children(node, "link") {
         let (rel, mime) = (
             link.attribute("rel").unwrap_or_default(),
             link.attribute("type").unwrap_or_default(),
         );
-        let url = web::join(base, link.attribute("href").unwrap_or_default());
+        let href = link.attribute("href").unwrap_or_default();
+        // Pictures written into the page itself are but small icons.
+        if href.starts_with("data:") {
+            continue;
+        }
+        let url = web::join(base, href);
         if let Some(way) = rel.strip_prefix("http://opds-spec.org/acquisition") {
             // Not those to buy or to borrow.
             if let Some(kind) = kind(mime).filter(|_| ["", "/open-access"].contains(&way)) {
@@ -105,6 +118,7 @@ fn entry(node: Node<'_, '_>, base: &str) -> Entry {
     entry
         .files
         .sort_by_key(|f| order.iter().position(|k| *k == f.kind));
+    entry.files.dedup_by_key(|f| f.kind);
     entry
 }
 
@@ -122,6 +136,24 @@ fn read(feed: &str, base: &str) -> Result<Page, Fault> {
             .map_or_else(String::new, |href| web::join(base, href))
     };
     let direct = link("search", is_page);
+    let mut entries: Vec<Entry> = Vec::new();
+    for now in web::children(root, "entry").map(|e| entry(e, base)) {
+        if now.page.is_empty() && now.files.is_empty() {
+            continue;
+        }
+        // Gutenberg tells of a book twice, without its pictures and with.
+        match entries.last_mut() {
+            Some(last)
+                if !now.files.is_empty()
+                    && !last.files.is_empty()
+                    && last.title == now.title
+                    && last.author == now.author =>
+            {
+                *last = now;
+            }
+            _ => entries.push(now),
+        }
+    }
     Ok(Page {
         title: web::said(root, "title"),
         search: if direct.contains("{searchTerms}") {
@@ -130,10 +162,7 @@ fn read(feed: &str, base: &str) -> Result<Page, Fault> {
             link("search", |m| m.contains("opensearch"))
         },
         next: link("next", |_| true),
-        entries: web::children(root, "entry")
-            .map(|e| entry(e, base))
-            .filter(|e| !e.page.is_empty() || !e.files.is_empty())
-            .collect(),
+        entries,
     })
 }
 
@@ -233,6 +262,12 @@ mod tests {
 <link rel="http://opds-spec.org/acquisition" href="/b/1.txt" type="text/plain; charset=utf-8"/>
 <link rel="http://opds-spec.org/acquisition/open-access" href="/b/1.epub" type="application/epub+zip"/>
 <link rel="http://opds-spec.org/acquisition" href="/b/1.mobi" type="application/x-mobipocket-ebook"/></entry>
+<entry><title>Twice</title><summary>Title: Twice Summary: A long tale. (This is an automatically generated summary.) Reading Level: 7</summary>
+<link rel="http://opds-spec.org/acquisition" href="/b/3.epub.noimages" type="application/epub+zip"/></entry>
+<entry><title>Twice</title><summary>Title: Twice Summary: A long tale. (This is an automatically generated summary.) Reading Level: 7</summary>
+<link rel="http://opds-spec.org/image/thumbnail" href="data:image/png;base64,AAAA" type="image/png"/>
+<link rel="http://opds-spec.org/acquisition" href="/b/3.epub3" type="application/epub+zip"/>
+<link rel="http://opds-spec.org/acquisition" href="/b/3.epub" type="application/epub+zip"/></entry>
 <entry><title>For sale</title>
 <link rel="http://opds-spec.org/acquisition/buy" href="/b/2.epub" type="application/epub+zip"/></entry>
 </feed>"#;
@@ -243,7 +278,7 @@ mod tests {
         assert_eq!(page.title, "Pier Library");
         assert_eq!(page.search, "https://pier.example/search.xml");
         assert_eq!(page.next, "https://pier.example/opds/index?page=2");
-        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries.len(), 3);
         assert_eq!(page.entries[0].page, "https://pier.example/opds/new.opds");
         let book = &page.entries[1];
         assert_eq!(book.author, "Ann Example");
@@ -251,6 +286,12 @@ mod tests {
         assert_eq!(book.cover, "https://pier.example/c/1s.jpg");
         let kinds: Vec<_> = book.files.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, ["epub", "txt"]);
+        // As Gutenberg has them: told twice, the second time with pictures.
+        let twice = &page.entries[2];
+        assert_eq!(twice.about, "A long tale.");
+        assert_eq!(twice.cover, "");
+        assert_eq!(twice.files.len(), 1);
+        assert_eq!(twice.files[0].url, "https://pier.example/b/3.epub3");
         assert!(read("<html/>", "").is_err());
     }
 

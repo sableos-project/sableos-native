@@ -157,6 +157,27 @@ TestCase {
                 asked = method + " " + values.join(" ");
                 if (/broken/.test(asked))
                     return failed("E", "this is not a catalog");
+                if (/2701/.test(asked))
+                    return answer(JSON.stringify({
+                        title: "The Whale by Herman",
+                        search: "",
+                        next: "",
+                        entries: [
+                            {
+                                title: "The Whale",
+                                author: "Herman",
+                                about: "",
+                                cover: "",
+                                page: "",
+                                files: [
+                                    {
+                                        url: "https://pier.example/2.epub",
+                                        kind: "epub"
+                                    }
+                                ]
+                            }
+                        ]
+                    }));
                 return answer(JSON.stringify({
                     title: "Pier Library",
                     search: "https://pier.example/search.xml",
@@ -530,6 +551,27 @@ TestCase {
         tryVerify(() => offer.ready);
         keyClick(Qt.Key_Return);
         compare(onPage(app, "bookPage").path, "/home/user/Books/The Keeper.epub");
+    }
+
+    function test_gutenberg() {
+        const app = makeApp();
+        app.pageStack.currentPage.pick("catalogs");
+        const home = onPage(app, "catalogPage");
+        keyClick(Qt.Key_Return);
+        const first = nextPage(app, home);
+        for (const c of "whale")
+            keyClick(c);
+        keyClick(Qt.Key_Return);
+        const found = nextPage(app, first);
+        compare(app.service.asked, "SearchCatalog " + Reading.GUTENBERG.search + " whale");
+        // Its books are pages of their own, passed over.
+        found.open({
+            title: "The Whale",
+            page: "https://pier.example/2701.opds",
+            files: []
+        });
+        compare(onPage(app, "offerPage").book.author, "Herman");
+        compare(app.pageStack.depth, 5);
     }
 
     function test_ownCatalogsCanGo() {

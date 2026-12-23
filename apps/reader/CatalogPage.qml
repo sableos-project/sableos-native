@@ -47,8 +47,11 @@ SablePage {
         else if (url !== "")
             ask("Catalog", "s", [url]);
     }
-    onStatusChanged: if (status === PageStatus.Active && !list.activeFocus)
-        focusRow(Math.max(0, list.currentIndex))
+    onStatusChanged: if (status === PageStatus.Active) {
+        Qt.callLater(goOn);
+        if (!list.activeFocus)
+            focusRow(Math.max(0, list.currentIndex));
+    }
 
     function reason(name, words) {
         return String(words || name || qsTr("There is no connection."));
@@ -61,12 +64,13 @@ SablePage {
             const found = JSON.parse(json);
             busy = false;
             next = found.next;
-            if (!sought && found.search)
+            if (searchAt === "" && found.search)
                 searchAt = found.search;
             if (!name)
                 name = found.title;
             const at = entries.length;
             entries = entries.concat(found.entries);
+            Qt.callLater(goOn);
             if (status === PageStatus.Active && !search.shown)
                 Qt.callLater(() => focusRow(at));
         }, (name, words) => {
@@ -101,7 +105,16 @@ SablePage {
                 app: app,
                 url: entry.page || entry.url,
                 name: entry.title,
-                searchAt: searchAt
+                searchAt: entry.search || searchAt
+            });
+    }
+
+    // A page that is all about one book gives way to that book.
+    function goOn() {
+        if (status === PageStatus.Active && !home && next === "" && entries.length === 1 && entries[0].files.length > 0)
+            pageStack.replace(Qt.resolvedUrl("OfferPage.qml"), {
+                app: app,
+                book: entries[0]
             });
     }
 
