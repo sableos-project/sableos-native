@@ -10,7 +10,7 @@ Item {
 
     readonly property bool haveWayland: HAVE_WAYLAND
     // TaskCard's cover corners.
-    readonly property real coverRadius: Silica.Theme.paddingMedium
+    readonly property real coverRadius: SableLook.on ? 0 : Silica.Theme.paddingMedium
     // Whether this page is the one on screen. `visible` cannot answer that:
     // a MarathonPageView delegate is translated off screen rather than
     // hidden, so it stays true from creation to destruction. Defaults true
@@ -116,6 +116,15 @@ Item {
         }
     }
 
+    SableHomeHeader {
+        id: sableHeader
+
+        x: SableLook.dp(14)
+        y: SableLook.dp(4)
+        width: parent.width - 2 * x
+        visible: SableLook.on && Tasks.taskCount > 0
+    }
+
     // No open apps: the lock screen's clock, in the same place.
     LockClock {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -137,12 +146,14 @@ Item {
     GridView {
         id: taskGrid
 
+        objectName: "taskGrid"
+
         // Two cards a row, as BB10's active frames, filling their cells;
         // pages scroll vertically. Two rows a page, three where two would
         // make the cards taller than 1.4 times their width. The gap between
         // cards and at the edges is paddingMedium.
         readonly property real gap: Silica.Theme.paddingMedium
-        readonly property real bannerHeight: Silica.Theme.iconSizeSmall + 2 * Silica.Theme.paddingSmall
+        readonly property real bannerHeight: SableLook.on ? SableLook.dp(30) : Silica.Theme.iconSizeSmall + 2 * Silica.Theme.paddingSmall
         readonly property int pageRows: height > 1.4 * width ? 3 : 2
         readonly property int rows: Math.ceil(count / 2)
         readonly property int pages: Math.max(1, Math.ceil(rows / pageRows))
@@ -170,6 +181,7 @@ Item {
 
         anchors.fill: parent
         anchors.margins: gap / 2
+        anchors.topMargin: sableHeader.visible ? sableHeader.y + sableHeader.height : gap / 2
         anchors.bottomMargin: Constants.bottomBarHeight + gap / 2
         cellWidth: Math.floor(width / 2)
         cellHeight: Math.floor(height / pageRows)

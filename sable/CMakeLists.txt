@@ -1,0 +1,25 @@
+# SableOS Native's part of the CMake build. Registered from the root
+# CMakeLists.txt by one hook line (sable/docs/HOOKS.md), so Marathon's CTest
+# run also runs SableOS tests and its test-reachability lint can see them.
+
+if(BUILD_TESTING)
+    set(_sable_cargo_flags --locked)
+    if(MARATHON_CARGO_OFFLINE)
+        list(APPEND _sable_cargo_flags --offline)
+    endif()
+    add_test(NAME Sable_Crates
+        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/sable-cargo"
+                "${MARATHON_CARGO}" test --workspace ${_sable_cargo_flags}
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/crates")
+endif()
+
+# The shell's look and navigation. Needs Keel's Silica, as Marathon's QML
+# suites do (tests/CMakeLists.txt, configured after this file).
+if(BUILD_TESTING)
+    find_path(SABLE_SILICA_QMLDIR Sailfish/Silica/qmldir
+        PATHS ${KEEL_QML} $ENV{KEEL_QML} /usr/lib/qt6/qml /usr/lib64/qt6/qml NO_DEFAULT_PATH)
+    if(SABLE_SILICA_QMLDIR)
+        add_test(NAME Sable_ShellQml COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/shell/tests/run.sh)
+        set_tests_properties(Sable_ShellQml PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
+    endif()
+endif()

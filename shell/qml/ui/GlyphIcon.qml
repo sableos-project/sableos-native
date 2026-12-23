@@ -19,7 +19,7 @@ Text {
     property string weight: "thin"
 
     text: Phosphor.Glyphs[name] || ""
-    font.family: weight === "bold" ? MTypography.iconFontBold : MTypography.iconFontThin
+    font.family: weight === "bold" ? MTypography.iconFontBold : SableLook.on ? SableLook.iconFont : MTypography.iconFontThin
     font.pixelSize: size
 
     color: MColors.textPrimary

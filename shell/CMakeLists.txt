@@ -249,6 +249,7 @@ set(QML_FILES
     qml/core/PinKeys.js
     qml/core/LauncherGrid.js
 )
+include(${CMAKE_SOURCE_DIR}/sable/shell/SableShell.cmake)
 
 set(JSON_FILES
     qml/keyboard/Layouts/languages/en_US.json
@@ -427,7 +428,7 @@ qt6_add_qml_module(marathon-shell
         src/components/windowtextureitem.h
         src/services/inputcontext.cpp
         src/services/inputcontext.h
-    RESOURCES ${JSON_FILES} ${UI_RESOURCES}
+    RESOURCES ${JSON_FILES} ${UI_RESOURCES} ${SABLE_UI_RESOURCES}
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/shell/qml/MarathonOS/Shell
 )
 
