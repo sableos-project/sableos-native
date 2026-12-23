@@ -60,6 +60,9 @@ QtObject {
     property var prioritySenders: _storedPriority()
 
     function _storedPriority() {
+        // The PIN pad before /home is unlocked has no settings.
+        if (Constants.noSession)
+            return [];
         try {
             const senders = JSON.parse(SettingsManagerCpp.get("sable/hubPriority", "[]"));
             return Array.isArray(senders) ? senders : [];
