@@ -65,7 +65,7 @@ Page {
         target: Qt.application
 
         function onStateChanged() {
-            if (Qt.application.state === Qt.ApplicationActive && page.runState === "running")
+            if (Application.state === Qt.ApplicationActive && page.runState === "running")
                 AndroidApps.loadGoogleServices();
         }
     }
@@ -98,6 +98,7 @@ Page {
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         PullDownMenu {
             objectName: "pulley"
@@ -160,7 +161,7 @@ Page {
                 bottomPadding: Theme.paddingMedium
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 text: qsTr("Android apps start when you open one. Pull down to start them now.")
             }
             TextSwitch {

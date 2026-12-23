@@ -9,6 +9,7 @@
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import Shipwright.Reef 1.0
 
 Dialog {
@@ -42,7 +43,7 @@ Dialog {
                 bottomPadding: Theme.paddingMedium
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 text: qsTr("Paste the licence from your purchase email. Reef checks it on this phone and sends nothing.")
             }
 

@@ -7,21 +7,30 @@ import Sailfish.Silica 1.0 as Silica
 import Marathon.Silica 1.0 as Silica
 import "../core/Agenda.js" as Agenda
 import "../core/Clock.js" as Clock
+import "../ui/PhosphorGlyphs.js" as Phosphor
 
 // The Hub: today's date and calendar agenda,
 // then the notifications by day, on the lightly frosted ambience. Like
-// BB10's Hub it narrows to one source, here with a row of filter chips.
+// BB10's Hub it narrows to one source, here with a row of filter chips, or
+// on a tablet a rail of sources beside the list.
 Rectangle {
     id: hub
 
     property bool isInPeekMode: false
     // Peeking over the screen, what it frosts, bottom to top; empty, the ambience.
-    property list<Item> backdrops
+    property var backdrops: []
+    // As a page, it frosts only while on screen.
+    property bool frostShown: true
     property var agenda: []
     // An app id narrows the list to that app; "" shows everything.
     property string filterApp: ""
+    // Only what hasn't been read; with filterApp, that app's.
+    property bool unreadOnly: false
     // The apps with notifications, newest first: { app, label, unread }.
     property var sources: []
+    readonly property bool hasRead: NotificationService.count > sources.reduce((n, s) => n + s.unread, 0)
+    // Wide enough for the sources to stay beside the list.
+    readonly property bool showRail: !isInPeekMode && width >= 680 * Constants.scaleFactor && (sources.length > 1 || hasRead || unreadOnly)
 
     function refreshSources() {
         const apps = NotificationService.sources();
@@ -69,7 +78,7 @@ Rectangle {
                 events = [];
             }
         }
-        hub.agenda = Agenda.forDay(events, new Date());
+        hub.agenda = Agenda.forDay(events.concat(CalendarEventsClient.events), new Date());
     }
 
     onVisibleChanged: {
@@ -78,6 +87,7 @@ Rectangle {
             list.atTop = true;
             refreshAgenda();
             WeatherClient.refresh();
+            CalendarEventsClient.refresh();
         } else {
             dismissOverlay();
         }
@@ -86,6 +96,13 @@ Rectangle {
         refreshAgenda();
         WeatherClient.refresh();
         refreshSources();
+    }
+
+    Connections {
+        target: CalendarEventsClient
+        function onEventsChanged() {
+            hub.refreshAgenda();
+        }
     }
 
     Connections {
@@ -106,7 +123,10 @@ Rectangle {
         function onCountChanged() {
             Qt.callLater(hub.refreshSources);
         }
-        function onModelReset() {
+        function onRowsInserted() {
+            Qt.callLater(hub.refreshSources);
+        }
+        function onRowsRemoved() {
             Qt.callLater(hub.refreshSources);
         }
         function onDataChanged() {
@@ -118,11 +138,29 @@ Rectangle {
         id: shownNotifications
 
         model: NotificationService
-        filters: ValueFilter {
-            roleName: "appId"
-            value: hub.filterApp
-            enabled: hub.filterApp !== ""
-        }
+        filters: [
+            ValueFilter {
+                roleName: "appId"
+                value: hub.filterApp
+                enabled: hub.filterApp !== ""
+            },
+            ValueFilter {
+                roleName: "isRead"
+                value: false
+                enabled: hub.unreadOnly
+            }
+        ]
+        // Newest first; the same second, the later one first.
+        sorters: [
+            RoleSorter {
+                roleName: "timestamp"
+                sortOrder: Qt.DescendingOrder
+            },
+            RoleSorter {
+                roleName: "id"
+                sortOrder: Qt.DescendingOrder
+            }
+        ]
     }
 
     // clickNotification opens the sender's app, if one is installed.
@@ -135,17 +173,64 @@ Rectangle {
 
     signal closed
 
-    // The ambience, or the screen it peeks over, frosted.
+    // The trackpad's selection: a row, -1 for none.
+    property int selected: -1
+
+    // One step of the trackpad down the rows. The first only shows the
+    // selection; a step right returns 1 for the page view to move on, else 0.
+    function trackpadStep(dx, dy) {
+        if (dx > 0)
+            return dx;
+        if (list.count === 0)
+            return 0;
+        if (selected < 0 || selected >= list.count) {
+            selected = Math.max(0, list.indexAt(list.width / 2, list.contentY + list.height / 4));
+            list.positionViewAtIndex(selected, ListView.Contain);
+            return 0;
+        }
+        const next = Math.max(0, Math.min(list.count - 1, selected + dy));
+        if (next !== selected) {
+            selected = next;
+            list.positionViewAtIndex(next, ListView.Contain);
+            HapticManager.light();
+        }
+        return 0;
+    }
+
+    function trackpadActivate() {
+        const row = list.itemAtIndex(selected) as MHubRow;
+        if (row === null) {
+            trackpadStep(0, 0);
+            return;
+        }
+        selected = -1;
+        row.activated();
+    }
+
+    // The screen it peeks over, frosted live, or the ambience.
     color: "transparent"
 
-    // The window's size, not the hub's: the peek animates the hub's width,
+    // Over the whole scene, sampled where the Hub lies, so it stays put
+    // while the peek slides and widens the Hub.
+    FrostedBackdrop {
+        id: frost
+
+        anchors.fill: parent
+        visible: supported && hub.backdrops.length > 0 && hub.frostShown
+        sources: hub.backdrops
+        region: Qt.rect(0, 0, ambience.width, ambience.height)
+        light: AmbienceService.light
+        tone: ambience.tone
+    }
+
+    // The scene's size, not the hub's: the peek animates the hub's width,
     // and each new size would reload the blurred wallpaper mid-animation.
     KeelAmbienceBackground {
         id: ambience
 
-        visible: hub.backdrops.length === 0
-        width: hub.Window.width
-        height: hub.Window.height
+        visible: !frost.visible
+        width: hub.Window.contentItem ? hub.Window.contentItem.width : 0
+        height: hub.Window.contentItem ? hub.Window.contentItem.height : 0
         wallpaper: AmbienceService.wallpaperUrl
         toneOpacity: 0.4
         light: AmbienceService.light
@@ -153,21 +238,93 @@ Rectangle {
         darkest: AmbienceService.darkest
     }
 
-    Rectangle {
-        width: hub.Window.width
-        height: hub.Window.height
-        visible: hub.backdrops.length > 0
-        color: MColors.elev0
+    component RailItem: Silica.BackgroundItem {
+        id: railItem
+
+        property alias text: railLabel.text
+        property int unread: 0
+        property bool chosen: false
+
+        width: parent.width
+        Accessible.name: unread > 0 ? text + " " + unread : text
+        Accessible.selected: chosen
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.leftMargin: Silica.Theme.paddingSmall
+            anchors.rightMargin: Silica.Theme.paddingSmall
+            radius: Silica.Theme.paddingMedium
+            visible: railItem.chosen
+            color: railItem.highlightedColor
+        }
+
+        Silica.Label {
+            id: railLabel
+
+            x: Silica.Theme.horizontalPageMargin
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 2 * x - (railCount.visible ? railCount.width + Silica.Theme.paddingSmall : 0)
+            truncationMode: Silica.TruncationMode.Fade
+            color: railItem.chosen ? Silica.Theme.highlightColor : Silica.Theme.primaryColor
+        }
+        Silica.Label {
+            id: railCount
+
+            anchors.right: parent.right
+            anchors.rightMargin: Silica.Theme.horizontalPageMargin
+            anchors.verticalCenter: parent.verticalCenter
+            visible: railItem.unread > 0
+            text: railItem.unread
+            font.pixelSize: Silica.Theme.fontSizeSmall
+            color: Silica.Theme.highlightColor
+        }
     }
-    AppBackdropBlur {
-        width: hub.Window.width
-        height: hub.Window.height
-        sources: hub.backdrops
-        sourceRect: Qt.rect(0, 0, width, height)
-        blurMax: MBlur.xl
-        saturation: 0.8
-        brightness: -0.05
-        tint: Qt.rgba(0, 0, 0, 0.5)
+
+    // On a tablet the sources stay put beside the list: the same filters
+    // as the chips.
+    Flickable {
+        id: rail
+
+        objectName: "hubRail"
+        visible: hub.showRail
+        width: visible ? Math.min(hub.width * 0.3, 4 * Silica.Theme.itemSizeLarge) : 0
+        height: parent.height
+        topMargin: Constants.statusBarHeight + Silica.Theme.paddingLarge
+        contentHeight: railColumn.height
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+
+        Column {
+            id: railColumn
+
+            width: rail.width
+
+            RailItem {
+                objectName: "railUnread"
+                text: qsTr("Unread")
+                chosen: hub.unreadOnly
+                onClicked: hub.unreadOnly = !hub.unreadOnly
+            }
+            RailItem {
+                text: qsTr("All")
+                chosen: hub.filterApp === ""
+                onClicked: hub.filterApp = ""
+            }
+            Repeater {
+                objectName: "railSources"
+                model: hub.showRail ? hub.sources.length : 0
+
+                RailItem {
+                    required property int index
+                    readonly property var source: hub.sources[index]
+
+                    text: source?.label ?? ""
+                    unread: source?.unread ?? 0
+                    chosen: hub.filterApp === source?.app
+                    onClicked: hub.filterApp = chosen ? "" : source.app
+                }
+            }
+        }
     }
 
     Silica.SilicaListView {
@@ -175,6 +332,7 @@ Rectangle {
 
         objectName: "hubList"
         anchors.fill: parent
+        anchors.leftMargin: rail.width
         clip: true
         model: shownNotifications
         spacing: 0
@@ -189,6 +347,8 @@ Rectangle {
         // row and would push the date out of view.
         property bool atTop: true
         onMovementEnded: atTop = atYBeginning
+        // A touch scroll puts the trackpad's selection away.
+        onMovementStarted: hub.selected = -1
         onOriginYChanged: if (atTop)
             Qt.callLater(() => list.contentY = list.originY)
 
@@ -207,13 +367,13 @@ Rectangle {
         displaced: Transition {
             NumberAnimation {
                 property: "y"
-                duration: MMotion.moderate
+                duration: MMotion.ms(MMotion.moderate)
                 easing.type: Easing.OutCubic
             }
             NumberAnimation {
                 property: "opacity"
                 to: 1
-                duration: MMotion.moderate
+                duration: MMotion.ms(MMotion.moderate)
                 easing.type: Easing.OutCubic
             }
         }
@@ -226,6 +386,8 @@ Rectangle {
         }
 
         Silica.PullDownMenu {
+            // The status bar is drawn over the Hub's top.
+            topInset: Constants.statusBarHeight
             visible: list.count > 0
 
             Silica.MenuItem {
@@ -303,19 +465,27 @@ Rectangle {
             }
 
             // BB10's account list as chips: one per app, with what is
-            // unread. Only when there is more than one app to choose from.
+            // unread, after Unread. Only when there is something to choose.
             Flickable {
                 objectName: "hubFilters"
                 width: parent.width + Silica.Theme.horizontalPageMargin
                 height: Silica.Theme.itemSizeExtraSmall
                 contentWidth: chips.width
                 flickableDirection: Flickable.HorizontalFlick
-                boundsBehavior: Flickable.StopAtBounds
+                boundsBehavior: Flickable.DragAndOvershootBounds
                 clip: true
-                visible: hub.sources.length > 1
+                visible: !hub.showRail && (hub.sources.length > 1 || hub.hasRead || hub.unreadOnly)
 
                 Row {
                     id: chips
+
+                    Silica.FilterChip {
+                        objectName: "unreadChip"
+                        text: qsTr("Unread")
+                        checked: hub.unreadOnly
+                        automaticCheck: false
+                        onClicked: hub.unreadOnly = !hub.unreadOnly
+                    }
 
                     Silica.FilterChip {
                         text: qsTr("All")
@@ -324,16 +494,21 @@ Rectangle {
                         onClicked: hub.filterApp = ""
                     }
 
+                    // By count: a new count or name updates the chips, where a
+                    // new array would make every one again on each notification.
                     Repeater {
-                        model: hub.sources
+                        objectName: "hubChips"
+                        model: hub.sources.length
 
                         Silica.FilterChip {
-                            required property var modelData
+                            required property int index
+                            // Gone a moment before the chip is, as an app leaves.
+                            readonly property var source: hub.sources[index]
 
-                            text: modelData.unread > 0 ? modelData.label + " " + modelData.unread : modelData.label
-                            checked: hub.filterApp === modelData.app
+                            text: source?.unread > 0 ? source.label + " " + source.unread : source?.label ?? ""
+                            checked: hub.filterApp === source?.app
                             automaticCheck: false
-                            onClicked: hub.filterApp = checked ? "" : modelData.app
+                            onClicked: hub.filterApp = checked ? "" : source.app
                         }
                     }
                 }
@@ -342,8 +517,9 @@ Rectangle {
             // Only when there is nothing at all: one quiet line.
             Silica.Label {
                 width: parent.width
-                visible: hub.agenda.length === 0 && list.count === 0
-                text: qsTr("Nothing new")
+                objectName: "hubEmpty"
+                visible: list.count === 0 && (hub.unreadOnly || hub.agenda.length === 0)
+                text: hub.unreadOnly ? qsTr("Nothing unread") : qsTr("Nothing new")
                 color: Silica.Theme.secondaryColor
                 font.pixelSize: Silica.Theme.fontSizeSmall
             }
@@ -376,12 +552,17 @@ Rectangle {
             // marked each row with its service.
             readonly property bool fromPerson: ["messages", "phone", "call", "email", "mail"].indexOf(appKey) >= 0
             // AppModel.count: look again once the apps have loaded.
-            readonly property string appIcon: fromPerson || AppModel.count === 0 ? "" : (AppModel.findById(appKey).icon || "")
+            // By the id as given: Flatpak ids have capitals (org.gnome.Fractal).
+            readonly property string appIcon: fromPerson || AppModel.count === 0 ? "" : (AppModel.findById(String(appId || "")).icon || "")
 
+            selected: index === hub.selected
             unread: !isRead
+            separator: ListView.section === ListView.nextSection
             avatarText: appIcon ? "" : hub.monogramFor(title, appKey)
             avatarIcon: appKey === "phone" ? "phone" : appKey === "messages" ? "user" : ""
-            image: icon || appIcon
+            // A person keeps their monogram over a theme icon ("mail-unread"),
+            // which draws dark on the disc; only a picture of them replaces it.
+            image: fromPerson && icon !== "" && !icon.startsWith("/") && icon.indexOf(":") < 0 && !Phosphor.Glyphs[icon] ? "" : icon || appIcon
             glyphReplacesMonogram: appKey !== "messages"
             actions: model.actions || []
             actionIcons: !!model.actionIcons
@@ -399,11 +580,17 @@ Rectangle {
         }
     }
 
-    // What scrolls up fades out under the status bar.
+    // What scrolls up fades out under the status bar; on e-paper it goes
+    // under flat paper.
     Rectangle {
         width: parent.width
         height: Constants.statusBarHeight + Silica.Theme.paddingLarge
-        gradient: Gradient {
+        color: MColors.background
+        gradient: MColors.eink ? undefined : topFade
+
+        Gradient {
+            id: topFade
+
             GradientStop {
                 position: 0.6
                 color: Silica.Theme.rgba("black", 0.85)
@@ -420,7 +607,12 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
         height: Silica.Theme.itemSizeMedium + Silica.Theme.paddingLarge
-        gradient: Gradient {
+        color: MColors.background
+        gradient: MColors.eink ? undefined : bottomFade
+
+        Gradient {
+            id: bottomFade
+
             GradientStop {
                 position: 0.0
                 color: "transparent"
@@ -431,6 +623,25 @@ Rectangle {
             }
         }
         visible: !hub.isInPeekMode && !list.atYEnd
+    }
+
+    // Back to the top, once the newest notification has scrolled away.
+    Silica.Button {
+        objectName: "newestNotifications"
+        anchors.horizontalCenter: list.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: (hub.isInPeekMode ? 0 : Silica.Theme.itemSizeMedium) + Silica.Theme.paddingLarge
+        visible: !hub.overlayOpen && list.count > 0 && list.headerItem !== null && list.contentY > list.originY + list.headerItem.height
+        preferredWidth: Silica.Theme.buttonWidthLarge
+        text: qsTr("Newest notifications")
+        // Solid, over the rows it floats above.
+        backgroundColor: Silica.Theme.highlightDimmerColor
+        onClicked: {
+            list.cancelFlick();
+            list.atTop = true;
+            list.positionViewAtBeginning();
+            list.contentY = list.originY;
+        }
     }
 
     WeatherSheet {
@@ -483,7 +694,8 @@ Rectangle {
     function sourceLabel(rawAppId, senderName) {
         const raw = String(rawAppId || "");
         const desktop = raw.replace(/\.desktop$/, "");
-        const candidates = [desktop, desktop.replace(/^waydroid\./, "deckard."), "deckard." + desktop];
+        // An id can itself end in .desktop (org.telegram.desktop).
+        const candidates = [raw, desktop, desktop.replace(/^waydroid\./, "deckard."), "deckard." + desktop];
         if (AppModel.count > 0) {
             for (const id of candidates) {
                 const name = AppModel.findById(id).name;

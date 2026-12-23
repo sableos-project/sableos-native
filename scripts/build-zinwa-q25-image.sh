@@ -8,26 +8,32 @@
 #                                     package)
 #   q25-duranium-<date>-<rev>.userdata.img(.zst)  the whole userdata
 #                                     partition for a new install
-#                                     (scripts/q25/q25-userdata-image.sh)
+#                                     (scripts/carrier/carrier-userdata-image.sh)
 #   u-boot-q25.bin, gimme-uboot.py    U-Boot for lk_a/lk_b, and the tool
 #                                     that puts it into the phone's own lk
 #                                     image (scripts/q25/build-q25-uboot.sh)
 #   q25-duranium-<date>-<rev>.SHA256SUMS
-# scripts/flash/flash-zinwa-q25.sh flashes them.
+# scripts/flash/q25-install flashes them.
 #   zinwa-q25_marathon_edge/zinwa-q25_marathon_edge_<IMAGE_VERSION>.ext4, the
 #   root again (a hard link) as the update feed names it, for
 #   scripts/ota/marathon-ota publish --image-dir (docs/OTA.md); the
 #   userdata image's carrier holds it, and boots it, by this name
+#   with MARATHON_LAYERS=1, also layers/:
+#   the system image, the Q25's device layer and a userdata image booting
+#   them (scripts/layers/split-carrier-image.sh)
 #
 # Arguments go to scripts/build-image.sh: --bump gives the image a new
 # IMAGE_VERSION, which an over-the-air update needs.
 #
 # Env:
-#   Q25_CONNSYS_FIRMWARE_DIR  the stock CONNSYS firmware, copied into the
-#                             q25-connsys-firmware aport when it is missing
-#                             there
+#   Q25_CONNSYS_FIRMWARE_DIR  another copy of the CONNSYS firmware, used only
+#                             for files missing from the q25-connsys-firmware
+#                             aport (it ships them)
 #   MARATHON_BUILD_DIR        as for scripts/build-image.sh
 #   Q25_NO_USERDATA           skip the userdata (fresh install) image
+#   Q25_NO_SPACE_CHECK        skip the free-space check for Q25_IMAGE_OUT
+#                             (the build tree and mkosi's workspace are
+#                             always checked)
 #   PODMAN                    for the U-Boot build, and the userdata image
 #                             where the host has e2fsprogs 1.47.3 (default podman)
 set -euo pipefail
@@ -44,8 +50,9 @@ DEST="${Q25_IMAGE_OUT:-${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/q25}"
 
 # Fail now, not an hour in: the space each part needs (GiB), summed by the
 # filesystem it lands on. mkosi's output holds the base and dev-tools trees,
-# its workspace the root tree and the raw image; $DEST the root, the
-# userdata image and both compressed.
+# its workspace the root tree and the raw image (together 8.6 GiB at their
+# peak for 26120801); $DEST the root, the userdata image and both
+# compressed.
 check_space() {
     local -A want=() dirs=()
     local dir gib fs avail fail=
@@ -65,8 +72,10 @@ check_space() {
     [ -z "$fail" ]
 }
 check_space << SPACE
-${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium/mkosi.output 5
-${XDG_CACHE_HOME:-$HOME/.cache}/mkosi 8
+${MARATHON_BUILD_DIR:-$HOME/.cache/marathon-build}/duranium/mkosi.output 4
+${XDG_CACHE_HOME:-$HOME/.cache}/mkosi 6
+SPACE
+[ -n "${Q25_NO_SPACE_CHECK:-}" ] || check_space << SPACE
 $DEST $([ -n "${Q25_NO_USERDATA:-}" ] && echo 5 || echo 11)
 SPACE
 
@@ -99,10 +108,19 @@ set_inode_field $UB mode 0100644
 EOF
 debugfs -R "cat $UB" "$DEST/$NAME.ext4" 2> /dev/null | cmp - "$DEST/u-boot/u-boot-q25.bin"
 e2fsck -fn "$DEST/$NAME.ext4"
+# postmarketOS ships its own libcamera; without our patches the cameras
+# give only raw frames.
+# shellcheck disable=SC1091,SC2154
+libcamera=$(set +u; . "$REPO/packaging/packages/libcamera/APKBUILD"; echo "$pkgver-r$pkgrel")
+shipped=$(debugfs -R "cat /usr/lib/apk/db/installed" "$DEST/$NAME.ext4" 2> /dev/null |
+    awk '/^P:libcamera$/ { p = 1; next } p && /^V:/ { print substr($0, 3); p = 0 } /^$/ { p = 0 }')
+[ "$shipped" = "$libcamera" ] || { echo "the image has libcamera ${shipped:-(none)}, not Marathon's $libcamera" >&2; exit 1; }
 zstd -T0 -10 -f "$DEST/$NAME.ext4" -o "$DEST/$NAME.ext4.zst"
 FEED=zinwa-q25_marathon_edge/zinwa-q25_marathon_edge_$VERSION.ext4
 mkdir -p "$DEST/$(dirname "$FEED")"
 ln -f "$DEST/$NAME.ext4" "$DEST/$FEED"
+[ "${MARATHON_LAYERS:-0}" = 0 ] || bash "$SCRIPT_DIR/layers/split-carrier-image.sh" "$DEST/$NAME.ext4" \
+    "$REPO/devices/zinwa/q25/device.toml" "$VERSION" "$DEST" "$NAME"
 if [ -n "${Q25_NO_USERDATA:-}" ]; then
     cp "$DEST/u-boot/u-boot-q25.bin" "$DEST/u-boot/src/gimme-uboot.py" "$DEST/"
     (cd "$DEST" && sha256sum "$NAME.ext4" "$NAME.ext4.zst" u-boot-q25.bin gimme-uboot.py > "$NAME.SHA256SUMS")
@@ -112,16 +130,7 @@ if [ -n "${Q25_NO_USERDATA:-}" ]; then
 fi
 # The carrier holds the root by its feed name, so sysupdate counts it as
 # installed and does not offer the same version as an update.
-# e2fsprogs 1.47.3 cannot copy the root into the carrier; Alpine's can.
-if [ "$(mke2fs -V 2>&1 | sed -n 's/^mke2fs \([0-9.]*\).*/\1/p')" = 1.47.3 ]; then
-    # shellcheck disable=SC2016
-    "${PODMAN:-podman}" run --rm --security-opt label=disable -v "$DEST:/out" -v "$SCRIPT_DIR/q25:/s:ro" \
-        docker.io/library/alpine:edge sh -euc '
-apk add -q bash coreutils e2fsprogs e2fsprogs-extra dosfstools mtools sfdisk android-tools
-bash /s/q25-userdata-image.sh "/out/$2" "/out/$1.userdata.img"' sh "$NAME" "$FEED"
-else
-    bash "$SCRIPT_DIR/q25/q25-userdata-image.sh" "$DEST/$FEED" "$DEST/$NAME.userdata.img"
-fi
+bash "$SCRIPT_DIR/carrier/carrier-userdata-image.sh" "$DEST/$FEED" "$DEST/$NAME.userdata.img"
 zstd -T0 -10 -f "$DEST/$NAME.userdata.img" -o "$DEST/$NAME.userdata.img.zst"
 cp "$DEST/u-boot/u-boot-q25.bin" "$DEST/u-boot/src/gimme-uboot.py" "$DEST/"
 (cd "$DEST" && sha256sum "$NAME.ext4" "$NAME.ext4.zst" "$NAME.userdata.img" "$NAME.userdata.img.zst" \

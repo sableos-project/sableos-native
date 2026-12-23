@@ -6,7 +6,7 @@
 //! controlled through its own `Props`. Levels are cubic, as `wpctl` and
 //! pavucontrol show them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SPEAKERPHONE_SETTING: &str = "marathon.call.speakerphone";
 const JSON: &str = "Spa:String:JSON";
@@ -30,9 +30,23 @@ pub struct Node {
     pub description: String,
     pub media_class: String,
     pub app_name: Option<String>,
+    /// The client's process, for a stream.
+    pub pid: Option<u32>,
     pub device: Option<u32>,
     pub profile_device: Option<i32>,
     pub props: Option<Mix>,
+    /// The `PipeWire` client that made it.
+    pub client: Option<u32>,
+    pub running: bool,
+}
+
+/// A `PipeWire` client, as the server vouches for it.
+#[derive(Debug, Clone, Default)]
+pub struct Client {
+    /// From the socket's credentials: the real process, sandbox or not.
+    pub pid: Option<u32>,
+    /// The Flatpak behind it, when it came through the camera portal.
+    pub app_id: Option<String>,
 }
 
 impl Node {
@@ -52,6 +66,8 @@ pub struct RouteId {
 #[derive(Debug, Clone, Default)]
 pub struct Device {
     pub routes: BTreeMap<i32, (RouteId, Mix)>,
+    /// The route devices whose active route is headphones or a headset.
+    pub wired: BTreeSet<i32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,12 +164,19 @@ pub struct Snapshot {
     pub sources: Vec<Port>,
     pub streams: Vec<Stream>,
     pub speakerphone: bool,
+    /// What the default sink is when it isn't the phone's own: "wired" or "bluetooth".
+    pub output: &'static str,
+    /// The streams recording: (client pid, app), for the privacy indicator.
+    pub recording: Vec<(u32, String)>,
+    /// The video streams capturing, from a camera: (client pid, app).
+    pub filming: Vec<(u32, String)>,
 }
 
 #[derive(Debug, Default)]
 pub struct Graph {
     pub nodes: BTreeMap<u32, Node>,
     pub devices: BTreeMap<u32, Device>,
+    pub clients: BTreeMap<u32, Client>,
     default_sink: Option<String>,
     default_source: Option<String>,
     speakerphone: bool,
@@ -335,6 +358,69 @@ impl Graph {
             .collect()
     }
 
+    fn recording(&self) -> Vec<(u32, String)> {
+        let mut recording: Vec<(u32, String)> = self
+            .nodes
+            .values()
+            .filter(|n| n.media_class == "Stream/Input/Audio" && !n.is_role_loopback())
+            .map(|n| {
+                let name = n
+                    .app_name
+                    .clone()
+                    .or_else(|| (!n.description.is_empty()).then(|| n.description.clone()))
+                    .unwrap_or_else(|| n.name.clone());
+                (n.pid.unwrap_or(0), name)
+            })
+            .collect();
+        recording.sort();
+        recording
+    }
+
+    /// Running video capture streams; a portal's app id names a Flatpak.
+    fn filming(&self) -> Vec<(u32, String)> {
+        let mut filming: Vec<(u32, String)> = self
+            .nodes
+            .values()
+            .filter(|n| n.media_class == "Stream/Input/Video" && n.running)
+            .map(|n| {
+                let client = n.client.and_then(|c| self.clients.get(&c));
+                // The portal connects for the Flatpak: its pid is the portal's.
+                if let Some(app) = client.and_then(|c| c.app_id.clone()) {
+                    return (0, app);
+                }
+                let name = n.app_name.clone().unwrap_or_else(|| n.name.clone());
+                (client.and_then(|c| c.pid).or(n.pid).unwrap_or(0), name)
+            })
+            .collect();
+        filming.sort();
+        filming
+    }
+
+    fn output(&self) -> &'static str {
+        let Some((_, node)) = self.default_node(Direction::Output) else {
+            return "";
+        };
+        if node.name.starts_with("bluez_output.") {
+            return "bluetooth";
+        }
+        if node.name.starts_with("alsa_output.usb-") {
+            return "usb";
+        }
+        let wired = node
+            .device
+            .zip(node.profile_device)
+            .is_some_and(|(device, route)| {
+                self.devices
+                    .get(&device)
+                    .is_some_and(|d| d.wired.contains(&route))
+            });
+        if wired {
+            "wired"
+        } else {
+            ""
+        }
+    }
+
     fn level_of(&self, direction: Direction) -> (f64, bool, String) {
         let (volume, muted) = self
             .level_node(direction)
@@ -431,6 +517,9 @@ impl Graph {
             sources: self.ports(Direction::Input),
             streams,
             speakerphone: self.speakerphone,
+            output: self.output(),
+            recording: self.recording(),
+            filming: self.filming(),
         }
     }
 }
@@ -467,6 +556,40 @@ mod tests {
         g
     }
 
+    // A camera stream counts while it runs, named by the portal's app id,
+    // else by the process the server saw, not what a sandbox reports.
+    #[test]
+    fn running_video_capture_is_filming() {
+        let mut g = Graph::default();
+        g.clients.insert(
+            7,
+            Client {
+                pid: Some(4321),
+                app_id: Some("org.mozilla.firefox".into()),
+            },
+        );
+        let capture = |running| Node {
+            name: "webrtc-camera".into(),
+            media_class: "Stream/Input/Video".into(),
+            app_name: Some("Firefox".into()),
+            pid: Some(2),
+            client: Some(7),
+            running,
+            ..Node::default()
+        };
+        g.nodes.insert(40, capture(false));
+        assert_eq!(g.snapshot().filming, Vec::<(u32, String)>::new());
+        g.nodes.insert(40, capture(true));
+        assert_eq!(
+            g.snapshot().filming,
+            [(0, "org.mozilla.firefox".to_owned())]
+        );
+        g.clients.get_mut(&7).unwrap().app_id = None;
+        assert_eq!(g.snapshot().filming, [(4321, "Firefox".to_owned())]);
+        g.clients.clear();
+        assert_eq!(g.snapshot().filming, [(2, "Firefox".to_owned())]);
+    }
+
     // A Bluetooth speaker's level lives on its device route.
     #[test]
     fn device_backed_sink_is_set_through_its_route() {
@@ -482,6 +605,7 @@ mod tests {
             87,
             Device {
                 routes: BTreeMap::from([(1, (route, mix(0.125, false)))]),
+                ..Device::default()
             },
         );
 
@@ -646,6 +770,7 @@ mod tests {
             87,
             Device {
                 routes: BTreeMap::from([(1, (route, mix(0.125, false)))]),
+                ..Device::default()
             },
         );
         (g, route)
@@ -656,6 +781,7 @@ mod tests {
             87,
             Device {
                 routes: BTreeMap::from([(1, (route, mix))]),
+                ..Device::default()
             },
         );
     }

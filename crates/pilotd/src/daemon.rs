@@ -132,6 +132,9 @@ pub struct Daemon {
     /// opens so their socket-activated servers load before the question.
     pub warm: Vec<String>,
     pub http: reqwest::Client,
+    /// Who may call the D-Bus interface: on Marathon, Pilot and the shell.
+    pub callers: Arc<crate::callers::Callers>,
+    pub models: Arc<crate::models::Models>,
 }
 
 /// The health URLs of the servers on this machine to warm: the router's
@@ -156,6 +159,18 @@ fn local_health_urls(config: &Config) -> Vec<String> {
             Some(url.into())
         })
         .collect()
+}
+
+/// The models local mode answers with, when the chat model is the phone's.
+fn local_models(config: &Config, system: Option<zbus::Connection>) -> crate::models::Models {
+    let run = PathBuf::from(&config.local.models_command);
+    let on_phone = config.local.enabled
+        && config
+            .backends
+            .get("standard")
+            .is_some_and(|b| b.llm.provider == "local")
+        && run.exists();
+    crate::models::Models::new(on_phone.then_some(run), system)
 }
 
 fn sailfish_adapters(
@@ -266,7 +281,11 @@ fn marathon_adapters(cfg: &Config, session: &zbus::Connection) -> Adapters {
         notifier: Box::new(adapters::FdoNotifier {
             session: session.clone(),
         }),
-        stock: Box::new(Missing("the phone's apps")),
+        // Marathon's Notes, Mail, Messages and Settings, through their Keel
+        // actions (stock.rs).
+        stock: Box::new(adapters::stock::JollaApps {
+            session: session.clone(),
+        }),
     }
 }
 
@@ -288,6 +307,7 @@ pub fn make_backends(cfg: &Config, name: &str, remote: &Remote) -> Option<Backen
             remote: remote.clone(),
             embed_url: url.clone(),
             cache: std::sync::Mutex::default(),
+            last_query: std::sync::Mutex::default(),
         }),
         JevConfig::Score {
             url,
@@ -455,6 +475,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
     let http = crate::remote::http_client()?;
     let credential = choose_credential(credential, &mut config)?;
     let warm = local_health_urls(&config);
+    let models = Arc::new(local_models(&config, system.clone()));
     let remote = Remote::new(
         http.clone(),
         credential,
@@ -462,6 +483,13 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         offline.clone(),
         Duration::from_secs(config.timeout_secs),
     );
+    // The shell may not own its name yet (it restarts): the file that
+    // declares pilotd to it says the same thing without a race.
+    let marathon = session.as_ref().is_some_and(|c| {
+        adapters::marathon::present(c)
+            || std::path::Path::new("/usr/share/marathon-shell/services/shoal-pilotd.service.json")
+                .exists()
+    });
     let adapters = Arc::new(
         injected.unwrap_or_else(|| sailfish_adapters(&config, session.as_ref(), system.as_ref())),
     );
@@ -520,12 +548,19 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         adapters,
         warm,
         http,
+        callers: Arc::new(crate::callers::Callers::new(if marathon {
+            crate::callers::Policy::Marathon
+        } else {
+            crate::callers::Policy::Any
+        })),
+        models,
     })
 }
 
 impl Daemon {
-    /// The D-Bus object for this daemon. Call from within the Tokio runtime.
-    pub fn service(&self) -> PilotService {
+    /// The D-Bus object for this daemon, served on `conn`. Call from within
+    /// the Tokio runtime.
+    pub fn service(&self, conn: &zbus::Connection) -> PilotService {
         PilotService {
             pipeline: Arc::clone(&self.pipeline),
             settings: Arc::clone(&self.settings),
@@ -547,6 +582,9 @@ impl Daemon {
             card_owners: Arc::default(),
             warm: self.warm.clone(),
             http: self.http.clone(),
+            callers: Arc::clone(&self.callers),
+            session: conn.clone(),
+            models: Arc::clone(&self.models),
         }
     }
 
@@ -708,8 +746,22 @@ impl Daemon {
 /// Registers the service on `conn` (already owning or about to own
 /// [`BUS_NAME`]).
 pub async fn serve_on(d: &Daemon, conn: &zbus::Connection) -> zbus::Result<()> {
-    conn.object_server().at(PATH, d.service()).await?;
+    conn.object_server().at(PATH, d.service(conn)).await?;
     conn.request_name(BUS_NAME).await?;
+    let mut models = d.models.subscribe();
+    let on = conn.clone();
+    tokio::spawn(async move {
+        while models.changed().await.is_ok() {
+            if let Ok(iface) = on.object_server().interface::<_, PilotService>(PATH).await {
+                iface
+                    .get()
+                    .await
+                    .model_state_changed(iface.signal_emitter())
+                    .await
+                    .ok();
+            }
+        }
+    });
     // A turn's stages, as TurnProgress signals.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     d.pipeline.set_progress(tx);
@@ -730,6 +782,9 @@ pub async fn serve_on(d: &Daemon, conn: &zbus::Connection) -> zbus::Result<()> {
     Ok(())
 }
 
+const VOICE_UNAVAILABLE: &str =
+    "Speaking to Pilot isn't available on this phone yet. Type your question instead.";
+
 /// A push-to-talk turn: `pilot-voice` hears it, the pipeline handles the
 /// transcript as a spoken turn, and `pilot-tts` speaks the headline.
 pub async fn listen_turn(
@@ -743,7 +798,19 @@ pub async fn listen_turn(
             pipeline.turn_id(),
             "offline",
             Card::Offline {
-                text: "The microphone is closed while the privacy switch is on.".into(),
+                text: "The microphone is closed while Pilot is offline.".into(),
+                code: crate::pipeline::ErrorCode::Offline,
+            },
+            true,
+        ));
+    }
+    if !adapters.voice.available().await {
+        return pipeline.record(TurnResult::single(
+            pipeline.turn_id(),
+            "voice-error",
+            Card::Error {
+                text: VOICE_UNAVAILABLE.into(),
+                code: crate::pipeline::ErrorCode::VoiceUnavailable,
             },
             true,
         ));
@@ -763,6 +830,7 @@ pub async fn listen_turn(
                 "voice-cpu",
                 Card::Error {
                     text: "Speaking to Pilot needs a newer phone processor than this one has. Typing works as usual.".into(),
+                    code: crate::pipeline::ErrorCode::VoiceUnavailable,
                 },
                 true,
             )),
@@ -778,11 +846,21 @@ pub async fn listen_turn(
                 true,
             ))
         }
+        Err(crate::adapters::AdapterError::Unavailable(_)) => pipeline.record(TurnResult::single(
+            pipeline.turn_id(),
+            "voice-error",
+            Card::Error {
+                text: VOICE_UNAVAILABLE.into(),
+                code: crate::pipeline::ErrorCode::VoiceUnavailable,
+            },
+            true,
+        )),
         Err(e) => pipeline.record(TurnResult::single(
             pipeline.turn_id(),
             "voice-error",
             Card::Error {
                 text: format!("Voice: {e}"),
+                code: crate::pipeline::ErrorCode::Internal,
             },
             true,
         )),

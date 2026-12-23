@@ -14,7 +14,7 @@ Item {
     // As BB10's peek, a pull first rests on the apps with notifications.
     property bool iconsShown: false
     // What the peeking Hub frosts, bottom to top.
-    property list<Item> backdrops
+    property var backdrops: []
     readonly property real iconsStop: Math.max(0.2 * peekDrag.to, Silica.Theme.iconSizeMedium + 2 * Silica.Theme.paddingLarge)
     // Where a running settle was caught when the finger came down.
     property real gestureBase: 0
@@ -253,19 +253,17 @@ Item {
             }
 
             // Resting on the icons, a drag carries on to the Hub or back shut.
-            DragHandler {
-                target: null
+            MAxisDrag {
                 enabled: peekComponent.iconsShown
-                yAxis.enabled: false
                 onActiveChanged: {
                     if (active)
-                        peekComponent.startPeekGesture(centroid.position.x);
+                        peekComponent.startPeekGesture(along(centroid.scenePosition));
                     else
                         peekComponent.endPeekGesture();
                 }
                 onTranslationChanged: {
                     if (active)
-                        peekComponent.updatePeekGesture(activeTranslation.x);
+                        peekComponent.updatePeekGesture(travel());
                 }
             }
         }
@@ -295,26 +293,25 @@ Item {
                 }
             }
 
-            DragHandler {
-                target: null
+            MAxisDrag {
                 enabled: peekComponent.isFullyOpen
-                yAxis.enabled: false
                 onActiveChanged: {
                     if (active) {
-                        peekComponent.startPeekGesture(centroid.position.x);
+                        peekComponent.startPeekGesture(along(centroid.scenePosition));
                         return;
                     }
                     peekComponent.endPeekGesture();
                 }
                 onTranslationChanged: {
                     if (active)
-                        peekComponent.updatePeekGesture(Math.min(0, activeTranslation.x));
+                        peekComponent.updatePeekGesture(Math.min(0, travel()));
                 }
             }
 
             Behavior on opacity {
                 NumberAnimation {
-                    duration: 150
+                    duration: MMotion.ms(150)
+                    easing.type: Easing.OutCubic
                 }
             }
         }

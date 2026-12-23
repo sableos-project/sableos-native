@@ -1,13 +1,16 @@
 //! `Flashlight`: the torch LED under `/sys/class/leds`, written on the I/O
-//! thread: a flash driver can sit behind I2C.
+//! thread: a flash driver can sit behind I2C. Camera apps light it over D-Bus
+//! (`Flashlight1`) for a photo's flash and a video's light.
 
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cxx_qt::{CxxQtType, Threading};
+use zbus::message::Header;
+use zbus::{fdo, interface};
 
-use crate::{io, log};
+use crate::{io, ipc, log};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -49,15 +52,33 @@ impl cxx_qt::Initialize for Flashlight {
         rust.available = led.is_some();
         AVAILABLE.store(rust.available, Ordering::Relaxed);
         rust.led = led;
+        // Android's torch follows the shell's (Deckard's camera HAL).
+        self.as_mut()
+            .on_enabled_changed(|obj| ipc::signal("Flashlight", "TorchChanged", (obj.enabled,)))
+            .release();
+        ipc::export(
+            "Flashlight",
+            Flashlight1 {
+                qt: self.qt_thread(),
+            },
+        );
     }
 }
 
 impl Flashlight {
-    fn toggle(mut self: Pin<&mut Self>) -> bool {
+    fn toggle(self: Pin<&mut Self>) -> bool {
+        let on = !self.enabled;
+        self.light(on)
+    }
+
+    /// Whether the torch is on now.
+    fn light(mut self: Pin<&mut Self>, on: bool) -> bool {
         let Some((dir, max)) = self.led.clone() else {
             return false;
         };
-        let on = !self.enabled;
+        if on == self.enabled {
+            return on;
+        }
         let qt = self.qt_thread();
         io::spawn(async move {
             let level = if on { max.min(255) } else { 0 };
@@ -72,6 +93,32 @@ impl Flashlight {
         });
         set!(self, enabled, enabled_changed, on);
         on
+    }
+}
+
+#[derive(Clone)]
+struct Flashlight1 {
+    qt: cxx_qt::CxxQtThread<Flashlight>,
+}
+
+/// The torch for camera apps: a photo's flash and a video's light.
+#[interface(name = "org.marathonos.Shell.Flashlight1")]
+impl Flashlight1 {
+    async fn is_available(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
+        ipc::admit(&h, "Flashlight", &["camera"]).await?;
+        Ok(available())
+    }
+
+    /// Whether the torch is on now; `TorchChanged` follows it.
+    async fn is_on(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
+        ipc::admit(&h, "Flashlight", &["camera"]).await?;
+        ipc::on_gui(&self.qt, |obj| obj.enabled).await
+    }
+
+    /// Whether the torch is on after the call.
+    async fn set_torch(&self, #[zbus(header)] h: Header<'_>, on: bool) -> fdo::Result<bool> {
+        ipc::admit(&h, "Flashlight", &["camera"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.light(on)).await
     }
 }
 

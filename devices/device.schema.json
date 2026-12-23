@@ -4,7 +4,7 @@
   "title": "Marathon device manifest (devices/<vendor>/<codename>/device.toml)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "vendor", "codename", "id", "name", "soc", "status", "build", "boot", "display", "input", "hardware"],
+  "required": ["schema", "vendor", "codename", "id", "name", "soc", "status", "class", "capabilities", "build", "boot", "display", "input", "hardware"],
   "properties": {
     "schema": {"const": 1},
     "vendor": {"$ref": "#/$defs/slug"},
@@ -17,6 +17,14 @@
     "manufacturer": {"type": "string", "minLength": 1},
     "soc": {"description": "Stem of a socs/<soc>.toml.", "$ref": "#/$defs/slug"},
     "status": {"enum": ["primary", "working", "bring-up", "dormant"]},
+    "class": {
+      "description": "What the device is, which picks its layers: every device carries marathon-base-config's base, and a phone adds marathon-phone (docs/PORTING.md).",
+      "enum": ["phone", "handheld", "sbc", "sim"]
+    },
+    "capabilities": {
+      "description": "What the device has and takes. The SoC's socs/<soc>.toml [capabilities] are defaults; these win. Every key ends up set, true or false (false with a comment saying why not yet). Its layers, its overlay's depends and its image steps follow from them (devices.py layers, docs/PORTING.md).",
+      "$ref": "#/$defs/capabilities"
+    },
     "package": {
       "description": "The device overlay aport, packaging/packages/device-<id>-marathon. Absent: the image needs none.",
       "type": "string",
@@ -38,6 +46,40 @@
         "bootloader": {"description": "mkosi Bootloader= the pipeline sets for the target.", "enum": ["uki", "systemd-boot", "none"]}
       }
     },
+    "install": {
+      "description": "How marathon-flash (crates/marathon-flash) installs a release on the device: which partition gets which file, in the order of the writes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "write"],
+      "properties": {
+        "protocol": {"description": "mtk-da: MediaTek download mode and the phone's own XML download agent. fastboot: the stock bootloader's fastboot.", "enum": ["mtk-da", "fastboot"]},
+        "hwcode": {"description": "mtk-da: the chip's hardware code, as the boot ROM reports it.", "type": "integer", "minimum": 1, "maximum": 65535},
+        "product": {"description": "fastboot: what `fastboot getvar product` must say.", "type": "string", "minLength": 1},
+        "writes_per_session": {"description": "How many writes the device takes before it must be restarted into download mode or fastboot. Absent: no limit.", "type": "integer", "minimum": 1},
+        "session_gap_secs": {"description": "How long the device stays off between two sessions.", "type": "integer", "minimum": 0},
+        "backup": {"description": "Saved from the device before the first write: partition names, \"gpt\" for both copies of the partition table and \"preloader\" for the first boot area.", "$ref": "#/$defs/strings"},
+        "check_stock": {"description": "mtk-da: before the first write, check that one Android slot still holds the modem image (md1img) and the system and vendor in super that Marathon copies on its first start; if neither does, the install asks first (q25-install's check_stock).", "type": "boolean"},
+        "write": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["partition", "file"],
+            "properties": {
+              "partition": {"type": "string", "minLength": 1},
+              "file": {"description": "The release asset written, a glob for names that carry the build.", "type": "string", "minLength": 1},
+              "splice": {"description": "lk: the file is U-Boot, spliced into the device's own lk image in place of its main part.", "enum": ["lk"]}
+            }
+          }
+        },
+        "set_active": {"description": "fastboot: the slot made active after the writes.", "enum": ["a", "b"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"protocol": {"const": "mtk-da"}}}, "then": {"required": ["hwcode"]}},
+        {"if": {"properties": {"protocol": {"const": "fastboot"}}}, "then": {"required": ["product"]}}
+      ]
+    },
     "boot": {
       "type": "object",
       "additionalProperties": false,
@@ -48,7 +90,18 @@
         "loader": {"description": "Package that ships the first-stage loader.", "type": "string", "minLength": 1},
         "loader_blob": {"description": "Loader image inside the rootfs that the build writes raw to the disk.", "type": "string", "minLength": 1},
         "loader_offset_kib": {"type": "integer", "minimum": 1},
-        "script": {"description": "U-Boot script source in the overlay aport, compiled to /boot/boot.scr.", "type": "string", "minLength": 1}
+        "script": {"description": "U-Boot script source in the overlay aport, compiled to /boot/boot.scr.", "type": "string", "minLength": 1},
+        "carrier": {
+          "description": "The root boots as an ext4 file on a carrier partition in userdata, beside an ESP made from the root's /boot (scripts/carrier/carrier-userdata-image.sh). build-image.sh writes these into the image as /usr/share/marathon/carrier.conf.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "dtb"],
+          "properties": {
+            "name": {"description": "Names the kernel argument <name>.rootfs_file= and the carrier's mount point /.<name>-carrier/root.", "type": "string", "pattern": "^[a-z0-9]+$"},
+            "dtb": {"description": "The board DTB under the root's /boot/dtbs, which the ESP's loader entry loads.", "type": "string", "pattern": "^[a-z0-9_-]+(/[a-z0-9_.-]+)*\\.dtb$"},
+            "boot_behind_pin": {"description": "The system boots while the PIN is asked for /home instead of after it (marathon-carrier-generator).", "type": "boolean"}
+          }
+        }
       },
       "dependentRequired": {"loader_blob": ["loader_offset_kib"], "loader_offset_kib": ["loader_blob"]}
     },
@@ -115,8 +168,21 @@
         "wifi": {"type": "string", "minLength": 1},
         "bluetooth": {"type": "string", "minLength": 1},
         "battery": {"type": "string", "minLength": 1},
+        "nfc": {"description": "NFC controller, or \"none\".", "type": "string", "minLength": 1},
+        "cameras": {"description": "Camera sensors and how far they work, or \"none\".", "type": "string", "minLength": 1},
+        "fingerprint": {"description": "Fingerprint sensor and how Linux reaches it, or \"none\". Informational: Settings and the lock screen offer a finger only when fprintd finds a reader.", "type": "string", "minLength": 1},
         "sensors": {"$ref": "#/$defs/strings"},
         "quirks": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "layer": {
+      "description": "The device layer (docs/design/SYSTEM_DEVICE_SPLIT.md): packages whose files leave the system image for it, besides /boot and the kernel's modules.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packages"],
+      "properties": {
+        "packages": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "paths": {"description": "Files or trees no package owns that belong to the device.", "$ref": "#/$defs/strings"}
       }
     },
     "firmware": {
@@ -137,6 +203,26 @@
     "profile": {"$ref": "#/$defs/profile"}
   },
   "$defs": {
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {"description": "The root is a file on a userdata carrier: [boot.carrier].", "type": "boolean"},
+        "luks": {"description": "Encrypted /home, its PIN asked at boot: marathon-carrier, or the Q25's own <carrier>-home-crypt. Needs carrier.", "type": "boolean"},
+        "boot_counting": {"description": "A new root boots counted and falls back if it fails (a carrier device's marathon-carrier, the Pi's tryboot).", "type": "boolean"},
+        "ota": {"description": "Update transfer templates: packaging/ota/sysupdate.d (generic) or packaging/ota/<ota>/sysupdate.d.", "enum": ["generic", "carrier", "q25", "pi"]},
+        "plymouth": {"description": "Plymouth draws the boot splash; with a kernel-cmdline.conf it boots with the splash's arguments.", "type": "boolean"},
+        "splash": {"description": "The splash: Marathon's animated one, or marathon-epaper's still one (plymouth.splash=marathon-epaper).", "enum": ["animated", "static-eink"]},
+        "eink": {"description": "An e-paper panel: profile.display_technology = \"epaper\".", "type": "boolean"},
+        "deckard": {"description": "Android apps: marathon-android.", "type": "boolean"},
+        "modem": {"description": "Calls and mobile data work.", "type": "boolean"},
+        "gnss": {"description": "Satellite positioning works.", "type": "boolean"},
+        "camera": {"description": "The cameras work through libcamera.", "type": "boolean"},
+        "nfc": {"description": "NFC through neard, which the overlay depends on.", "type": "boolean"},
+        "keyboard": {"description": "A built-in hardware keyboard.", "type": "boolean"},
+        "trackpad": {"description": "A built-in trackpad or trackpoint.", "type": "boolean"}
+      }
+    },
     "slug": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
     "repo_path": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$"},
     "strings": {"type": "array", "items": {"type": "string", "minLength": 1}},
@@ -152,21 +238,35 @@
         "surface_alpha": {"description": "The CRTC framebuffer has alpha (ARGB).", "type": "boolean"},
         "gpu_msaa": {"description": "Max hardware FBO samples; 0 = none.", "type": "integer", "minimum": 0, "maximum": 16},
         "gpu_rgba16f": {"type": "boolean"},
+        "live_blur": {"description": "Quick Settings and the Hub blur what is behind them live; false = the precomputed ambience, for GPUs without the fill rate.", "type": "boolean"},
         "panel_dither": {"description": "Dither noise over the wallpaper.", "type": "boolean"},
         "render_node": {"type": "string", "pattern": "^/dev/dri/renderD[0-9]+$"},
         "cpu_governor": {"enum": ["ondemand", "schedutil", "conservative", "powersave", "performance"]},
         "brightness_floor": {"description": "Lowest backlight fraction that still lights the panel.", "type": "number", "minimum": 0, "maximum": 1},
+        "brightness_dim": {"description": "Share of the frame's light kept at the bottom of the brightness slider, for panels whose lowest level is too bright; 1 = no dimming.", "type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "runner_width": {"type": "integer", "minimum": 1},
         "runner_height": {"type": "integer", "minimum": 1},
         "panel_dpi": {"description": "True panel DPI for the wl_output physical size.", "type": "number", "exclusiveMinimum": 0},
         "native_scale": {"type": "number", "exclusiveMinimum": 0},
         "doze_dpms": {"description": "Doze powers the CRTC down; false = backlight only.", "type": "boolean"},
         "wifi_powersave": {"type": "boolean"},
+        "wifi_country_from_timezone": {"description": "marathon-wifi-country sets the Wi-Fi regulatory country from the time zone. Only for a Wi-Fi driver known to take a country change: some vendor drivers hang the kernel on one.", "type": "boolean"},
         "screen_timeout_ms": {"description": "Default idle screen-off; 0 = never.", "type": "integer", "minimum": 0},
+        "ui_scale": {"description": "The interface size (Settings' Interface size, setup's Text and icon size) a fresh install starts at; 1 = 100%.", "type": "number", "minimum": 0.5, "maximum": 2},
         "wake_on_key": {"type": "boolean"},
+        "haptics_strength": {"description": "The vibrator's strength, in percent of full magnitude; 0 = off (the shell reports no vibrator).", "type": "integer", "minimum": 0, "maximum": 100},
+        "eink_idle_clear_ms": {"description": "E-paper: after a touch, a scroll or typing that drew something, the screen clears its ghosts once nothing has been touched or drawn for this long, in ms; 0 = never. Default 4000.", "type": "integer", "minimum": 0, "maximum": 600000},
+        "eink_nudge_ms": {"description": "E-paper: when the screen settles from fast drawing back to quality, it first draws every pixel one grey level off for this long, in ms, then the true frame, so the controller redrives the whole image; 0 = off. Default 0.", "type": "integer", "minimum": 0, "maximum": 5000},
+        "haptics_max_ms": {"description": "The longest a touch-feedback pulse (light, medium, heavy, tick) plays, in ms; 0 = no limit. Calls, alarms and patterns keep their lengths.", "type": "integer", "minimum": 0, "maximum": 65535},
+        "speed_key": {"description": "What a letter is pressed with to open its app from anywhere: assist (hold the convenience key, KEY_ASSISTANT) or super (the default, an external keyboard's Super).", "enum": ["assist", "super"]},
+        "navigation_keys": {"description": "Back, home and app-switcher keys: the shell's navigation bar may be hidden, and starts hidden.", "type": "boolean"},
         "runner_pool": {"description": "Warm spare app runners: 1 in the sandbox recent launches needed, 2 one with the media folders and one without, 0 none.", "type": "integer", "minimum": 0, "maximum": 2},
         "panel_depth": {"description": "Bits per channel; below 8 the shell dithers the frame.", "type": "integer", "minimum": 4, "maximum": 10},
         "touch_filter": {"description": "Smooth touch with Qt evdevtouch's Kalman filter, one point a frame: even steps, more lag; false = each report as it comes.", "type": "boolean"},
+        "display_technology": {"description": "What the panel is: lcd, oled, or epaper (which ghosts under motion).", "enum": ["lcd", "oled", "epaper"]},
+        "display_cutout": {"description": "The camera cutout at the top of the panel, in pixels of the upright screen: x,y,width,height. The status bar keeps its clock and indicators clear of it and is at least as deep.", "type": "string", "pattern": "^[0-9]+,[0-9]+,[1-9][0-9]*,[1-9][0-9]*$"},
+        "panel_orientation": {"description": "kms: the compositor turns the scene and the wl_output by the DRM connector's \"panel orientation\", which the panel driver sets from the DT rotation, for a panel mounted turned; none (the default) ignores it.", "enum": ["none", "kms"]},
+        "frontlight_warm": {"description": "The LED class directory of a front light's warm LEDs, which the night light drives instead of tinting the screen.", "type": "string", "pattern": "^/sys/class/leds/[^/]+$"},
         "touch_params": {"description": "Extra Qt evdevtouch parameters for the panel, colon-separated (rotate=90, invertx, inverty, prediction=ms).", "type": "string", "pattern": "^(rotate=(90|180|270)|invertx|inverty|prediction=[0-9]+)(:(rotate=(90|180|270)|invertx|inverty|prediction=[0-9]+))*$"},
         "force_dpi": {"description": "Read by marathon-shell-session: pins the shell's DPI and so its scale.", "type": "number", "exclusiveMinimum": 0},
         "vulkan_driver": {"description": "Read by marathon-shell-session: the one Mesa Vulkan driver apps' loader opens, by ICD manifest name; unset = every installed driver.", "type": "string", "pattern": "^[a-z0-9_]+$"}

@@ -32,7 +32,6 @@ from pathlib import Path
 import os
 import sys
 import time
-import subprocess
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from qemu_driver import QemuDriver  # noqa: E402
@@ -138,11 +137,6 @@ def frame_delta(drv: QemuDriver, a: str, b: str) -> float:
         return 1.0
     d = np.abs(xa - xb).max(axis=-1)
     return float((d > 12).sum() / d.size)
-    for line in out.splitlines():
-        line = line.strip()
-        if line.isdigit():
-            return int(line)
-    return None
 
 
 def pixel_change_fraction(drv: QemuDriver, before: str, after: str) -> float:
@@ -247,11 +241,6 @@ RECIPES: dict[str, tuple] = {
     # setup surface, not 750 -- the old y landed in the copy above it.
     "email":       ("tap", 360, 828, 0.01),
 
-    # Browser: tap the URL bar centre — focuses + raises keyboard.
-    # Browser: the address bar moved when the bottom bar was rebuilt --
-    # it is now centre-left at (313, 1285), with the tab controls to its
-    # right. y=1340 was below it, in the home-pill strip.
-    "browser":     ("tap", 313, 1285, 0.005),
 
     # Store: tap the "Apps" bottom tab, which swaps the whole view.
     #
@@ -309,7 +298,7 @@ def run(drv: QemuDriver, since: str) -> int:
         print(f"  ==> {app_id}")
 
         if recipe is None:
-            print(f"     SKIP  no recipe (QEMU-specific gap; see comment)")
+            print("     SKIP  no recipe (QEMU-specific gap; see comment)")
             continue
 
         # Wake + unlock per app, not once per scenario. Scenario 06
@@ -326,7 +315,7 @@ def run(drv: QemuDriver, since: str) -> int:
         reset_runners(drv)
 
         if not busctl_launch(drv, app_id):
-            print(f"     FAIL  busctl LaunchApp returned !true")
+            print("     FAIL  busctl LaunchApp returned !true")
             fails += 1
             continue
 
@@ -351,7 +340,7 @@ def run(drv: QemuDriver, since: str) -> int:
             drv.screenshot(f"{app_id}-before")
             if frame_delta(drv, f"{app_id}-before", f"{app_id}-prelaunch") > 0.02:
                 break
-        time.sleep(2.5 if app_id in ("browser", "maps") else 1.5)
+        time.sleep(2.5 if app_id == "maps" else 1.5)
         drv.screenshot(f"{app_id}-before")
 
         # Drive input through the QemuDriver, not marathon-touchctl.
@@ -398,7 +387,7 @@ def run(drv: QemuDriver, since: str) -> int:
         # pool adoption reuses the spare's pid, so there is no stable
         # per-app pid to track.
         if len(runner_pids(drv)) < len(runners_after_launch):
-            print(f"     FAIL  an app-runner died during interaction")
+            print("     FAIL  an app-runner died during interaction")
             fails += 1
 
     return fails

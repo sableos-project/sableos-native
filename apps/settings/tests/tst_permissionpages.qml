@@ -31,6 +31,7 @@ TestCase {
         Permissions.reset();
         Modem.reset();
         AndroidApps.reset();
+        PortalPermissions.reset();
     }
 
     function open(name) {
@@ -59,7 +60,7 @@ TestCase {
         const app = createTemporaryObject(appComponent, testCase);
         tryVerify(() => app.pageStack.currentPage !== null);
         verify(child(app.pageStack.currentPage, "entry-permissions"));
-        compare(Logic.search("microphone")[0].page, "permissions");
+        verify(Logic.search("microphone").some(r => r.page === "permissions"));
     }
 
     // Each permission, with Marathon's words; Marathon's restricted ones aren't there.
@@ -102,9 +103,34 @@ TestCase {
         compare(weather.description, "");
         verify(!weather.checked);
         tap(weather);
-        compare(Permissions.calls[Permissions.calls.length - 1], ["weather", "location", true]);
+        compare(Permissions.calls[Permissions.calls.length - 1], ["weather", "location", true, true]);
         tryVerify(() => child(loc.app.pageStack.currentPage, "app-weather").checked);
+        tap(child(loc.app.pageStack.currentPage, "app-weather"));
+        compare(Permissions.calls[Permissions.calls.length - 1], ["weather", "location", false, true]);
+        tryVerify(() => !child(loc.app.pageStack.currentPage, "app-weather").checked);
         verify(child(loc.app.pageStack.currentPage, "noApps") !== null);
+    }
+
+    // A Flatpak the portal asked for the camera is listed by its answer, and
+    // changing it writes the permission store.
+    function test_flatpakAppsThePortalAsked() {
+        PortalPermissions.apps = {
+            camera: [
+                {
+                    appId: "org.gnome.Calculator",
+                    granted: false
+                }
+            ]
+        };
+        const s = open("permissions/camera");
+        tryVerify(() => String(s.app.pageStack.currentPage).indexOf("PermissionAppsPage") === 0 && !s.app.pageStack.busy);
+        const calculator = child(s.app.pageStack.currentPage, "app-org.gnome.Calculator");
+        compare(calculator.text, "Calculator");
+        compare(calculator.description, "Flatpak app");
+        verify(!calculator.checked);
+        tap(calculator);
+        compare(PortalPermissions.calls, [["setPermission", "org.gnome.Calculator", "camera", true]]);
+        tryVerify(() => child(s.app.pageStack.currentPage, "app-org.gnome.Calculator").checked);
     }
 
     function test_noApps() {

@@ -11,8 +11,10 @@
 import Sailfish.Silica 1.0
 import Sailfish.Silica 1.0 as S
 import QtQuick 2.4
+import QtQuick.Window 2.2 as W
 import Nemo.Ngf 1.0
 import MarathonApp.Camera 1.0
+import Marathon.Platform 1.0 as Platform
 
 FocusScope {
     id: captureView
@@ -23,7 +25,7 @@ FocusScope {
     property bool cameraAllowed: true
     property int orientation
     property bool inButtonLayout: captureOverlay == null || captureOverlay.inButtonLayout
-    property QtObject captureModel
+    property CaptureModel captureModel
 
     readonly property int viewfinderOrientation: {
         var rotation = 0;
@@ -54,19 +56,54 @@ FocusScope {
     property QtObject viewfinder
 
     readonly property bool recording: active && camera.videoRecorder.recorderState == CameraRecorder.RecordingState
+    readonly property bool _recordStarting: startRecordTimer.running
 
     property bool _unload
-
-    property bool touchFocusSupported: (camera.focus.focusMode == Camera.FocusAuto || camera.focus.focusMode == Camera.FocusContinuous) && camera.captureMode != Camera.CaptureVideo
 
     // not bound to focusTimer.running, restarting timer shouldn't exit tap focus mode temporarily and lose focus state
     property bool tapFocusActive
     property bool _captureOnFocus
     property real _captureCountdown
 
-    property bool reallyWideScreen: (S.Screen.height / S.Screen.width) >= 2.0
-    // wide screen can move 4:3 viewfinder a little lower and avoid overlap with top&bottom buttons
-    readonly property real viewfinderOffset: Math.min(0, isPortrait ? (focusArea.width - height) / 2 : (focusArea.width - width) / 2) + ((reallyWideScreen && (focusArea.width / focusArea.height <= 1.4)) ? Theme.itemSizeLarge + S.Screen.topCutout.height : 0)
+    // The controls' sizes (CameraControls) go by the panel's millimetres, so
+    // the shutter is as big under the thumb on every phone; a window under
+    // 62 mm across shrinks them to fit. The window already leaves out the
+    // status and gesture bars.
+    readonly property real unit: Math.min(W.Screen.pixelDensity, Math.min(width, height) / 62)
+    readonly property real barSize: Math.round(8 * unit)
+    readonly property real shutterSize: Math.round(11 * unit)
+    readonly property real sideSize: Math.round(8 * unit)
+    readonly property real modeRowSize: Math.round(7 * unit)
+    readonly property real glyphSize: Math.round(4.4 * unit)
+    readonly property real labelSize: Math.round(2.4 * unit)
+    // The band under the picture: photo and video, then the shutter's row.
+    readonly property real deckSize: modeRowSize + shutterSize + 3 * unit
+    // The picture as shown, height over width: the frame turned upright.
+    readonly property real _frameAspect: {
+        if (camera.square)
+            return 1;
+        const r = camera.viewfinder.resolution;
+        const aspect = r.width > 0 && r.height > 0 ? r.height / r.width : (Settings.aspectRatio === CameraConfigs.AspectRatio_16_9 ? 9 / 16 : 3 / 4);
+        return camera.controller.viewfinderRotation % 180 !== 0 ? 1 / aspect : aspect;
+    }
+    // The picture fills the width, and may run a little past the window's
+    // top and bottom (a square picture on a square phone's window); one much
+    // taller than the window shows whole, fitting its height.
+    readonly property real _frameWidth: width * _frameAspect <= height * 1.15 ? width : Math.min(width, height / _frameAspect)
+    readonly property real _frameHeight: _frameWidth * _frameAspect
+    // Under the toggles where the bands fit around it; elsewhere centred,
+    // with the controls over it.
+    readonly property real _frameY: isPortrait && height - _frameHeight >= barSize + deckSize ? barSize : (height - _frameHeight) / 2
+    readonly property real viewfinderOffset: _frameY - (height - _frameHeight) / 2
+    // Where the picture shows, in this item.
+    readonly property rect frameRect: Qt.rect((width - _frameWidth) / 2, _frameY, _frameWidth, _frameHeight)
+    readonly property bool countingDown: captureTimer.running
+    // The newest photo or video poster, for the thumbnail.
+    property url lastCapture: captureModel && captureModel.count > 0 ? _thumbnailOf(captureModel.get(0, "filePath")) : ""
+
+    function _thumbnailOf(path) {
+        return /\.mp4$/i.test(path) ? "file://" + Settings.captures.posterPath(path) : "file://" + path;
+    }
 
     readonly property bool isPortrait: orientation == Orientation.Portrait || orientation == Orientation.PortraitInverted
     // A recording carries on for a while in the background (the timer below).
@@ -100,10 +137,6 @@ FocusScope {
             captureOnVolumeRelease = false;
     }
 
-    readonly property bool _mirrorViewfinder: camera.position === Camera.FrontFace
-    readonly property bool _horizontalMirror: _mirrorViewfinder && camera.orientation % 180 == 0
-    readonly property bool _verticalMirror: _mirrorViewfinder && camera.orientation % 180 != 0
-
     readonly property bool _applicationActive: __silica_applicationwindow_instance.applicationActive
 
     readonly property string deviceId: Settings.deviceId
@@ -113,6 +146,8 @@ FocusScope {
     signal recordingStopped(url url, string mimeType)
     signal loaded
     signal captured
+    // The thumbnail was tapped.
+    signal galleryRequested
 
     // The shutter's sound and animation have played for this capture.
     property bool _feedbackGiven
@@ -135,11 +170,14 @@ FocusScope {
         return camera.exposure.exposureMode != Camera.ExposureHDR && camera.exposure.exposureMode != Camera.ExposureNight;
     }
 
-    // The snapshot flies off to the roll on the left.
+    // The snapshot shrinks into the thumbnail.
     function _aimSnapshot() {
-        _snapScale = 0.4;
-        _snapX = isPortrait ? -height : -width;
-        _snapY = 0;
+        const r = captureOverlay ? captureOverlay.thumbnailRect : Qt.rect(0, height, 0, 0);
+        _snapScale = r.width > 0 ? r.width / frameRect.width : 0.1;
+        // The snapshot is this view's size, the picture in its middle, and
+        // scales about that.
+        _snapX = r.x + r.width / 2 - width / 2;
+        _snapY = r.y + r.height / 2 - height / 2;
     }
 
     Item {
@@ -157,18 +195,10 @@ FocusScope {
             hideSource: false
             live: false
             anchors.centerIn: parent
-            width: isPortrait ? captureView.width : captureView.height
-            height: isPortrait ? captureView.height : captureView.width
+            width: captureView.isPortrait ? captureView.width : captureView.height
+            height: captureView.isPortrait ? captureView.height : captureView.width
             rotation: -captureView.pageRotation
         }
-    }
-
-    function setFocusPoint(point) {
-        focusTimer.restart();
-        camera.unlock();
-        tapFocusActive = true;
-        camera.focus.customFocusPoint = point;
-        camera.searchAndLock();
     }
 
     function _resetFocus() {
@@ -202,7 +232,7 @@ FocusScope {
         var ratio;
         if (aspectRatio === CameraConfigs.AspectRatio_16_9) {
             ratio = 16.0 / 9.0;
-        } else { // CameraConfigs.AspectRatio_4_3
+        } else { // CameraConfigs.AspectRatio_4_3, or a square cut from it
             ratio = 4.0 / 3.0;
         }
 
@@ -229,7 +259,7 @@ FocusScope {
         var ratio = 4.0 / 3.0;
         if (aspectRatio === CameraConfigs.AspectRatio_16_9) {
             ratio = 16.0 / 9.0;
-        } else if (aspectRatio !== CameraConfigs.AspectRatio_4_3) {
+        } else if (aspectRatio !== CameraConfigs.AspectRatio_4_3 && aspectRatio !== CameraConfigs.AspectRatio_1_1) {
             console.warn("Unknown aspect ratio", aspectRatio);
         }
         return ratio;
@@ -274,7 +304,9 @@ FocusScope {
         captureTimer.reset();
         Settings.global.deviceId = Settings.deviceId;
         camera.deviceId = Settings.deviceId;
-        Settings.global.position = camera.position;
+        // Before discovery the side is unknown, and the stored one stays.
+        if (camera.position !== Camera.UnspecifiedPosition)
+            Settings.global.position = camera.position;
         if (camera.position === Camera.BackFace) {
             Settings.global.previousBackFacingDeviceId = camera.deviceId;
         }
@@ -289,7 +321,7 @@ FocusScope {
 
     Timer {
         // prevent video recording continuing forever in the background
-        running: recording && !_applicationActive
+        running: captureView.recording && !captureView._applicationActive
         interval: 60 * 1000
         onTriggered: camera.videoRecorder.stop()
     }
@@ -312,10 +344,17 @@ FocusScope {
         running: camera.cameraStatus == Camera.LoadingStatus && !abort
         onTriggered: {
             // Try re-activate when stuck in loading status for 1sec.
-            active = false;
-            active = true;
+            captureView.active = false;
+            captureView.active = true;
             ++retryCounter;
         }
+    }
+
+    Timer {
+        id: stillTimer
+
+        interval: 34
+        onTriggered: camera.imageCapture.captureToLocation(Settings.photoCapturePath('jpg'))
     }
 
     NonGraphicalFeedback {
@@ -323,14 +362,11 @@ FocusScope {
         event: "camera_shutter"
     }
 
-    // A light tap under the finger when the shutter goes down.
-    NonGraphicalFeedback {
-        id: pressEvent
-        event: "feedback_press_weak"
-    }
-
+    // A light tap under the finger: the shutter going down, a lens or mode
+    // changing, the horizon coming level.
     function pressFeedback() {
-        pressEvent.play();
+        if (Platform.Haptics)
+            Platform.Haptics.light();
     }
 
     NonGraphicalFeedback {
@@ -343,7 +379,7 @@ FocusScope {
 
         interval: 200
         onTriggered: {
-            captureOverlay.writeMetaData();
+            captureView.captureOverlay.writeMetaData();
             camera.videoRecorder.record();
             if (camera.videoRecorder.recorderState == CameraRecorder.RecordingState) {
                 camera.videoRecorder.recorderStateChanged.connect(camera._finishRecording);
@@ -358,7 +394,7 @@ FocusScope {
 
         function reset() {
             if (resetCameraOnStop) {
-                _resetFocus();
+                captureView._resetFocus();
                 resetCameraOnStop = false;
             }
             stop();
@@ -402,11 +438,23 @@ FocusScope {
         }
     }
 
+    // Once its poster is written.
+    Connections {
+        target: camera.controller
+
+        function onVideoSaved(url) {
+            captureView.lastCapture = captureView._thumbnailOf(decodeURIComponent(String(url).replace(/^file:\/\//, "")));
+        }
+    }
+
     Camera {
         id: camera
 
+        hardwareIsp: Settings.global.hardwareIsp
+        square: captureMode === Camera.CaptureStillImage && Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 && !(Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0)
+
         function lockAutoFocus() {
-            captureOverlay.closeMenus();
+            captureView.captureOverlay.closeMenus();
             // timed capture locks when timer triggers
             if (camera.captureMode == Camera.CaptureStillImage && focus.focusMode != Camera.FocusInfinity && focus.focusMode != Camera.FocusHyperfocal && camera.lockStatus == Camera.Unlocked && focus.focusPointMode == Camera.FocusPointAuto && Settings.mode.timer == 0) {
                 camera.searchAndLock();
@@ -434,17 +482,22 @@ FocusScope {
         }
 
         function _completeCapture() {
-            if (captureBusy) {
-                _captureQueued = true;
+            if (captureView.captureBusy) {
+                captureView._captureQueued = true;
                 return;
             }
 
-            captureBusy = true;
-            captureOverlay.writeMetaData();
+            captureView.captureBusy = true;
+            captureView.captureOverlay.writeMetaData();
 
-            camera.imageCapture.captureToLocation(Settings.photoCapturePath('jpg'));
-            if (captureView._instantFeedback())
+            // The blink first: the photo's frame then holds the GPU for a
+            // moment, and the blink would show late.
+            if (captureView._instantFeedback()) {
                 captureView.shutterFeedback();
+                stillTimer.start();
+            } else {
+                camera.imageCapture.captureToLocation(Settings.photoCapturePath('jpg'));
+            }
 
             if (focusTimer.running) {
                 focusTimer.restart();
@@ -512,7 +565,7 @@ FocusScope {
         }
 
         onCameraStateChanged: {
-            if (cameraState == Camera.ActiveState && captureOverlay) {
+            if (cameraState == Camera.ActiveState && captureView.captureOverlay) {
                 captureView.loaded();
             }
         }
@@ -521,8 +574,8 @@ FocusScope {
             if (camera.cameraStatus === Camera.ActiveStatus) {
                 reactivateTimer.retryCounter = 0;
             } else {
-                _captureQueued = false;
-                captureBusy = false;
+                captureView._captureQueued = false;
+                captureView.captureBusy = false;
             }
 
             var backCameras = [];
@@ -558,15 +611,23 @@ FocusScope {
                     }
                 }
 
-                // On a first start nothing is chosen yet and the camera falls
-                // back to the first device unnamed, so the lens switch showed
-                // no lens as the one in use. Choose it by name.
+                // A start opens the camera last used, chosen by name so the
+                // lens switch shows it as the one in use; one that is gone, by
+                // its side.
                 var knownIds = camera.availableCameras.map(function (d) {
                     return d.deviceId;
                 });
-                if (knownIds.indexOf(Settings.deviceId) < 0 && Settings.global.previousBackFacingDeviceId.length > 0) {
-                    Settings.deviceId = Settings.global.previousBackFacingDeviceId;
+                var startId = Settings.global.deviceId;
+                if (knownIds.indexOf(startId) < 0) {
+                    if (Settings.global.position === Camera.FrontFace && hasFrontFace) {
+                        startId = Settings.global.frontFacingDeviceId;
+                    } else if (backCameras.length > 0) {
+                        startId = Settings.global.previousBackFacingDeviceId;
+                    } else {
+                        startId = camera.defaultCameraId;
+                    }
                 }
+                Settings.deviceId = startId;
                 // The stored camera was applied before the cameras were
                 // known, so its side was not.
                 Settings.global.position = camera.position;
@@ -579,7 +640,7 @@ FocusScope {
         }
 
         imageCapture {
-            resolution: (Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0) ? _pickResolution(CameraConfigs.supportedHighresImageResolutions, -1) : _pickResolution(CameraConfigs.supportedImageResolutions, Settings.aspectRatio)
+            resolution: (Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0) ? captureView._pickResolution(CameraConfigs.supportedHighresImageResolutions, -1) : captureView._pickResolution(CameraConfigs.supportedImageResolutions, Settings.aspectRatio)
 
             onImageSaved: function (requestId, path) {
                 // HDR case emits the exposed already on the first image, delay the feedback so user avoids
@@ -590,12 +651,13 @@ FocusScope {
                 }
 
                 camera.unlockAutoFocus();
-                captureBusy = false;
+                captureView.captureBusy = false;
                 captureView._feedbackGiven = false;
 
-                if (captureModel) {
-                    captureModel.appendCapture(path, "image/jpeg");
+                if (captureView.captureModel) {
+                    captureView.captureModel.appendCapture(path, "image/jpeg");
                 }
+                captureView.lastCapture = captureView._thumbnailOf(path);
 
                 Settings.completePhoto(Qt.resolvedUrl(path));
             }
@@ -608,12 +670,12 @@ FocusScope {
             }
             onCaptureFailed: function (requestId, message) {
                 camera.unlockAutoFocus();
-                captureBusy = false;
+                captureView.captureBusy = false;
                 captureView._feedbackGiven = false;
             }
         }
         videoRecorder {
-            resolution: _pickResolution(CameraConfigs.supportedVideoResolutions, CameraConfigs.AspectRatio_16_9)
+            resolution: captureView._pickResolution(CameraConfigs.supportedVideoResolutions, CameraConfigs.videoAspectRatio)
 
             audioChannels: 2
             audioSampleRate: Settings.global.audioSampleRate
@@ -633,7 +695,7 @@ FocusScope {
                 // focus mode is assigned. Otherwise QtMultimedia may reject a mode as unsupported
                 // and default to auto because the binding was evaluated in the unloaded state and
                 // real support was unknown at that time.
-                if (camera.cameraStatus == Camera.ActiveStatus && tapFocusActive) {
+                if (camera.cameraStatus == Camera.ActiveStatus && captureView.tapFocusActive) {
                     return Camera.FocusAuto;
                 } else if (CameraConfigs.supportedFocusModes.indexOf(Camera.FocusContinuous) >= 0) {
                     return Camera.FocusContinuous;
@@ -643,7 +705,7 @@ FocusScope {
                     return Camera.FocusAuto;
                 }
             }
-            focusPointMode: tapFocusActive ? Camera.FocusPointCustom : Camera.FocusPointAuto
+            focusPointMode: captureView.tapFocusActive ? Camera.FocusPointCustom : Camera.FocusPointAuto
         }
         flash.mode: Settings.mode.flash
         imageProcessing.whiteBalanceMode: {
@@ -664,7 +726,7 @@ FocusScope {
                     // assuming high res is 4:3
                     var aspectRatio = (Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0) ? CameraConfigs.AspectRatio_4_3 : Settings.aspectRatio;
 
-                    return _pickViewfinderResolution(resolutions, aspectRatio);
+                    return captureView._pickViewfinderResolution(resolutions, aspectRatio);
                 }
                 return "-1x-1";
             }
@@ -728,7 +790,7 @@ FocusScope {
             target: flashRectangle
             from: Theme.opacityHigh
             to: 0
-            duration: 250
+            duration: Theme.reduceMotion ? 1 : 250
         }
         PropertyAction {
             target: flashRectangle
@@ -741,20 +803,23 @@ FocusScope {
     Rectangle {
         id: blinkRectangle
 
-        anchors.fill: parent
+        x: captureView.frameRect.x
+        y: captureView.frameRect.y
+        width: captureView.frameRect.width
+        height: captureView.frameRect.height
         color: Theme.darkPrimaryColor
         opacity: 0
         visible: opacity > 0
     }
 
-    // A quick dark blink, then the frame shrinks off to the roll on the left.
+    // A quick dark blink, then the frame shrinks into the thumbnail.
     SequentialAnimation {
         id: captureAnimation
 
         PropertyAction {
             target: captureSnapshot
             property: "sourceItem"
-            value: viewfinder
+            value: captureView.viewfinder
         }
         ScriptAction {
             script: {
@@ -767,10 +832,11 @@ FocusScope {
             property: "x"
             value: 0
         }
+        // Where the viewfinder is, lowered or raised for the bands around it.
         PropertyAction {
             target: captureSnapshot
             property: "y"
-            value: 0
+            value: captureView.viewfinderOffset
         }
         PropertyAction {
             target: captureSnapshot
@@ -794,13 +860,13 @@ FocusScope {
                     property: "opacity"
                     from: 0
                     to: 0.65
-                    duration: 35
+                    duration: Theme.reduceMotion ? 0 : 35
                 }
                 NumberAnimation {
                     target: blinkRectangle
                     property: "opacity"
                     to: 0
-                    duration: 170
+                    duration: Theme.reduceMotion ? 0 : 170
                     easing.type: Easing.OutQuad
                 }
             }
@@ -813,21 +879,21 @@ FocusScope {
                         target: captureSnapshot
                         property: "x"
                         to: captureView._snapX
-                        duration: 320
+                        duration: Theme.reduceMotion ? 0 : 320
                         easing.type: Easing.InOutCubic
                     }
                     NumberAnimation {
                         target: captureSnapshot
                         property: "y"
                         to: captureView._snapY
-                        duration: 320
+                        duration: Theme.reduceMotion ? 0 : 320
                         easing.type: Easing.InOutCubic
                     }
                     NumberAnimation {
                         target: captureSnapshot
                         property: "scale"
                         to: captureView._snapScale
-                        duration: 320
+                        duration: Theme.reduceMotion ? 0 : 320
                         easing.type: Easing.InOutCubic
                     }
                 }
@@ -852,7 +918,7 @@ FocusScope {
     property var overlayIncubator
 
     function loadOverlay() {
-        overlayComponent = Qt.createComponent("CaptureOverlay.qml", Component.Asynchronous, captureView);
+        overlayComponent = Qt.createComponent("CameraControls.qml", Component.Asynchronous, captureView);
         if (overlayComponent) {
             if (overlayComponent.status === Component.Ready) {
                 incubateOverlay();
@@ -876,7 +942,7 @@ FocusScope {
         overlayIncubator = overlayComponent.incubateObject(captureView, {
             "captureView": captureView,
             "camera": camera,
-            "focusArea": focusArea
+            "focusArea": null
         }, Qt.Asynchronous);
         overlayIncubator.onStatusChanged = function (status) {
             if (status == Component.Ready) {
@@ -899,62 +965,9 @@ FocusScope {
     FadeAnimator {
         id: overlayFadeIn
 
-        target: captureOverlay
+        target: captureView.captureOverlay
         to: 1.0
         duration: 100
-    }
-
-    Item {
-        id: focusArea
-
-        // The frame as the viewfinder fits it into the view, turned
-        // upright: on a tall screen it fills the width, on a square one the
-        // height.
-        readonly property bool _turned: captureView.viewfinderOrientation % 180 != 0
-        readonly property real _scale: {
-            var r = camera.viewfinder.resolution;
-            var w = _turned ? r.height : r.width;
-            var h = _turned ? r.width : r.height;
-            return w > 0 && h > 0 ? Math.min(captureView.width / w, captureView.height / h) : 1;
-        }
-
-        width: camera.viewfinder.resolution.width * _scale
-        height: camera.viewfinder.resolution.height * _scale
-
-        rotation: -captureView.viewfinderOrientation
-        anchors {
-            centerIn: parent
-            verticalCenterOffset: isPortrait ? viewfinderOffset : 0
-            horizontalCenterOffset: isPortrait ? 0 : viewfinderOffset
-        }
-        opacity: captureOverlay ? 1.0 - captureOverlay.settingsOpacity : 1.0
-
-        Repeater {
-            model: camera.focus.focusZones
-            delegate: Item {
-                readonly property rect area: modelData.area
-                readonly property int status: modelData.status
-
-                x: focusArea.width * (captureView._horizontalMirror ? 1 - area.x - area.width : area.x)
-                y: focusArea.height * (captureView._verticalMirror ? 1 - area.y - area.height : area.y)
-                width: focusArea.width * area.width
-                height: focusArea.height * area.height
-
-                visible: status != Camera.FocusAreaUnused && camera.focus.focusPointMode == Camera.FocusPointCustom
-
-                Rectangle {
-                    width: Math.min(parent.width, parent.height)
-                    height: width
-                    anchors.centerIn: parent
-                    radius: width / 2
-                    border {
-                        width: Math.round(Theme.pixelRatio * 2)
-                        color: status == Camera.FocusAreaFocused ? (Theme.colorScheme == Theme.LightOnDark ? Theme.highlightColor : Theme.highlightFromColor(Theme.highlightColor, Theme.LightOnDark)) : "white"
-                    }
-                    color: "#00000000"
-                }
-            }
-        }
     }
 
     Timer {
@@ -1018,5 +1031,13 @@ FocusScope {
         } else if ((event.key == Qt.Key_VolumeDown || event.key == Qt.Key_VolumeUp) && captureOnVolumeRelease && handleVolumeKeys) {
             captureView._triggerCapture();
         }
+    }
+
+    // The privacy switch has cut the cameras (Power needs the system permission).
+    InfoLabel {
+        objectName: "cameraBlockedLabel"
+        anchors.centerIn: parent
+        visible: !!Platform.Power && Platform.Power.cameraBlocked
+        text: qsTr("Camera blocked by the privacy switch")
     }
 }

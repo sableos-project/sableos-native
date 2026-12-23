@@ -53,16 +53,14 @@ T *exposeClient(QQmlContext *ctx, const char *name, bool singleton = true) {
     return client;
 }
 
-#ifdef HAVE_WEBENGINE
-#include <QtWebEngineQuick/QtWebEngineQuick>
-#endif
-
 #include "marathon-app-native/src/apps.cxxqt.h"
+#include "marathon-app-native/src/portal_permissions.cxxqt.h"
 #include "marathon-app-native/src/keel.cxxqt.h"
 #include "marathon-app-native/src/runner.cxxqt.h"
 #include "marathon-app-native/src/world_clock.cxxqt.h"
 
 #include "diag/frametiming.h"
+#include "trackpadsteps.h"
 #include "marathon-app-native/src/rt.cxxqt.h"
 
 #ifdef Q_OS_LINUX
@@ -110,6 +108,7 @@ static void applyMainPriorityForActive(bool active) {
 }
 #endif
 
+#include "marathon-app-native/src/adblock.cxxqt.h"
 #include "marathon-app-native/src/alarms.cxxqt.h"
 #include "marathon-app-native/src/android.cxxqt.h"
 #include "marathon-app-native/src/audio.cxxqt.h"
@@ -131,6 +130,7 @@ static void applyMainPriorityForActive(bool active) {
 #include "marathon-app-native/src/network.cxxqt.h"
 #include "marathon-app-native/src/notifications.cxxqt.h"
 #include "marathon-app-native/src/permissions.cxxqt.h"
+#include "marathon-app-native/src/pilot.cxxqt.h"
 #include "marathon-app-native/src/power.cxxqt.h"
 #include "marathon-app-native/src/security.cxxqt.h"
 #include "marathon-app-native/src/sensors.cxxqt.h"
@@ -141,6 +141,7 @@ static void applyMainPriorityForActive(bool active) {
 #include "marathon-app-native/src/store.cxxqt.h"
 #include "marathon-app-native/src/stores.cxxqt.h"
 #include "marathon-app-native/src/telephony.cxxqt.h"
+#include "marathon-app-native/src/files.cxxqt.h"
 #include "marathon-app-native/src/terminal.cxxqt.h"
 #include "marathon-app-native/src/updates.cxxqt.h"
 #include "platformtypes.h"
@@ -154,11 +155,48 @@ static void applyMainPriorityForActive(bool active) {
 static bool invokeRoot(QObject *root, const char *method, const char *fallback) {
     if (!root)
         return false;
-    QVariant ret;
-    if (QMetaObject::invokeMethod(root, method, Qt::DirectConnection, Q_RETURN_ARG(QVariant, ret)))
-        return ret.toBool();
+    // A typed QML handler (`function handleBack(): bool`) returns bool, an
+    // untyped one QVariant; Qt refuses a call that asks for the other.
+    const int index = root->metaObject()->indexOfMethod(QByteArray(method) + "()");
+    if (index >= 0) {
+        const QMetaMethod handler = root->metaObject()->method(index);
+        if (handler.returnMetaType() == QMetaType::fromType<bool>()) {
+            bool handled = false;
+            return handler.invoke(root, Qt::DirectConnection, Q_RETURN_ARG(bool, handled)) &&
+                handled;
+        }
+        QVariant ret;
+        return handler.invoke(root, Qt::DirectConnection, Q_RETURN_ARG(QVariant, ret)) &&
+            ret.toBool();
+    }
     QMetaObject::invokeMethod(root, fallback, Qt::DirectConnection);
     return true;
+}
+
+// The app root's handler for a lifecycle step, if it has one: before the
+// freeze it saves what a kill would lose; after the thaw it catches up.
+static void notifyRoot(QObject *root, const char *method) {
+    if (root && root->metaObject()->indexOfMethod(QByteArray(method) + "()") >= 0)
+        QMetaObject::invokeMethod(root, method, Qt::DirectConnection);
+}
+
+// A status-bar tap: the current page's outermost visible view that can
+// scroll to its top (Silica's flickables), breadth first, does.
+static void scrollToTop(QObject *root, QQuickWindow *window) {
+    QQuickItem *start = nullptr;
+    if (QObject *stack = root ? root->property("pageStack").value<QObject *>() : nullptr)
+        start = stack->property("currentPage").value<QQuickItem *>();
+    QList<QQuickItem *> queue{start ? start : window->contentItem()};
+    while (!queue.isEmpty()) {
+        QQuickItem *item = queue.takeFirst();
+        if (!item->isVisible())
+            continue;
+        if (item->metaObject()->indexOfMethod("scrollToTop()") >= 0) {
+            QMetaObject::invokeMethod(item, "scrollToTop", Qt::DirectConnection);
+            return;
+        }
+        queue.append(item->childItems());
+    }
 }
 
 // A Keel app's window close (xdg_toplevel.close from the task switcher)
@@ -199,7 +237,8 @@ static bool subtreeHasFocus(const QQuickItem *item) {
 
 // Keel takes the host's ambience from an asynchronous reply, after the
 // window maps; there it counts as a change, and the app fades out and back
-// in, its first frames in the default colours. Hand it over before then.
+// in, its first frames in the default colours. Hand it over before the app
+// is built, so that its first animations already follow Reduce motion.
 static void applyHostAmbience(QQmlEngine *engine) {
     const QString address = qEnvironmentVariable("KEEL_SHELL_DBUS");
     QObject      *shell   = engine->singletonInstance<QObject *>(qmlTypeId("Keel", 1, 0, "Shell"));
@@ -240,102 +279,14 @@ int main(int argc, char *argv[]) {
     startupTimer.start();
     const bool logStartup = qEnvironmentVariableIntValue("MARATHON_STARTUP_TIMING") != 0;
 
-    // Pool mode (--pool): no app id yet; WebEngine apps never adopt from
-    // the pool, so STAGE 1 is skipped entirely.
+    // Pool mode (--pool): no app id yet.
     marathon::runner::Launch launch   = marathon::runner::launch();
     const bool               poolMode = launch.pool;
     // Before any thread or app code; a spare with a spare's paths.
     marathon::runner::confine(launch.app_id);
 
-    // STAGE 1: Pre-QGuiApplication. We peek at the manifest to learn
-    // which Qt modules this app needs at process scope (currently just
-    // WebEngine). The cost of loading Chromium is then paid by app
-    // processes that actually use it, not by the shell.
-    if (!poolMode) {
-        const QString earlyAppId = launch.app_id;
-        if (marathon::apps::requiresQtModule(earlyAppId, QStringLiteral("webengine"))) {
-#ifdef HAVE_WEBENGINE
-            // Keep Chromium's own sandbox enabled — the parent
-            // bwrap recipe omits --unshare-user-try for webengine
-            // apps (see AppLaunchService::launchMarathonApp) so
-            // Chromium can nest its own user-namespace unshare.
-            // We still pass --disable-dev-shm-usage because the
-            // sandboxed /dev/shm is tmpfs-sized to defaults and
-            // Chromium's larger buffer pages can hit ENOSPC.
-            {
-                // Force Qt's scene-graph onto the OpenGL RHI backend.
-                // Without this Qt's RHI auto-detect on Pi 5 V3D + bwrap
-                // tmpfs /home picks QSGSoftwareRenderer because the
-                // initial EGL probe fails (the bwrap-mounted /home is
-                // tmpfs and the default-device EGL fd lookup misses).
-                // Software renderer then SIGSEGVs inside
-                // RenderWidgetHostViewQtDelegateItem::updatePaintNode
-                // the first time WebEngine tries to paint -- because
-                // WebEngine produces a GL-backed QSGNode the software
-                // renderer can't walk. Forcing OpenGL up-front makes
-                // Qt use the v3d EGL+GBM path that actually works.
-                QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
-                qputenv("QSG_RHI_BACKEND", "opengl");
-
-                // Qt WebEngine REQUIRES Qt::AA_ShareOpenGLContexts so
-                // the GPU process's GL context can share textures
-                // with the Qt scene-graph context. Without it the
-                // render thread calls QOpenGLContext::functions() on
-                // a null/non-current context and SIGSEGVs the moment
-                // WebEngine tries to schedule its first paint -- the
-                // crash trace is identical to "no scene-graph
-                // context" upstream filed bugs.
-                QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-
-                QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
-                // Qt's Chromium build does NOT include the Wayland Ozone
-                // backend -- passing --ozone-platform=wayland triggers
-                // FATAL "Invalid ozone platform: wayland" at startup
-                // (verified on Pi 5 / postmarketOS edge, 2026-06-15).
-                // Qt WebEngine uses Qt's QPA integration for window
-                // surface plumbing; dmabuf passthrough still works
-                // because Qt's wayland QPA exports buffer handles via
-                // the QWindow itself, not through Chromium's Ozone.
-                // --ignore-gpu-blocklist + --enable-gpu-rasterization
-                //   + --enable-zero-copy: Chromium's default blocklist
-                //   disables the GPU on most embedded GL ES drivers
-                //   (V3D, Adreno, Mali) treating them as
-                //   not-good-enough; on this hardware they are.
-                // --disable-dev-shm-usage: sandboxed /dev/shm is tmpfs-
-                //   sized to defaults; Chromium's larger buffer pages
-                //   hit ENOSPC.
-                // NOTE: --use-gl=egl deliberately omitted. With Qt
-                // 6.10 the RHI scene-graph backend is selected via
-                // QQuickWindow::setGraphicsApi above; forcing
-                // Chromium's GL implementation on top of that
-                // triggers Qt's "--use-gl=egl is set with unsupported
-                // SceneGraph Backend. Expect troubles!" warning and
-                // the GL context init fails. Chromium auto-picks the
-                // platform-correct GL implementation when left alone.
-                const QByteArray needed = "--disable-dev-shm-usage "
-                                          "--ignore-gpu-blocklist "
-                                          "--enable-gpu-rasterization "
-                                          "--enable-zero-copy";
-                if (flags.isEmpty())
-                    flags = needed;
-                else
-                    flags = flags + " " + needed;
-                qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags);
-            }
-            QtWebEngineQuick::initialize();
-#else
-            qWarning() << "[marathon-app-runner] App" << earlyAppId
-                       << "declares requiresQtModules=[webengine] but this"
-                          " build of marathon-app-runner was compiled without"
-                          " HAVE_WEBENGINE -- WebEngineView will fail to load.";
-#endif
-        }
-    }
-
-    // Pin QSurfaceFormat::defaultFormat() to OpenGLES 2.0 AFTER
-    // QtWebEngineQuick::initialize() (it sets its own defaultFormat to
-    // desktop OpenGL for the Chromium GPU process shared context) and
-    // BEFORE QGuiApplication (QRhi's probe reads defaultFormat during
+    // Pin QSurfaceFormat::defaultFormat() to OpenGLES 2.0 BEFORE
+    // QGuiApplication (QRhi's probe reads defaultFormat during
     // platform plugin init). QRhi's temp-context probe (the path that
     // prints "QRhiGles2: Failed to create temporary context") asks for
     // EGL_OPENGL_API by default. On Mesa stacks where the EGL display
@@ -373,11 +324,15 @@ int main(int argc, char *argv[]) {
     // Keel reads its host environment when its plugin first creates the Shell
     // client, which in a pool spare happens during warm-up, so the host must
     // exist before then.
-    auto startKeelHost = [&keelHost]() {
+    // A spare's bus reaches only dconf until it is adopted and given its
+    // app's, so it follows the ambience from then.
+    auto startKeelHost = [&keelHost, &launch]() {
         keelHost = std::make_unique<marathon::platform::KeelHost>();
         if (!keelHost->start(qRound(QGuiApplication::primaryScreen()->physicalDotsPerInch()))) {
             qWarning() << "[marathon-app-runner] Keel host failed to start";
             keelHost.reset();
+        } else if (!launch.app_id.isEmpty()) {
+            keelHost->followAmbience();
         }
     };
     if (poolMode) {
@@ -481,9 +436,8 @@ int main(int argc, char *argv[]) {
         // pump normally while the spare idles.
         QByteArray line;
         {
-            ::fcntl(0, F_SETFL,
-                    ::fcntl(0, F_GETFL) |
-                        O_NONBLOCK); // NOLINT(bugprone-signed-bitwise) fcntl flags are int
+            const int flags = ::fcntl(0, F_GETFL);
+            ::fcntl(0, F_SETFL, flags | O_NONBLOCK); // NOLINT(bugprone-signed-bitwise)
             QEventLoop      wait;
             QSocketNotifier notifier(0, QSocketNotifier::Read);
             QObject::connect(&notifier, &QSocketNotifier::activated, &wait, [&line, &wait]() {
@@ -527,6 +481,8 @@ int main(int argc, char *argv[]) {
             qCritical() << "[marathon-app-runner] Bad pool adopt message:" << line;
             return 2;
         }
+        if (keelHost)
+            keelHost->followAmbience();
         // Report adopt -> frame: the portion of launch the pool influences.
         startupTimer.restart();
         if (logStartup) {
@@ -813,6 +769,18 @@ int main(int argc, char *argv[]) {
         "MarathonOS.Settings", 1, 0, "AndroidApps", [](QQmlEngine *, QJSEngine *) -> QObject * {
             return new marathon::platform::AndroidApps();
         });
+    qmlRegisterSingletonType<marathon::platform::PortalPermissions>(
+        "MarathonOS.Settings", 1, 0, "PortalPermissions",
+        [](QQmlEngine *, QJSEngine *) -> QObject * {
+            return new marathon::platform::PortalPermissions();
+        });
+    qmlRegisterSingletonType<marathon::platform::AdBlocking>(
+        "MarathonOS.Settings", 1, 0, "AdBlocking", [](QQmlEngine *, QJSEngine *) -> QObject * {
+            return new marathon::platform::AdBlocking();
+        });
+    qmlRegisterSingletonType<marathon::platform::OwnNumber>(
+        "MarathonOS.Settings", 1, 0, "OwnNumber",
+        [](QQmlEngine *, QJSEngine *) -> QObject * { return new marathon::platform::OwnNumber(); });
     qmlRegisterSingletonType<marathon::platform::MmsSettings>(
         "MarathonOS.Settings", 1, 0, "MmsSettings", [](QQmlEngine *, QJSEngine *) -> QObject * {
             return new marathon::platform::MmsSettings();
@@ -836,7 +804,18 @@ int main(int argc, char *argv[]) {
             return ctrl;
         });
     qmlRegisterType<marathon::platform::StorageInfo>("MarathonOS.Settings", 1, 0, "StorageInfo");
+    qmlRegisterType<marathon::platform::BatteryDetails>("MarathonOS.Settings", 1, 0,
+                                                        "BatteryDetails");
     qmlRegisterType<marathon::platform::TimeZoneList>("MarathonOS.Settings", 1, 0, "TimeZoneList");
+
+    // The Pilot app's client of pilotd, made when its QML first reads it.
+    qmlRegisterSingletonType<marathon::pilot::Pilot>(
+        "MarathonOS.Pilot", 1, 0, "Pilot",
+        [](QQmlEngine *, QJSEngine *) -> QObject * { return new marathon::pilot::Pilot(); });
+
+    // The Files app's folder listing.
+    qmlRegisterType<marathon::files::FolderModel>("MarathonOS.Files", 1, 0, "FolderModel");
+    qmlRegisterType<marathon::files::FileTransfer>("MarathonOS.Files", 1, 0, "FileTransfer");
 
     // The Terminal app's VT engine and painter.
     qmlRegisterType<marathon::terminal::TerminalEngine>("MarathonOS.Terminal", 1, 0,
@@ -904,6 +883,7 @@ int main(int argc, char *argv[]) {
         "NavigationRouter",
         exposeClient<marathon::platform::Navigation>(ctx, "NavigationService", false));
     exposeClient<marathon::platform::Haptics>(ctx, "HapticService");
+    qmlRegisterType<marathon::platform::WifiCode>("Marathon.Platform", 1, 0, "WifiCode");
 
     marathon::platform::Notifications *notifications = nullptr;
     if (hasPerm("notifications")) {
@@ -973,20 +953,42 @@ int main(int argc, char *argv[]) {
     QObject::connect(
         &lifecycle, &marathon::runner::RunnerLifecycle::forwardRequested, &lifecycle,
         [&]() { lifecycle.answer(invokeRoot(appRoot, "handleForward", "forwardPressed")); });
+    QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::scrollToTopRequested,
+                     &lifecycle, [&]() { scrollToTop(appRoot, &view); });
+    // The BlackBerry key opens the page's menu (Silica's pulley keys), and
+    // says whether there was one; a trackpad step moves Silica's selection,
+    // when a view takes one.
+    QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::menuRequested, &lifecycle,
+                     [&view, &lifecycle]() {
+                         lifecycle.answer(marathon::runner::sendKey(&view, Qt::Key_Menu));
+                     });
+    QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::stepRequested, &lifecycle,
+                     [&view, &lifecycle](int dx, int dy) {
+                         if (lifecycle.getSelecting())
+                             lifecycle.answer(marathon::runner::sendKey(
+                                 &view, marathon::runner::stepKey(dx, dy)));
+                     });
+    marathon::runner::TrackpadScrollFilter trackpadScroll(
+        [&lifecycle]() { return lifecycle.getSelecting(); });
+    if (qEnvironmentVariableIsSet("MARATHON_TRACKPAD"))
+        view.installEventFilter(&trackpadScroll);
+    ctx->setContextProperty("MarathonTrackpad", &lifecycle);
     // Keel.Actions owns its name on Qt's session-bus connection.
     auto actionsReleased = std::make_shared<bool>(false);
     QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::prepareFreezeRequested,
-                     &lifecycle, [actionsReleased]() {
+                     &lifecycle, [actionsReleased, &appRoot]() {
+                         notifyRoot(appRoot, "handleFreeze");
                          const QString name = qEnvironmentVariable("KEEL_ACTIONS_APP_ID");
                          if (!name.isEmpty())
                              *actionsReleased =
                                  QDBusConnection::sessionBus().unregisterService(name);
                      });
     QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::thawed, &lifecycle,
-                     [actionsReleased]() {
+                     [actionsReleased, &appRoot]() {
                          if (*actionsReleased)
                              *actionsReleased = !QDBusConnection::sessionBus().registerService(
                                  qEnvironmentVariable("KEEL_ACTIONS_APP_ID"));
+                         notifyRoot(appRoot, "handleThaw");
                      });
     lifecycle.serve(appId);
 
@@ -1049,6 +1051,7 @@ int main(int argc, char *argv[]) {
 
                 if (logStartup)
                     marathon::runner::log_startup(appId, "component-ready", startupTimer.elapsed());
+                applyHostAmbience(view.engine());
                 QObject *rootObj = component->create(ctx);
                 if (!rootObj) {
                     qCritical() << "[marathon-app-runner] Failed to create app instance for"
@@ -1090,7 +1093,6 @@ int main(int argc, char *argv[]) {
 
                 if (logStartup)
                     marathon::runner::log_startup(appId, "created", startupTimer.elapsed());
-                applyHostAmbience(view.engine());
                 // Map only once the app's content exists: an earlier show() hands
                 // the shell empty frames, which it reveals as a black window.
                 view.show();

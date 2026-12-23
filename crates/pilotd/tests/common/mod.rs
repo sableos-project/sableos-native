@@ -5,7 +5,12 @@
 //! and the Lighthouse scorer, and recording fakes for the Sailfish
 //! adapters. No real keys, no network.
 
-#![allow(clippy::unwrap_used, clippy::let_underscore_must_use, reason = "tests")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::let_underscore_must_use,
+    reason = "tests"
+)]
 #![allow(dead_code, reason = "each test binary uses part of it")]
 
 use std::fmt::Write as _;
@@ -179,7 +184,7 @@ pub fn jev_reply(intent: &[(&str, f64)], needs_generation: f64, ambiguity: f64) 
     serde_json::json!({"answers": {
         "intent": {"probabilities": dist, "confidence": intent[0].1},
         "needs_generation": {"noul": needs_generation},
-        "needs_web": {"noul": 0.1},
+        "needs_web": {"noul": 0.1}, "several": {"noul": 0.0}, "reasoning": {"noul": 0.0}, "place_plan": {"noul": 0.0}, "dated": {"noul": 0.0}, "clock": {"noul": 0.0}, "emergency": {"noul": 0.0}, "recall": {"noul": 0.0}, "followup": {"noul": 0.0}, "refers": {"noul": 0.0}, "status": {"probabilities": {"none": 1.0}},
         "ambiguity": {"score": ambiguity, "confidence": 0.9}
     }})
 }
@@ -431,7 +436,7 @@ pub fn config(base: &str) -> pilotd::config::Config {
                   {{ text = "J", token_id = 10 }}, {{ text = "K", token_id = 11 }}, {{ text = "L", token_id = 12 }},
                   {{ text = "M", token_id = 13 }}, {{ text = "N", token_id = 14 }},
                   {{ text = "O", token_id = 15 }}, {{ text = "P", token_id = 16 }},
-                  {{ text = "Q", token_id = 17 }}]
+                  {{ text = "Q", token_id = 17 }}, {{ text = "R", token_id = 18 }}]
         yes = {{ text = "yes", token_id = 100 }}
         no = {{ text = "no", token_id = 101 }}
         [backends.lighthouse.llm]
@@ -459,4 +464,54 @@ pub fn daemon(
         now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
     })
     .unwrap()
+}
+
+/// A daemon with the router in the cloud (scripted at `/v1/jev`) and the
+/// model on the phone: the phone's own prompts with routing a test sets.
+pub fn phone_model_daemon(base: &str, log: &Arc<Log>) -> pilotd::daemon::Daemon {
+    let config = pilotd::config::Config::parse(&format!(
+        r#"
+        timeout_secs = 5
+        web_search_url = "{base}/v1/search"
+        [privacy]
+        source = "none"
+        [backends.standard.jev]
+        kind = "jev"
+        url = "{base}/v1/jev"
+        [backends.standard.llm]
+        url = "{base}/v1/llm/chat/completions"
+        provider = "local"
+        allowed_regions = ["device"]
+        "#
+    ))
+    .unwrap();
+    pilotd::daemon::build(pilotd::daemon::Options {
+        config,
+        data_dir: None,
+        session: None,
+        system: None,
+        adapters: Some(fake_adapters(log)),
+        credential: Some(pilotd::remote::Credential::None),
+        now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
+    })
+    .unwrap()
+}
+
+/// An embedding model that knows what the test says things mean: each
+/// input points along the directions `meaning` gives it.
+pub fn embeddings(req: &Seen, meaning: impl Fn(&str) -> Vec<usize>) -> Reply {
+    let data: Vec<Value> = req.body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mut v = vec![0.0; 8];
+            for d in meaning(t.as_str().unwrap()) {
+                v[d] = 1.0;
+            }
+            serde_json::json!({"index": i, "embedding": v})
+        })
+        .collect();
+    Reply::ok(serde_json::json!({ "data": data }))
 }

@@ -155,7 +155,8 @@ struct Track {
 impl cxx_qt::Initialize for Mpris {
     fn initialize(mut self: Pin<&mut Self>) {
         let (tx, rx) = async_channel::bounded(16);
-        io::spawn(run(self.qt_thread(), rx));
+        let qt = self.qt_thread();
+        io::each_session_bus(move |_| run(qt.clone(), rx.clone()));
         let mut rust = self.as_mut().rust_mut();
         rust.playback_status = QString::from("Stopped");
         rust.actor = Some(tx);
@@ -400,6 +401,54 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 type Qt = cxx_qt::CxxQtThread<Mpris>;
 
+/// Closing an app stops its players, as its process ending would: a player
+/// outside it (a daemon playing for it) is its by process or desktop entry.
+pub(crate) async fn stop_players_of(bus: &zbus::Connection, app_id: &str, pids: &[u32]) {
+    let Ok(dbus) = DBusProxy::new(bus).await else {
+        return;
+    };
+    for name in dbus.list_names().await.unwrap_or_default() {
+        let name = name.as_str();
+        if !name.starts_with(PREFIX) {
+            continue;
+        }
+        let Ok(bus_name) = zbus::names::BusName::try_from(name) else {
+            continue;
+        };
+        let pid = dbus.get_connection_unix_process_id(bus_name).await.ok();
+        if !pid.is_some_and(|p| pids.contains(&p)) {
+            let mut player = Player::new(name);
+            let (bus, owned) = (bus.clone(), name.to_owned());
+            let get = async move {
+                bus.call_method(
+                    Some(owned.as_str()),
+                    PATH,
+                    Some(PROPERTIES),
+                    "Get",
+                    &(ROOT, "DesktopEntry"),
+                )
+                .await
+            };
+            if let Some(Ok(reply)) = io::call_within(Duration::from_secs(2), get).await {
+                if let Ok(entry) = reply.body().deserialize::<OwnedValue>() {
+                    player.set("DesktopEntry", &entry);
+                }
+            }
+            if player.desktop_entry != app_id {
+                continue;
+            }
+        }
+        let (bus, owned) = (bus.clone(), name.to_owned());
+        let stop = async move {
+            bus.call_method(Some(owned.as_str()), PATH, Some(PLAYER), "Stop", &())
+                .await
+        };
+        if let Some(Err(e)) = io::call_within(Duration::from_secs(2), stop).await {
+            log::warn("mpris", format_args!("{name} Stop: {e}"));
+        }
+    }
+}
+
 enum Event {
     Command(Command),
     Closed,
@@ -436,11 +485,28 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     let events = commands
         .map(Event::Command)
         .chain(stream::once(Event::Closed))
-        .or(actor.signals().await)
-        .or(Timer::interval(Duration::from_secs(1)).map(|_| Event::Tick));
+        .or(actor.signals().await);
     let mut events = std::pin::pin!(events);
     actor.scan().await;
-    while let Some(event) = events.next().await {
+    // The position is read each second only while something plays; idle, the
+    // timer is never armed and wakes nothing.
+    let mut ticker = Timer::never();
+    loop {
+        let playing = actor.player.active && actor.player.status == "Playing";
+        if playing != ticker.will_fire() {
+            ticker = if playing {
+                Timer::interval(Duration::from_secs(1))
+            } else {
+                Timer::never()
+            };
+        }
+        let tick = async {
+            ticker.next().await;
+            Some(Event::Tick)
+        };
+        let Some(event) = futures_lite::future::or(events.next(), tick).await else {
+            break;
+        };
         match event {
             Event::Command(command) => actor.handle(command).await,
             Event::Closed => break,
@@ -471,11 +537,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                     }
                 }
             }
-            Event::Tick => {
-                if actor.player.active && actor.player.status == "Playing" {
-                    actor.read_position().await;
-                }
-            }
+            Event::Tick => actor.read_position().await,
         }
     }
 }
@@ -521,7 +583,7 @@ impl Actor {
 
     /// Reads an interface's properties into the player; false if it didn't answer.
     async fn read(&mut self, interface: &str) -> bool {
-        let reply = self.call(PROPERTIES, "GetAll", &(interface,)).await;
+        let reply = self.call("GetAll", (interface.to_owned(),)).await;
         let Some(props) =
             reply.and_then(|m| m.body().deserialize::<HashMap<String, OwnedValue>>().ok())
         else {
@@ -534,22 +596,24 @@ impl Actor {
     }
 
     async fn read_position(&mut self) {
-        let reply = self.call(PROPERTIES, "Get", &(PLAYER, "Position")).await;
+        let reply = self.call("Get", (PLAYER, "Position")).await;
         if let Some(position) = reply.and_then(|m| m.body().deserialize::<OwnedValue>().ok()) {
             self.player.position = int(&position);
             self.publish();
         }
     }
 
-    async fn call<B>(&self, interface: &str, method: &str, body: &B) -> Option<zbus::Message>
+    async fn call<B>(&self, method: &'static str, body: B) -> Option<zbus::Message>
     where
-        B: serde::Serialize + DynamicType,
+        B: serde::Serialize + DynamicType + Send + Sync + 'static,
     {
         let name = self.player.bus_name.as_str();
-        let call = self
-            .bus
-            .call_method(Some(name), PATH, Some(interface), method, body);
-        match io::timeout(Duration::from_secs(2), call).await {
+        let (bus, owned) = (self.bus.clone(), name.to_owned());
+        let call = async move {
+            bus.call_method(Some(owned.as_str()), PATH, Some(PROPERTIES), method, &body)
+                .await
+        };
+        match io::call_within(Duration::from_secs(2), call).await {
             Some(Ok(reply)) => Some(reply),
             Some(Err(e)) => {
                 log::warn("mpris", format_args!("{name} {method}: {e}"));
@@ -651,9 +715,13 @@ impl Actor {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
+    use marathon_rt::testing::PrivateBus;
     use zbus::Variant as Value;
 
     use super::Player;
@@ -694,6 +762,71 @@ mod tests {
         );
         p.set("Metadata", &metadata(Value::from("Solo"), 0));
         assert_eq!(p.track.artist, "Solo");
+    }
+
+    struct Root(&'static str);
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2")]
+    impl Root {
+        #[zbus(property)]
+        fn desktop_entry(&self) -> &str {
+            self.0
+        }
+    }
+
+    struct Stops(Arc<AtomicUsize>);
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl Stops {
+        fn stop(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    async fn player(
+        bus: &PrivateBus,
+        name: &str,
+        entry: &'static str,
+    ) -> (zbus::Connection, Arc<AtomicUsize>) {
+        let stops = Arc::new(AtomicUsize::new(0));
+        let conn = zbus::connection::Builder::address(bus.address.as_str())
+            .name(name)
+            .serve_at(super::PATH, Root(entry))
+            .serve_at(super::PATH, Stops(Arc::clone(&stops)))
+            .build()
+            .await
+            .unwrap();
+        (conn, stops)
+    }
+
+    #[test]
+    fn closing_an_app_stops_its_players_wherever_they_run() {
+        let Some(bus) = PrivateBus::start() else {
+            return;
+        };
+        async_io::block_on(async {
+            let (_radiod, radio) = player(&bus, "org.mpris.MediaPlayer2.radio", "radio").await;
+            let (_music, music) = player(&bus, "org.mpris.MediaPlayer2.music", "music").await;
+            let shell = bus.connect().await.unwrap();
+
+            super::stop_players_of(&shell, "radio", &[]).await;
+            assert_eq!(
+                (radio.load(Ordering::SeqCst), music.load(Ordering::SeqCst)),
+                (1, 0)
+            );
+
+            super::stop_players_of(&shell, "notes", &[]).await;
+            assert_eq!(
+                (radio.load(Ordering::SeqCst), music.load(Ordering::SeqCst)),
+                (1, 0)
+            );
+
+            super::stop_players_of(&shell, "other", &[std::process::id()]).await;
+            assert_eq!(
+                (radio.load(Ordering::SeqCst), music.load(Ordering::SeqCst)),
+                (2, 1)
+            );
+        });
     }
 
     #[test]

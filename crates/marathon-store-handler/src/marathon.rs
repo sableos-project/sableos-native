@@ -35,8 +35,9 @@ struct Offer {
     size: u64,
 }
 
-/// The Marathon packages in Reef's cached catalogue (`jobs::refresh`
-/// writes it only once its signature checked out).
+/// The Marathon packages in Reef's cached catalogue, which Reef writes once
+/// the catalogue's signature checked out; each package's own signature by a
+/// system key is what `install_package` checks.
 fn offers() -> Vec<Offer> {
     let path = marathon_rt::dirs::cache().join("shipwright-reef/catalogue.json");
     let catalogue: Value = fs::read(path)
@@ -114,7 +115,7 @@ fn fetch_and_install(offer: &Offer, mut on_progress: impl FnMut(i32)) -> io::Res
         let sig = crate::fdroid::http()
             .get(&format!("{}.minisig", offer.url))
             .call()
-            .map_err(io::Error::other)?
+            .map_err(crate::fdroid::readable)?
             .body_mut()
             .with_config()
             .limit(64 * 1024)

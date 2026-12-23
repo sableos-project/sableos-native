@@ -1,6 +1,8 @@
+#include <QTemporaryDir>
 #include <QInputMethodEvent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QtPlugin>
 #include <QtQuickTest/quicktest.h>
 
 #include <algorithm>
@@ -68,6 +70,9 @@ class Setup : public QObject {
 
   public slots:
     void applicationAvailable() {
+        // The keyboard learns what is typed: into a fresh place each run.
+        static QTemporaryDir config;
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
         qmlRegisterType<InputContext>("MarathonOS.Shell", 1, 0, "InputContext");
         qmlRegisterSingletonType<marathon::Dictionary>(
             "MarathonOS.Shell", 1, 0, "Dictionary",
@@ -80,6 +85,9 @@ class Setup : public QObject {
         qmlRegisterType<LaggingField>("KeyboardTest", 1, 0, "LaggingField");
     }
 };
+
+// The shell's input context, chosen by QT_IM_MODULE=marathon.
+Q_IMPORT_PLUGIN(MarathonInputContextPlugin)
 
 QUICK_TEST_MAIN_WITH_SETUP(keyboard_qml_tests, Setup)
 

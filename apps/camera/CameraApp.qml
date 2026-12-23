@@ -149,10 +149,12 @@ ApplicationWindow {
         app: app
     }
 
-    // A component of this document, so that the cover sees the window's
-    // properties (galleryActive, captureModel, ...).
     cover: Component {
-        CameraCover {}
+        CameraCover {
+            galleryActive: app.galleryActive
+            galleryIndex: app.galleryIndex
+            captureModel: app.captureModel
+        }
     }
 
     initialPage: Component {
@@ -219,9 +221,19 @@ ApplicationWindow {
         Behavior on y {
             enabled: !app.galleryVisible
             NumberAnimation {
-                duration: 150
+                duration: Theme.reduceMotion ? 0 : 150
                 easing.type: Easing.InOutQuad
             }
         }
+    }
+
+    Label {
+        objectName: "noCamera"
+        z: -1
+        anchors.centerIn: videoOutput
+        visible: app.noCamera && !app.galleryVisible
+        text: qsTr("No camera found")
+        color: Theme.secondaryHighlightColor
+        font.pixelSize: Theme.fontSizeExtraLarge
     }
 }

@@ -46,7 +46,7 @@ chown_cpu_files() {
 }
 
 pin() {
-    for pid in $(pgrep -f marathon-shell-bin 2>/dev/null); do
+    for pid in $(pidof marathon-shell-bin 2>/dev/null); do
         score_path="/proc/$pid/oom_score_adj"
         [ -w "$score_path" ] || continue
         read -r cur < "$score_path" 2>/dev/null || cur="?"
@@ -60,7 +60,7 @@ pin() {
     done
 }
 
-events=/run/marathon-shell-oom-pin.fifo
+events=${RUNTIME_DIRECTORY:-/run/marathon-shell-oom}/events
 while true; do
     pinned=$(pin)
     apps=$(echo /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/marathon.slice/marathon-apps)
@@ -78,6 +78,7 @@ while true; do
         # A line is a new app cgroup; a timeout rechecks the shell; end of
         # file means inotifyd stopped (marathon-apps went away), so start over.
         rc=0
+        # shellcheck disable=SC3045 # busybox ash has read -t
         read -r -t "$CHECK_INTERVAL" _ <&3 || rc=$?
         if [ "$rc" -eq 0 ]; then
             chown_cpu_files

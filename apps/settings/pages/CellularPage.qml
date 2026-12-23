@@ -10,10 +10,36 @@ Page {
     id: page
 
     readonly property bool ready: Modem.available && Modem.simPresent
+    readonly property bool connected: Modem.dataConnected
+    readonly property bool modemMissing: Modem.firmwareMissing.indexOf("modem") >= 0
+
+    function editNumber() {
+        const dialog = pageStack.push(Qt.resolvedUrl("OwnNumberDialog.qml"), {
+            number: OwnNumber.number
+        });
+        dialog.accepted.connect(() => OwnNumber.save(dialog.number.trim()));
+    }
+
+    onStatusChanged: if (status === PageStatus.Active && ready)
+        Modem.loadApn()
+    onConnectedChanged: if (ready)
+        Modem.loadApn()
+
+    Connections {
+        target: OwnNumber
+
+        function onSaved(kept) {
+            Notices.show(kept === "sim" ? qsTr("Number saved on the SIM") : kept === "phone" ? qsTr("Number saved on this phone. The SIM wouldn't store it.") : qsTr("Number removed"));
+        }
+        function onFailed(error) {
+            Notices.show(qsTr("Couldn't save the number: %1").arg(error));
+        }
+    }
 
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         Column {
             id: column
@@ -23,11 +49,21 @@ Page {
             PageHeader {
                 title: qsTr("Mobile network")
             }
+            Label {
+                objectName: "imsMissing"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                bottomPadding: Theme.paddingLarge
+                visible: page.ready && Modem.firmwareMissing.indexOf("ims") >= 0
+                text: qsTr("Texts and VoLTE calls are unavailable: this phone's modem software is missing.")
+                wrapMode: Text.Wrap
+                color: Theme.highlightColor
+            }
             TextSwitch {
                 objectName: "dataSwitch"
                 visible: page.ready
                 text: qsTr("Mobile data")
-                description: qsTr("Use the mobile network for internet")
+                description: Modem.dataFailed ? qsTr("Couldn't connect. Tap to try again.") : qsTr("Use the mobile network for internet")
                 automaticCheck: false
                 checked: Modem.dataEnabled
                 onClicked: Modem.dataEnabled ? Modem.disableData() : Modem.enableData()
@@ -59,6 +95,66 @@ Page {
                             text: Logic.networkModeTitle(modelData)
                             onClicked: Modem.setAllowedModes(modelData)
                         }
+                    }
+                }
+            }
+            ListItem {
+                id: numberEntry
+
+                readonly property string subtitle: OwnNumber.text !== "" ? OwnNumber.text : qsTr("Not known. Tap to add it.")
+
+                objectName: "numberEntry"
+                visible: page.ready
+                contentHeight: Theme.itemSizeMedium
+                Accessible.name: qsTr("My number") + ", " + subtitle
+                onClicked: page.editNumber()
+
+                Column {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("My number")
+                        color: numberEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    }
+                    Label {
+                        width: parent.width
+                        text: numberEntry.subtitle
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: numberEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                    }
+                }
+            }
+            ListItem {
+                id: apnEntry
+
+                readonly property string subtitle: Modem.customApn !== "" ? Modem.customApn : Modem.apn !== "" ? qsTr("%1 (automatic)").arg(Modem.apn) : qsTr("Automatic")
+
+                objectName: "apnEntry"
+                visible: page.ready
+                contentHeight: Theme.itemSizeMedium
+                Accessible.name: qsTr("Access point (APN)") + ", " + subtitle
+                onClicked: pageStack.push(Qt.resolvedUrl("ApnPage.qml"))
+
+                Column {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Access point (APN)")
+                        color: apnEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    }
+                    Label {
+                        width: parent.width
+                        text: apnEntry.subtitle
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: apnEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
                     }
                 }
             }
@@ -126,8 +222,8 @@ Page {
         ViewPlaceholder {
             objectName: "placeholder"
             enabled: !page.ready
-            text: !Modem.available ? qsTr("No modem found") : qsTr("No SIM card")
-            hintText: !Modem.available ? qsTr("This device has no mobile modem, or it is switched off") : qsTr("Insert a SIM card to use the mobile network")
+            text: page.modemMissing ? qsTr("No mobile network") : !Modem.available ? qsTr("No modem found") : qsTr("No SIM card")
+            hintText: page.modemMissing ? qsTr("This phone's modem software is missing") : !Modem.available ? qsTr("This device has no mobile modem, or it is switched off") : qsTr("Insert a SIM card to use the mobile network")
         }
 
         VerticalScrollDecorator {}

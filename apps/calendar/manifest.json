@@ -2,13 +2,15 @@
   "manifestVersion": 1,
   "id": "calendar",
   "name": "Calendar",
+  "description": "Your events and appointments: see what's on and add new ones",
   "version": "1.0.0",
   "entryPoint": "CalendarApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
-  "permissions": ["notifications", "storage"],
+  "permissions": ["notifications", "storage", "calendar"],
   "permissionReasons": {
-    "storage": "Saves your events and reminders"
+    "storage": "Saves your events and reminders",
+    "calendar": "Shows the events of your synced calendar accounts"
   },
   "minShellVersion": "1.0.0",
   "protected": true,

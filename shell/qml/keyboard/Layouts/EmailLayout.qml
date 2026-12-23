@@ -8,13 +8,24 @@ Item {
     id: layout
 
     property bool shifted: false
+    property bool capsLock: false
 
     signal keyClicked(string text)
     signal backspaceClicked
     signal enterClicked
+    signal shiftClicked
     signal spaceClicked
     signal layoutSwitchClicked(string layout)
     signal dismissClicked
+
+    // Every row on one grid of ten key widths, so keys stand under each
+    // other, as on the letters' keyboard.
+    readonly property real gap: Math.round(1 * Constants.scaleFactor)
+    readonly property real unit: (width + gap) / 10
+
+    function unitsWide(count) {
+        return count * layout.unit - layout.gap;
+    }
 
     implicitHeight: layoutColumn.implicitHeight
 
@@ -26,10 +37,10 @@ Item {
 
         Row {
             id: row1
-            readonly property real keyWidth: (width - spacing * 9) / 10
+            readonly property real keyWidth: layout.unitsWide(1)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Repeater {
                 model: ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
@@ -39,7 +50,7 @@ Item {
 
                     width: row1.keyWidth
                     text: modelData
-                    displayText: layout.shifted ? modelData.toUpperCase() : modelData
+                    displayText: layout.shifted || layout.capsLock ? modelData.toUpperCase() : modelData
                     onClicked: {
                         layout.keyClicked(displayText);
                     }
@@ -49,16 +60,16 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(1 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row2
-            readonly property real keyWidth: (width - spacing * 9) / 10
+            readonly property real keyWidth: layout.unitsWide(1)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Repeater {
                 model: ["a", "s", "d", "f", "g", "h", "j", "k", "l", "@"]
@@ -68,7 +79,7 @@ Item {
 
                     width: row2.keyWidth
                     text: modelData
-                    displayText: (modelData === "@" || !layout.shifted) ? modelData : modelData.toUpperCase()
+                    displayText: modelData !== "@" && (layout.shifted || layout.capsLock) ? modelData.toUpperCase() : modelData
                     isSpecial: modelData === "@"
                     onClicked: {
                         layout.keyClicked(displayText);
@@ -79,25 +90,25 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(1 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row3
-            readonly property real unitWidth: (width - spacing * 8) / 11.4
-            readonly property real sideKeyWidth: unitWidth * 1.7
+            readonly property real unitWidth: layout.unitsWide(1)
+            readonly property real sideKeyWidth: layout.unitsWide(1.5)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Key {
                 width: row3.sideKeyWidth
-                iconName: "chevron-up"
+                iconName: layout.capsLock ? "caret-double-up" : "chevron-up"
                 isSpecial: true
-                highlighted: layout.shifted
+                highlighted: layout.shifted || layout.capsLock
                 onClicked: {
-                    layout.shifted = !layout.shifted;
+                    layout.shiftClicked();
                 }
             }
 
@@ -109,7 +120,7 @@ Item {
 
                     width: row3.unitWidth
                     text: modelData
-                    displayText: layout.shifted ? modelData.toUpperCase() : modelData
+                    displayText: layout.shifted || layout.capsLock ? modelData.toUpperCase() : modelData
                     onClicked: {
                         layout.keyClicked(displayText);
                     }
@@ -129,19 +140,17 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(1 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row4
-            readonly property real availableWidth: width - spacing * 7
-
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Key {
-                width: row4.availableWidth * 0.12
+                width: layout.unitsWide(1.5)
                 text: "123"
                 displayText: "123"
                 isSpecial: true
@@ -151,35 +160,36 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.08
+                width: layout.unitsWide(1)
                 text: "."
                 displayText: "."
             }
 
             Key {
-                width: row4.availableWidth * 0.08
+                width: layout.unitsWide(1)
                 text: "_"
                 displayText: "_"
             }
 
             Key {
-                width: row4.availableWidth * 0.08
+                width: layout.unitsWide(1)
                 text: "-"
                 displayText: "-"
             }
 
             Key {
-                width: row4.availableWidth * 0.30
+                width: layout.unitsWide(2)
                 text: " "
                 //: space bar key label
                 displayText: qsTr("space")
+                isSpecial: true
                 onClicked: {
                     layout.spaceClicked();
                 }
             }
 
             Key {
-                width: row4.availableWidth * 0.12
+                width: layout.unitsWide(1)
                 text: ".com"  // i18n: literal
                 displayText: ".com"
                 isSpecial: true
@@ -189,7 +199,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.10
+                width: layout.unitsWide(1)
                 text: ".net"  // i18n: literal
                 displayText: ".net"
                 isSpecial: true
@@ -199,7 +209,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.12
+                width: layout.unitsWide(1.5)
                 iconName: "corner-down-left"
                 isSpecial: true
                 onClicked: {

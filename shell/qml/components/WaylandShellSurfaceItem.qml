@@ -26,13 +26,30 @@ NativeSurfaceItem {
     // A native client draws in its own pixels, the shell's over nativeScale.
     // The item takes the surface's size in those and is scaled up, so popups,
     // subsurfaces and touch points map 1:1 onto the client's coordinates.
-    readonly property real clientScale: !isPreview && launchCompositor && launchCompositor.usesNativeScale(surface) ? launchCompositor.nativeScale : 1
-    readonly property size configureSize: parent ? Qt.size(Math.round(parent.width / clientScale), Math.round(parent.height / clientScale)) : Qt.size(0, 0)
+    readonly property real clientScale: !isPreview && launchCompositor ? (launchCompositor.nativeScale > 0 ? launchCompositor.clientScale(surface) : 1) : 1
+    readonly property size availableSize: parent ? Qt.size(Math.round(parent.width / clientScale), Math.round(parent.height / clientScale)) : Qt.size(0, 0)
+    // An app whose minimum size is bigger than the screen is scaled down to
+    // fit, as Phosh's scale-to-fit does, and sized to fill it once scaled.
+    // An Electron app lays out for a desktop: it gets the panel's width.
+    readonly property real fitScale: {
+        var toplevel = _toplevelFromObj(surfaceObj);
+        var min = toplevel ? toplevel.minSize : undefined;
+        if (isPreview || !min || availableSize.width <= 0 || availableSize.height <= 0)
+            return 1;
+        var desktop = launchCompositor && launchCompositor.laysOutForDesktop(surface) ? 1 / clientScale : 1;
+        return Math.min(desktop, min.width > 0 ? availableSize.width / min.width : 1, min.height > 0 ? availableSize.height / min.height : 1);
+    }
+    readonly property size configureSize: Qt.size(Math.round(availableSize.width / fitScale), Math.round(availableSize.height / fitScale))
+    // The client's buffer is at the size it was configured to; not while a
+    // resize (a turn) waits for its next frame.
+    readonly property bool bufferFits: !autoResize || !hasFirstFrame || (Math.abs(implicitWidth - configureSize.width) < 2 && Math.abs(implicitHeight - configureSize.height) < 2)
+    // A buffer of another size is shown at its own, never stretched to fill.
+    readonly property bool _fillsArea: clientScale === 1 && fitScale === 1 && bufferFits
     applicationTerms: {
         var toplevel = _toplevelFromObj(surfaceObj);
         if (!toplevel || !toplevel.appId)
             return [];
-        var app = AppModel.findById(toplevel.appId);
+        var app = AppModel.findEntry(toplevel.appId);
         return app.searchTerms || [];
     }
 
@@ -126,7 +143,10 @@ NativeSurfaceItem {
             Logger.debug("WaylandShellSurfaceItem", "sendSizeToApp skipped: invalid size " + areaWidth + "x" + areaHeight);
             return;
         }
-        var expectedWidth = (Constants && Constants.screenWidth > 0) ? Constants.screenWidth : areaWidth;
+        // The scene's width now: Constants lags a rotation by a debounce, and
+        // the landscape width it still holds would skip the turn back.
+        var sceneWidth = surfaceItem.Window.contentItem ? surfaceItem.Window.contentItem.width : 0;
+        var expectedWidth = sceneWidth > 0 ? sceneWidth : (Constants && Constants.screenWidth > 0) ? Constants.screenWidth : areaWidth;
         var minWidth = Math.max(1, expectedWidth * 0.6);
         if (areaWidth < minWidth) {
             Logger.debug("WaylandShellSurfaceItem", "sendSizeToApp skipped: width " + areaWidth + " is below minimum (" + Math.round(minWidth) + "px) - waiting for layout completion");
@@ -194,9 +214,9 @@ NativeSurfaceItem {
         onTriggered: surfaceItem.takeFocusForKeyboard()
     }
 
-    width: clientScale === 1 ? (parent ? parent.width : 0) : implicitWidth
-    height: clientScale === 1 ? (parent ? parent.height : 0) : implicitHeight
-    scale: clientScale
+    width: _fillsArea ? (parent ? parent.width : 0) : implicitWidth
+    height: _fillsArea ? (parent ? parent.height : 0) : implicitHeight
+    scale: clientScale * fitScale
     transformOrigin: Item.TopLeft
     // NativeSurfaceItem creates popup children itself because Qt's built-in
     // integration ignores configured popup geometry and loses our input policy.

@@ -20,6 +20,7 @@ use zbus::{fdo, MatchRule, MessageStream};
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::ipc::{self, value, State};
+use crate::notifications::NotificationsProxy;
 use crate::{io, log};
 
 #[cxx_qt::bridge]
@@ -75,6 +76,11 @@ pub mod qobject {
             READ,
             NOTIFY
         )]
+        /// NetworkManager's connectivity check: "" (unknown), "none", "portal",
+        /// "limited" or "full".
+        #[qproperty(QString, connectivity, READ, NOTIFY)]
+        /// The page a captive portal intercepts to show its sign-in.
+        #[qproperty(QString, portal_url, cxx_name = "portalUrl", READ, NOTIFY)]
         #[qproperty(QString, hotspot_ssid, cxx_name = "hotspotSsid", READ, NOTIFY = hotspot_credentials_changed)]
         #[qproperty(QString, hotspot_password, cxx_name = "hotspotPassword", READ, NOTIFY = hotspot_credentials_changed)]
         type Network = super::NetworkRust;
@@ -145,6 +151,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "forgetNetwork"]
         fn forget_network(self: &Network, ssid: &QString);
+        /// Asks NetworkManager to check the internet now.
+        #[qinvokable]
+        #[cxx_name = "checkConnectivity"]
+        fn check_connectivity(self: &Network);
+        /// Opens the captive portal's sign-in in the browser.
+        #[qinvokable]
+        #[cxx_name = "openPortal"]
+        fn open_portal(self: &Network);
         #[qinvokable]
         #[cxx_name = "setAirplaneMode"]
         fn set_airplane_mode(self: Pin<&mut Network>, enabled: bool);
@@ -173,6 +187,8 @@ pub mod qobject {
 
 use qobject::Network;
 
+/// How long active connections' changes settle before they are read.
+const LINKS_SETTLE: Duration = Duration::from_millis(300);
 const BLUEZ_ADAPTER: &str = "org.bluez.Adapter1";
 
 /// `Marathon-XXXX` and `xxxx-xxxx-xxxx`, read off the screen and typed.
@@ -198,6 +214,8 @@ pub struct NetworkRust {
     available_networks: QList<QVariant>,
     hotspot_ssid: QString,
     hotspot_password: QString,
+    connectivity: QString,
+    portal_url: QString,
     networks: Vec<AccessPoint>,
     actor: Option<Sender<Command>>,
 }
@@ -217,6 +235,8 @@ enum Command {
     Disconnect,
     CancelPending,
     Forget(String),
+    CheckConnectivity,
+    OpenPortal,
     Airplane(bool),
     CreateHotspot {
         ssid: String,
@@ -248,7 +268,10 @@ struct Links {
 impl cxx_qt::Initialize for Network {
     fn initialize(mut self: Pin<&mut Self>) {
         let (tx, rx) = async_channel::bounded(32);
-        io::spawn(run(self.qt_thread(), rx));
+        let qt = self.qt_thread();
+        let (taps, tapped) = async_channel::bounded(8);
+        io::each_session_bus(move |session| follow_taps(session, taps.clone()));
+        io::each_system_bus(move |_| run(qt.clone(), rx.clone(), tapped.clone()));
         self.as_mut().rust_mut().actor = Some(tx);
         let push = |obj: Pin<&mut Self>| ipc::signal("Network", "StateChanged", (state(&obj),));
         self.as_mut().on_wifi_enabled_changed(push).release();
@@ -269,6 +292,8 @@ impl cxx_qt::Initialize for Network {
             .on_airplane_mode_enabled_changed(push)
             .release();
         self.as_mut().on_available_networks_changed(push).release();
+        self.as_mut().on_connectivity_changed(push).release();
+        self.as_mut().on_portal_url_changed(push).release();
         self.as_mut()
             .on_network_error(|_, m| ipc::signal("Network", "NetworkError", (m.to_string(),)))
             .release();
@@ -377,6 +402,35 @@ impl Network {
         self.send(Command::CancelPending);
     }
 
+    fn check_connectivity(&self) {
+        self.send(Command::CheckConnectivity);
+    }
+
+    fn open_portal(&self) {
+        self.send(Command::OpenPortal);
+    }
+
+    fn apply_connectivity(mut self: Pin<&mut Self>, state: u32, url: &str) {
+        let name = QString::from(connectivity_name(state));
+        if self.connectivity != name {
+            self.as_mut().rust_mut().connectivity = name;
+            self.as_mut().connectivity_changed();
+        }
+        let url = QString::from(url);
+        if self.portal_url != url {
+            self.as_mut().rust_mut().portal_url = url;
+            self.as_mut().portal_url_changed();
+        }
+    }
+
+    /// Pacific by deep link, where its D-Bus service could not take the page.
+    #[allow(clippy::unused_self, reason = "runs on the GUI thread")]
+    fn open_in_browser(&self, url: &str) {
+        let mut params = QMap::<QMapPair_QString_QVariant>::default();
+        params.insert(QString::from("url"), QVariant::from(&QString::from(url)));
+        crate::links::deep_link("shipwright-pacific".to_owned(), "/".to_owned(), params);
+    }
+
     fn forget_network(&self, ssid: &QString) {
         self.send(Command::Forget(ssid.to_string()));
     }
@@ -475,6 +529,15 @@ impl Network {
     fn apply_wifi_enabled(mut self: Pin<&mut Self>, enabled: bool) {
         self.as_mut().rust_mut().wifi_enabled = enabled;
         self.wifi_enabled_changed();
+    }
+
+    // NetworkManager's WWAN switch is off only in airplane mode, and it
+    // outlives restarts and reboots, so it is the state.
+    fn apply_airplane(mut self: Pin<&mut Self>, enabled: bool) {
+        if self.airplane_mode_enabled != enabled {
+            self.as_mut().rust_mut().airplane_mode_enabled = enabled;
+            self.airplane_mode_enabled_changed();
+        }
     }
 
     fn apply_links(mut self: Pin<&mut Self>, links: Links) {
@@ -605,9 +668,18 @@ fn state(network: &Network) -> State {
             ),
         ),
         ("hotspotActive".to_owned(), value(network.hotspot_active)),
+        (
+            "connectivity".to_owned(),
+            value(network.connectivity.to_string()),
+        ),
+        (
+            "portalUrl".to_owned(),
+            value(network.portal_url.to_string()),
+        ),
     ])
 }
 
+#[derive(Clone)]
 struct Network1 {
     qt: cxx_qt::CxxQtThread<Network>,
 }
@@ -710,6 +782,56 @@ impl Network1 {
         ipc::on_gui(&self.qt, |obj| obj.stop_hotspot()).await
     }
 
+    async fn check_connectivity(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        ipc::admit(&h, "Network", &["network", "system"]).await?;
+        ipc::on_gui(&self.qt, |obj| obj.check_connectivity()).await
+    }
+
+    async fn open_portal(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        ipc::admit(&h, "Network", &["network", "system"]).await?;
+        ipc::on_gui(&self.qt, |obj| obj.open_portal()).await
+    }
+
+    /// Saved Wi-Fi networks, the one used most recently first: `ssid`,
+    /// `lastUsed`.
+    async fn saved_networks(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<Vec<OwnedValue>> {
+        ipc::admit(&h, "Network", &["network", "system"]).await?;
+        Ok(
+            crate::wifi_details::saved_networks(&io::system_bus().await?)
+                .await
+                .into_iter()
+                .map(value)
+                .collect(),
+        )
+    }
+
+    /// A saved network's settings, and its live addresses while in use.
+    async fn network_details(
+        &self,
+        ssid: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<State> {
+        ipc::admit(&h, "Network", &["system"]).await?;
+        Ok(crate::wifi_details::details(&io::system_bus().await?, &ssid).await)
+    }
+
+    /// Changes `autoJoin`, `privateAddress`, `ipv4` or `dns`; "" once done,
+    /// else what was wrong.
+    async fn set_network_option(
+        &self,
+        ssid: String,
+        key: String,
+        value: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<String> {
+        ipc::admit(&h, "Network", &["system"]).await?;
+        let bus = io::system_bus().await?;
+        Ok(crate::wifi_details::set_option(&bus, &ssid, &key, &value)
+            .await
+            .err()
+            .unwrap_or_default())
+    }
+
     async fn is_hotspot_active(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
         ipc::admit(&h, "Network", &["network", "system"]).await?;
         ipc::on_gui(&self.qt, |obj| obj.is_hotspot_active()).await
@@ -726,6 +848,12 @@ const WLAN_DRIVER_COMMANDS: &str = "/proc/net/wlan/driver";
 // Active connection states.
 const ACTIVATED: u32 = 2;
 const DEACTIVATED: u32 = 4;
+const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const DEVICE_NEED_AUTH: u32 = 60;
+const DEVICE_FAILED: u32 = 120;
+const CONNECTIVITY_PORTAL: u32 = 2;
+/// Longer than `NetworkManager`'s own DHCP wait (45 s), so its reason wins.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 // Device types.
 const WIFI: u32 = 2;
 const BLUETOOTH: u32 = 5;
@@ -750,6 +878,13 @@ pub(crate) trait Nm {
         specific: &ObjectPath<'_>,
     ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath)>;
     fn deactivate_connection(&self, active: &ObjectPath<'_>) -> zbus::Result<()>;
+    fn check_connectivity(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn connectivity(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn connectivity_check_uri(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn wireless_enabled(&self) -> zbus::Result<bool>;
     #[zbus(property)]
@@ -760,6 +895,8 @@ pub(crate) trait Nm {
     fn set_wwan_enabled(&self, enabled: bool) -> zbus::Result<()>;
     #[zbus(property)]
     fn active_connections(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    #[zbus(property)]
+    fn primary_connection(&self) -> zbus::Result<OwnedObjectPath>;
     #[zbus(property)]
     fn devices(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
 }
@@ -862,6 +999,20 @@ fn wifi_settings<'a>(
     settings
 }
 
+/// A visible network's profile with the password alone, as `nmcli device
+/// wifi connect` makes it: `NetworkManager` completes the key management
+/// from the access point it activates on (WPA2's PSK, WPA3's SAE, or a
+/// transition network's). A fixed WPA-PSK failed a WPA3-only network at
+/// once, read as a wrong password.
+fn visible_wifi_settings<'a>(ssid: &'a str, password: &'a str) -> Settings<'a> {
+    let mut settings = wifi_settings(ssid, None, password, false);
+    settings.insert(
+        "802-11-wireless-security",
+        HashMap::from([("psk", Value::from(password))]),
+    );
+    settings
+}
+
 fn hotspot_settings<'a>(ssid: &'a str, password: &'a str) -> Settings<'a> {
     let mut settings = HashMap::from([
         (
@@ -943,6 +1094,69 @@ fn deactivation_error(reason: u32) -> String {
     }
 }
 
+/// Taps on notifications; the actor keeps those on its own.
+async fn follow_taps(session: zbus::Connection, taps: Sender<u32>) {
+    let actions = async {
+        NotificationsProxy::new(&session)
+            .await?
+            .receive_action_invoked()
+            .await
+    };
+    let mut actions = match actions.await {
+        Ok(actions) => actions,
+        Err(e) => return log::warn("network", format_args!("no notification actions: {e}")),
+    };
+    while let Some(signal) = actions.next().await {
+        if let Ok(args) = signal.args() {
+            taps.try_send(args.id).ok();
+        }
+    }
+}
+
+/// Whether a device state ends the attempt. A new profile passes through
+/// need-auth with no reason before its stored key is tried.
+fn device_state_failure(state: u32, reason: u32) -> Option<String> {
+    const REASON_NONE: u32 = 0;
+    match state {
+        DEVICE_FAILED => Some(device_failure(reason)),
+        DEVICE_NEED_AUTH if reason != REASON_NONE => Some(fl!("network-wrong-password")),
+        _ => None,
+    }
+}
+
+/// A Wi-Fi device's reason for failing a connection, for the person.
+fn device_failure(reason: u32) -> String {
+    const IP_CONFIG_UNAVAILABLE: u32 = 5;
+    const NO_SECRETS: u32 = 7;
+    const SUPPLICANT_DISCONNECT: u32 = 8;
+    const SUPPLICANT_TIMEOUT: u32 = 11;
+    const SSID_NOT_FOUND: u32 = 53;
+    match reason {
+        // A disconnect during the handshake is how a wrong WPA key shows.
+        NO_SECRETS | SUPPLICANT_DISCONNECT => fl!("network-wrong-password"),
+        SUPPLICANT_TIMEOUT => fl!("network-timeout"),
+        SSID_NOT_FOUND => fl!("network-not-found"),
+        IP_CONFIG_UNAVAILABLE => fl!("network-no-address"),
+        _ => fl!("network-couldnt-connect"),
+    }
+}
+
+fn connectivity_name(state: u32) -> &'static str {
+    match state {
+        1 => "none",
+        CONNECTIVITY_PORTAL => "portal",
+        3 => "limited",
+        4 => "full",
+        _ => "",
+    }
+}
+
+/// An SSID's bytes as text, without the NULs a hidden network pads it with:
+/// a bus drops the connection that sends a string holding one.
+pub(crate) fn ssid_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\0', "")
+}
+
 /// The strongest access point per SSID, connected first, then by strength.
 fn merge(mut aps: Vec<AccessPoint>) -> Vec<AccessPoint> {
     aps.sort_by(|a, b| {
@@ -961,6 +1175,7 @@ enum Event {
     Command(Command),
     Closed,
     WirelessEnabled(bool),
+    WwanEnabled(bool),
     ActiveChanged,
     // Adapters can appear after start: firmware loads late, USB is replugged.
     DevicesChanged,
@@ -975,6 +1190,19 @@ enum Event {
         strength: u8,
     },
     Rescan,
+    Connectivity(u32),
+    DeviceState {
+        path: OwnedObjectPath,
+        state: u32,
+        reason: u32,
+    },
+    /// A requested connection still hasn't ended this long after it began.
+    ConnectTimeout(OwnedObjectPath),
+    /// Time to read the active connections again (`Actor::links_soon`).
+    LinksDue,
+    PortalRecheck,
+    /// A notification was tapped or one of its actions chosen.
+    NoticeAction(u32),
 }
 
 struct Pending {
@@ -993,14 +1221,19 @@ struct Actor {
     links: Links,
     active_ap: Option<OwnedObjectPath>,
     pending: Option<Pending>,
+    connectivity: u32,
+    /// The "Sign in to <network>" notification while a portal stands in the way.
+    portal_notice: u32,
     hotspot: Option<OwnedObjectPath>,
     hotspot_active: bool,
     rescan: Sender<Event>,
     /// The Bluetooth adapters airplane mode powered off, to power back on.
     airplane_bluetooth: Vec<OwnedObjectPath>,
+    /// A read of the active connections is on its way.
+    links_due: bool,
 }
 
-async fn run(qt: Qt, commands: Receiver<Command>) {
+async fn run(qt: Qt, commands: Receiver<Command>, taps: Receiver<u32>) {
     let bus = match io::system_bus().await {
         Ok(bus) => bus,
         Err(e) => return log::warn("network", format_args!("no system bus: {e}")),
@@ -1020,29 +1253,25 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
         links: Links::default(),
         active_ap: None,
         pending: None,
+        connectivity: 0,
+        portal_notice: 0,
         hotspot: None,
         hotspot_active: false,
         rescan,
         airplane_bluetooth: Vec::new(),
+        links_due: false,
     };
-    actor.detect_hardware().await;
-    if let Ok(enabled) = actor.nm.wireless_enabled().await {
-        actor
-            .qt
-            .queue(move |obj| obj.apply_wifi_enabled(enabled))
-            .ok();
-    }
-    actor.refresh_links().await;
-    actor.refresh_saved().await;
-    actor.scan().await;
+    actor.start().await;
 
     let events = commands
         .map(Event::Command)
         .chain(stream::once(Event::Closed))
         .or(actor.nm_events().await)
         .or(actor.signal_events().await)
+        .or(taps.map(Event::NoticeAction))
         .or(rescans)
-        .or(Timer::interval(Duration::from_secs(30)).map(|_| Event::Rescan));
+        .or(Timer::interval(Duration::from_secs(30)).map(|_| Event::Rescan))
+        .or(Timer::interval(Duration::from_secs(15)).map(|_| Event::PortalRecheck));
     let mut events = std::pin::pin!(events);
     while let Some(event) = events.next().await {
         match event {
@@ -1054,7 +1283,9 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                     .queue(move |obj| obj.apply_wifi_enabled(enabled))
                     .ok();
             }
-            Event::ActiveChanged => actor.refresh_links().await,
+            Event::WwanEnabled(wwan) => actor.publish_wwan(wwan),
+            Event::ActiveChanged => actor.links_soon(),
+            Event::LinksDue => actor.links_now().await,
             Event::DevicesChanged => {
                 actor.detect_hardware().await;
                 actor.scan().await;
@@ -1063,14 +1294,32 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 path,
                 state,
                 reason,
-            } => actor.on_active_state(&path, state, reason).await,
+            } => actor.on_active_state(&path, state, reason),
             Event::Saved => actor.refresh_saved().await,
             Event::Strength { path, strength } => {
                 if actor.active_ap.as_ref() == Some(&path) {
                     actor.qt.queue(move |obj| obj.apply_strength(strength)).ok();
                 }
             }
-            Event::Rescan => actor.scan().await,
+            // Nobody sees the list with the screen off.
+            Event::Rescan if crate::display::screen_on() => actor.scan().await,
+            Event::Connectivity(state) => actor.publish_connectivity(state).await,
+            Event::DeviceState {
+                path,
+                state,
+                reason,
+            } => actor.on_device_state(&path, state, reason).await,
+            Event::ConnectTimeout(path) => actor.on_connect_timeout(&path).await,
+            // Behind a portal, so its sign-in is noticed within seconds.
+            Event::PortalRecheck
+                if actor.connectivity == CONNECTIVITY_PORTAL && crate::display::screen_on() =>
+            {
+                actor.check_connectivity().await;
+            }
+            Event::NoticeAction(id) if id != 0 && id == actor.portal_notice => {
+                actor.open_portal().await;
+            }
+            Event::Rescan | Event::PortalRecheck | Event::NoticeAction(_) => {}
         }
     }
 }
@@ -1201,6 +1450,8 @@ impl Actor {
                 }
             }
             Command::Forget(ssid) => self.forget(&ssid).await,
+            Command::CheckConnectivity => self.check_connectivity().await,
+            Command::OpenPortal => self.open_portal().await,
             Command::Airplane(enabled) => self.airplane(enabled).await,
             Command::CreateHotspot { ssid, password } => {
                 self.create_hotspot(&ssid, &password).await;
@@ -1354,7 +1605,7 @@ impl Actor {
             let ssid = props
                 .get("Ssid")
                 .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
-                .map_or_default(|b| String::from_utf8_lossy(&b).into_owned());
+                .map_or_default(|b| ssid_text(&b));
             if ssid.is_empty() {
                 continue;
             }
@@ -1376,9 +1627,52 @@ impl Actor {
         self.publish_networks();
     }
 
+    fn publish_wwan(&self, wwan: bool) {
+        self.qt.queue(move |obj| obj.apply_airplane(!wwan)).ok();
+    }
+
     fn publish_networks(&self) {
         let networks = self.networks.clone();
         self.qt.queue(move |obj| obj.apply_networks(&networks)).ok();
+    }
+
+    /// Reads the active connections once their changes settle: a modem that
+    /// keeps failing to attach replaces its connection many times a second,
+    /// and each read is a call per connection.
+    fn links_soon(&mut self) {
+        if std::mem::replace(&mut self.links_due, true) {
+            return;
+        }
+        let due = self.rescan.clone();
+        io::spawn(async move {
+            Timer::after(LINKS_SETTLE).await;
+            due.send(Event::LinksDue).await.ok();
+        });
+    }
+
+    /// What the shell shows from the start: the hardware, the radios'
+    /// switches, the links, the saved networks, a scan, connectivity.
+    async fn start(&mut self) {
+        self.detect_hardware().await;
+        if let Ok(enabled) = self.nm.wireless_enabled().await {
+            self.qt
+                .queue(move |obj| obj.apply_wifi_enabled(enabled))
+                .ok();
+        }
+        if let Ok(wwan) = self.nm.wwan_enabled().await {
+            self.publish_wwan(wwan);
+        }
+        self.refresh_links().await;
+        self.refresh_saved().await;
+        self.scan().await;
+        if let Ok(state) = self.nm.connectivity().await {
+            self.publish_connectivity(state).await;
+        }
+    }
+
+    async fn links_now(&mut self) {
+        self.links_due = false;
+        self.refresh_links().await;
     }
 
     async fn refresh_links(&mut self) {
@@ -1480,7 +1774,7 @@ impl Actor {
             let ssid = wireless
                 .get("ssid")
                 .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
-                .map_or_default(|b| String::from_utf8_lossy(&b).into_owned());
+                .map_or_default(|b| ssid_text(&b));
             if !ssid.is_empty() {
                 saved.entry(ssid).or_default().push(path);
             }
@@ -1536,8 +1830,11 @@ impl Actor {
         }
         // A new password replaces the saved profile instead of adding another.
         self.forget(&ssid).await;
-        let key_mgmt = (secured && !password.is_empty()).then_some("wpa-psk");
-        let settings = wifi_settings(&ssid, key_mgmt, password, false);
+        let settings = if secured && !password.is_empty() {
+            visible_wifi_settings(&ssid, password)
+        } else {
+            wifi_settings(&ssid, None, password, false)
+        };
         let Ok(ap_path) = ObjectPath::try_from(ap_path.as_str()) else {
             return;
         };
@@ -1596,6 +1893,11 @@ impl Actor {
                 self.nm.deactivate_connection(&path).await.ok();
             }
             Ok(path) => {
+                let (timeout, watched) = (self.rescan.clone(), path.clone());
+                io::spawn(async move {
+                    Timer::after(CONNECT_TIMEOUT).await;
+                    timeout.send(Event::ConnectTimeout(watched)).await.ok();
+                });
                 self.pending = Some(Pending {
                     ssid,
                     path: Some(path),
@@ -1606,18 +1908,134 @@ impl Actor {
         }
     }
 
-    async fn on_active_state(&mut self, path: &OwnedObjectPath, state: u32, reason: u32) {
+    fn on_active_state(&mut self, path: &OwnedObjectPath, state: u32, reason: u32) {
         if self.hotspot.as_ref() == Some(path) {
             self.on_hotspot_state(state);
         }
         let pending_here = self.pending.as_ref().and_then(|p| p.path.as_ref()) == Some(path);
+        // By the active connection itself: its profile may not be named for the SSID.
+        if pending_here && state == ACTIVATED {
+            self.pending = None;
+            self.qt.queue(Network::connection_success).ok();
+        }
         if pending_here && state == DEACTIVATED {
             self.pending = None;
             self.qt
                 .queue(move |obj| obj.connection_failed(&QString::from(deactivation_error(reason))))
                 .ok();
         }
-        self.refresh_links().await;
+        self.links_soon();
+    }
+
+    // The device says why a connection failed (wrong key, no network, no
+    // address), and asks for secrets when a saved key is rejected, where the
+    // active connection would only wait.
+    async fn on_device_state(&mut self, path: &OwnedObjectPath, state: u32, reason: u32) {
+        if self.wifi_device.as_ref() != Some(path) {
+            return;
+        }
+        let Some(message) = device_state_failure(state, reason) else {
+            return;
+        };
+        let Some(active) = self.pending.as_mut().and_then(|p| p.path.take()) else {
+            return;
+        };
+        self.pending = None;
+        self.nm.deactivate_connection(&active).await.ok();
+        self.qt
+            .queue(move |obj| obj.connection_failed(&QString::from(message.as_str())))
+            .ok();
+    }
+
+    async fn on_connect_timeout(&mut self, path: &OwnedObjectPath) {
+        if self.pending.as_ref().and_then(|p| p.path.as_ref()) != Some(path) {
+            return;
+        }
+        self.pending = None;
+        self.nm.deactivate_connection(path).await.ok();
+        self.qt
+            .queue(|obj| obj.connection_failed(&QString::from(fl!("network-timeout"))))
+            .ok();
+    }
+
+    async fn publish_connectivity(&mut self, state: u32) {
+        self.connectivity = state;
+        let url = self.nm.connectivity_check_uri().await.unwrap_or_default();
+        self.qt
+            .queue(move |obj| obj.apply_connectivity(state, &url))
+            .ok();
+        self.update_portal_notice().await;
+    }
+
+    // Posted while a portal stands between the connected Wi-Fi and the
+    // internet, withdrawn once it is gone; tapping it opens the sign-in.
+    async fn update_portal_notice(&mut self) {
+        let wanted = (self.connectivity == CONNECTIVITY_PORTAL)
+            .then(|| self.links.wifi.clone())
+            .flatten();
+        let notices = async { NotificationsProxy::new(&io::session_bus().await?).await };
+        let Ok(notices) = notices.await else {
+            return;
+        };
+        match wanted {
+            Some(ssid) if self.portal_notice == 0 => {
+                let sign_in = fl!("network-portal-sign-in");
+                let sent = notices
+                    .notify(
+                        &fl!("network-portal-app"),
+                        0,
+                        "wifi-high",
+                        &fl!("network-portal-title", ssid = ssid),
+                        &fl!("network-portal-body"),
+                        &["default", sign_in.as_str(), "sign-in", sign_in.as_str()],
+                        HashMap::new(),
+                        0,
+                    )
+                    .await;
+                match sent {
+                    Ok(id) => self.portal_notice = id,
+                    Err(e) => log::warn("network", format_args!("portal notice: {e}")),
+                }
+            }
+            None if self.portal_notice != 0 => {
+                notices.close_notification(self.portal_notice).await.ok();
+                self.portal_notice = 0;
+            }
+            _ => {}
+        }
+    }
+
+    async fn check_connectivity(&mut self) {
+        match self.nm.check_connectivity().await {
+            Ok(state) => self.publish_connectivity(state).await,
+            Err(e) => log::warn("network", format_args!("CheckConnectivity: {e}")),
+        }
+    }
+
+    // The check page over plain HTTP, which the portal intercepts with its
+    // sign-in: in Pacific (D-Bus starts it), else Marathon's browser.
+    async fn open_portal(&self) {
+        let url = self.nm.connectivity_check_uri().await.unwrap_or_default();
+        if url.is_empty() {
+            log::warn("network", "no connectivity check URL to open a portal with");
+            return;
+        }
+        let pacific = match io::session_bus().await {
+            Ok(bus) => bus
+                .call_method(
+                    Some("org.shipwright.pacific.ui"),
+                    "/ui",
+                    Some("org.shipwright.pacific.ui"),
+                    "openUrl",
+                    &(vec![url.as_str()],),
+                )
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
+        if !pacific {
+            self.qt.queue(move |obj| obj.open_in_browser(&url)).ok();
+        }
     }
 
     async fn create_hotspot(&mut self, ssid: &str, password: &str) {
@@ -1706,6 +2124,12 @@ impl Actor {
             .await
             .then(|change| async move { change.get().await.ok().map(Event::WirelessEnabled) })
             .filter_map(|event| event);
+        let wwan = self
+            .nm
+            .receive_wwan_enabled_changed()
+            .await
+            .then(|change| async move { change.get().await.ok().map(Event::WwanEnabled) })
+            .filter_map(|event| event);
         let active = self
             .nm
             .receive_active_connections_changed()
@@ -1716,7 +2140,18 @@ impl Actor {
             .receive_devices_changed()
             .await
             .map(|_| Event::DevicesChanged);
-        enabled.or(active).or(devices).boxed()
+        let connectivity = self
+            .nm
+            .receive_connectivity_changed()
+            .await
+            .then(|change| async move { change.get().await.ok().map(Event::Connectivity) })
+            .filter_map(|event| event);
+        enabled
+            .or(wwan)
+            .or(active)
+            .or(devices)
+            .or(connectivity)
+            .boxed()
     }
 
     // Signals from objects that come and go: every active connection's
@@ -1746,6 +2181,28 @@ impl Actor {
                     let path = OwnedObjectPath::from(m.header().path()?.clone());
                     let (state, reason): (u32, u32) = m.body().deserialize().ok()?;
                     Some(Event::ActiveState {
+                        path,
+                        state,
+                        reason,
+                    })
+                });
+                merged = merged.or(states).boxed();
+            }
+        }
+        if let Ok(rule) = rule(
+            DEVICE,
+            "StateChanged",
+            "/org/freedesktop/NetworkManager/Devices",
+        ) {
+            if let Ok(s) =
+                MessageStream::for_match_rule(rule, &self.bus, std::num::NonZeroUsize::new(64))
+                    .await
+            {
+                let states = s.filter_map(|m| {
+                    let m = m.ok()?;
+                    let path = OwnedObjectPath::from(m.header().path()?.clone());
+                    let (state, _, reason): (u32, u32, u32) = m.body().deserialize().ok()?;
+                    Some(Event::DeviceState {
                         path,
                         state,
                         reason,
@@ -1809,7 +2266,51 @@ pub(crate) fn set_rfkill(types: &[&str], block: bool) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{activation_error, deactivation_error, merge, security, AccessPoint};
+    use super::{
+        activation_error, connectivity_name, deactivation_error, device_failure,
+        device_state_failure, merge, security, ssid_text, visible_wifi_settings, wifi_settings,
+        AccessPoint, Value, DEVICE_FAILED, DEVICE_NEED_AUTH,
+    };
+
+    #[test]
+    fn an_ssid_loses_its_nul_padding() {
+        assert_eq!(ssid_text(b"Cafe\0\0"), "Cafe");
+        assert_eq!(ssid_text(&[0; 8]), "");
+        assert_eq!(ssid_text(b"Caf\xe9"), "Caf\u{fffd}");
+    }
+
+    #[test]
+    fn a_new_profile_asking_for_secrets_is_not_a_wrong_password() {
+        assert_eq!(device_state_failure(DEVICE_NEED_AUTH, 0), None);
+    }
+
+    #[test]
+    fn a_rejected_key_is_a_wrong_password() {
+        assert_eq!(
+            device_state_failure(DEVICE_NEED_AUTH, 8).as_deref(),
+            Some("Incorrect password")
+        );
+        assert_eq!(
+            device_state_failure(DEVICE_FAILED, 53).as_deref(),
+            Some("Network not found")
+        );
+        assert_eq!(device_state_failure(100, 0), None);
+    }
+
+    #[test]
+    fn a_failed_device_says_why() {
+        assert_eq!(device_failure(7), "Incorrect password");
+        assert_eq!(device_failure(8), "Incorrect password");
+        assert_eq!(device_failure(53), "Network not found");
+        assert_eq!(device_failure(5), "The network gave no address");
+        assert_eq!(device_failure(36), "Couldn't connect");
+    }
+
+    #[test]
+    fn connectivity_states_are_named() {
+        let names: Vec<_> = (0..=4).map(connectivity_name).collect();
+        assert_eq!(names, ["", "none", "portal", "limited", "full"]);
+    }
 
     fn ap(ssid: &str, strength: u8, connected: bool) -> AccessPoint {
         AccessPoint {
@@ -1836,6 +2337,15 @@ mod tests {
             .map(|n| (n.ssid.as_str(), n.strength))
             .collect();
         assert_eq!(shown, [("Home", 30), ("Cafe", 70)]);
+    }
+
+    #[test]
+    fn a_visible_network_leaves_the_key_management_to_networkmanager() {
+        let settings = visible_wifi_settings("Home", "hunter22");
+        let security = &settings["802-11-wireless-security"];
+        assert!(!security.contains_key("key-mgmt"));
+        assert_eq!(security["psk"], Value::from("hunter22"));
+        assert!(!wifi_settings("Cafe", None, "", false).contains_key("802-11-wireless-security"));
     }
 
     #[test]

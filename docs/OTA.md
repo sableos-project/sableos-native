@@ -17,7 +17,7 @@ single-root image and Settings says it can't install updates.
 
 | | systemd-sysupdate | RAUC | SWUpdate / Mender | OSTree | btrfs + apk snapshots |
 |---|---|---|---|---|---|
-| Already in the stack | yes. systemd 262 on the image is built with `-Dsysupdate -Dsysupdated`, and duranium is designed around it | Alpine ships rauc 1.10, but nothing uses it | no | no | apk, yes. btrfs, no |
+| Already in the stack | yes. The image's systemd (262 and later) is built with `-Dsysupdate -Dsysupdated`, and duranium is designed around it | Alpine ships rauc 1.10, but nothing uses it | no | no | apk, yes. btrfs, no |
 | Signing | GPG detached signature over `SHA256SUMS`, and every payload is checked against it | X.509 / CMS bundles | CMS/RSA / server-side | GPG commits | apk index signatures only, no image-level signature |
 | A/B with verity | partitions matched by GPT label; mkosi puts `usrhash=` in each UKI | slots + verity bundles | slots | file-level deployments, not verity | snapshots |
 | Rollback | systemd-boot boot counting + `boot-complete.target` + `systemd-bless-boot` | U-Boot/barebox/GRUB/EFI backends; RPi firmware backend is only a PR | U-Boot bootcount | ostree-boot integration | needs grub-btrfs-style boot integration we don't have |
@@ -131,15 +131,24 @@ release's download size and notes.
 
 ### Shell and Settings
 
-`UpdateService` (`shell/src/services/updateservice.*`) is the state machine.
-`SysupdateBackend` talks to systemd-sysupdated. The Settings page shows:
+`Updates` (`crates/marathon-shell-native/src/updates.rs`) is the state
+machine and talks to systemd-sysupdated over D-Bus.
+
+systemd 262's NEWS says sysupdated's D-Bus API will go, and that clients
+should call systemd-sysupdate's Varlink API (`io.systemd.SysUpdate`)
+instead. In 263 (rc2, 2026-12-04) the D-Bus methods the shell calls are
+unchanged, and the Varlink API has only `ListTargets`, `ListFeatures` and
+`CheckNew`: there is no acquire, install or progress yet (systemd PR #45083).
+The shell keeps the D-Bus client until those land in a release.
+
+The Settings page shows:
 
 | State | Meaning |
 |---|---|
 | `unsupported` | no sysupdate host target (single-root image) or no `IMAGE_VERSION` |
 | `idle` / `checking` / `upToDate` | checked every 6 h (first check 30 s after start) and from the pull-down menu |
 | `available` | version, download size and notes from the AppStream catalog; "Download and install" |
-| `downloading` | `Job.Progress`, with Cancel |
+| `downloading` | the shell's download, then `Job.Progress` of the install from it, with Cancel |
 | `readyToReboot` | installed; "Restart now" goes through logind |
 | `rolledBack` | an image the shell installed in an earlier boot is on disk but not running, so it failed its health check |
 | `error` | the sysupdated error, e.g. a signature failure |
@@ -181,11 +190,37 @@ differs from the last one whose shell came up, which it records in
 an update and every retry of a trial boot; a rollback or a fresh flash shows
 the plain splash. It never fails a boot.
 
-There is no channel picker on the phone: an image follows the channel it was
-built for (`MARATHON_OTA_CHANNEL`), and images are built for one release
+An image is built for a channel (`MARATHON_OTA_CHANNEL`, its transfers' URL).
+Settings > Software update > "Developer updates" moves a phone built for
+`stable` to the test feed: `marathon-update-channel` (root, polkit action
+`org.marathonos.shell.update-channel`) records the choice in
+`/etc/marathon/update-channel` (a Q25 update carries it into the new root),
+and at every boot writes a copy of each image transfer into
+`/run/sysupdate.d`, which sysupdate reads first, with `/stable/` in its URL
+replaced by `/test/`. The copies come from the running image's own
+transfers, so they never go stale. Images are built for one release
 (`edge`), which sysupdate matches as `%w`. Staged rollout is not implemented.
 Publishing a device-tested build from the test feed to stable is the manual
 equivalent.
+
+### Before publishing: the power check
+
+Required before any publish, to `test` or `stable`. Every image build first
+runs `scripts/ci/check-power-regressions.py` (CI runs it on every pull
+request too), which stops it when the tree lost a kernel option, patch or
+device rule that a measured power win depends on. Then, on a test phone
+running the candidate, unplugged, screen off, settled for a few minutes:
+
+```sh
+scripts/power/power-check <phone> --minutes 10    # ssh host or alias
+```
+
+It judges the drain by the battery's charge counter, bus26m entries, and
+interrupts a second against `scripts/power/budgets.conf`, and fails on a
+performance governor or profile. Exit 0 is a pass; 1 is over budget, so do
+not publish; 2 means a budget could not be judged (plugged in, Android not
+running, or bus26m unreadable: load `scripts/q25/lpm-stats` and run it as
+root), so fix that and run it again.
 
 ### Hosting: GitHub releases
 
@@ -201,7 +236,24 @@ so `MARATHON_OTA_URL` ends in `/releases/download/<channel>` and the
 transfers' `@MARATHON_OTA_URL@/%M_%W_%w/` lands in the release for the
 phone's own image id, unchanged from a plain web server. GitHub answers each
 download with a 302 to its object store; systemd-pull, and the shell's
-AppStream fetch (ureq), follow it. Pages cannot serve these: it refuses files
+AppStream fetch (ureq), follow it. The store's URLs are signed with a key
+that lasts an hour, and it ends any download still open when the key
+rotates. systemd-pull cannot resume, so the shell downloads the payloads
+itself (`updates/fetch.rs`): into `~/.cache/marathon-updates` with
+`SHA256SUMS` and its signature, resuming with a `Range` request from the
+feed URL (a fresh redirect, a fresh key) after every cut, and checking each
+payload's checksum. `marathon-update-channel local` then points the
+transfers' `[Source] Path=` at that directory (`file://`, in
+`/run/sysupdate.d`), sysupdated installs from it, verifying the signature
+as before, and `marathon-update-channel apply` puts the feed back (#483).
+An install that stops part way leaves sysupdate's `.sysupdate.partial.*`
+file, and sysupdate then skips that version without finishing it, so the
+shell runs `marathon-update-channel vacuum` before each install and after a
+failed one; the next check starts clean (#541). `systemd-sysupdate update`
+run by hand still downloads through systemd-pull, which fails at the key
+rotation on a slow link; install from Settings or the Hub instead.
+Transfers whose sources are not one http(s) directory are left to
+systemd-pull. Pages cannot serve these: it refuses files
 over 100 MB, and sysupdate fetches `SHA256SUMS` and the payloads from one
 base URL.
 
@@ -219,7 +271,7 @@ pruned versions' assets, and waits until GitHub serves the new manifest and
 signature. The local feed directory is the release's mirror and decides what
 is kept: keep it (`gh release download <tag> -D <dir>` restores it), and
 `marathon-ota github-sync` pushes it again after a failed upload.
-`scripts/ota/check-feed q25|pi|qemu <running version> [--install]` then runs
+`scripts/ota/check-feed q25|jolla|pi|qemu <running version> [--install]` then runs
 the device's own transfers, rendered with the feed's URL, through the host's
 systemd-sysupdate with the image's keyring, in a user namespace.
 
@@ -264,7 +316,7 @@ verification failed").
 | | Updated by | Apps |
 |---|---|---|
 | system | the OS image (this document) | shell, the on-screen keyboard, Settings, Phone, Messages, Contacts, Camera, Clock, Reef, Deckard |
-| Reef | Reef, from its signed catalogue | Pacific and Shipwright's other closed apps (`packaging/vendor/shipwright.lock`), Pilot, Maps, Music, Notes, Calendar, Mail, Gallery, and the other apps |
+| Reef | Reef, from its signed catalogue | Pacific, Pilot, Maps, Music, Notes, Calendar, Mail, Gallery, and the other apps |
 
 Every image keeps shipping the Reef-updated apps. Today an OS update is still
 the only way any of them changes. The plan for Reef to update the apps the
@@ -391,10 +443,27 @@ copy-on-write images as files in `/data`.
    `loader.conf.before-<name>`. Other `marathon-q25-b-*` entries go. A root
    installed before a power loss is armed at the next boot, which then
    restarts before greetd.
+
+   Before it copies anything, `arm` drops the `marathon-q25-*` entries whose
+   root sysupdate has deleted, and the `q25-boot/<name>` directories that
+   only they booted. A fallback whose root is gone becomes a copy of the
+   booted entry, so it boots again even if the arm then fails. The booted
+   entry, entries that are not `marathon-q25-*`, and everything on the ESP
+   outside `q25-boot/` and those entries (firmware, U-Boot, hand-placed
+   kernels) are left alone; `q25-boot/` is the updater's. An arm that still
+   fails, for want of ESP space or otherwise, writes the version and the
+   reason (`space` or `failed`) to `/run/marathon-update-arm-failed`. The
+   boot-time arm runs before greetd, so the shell reads it at start:
+   Settings > Software updates says the version couldn't be installed and
+   why, a notification says so once, and the next restart tries again.
+   The Jolla and the other carrier phones do the same with
+   `marathon-carrier-root-install` (marathon-carrier r12,
+   device-zinwa-q25-marathon r87).
 3. systemd-boot boots the newest `marathon-q25` entry with tries left,
    renaming it `+2-1`, `+1-2`, `+0-3` (U-Boot has `CONFIG_FAT_WRITE` and
    renames files). Once `q25-boot-check` passes (greetd and the GPU guard
-   active), `q25-boot-bless` drops the counter. An entry at `+0-3` sorts
+   active, and the shell drawing on the panel's own DRM driver, steady for
+   20 s past a minute of uptime), `q25-boot-bless` drops the counter. An entry at `+0-3` sorts
    last and the fallback boots; Settings shows the version as rolled back,
    and it is never armed again.
 
@@ -414,12 +483,26 @@ taken from `scripts/q25/explain/per-phone-state.toml`: `machine-id`,
 `hostname`, `machine-info`, `locale.conf`, `localtime`, `adjtime`, the SSH
 host keys, NetworkManager's connections and `/var/lib/NetworkManager`, the
 APN in `/etc/q25-modem/modem.conf`, `/var/lib/bluetooth`,
-`/var/lib/q25-modem` (the modem's NV overlay) and systemd's rfkill and
-timesync state. Everything else comes fresh from the image, including
-`/etc/shadow`, sshd enablement and `/root/.ssh` (a build without
-`MARATHON_DEV_SSH_KEY` has no SSH), `/var/lib/deckard` (Android's data is
-in `/home`) and system-wide Flatpaks in `/var/lib/flatpak` (Reef installs
-per user, in `/home`).
+`/var/lib/q25-modem` (the modem's NV overlay), systemd's rfkill and
+timesync state, the journal, crash dumps and battery history, and remote
+login: sshd enablement, `/root/.ssh`, and each password in `/etc/shadow`,
+moved onto the same account in the new root's own `/etc/shadow`.
+Everything else comes fresh from the image, including the accounts
+themselves, `/var/lib/deckard` (Android's data is in `/home`) and
+system-wide Flatpaks in `/var/lib/flatpak` (Reef installs per user, in
+`/home`). The running root arms the update, so an update from 26120301 or
+earlier drops the password: with Remote connection on, save it again in
+Settings > Developer tools afterwards.
+
+When systemd-sysupdate finishes, systemd's `systemd-sysupdate-notify-sysext`
+merges duranium's confext over `/etc`, and its `/etc/shadow`, with every
+account locked, hides the one that holds the password. sudo and new SSH
+logins then fail, and the arm carries the locked lines. Carrier roots and
+the Q25 mask that unit and its loader twin, `systemd-sysupdate-notify-bootctl`
+(marathon-carrier r9, device-zinwa-q25-marathon r84). A Jolla root without
+the mask (26120601 and earlier) still drops the password on its way to the
+next image: save it again in Settings before restarting, which writes it
+into the merged `/etc`. Q25 26120501 kept its password across its update.
 
 ### U-Boot
 
@@ -447,8 +530,9 @@ part list does not parse, and a U-Boot too big for the hand-off below
 the new root was blessed, and a rollback brings the older root's U-Boot
 back the same way. `lk_b` keeps the U-Boot it was installed with.
 
-U-Boot enters fastboot on every boot (`fastboot continue` boots on), then
-runs a one-shot test boot if Linux armed one (`Q25ONCE1` in `misc`'s block
+U-Boot has no fastboot (its USB gadget does not start on the Q25, and
+`devices/zinwa/q25/u-boot/0005` dropped the step). It runs a one-shot test
+boot if Linux armed one (`Q25ONCE1` in `misc`'s block
 0x7f, cleared and read back before it runs `/q25-oneshot/env.txt` from the
 ESP), then the CPU0 hand-off: it sets the modem bank remaps and EMI MPU
 regions 22-27 for CONNSYS and the modem, and restarts itself from `lk_a`
@@ -456,20 +540,30 @@ through BL31's `MTK_SIP_KERNEL_BOOT`, the way LK starts Linux. Without it
 CPU0 corrupts memory. The restarted U-Boot adds
 `/chosen/marathon,mtk-kernel-boot` to the DT; `q25-platform-prepare`
 takes CPU0 offline before udev starts unless that property is there.
+It also passes the preloader's boot tags on as `/chosen/marathon,boot-reason`
+and `marathon,boot-mode` (MediaTek's numbers: reason 1 is a charger); a
+charger-started phone boots `marathon-charging.target`, the battery on the
+splash, instead of the session (`marathon-charger`).
 `/loader/q25-no-handoff` on the ESP skips the hand-off (CPU0 then stays
 offline); a failed hand-off step falls back to the same path.
 
-To put back a saved `lk_a`: `fastboot flash lk_a lk_a-<sha>.img` while
-U-Boot holds fastboot, or mtkclient if U-Boot does not start.
+To put back a saved `lk_a`: `dd` it to `/dev/disk/by-partlabel/lk_a` from
+a running Marathon, or write it with mtkclient in download mode if U-Boot
+does not start.
 
 ### Publishing
 
 ```sh
 MARATHON_OTA_CHANNEL=test scripts/build-zinwa-q25-image.sh --bump
+# on a test phone running it (Before publishing: the power check, above)
+scripts/power/power-check <phone> --minutes 10
 scripts/ota/marathon-ota publish --image-dir ~/.cache/marathon-build/q25/zinwa-q25_marathon_edge \
     --version <IMAGE_VERSION> --feed /mnt/deckard-build/marathon-feeds/test --gnupghome ~/.marathon-secrets/ota/gnupg \
     --notes notes.txt --github patrickjquinn/marathon-updates --channel test
 ```
+
+The whole release, with the install images and app updates that go out
+with it, is in [RELEASING.md](RELEASING.md).
 
 A phone running a root flashed by hand under its old name updates the same
 way: that root is the fallback of the first update, and stays on the
@@ -484,6 +578,8 @@ carrier until removed by hand.
 | PinePhone | U-Boot (our `u-boot-pinephone-marathon` fork) `boot.scr` | no | same as the Librem 5; we already build its U-Boot, so `CONFIG_BOOTCOUNT_LIMIT` is in reach |
 | Raspberry Pi 5 / HackberryPi CM5 | Pi firmware → `autoboot.txt` (`tryboot_a_b=1`) → the slot's FAT boot partition → mkinitfs → ext4 root slot by GPT label | yes, with `MARATHON_IMAGE_LAYOUT=ab` (GPT) | validated on the HackberryPi 2026-10-17 ([results](#hackberrypi-validation)). One failed trial falls back; each version gets two |
 | Zinwa Q25 | U-Boot (lk) → systemd-boot on the nested-GPT ESP → carrier initramfs → root file `q25.rootfs_file=` | yes, every image ([Zinwa Q25](#zinwa-q25)) | on-device validation; systemd-boot's counter renames on this U-Boot are unproven |
+| Jolla Phone (2026) | LK → U-Boot in `boot_b` → systemd-boot on the ESP inside `userdata` → carrier initramfs → root file | yes, every image (`marathon-carrier`, `packaging/ota/carrier`) | developer feed `test/jolla-jp2601_marathon_edge` is published; no stable release yet |
+| Minimal Phone MP01 | LK → U-Boot in `boot_b` → systemd-boot on the ESP inside `userdata` → carrier initramfs → root file | yes: boot-counted entries, blessed by `marathon-carrier-boot-bless` (the firmware has no EFI variables) | no published feed yet; U-Boot updates from the root wait on #540 |
 | OnePlus 6 | Android boot.img → U-Boot → EFI | untested | the EFI path should work as on QEMU; needs a device |
 
 `AB_DEVICES` in `mkosi-configure.py` (`qemu-aarch64`, `raspberry-pi5`), with
@@ -650,10 +746,15 @@ on the host and rewriting it.
   root's modules, until `sync-boot` restarts it on its own; drivers that
   need a newer kernel's symbols fail to load for that one boot.
 - Zinwa Q25: `q25-boot` holds two kernels, the counted entry's and the
-  fallback's, about 30 MB each on a 236 MB ESP; `arm` refuses when it would
-  not fit.
+  fallback's, about 30 MB each on a 236 MB ESP. `arm` first drops the boot
+  files of roots that are gone; when the update still does not fit (an ESP
+  filled by hand), it is not armed and Settings says so.
+- Carrier phones: from sysupdate deleting the fallback's root at download
+  until the arm at the next shutdown, the fallback names a root that is
+  gone. Only a trial falls back, and a trial starts only from an arm, which
+  repoints it first.
 - Zinwa Q25: the state carried into a new root is a fixed list; state
   outside it written on the running root stays in that root.
 - Zinwa Q25: `q25-lk-update` writes `lk_a` only and nothing falls back to
-  another U-Boot: one that never reaches fastboot needs mtkclient to put
-  the saved `lk_a` back.
+  another U-Boot: one that does not start needs mtkclient to put the saved
+  `lk_a` back.

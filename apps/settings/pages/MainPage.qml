@@ -20,13 +20,13 @@ Page {
     // where the image can't erase itself, no Android apps without Android,
     // no developer tools without SSH and no assistant key without the key.
     function present(entries) {
-        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey) && (e.page !== "trackpad" || Power.hasTrackpad));
+        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad));
     }
 
     function summary(name) {
         switch (name) {
         case "wifi":
-            return Logic.wifiSummary(Network.wifiEnabled, Network.wifiConnected, Network.wifiSsid);
+            return !Network.wifiAvailable ? "" : Logic.wifiSummary(Network.wifiEnabled, Network.wifiConnected, Network.wifiSsid);
         case "bluetooth":
             return Logic.bluetoothSummary(Bluetooth.enabled, Bluetooth.pairedDevices);
         case "cellular":
@@ -61,7 +61,15 @@ Page {
         case "trackpad":
             return Logic.trackpadModeTitle(Settings.trackpadMode);
         case "assistkey":
-            return Logic.assistKeyActionTitle(Settings.assistKeyPress) + " · " + Logic.assistKeyActionTitle(Settings.assistKeyHold);
+            return Logic.assistKeyActionTitle(Logic.assistKeyAction(Settings.assistKeyPress, Settings.pilotEnabled)) + " · " + Logic.assistKeyActionTitle(Logic.assistKeyAction(Settings.assistKeyHold, Settings.pilotEnabled));
+        case "privacyswitch":
+            return Logic.privacySwitchSummary(Settings.privacySwitch);
+        case "adblock":
+            return AdBlocking.available ? Logic.adBlockSummary(AdBlocking.mode, AdBlocking.domains, AdBlocking.updating) : "";
+        case "nfc":
+            return Settings.nfcEnabled ? qsTr("On") : qsTr("Off");
+        case "pilot":
+            return Settings.pilotEnabled ? qsTr("On") : qsTr("Off");
         }
         return "";
     }
@@ -127,12 +135,30 @@ Page {
         }
     }
 
+    // Page children can't hold focus: the flickable takes it so typing reaches the search.
+    onStatusChanged: if (status === PageStatus.Active && !searchField.activeFocus)
+        flickable.forceActiveFocus()
+
     SilicaFlickable {
         id: flickable
 
         objectName: "mainFlickable"
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        focus: true
+        trackpadSelects: true
+        Keys.onPressed: function (event) {
+            if (event.key === Qt.Key_Escape && page.searching) {
+                searchField.text = "";
+                flickable.forceActiveFocus();
+            } else if (!searchField.activeFocus && event.text.trim().length === 1 && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
+                searchField.forceActiveFocus();
+                searchField.text += event.text;
+            } else {
+                return;
+            }
+            event.accepted = true;
+        }
 
         Column {
             id: column

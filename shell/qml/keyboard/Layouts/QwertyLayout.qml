@@ -131,8 +131,17 @@ Item {
     signal shiftClicked
     signal spaceClicked
     signal layoutSwitchClicked(string layout)
-    signal dismissClicked
     signal languageSwitchClicked
+
+    // Every row on one grid of ten key widths, so keys stand under each
+    // other: the nine of the middle row centred, shift and backspace one
+    // and a half each.
+    readonly property real gap: Math.round(1 * Constants.scaleFactor)
+    readonly property real unit: (width + gap) / 10
+
+    function unitsWide(count) {
+        return count * layout.unit - layout.gap;
+    }
 
     implicitHeight: layoutColumn.implicitHeight
 
@@ -144,10 +153,10 @@ Item {
 
         Row {
             id: numberRow
-            readonly property real keyWidth: (width - spacing * 9) / 10
+            readonly property real keyWidth: layout.unitsWide(1)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Repeater {
                 model: layout.numberRowKeys
@@ -167,16 +176,16 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row1
-            readonly property real keyWidth: (width - spacing * 9) / 10
+            readonly property real keyWidth: layout.unitsWide(1)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Repeater {
                 model: layout.row1Keys
@@ -200,16 +209,18 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row2
-            readonly property real keyWidth: (width - spacing * 8) / 9
+            readonly property real keyWidth: layout.unitsWide(1)
 
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
+            leftPadding: layout.unit / 2
+            rightPadding: leftPadding
 
             Repeater {
                 model: layout.row2Keys
@@ -233,20 +244,18 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row3
 
-            property real availableWidth: width - spacing * 8
-
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Key {
-                width: row3.availableWidth * 0.15
+                width: layout.unitsWide(1.5)
                 text: "shift"  // i18n: not user-facing
                 iconName: layout.capsLock ? "caret-double-up" : "chevron-up"
                 isSpecial: true
@@ -262,7 +271,7 @@ Item {
                 Key {
                     required property var modelData
 
-                    width: row3.availableWidth * 0.1
+                    width: layout.unitsWide(1)
                     text: modelData.char
                     displayText: layout.shifted || layout.capsLock ? modelData.char.toUpperCase() : modelData.char
                     alternateChars: modelData.alts
@@ -278,7 +287,7 @@ Item {
             Key {
                 id: backspaceKey
 
-                width: row3.availableWidth * 0.15
+                width: layout.unitsWide(1.5)
                 text: "backspace"  // i18n: not user-facing
                 iconName: "delete"
                 autoRepeat: true
@@ -291,20 +300,18 @@ Item {
 
         Rectangle {
             width: parent.width
-            height: Math.round(2 * Constants.scaleFactor)
-            color: "#666666"
+            height: Math.round(Constants.scaleFactor)
+            color: MColors.keyboardFret
         }
 
         Row {
             id: row4
 
-            property real availableWidth: width - spacing * 5
-
             width: parent.width
-            spacing: Math.round(1 * Constants.scaleFactor)
+            spacing: layout.gap
 
             Key {
-                width: row4.availableWidth * 0.12
+                width: layout.unitsWide(1.5)
                 text: "?123"
                 displayText: "?123"
                 isSpecial: true
@@ -314,7 +321,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.08
+                width: layout.unitsWide(1)
                 text: "emoji"  // i18n: not user-facing
                 iconName: "smiley"
                 isSpecial: true
@@ -328,7 +335,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.5
+                width: layout.unitsWide(5)
                 text: " "
                 //: space bar key label
                 displayText: qsTr("space")
@@ -339,17 +346,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.08
-                text: "dismiss"  // i18n: not user-facing
-                iconName: "chevron-down"
-                isSpecial: true
-                onClicked: {
-                    layout.dismissClicked();
-                }
-            }
-
-            Key {
-                width: row4.availableWidth * 0.08
+                width: layout.unitsWide(1)
                 text: "."
                 displayText: "."
                 onClicked: {
@@ -358,7 +355,7 @@ Item {
             }
 
             Key {
-                width: row4.availableWidth * 0.14
+                width: layout.unitsWide(1.5)
                 text: "enter"  // i18n: not user-facing
                 iconName: "corner-down-left"
                 isSpecial: true

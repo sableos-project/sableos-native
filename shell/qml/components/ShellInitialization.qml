@@ -7,6 +7,41 @@ QtObject {
 
     property var shell: null
     property var compositor: null
+    // Turns the scene with an animation (SceneTurn); without it, at once.
+    property var turner: null
+    // Only an app turns with the phone; the shell's own screens stay upright.
+    readonly property bool appForeground: shell !== null && shell.state === "app"
+    readonly property string appId: appForeground ? UIStore.currentAppId : ""
+    // Android turns its own display: the scene stays upright under it, and
+    // each Android app keeps the orientation it asks for.
+    readonly property bool androidApp: appId.startsWith("deckard.")
+    // A Marathon app turns only when its manifest says it may; other apps
+    // (Flatpaks, desktop apps) resize to whatever they are given.
+    readonly property bool appTurns: {
+        if (!appForeground || androidApp)
+            return false;
+        const app = AppModel.getApp(appId);
+        return !app.id || app.rotates === true;
+    }
+    readonly property string phoneOrientation: Display.rotationLocked ? "portrait" : Display.orientation
+    readonly property string orientation: appTurns ? phoneOrientation : "portrait"
+    readonly property int androidRotation: androidApp ? {
+        "landscape": 1,
+        "portrait-inverted": 2,
+        "landscape-inverted": 3
+    }[phoneOrientation] || 0 : 0
+
+    readonly property bool rotationWanted: appTurns || androidApp
+    onRotationWantedChanged: Display.setRotationWanted(rotationWanted)
+    onAndroidRotationChanged: Display.setAndroidRotation(androidRotation)
+
+    onOrientationChanged: {
+        Logger.info("ShellInitialization", "Setting output orientation to: " + orientation);
+        if (turner)
+            turner.turn(orientation);
+        else if (compositor)
+            compositor.setOutputOrientation(orientation);
+    }
 
     function initialize(shellRef, rootWindow) {
         root.shell = shellRef;
@@ -51,18 +86,16 @@ QtObject {
             shellRef.bluetoothReconnectTimer.start();
     }
 
-    Component.onCompleted: {
-        Display.screenStateChanged.connect(function (on) {
-            if (root.compositor)
-                root.compositor.setCompositorActive(on);
-        });
-        Display.orientationChanged.connect(function () {
-            var orientation = Display.orientation;
-            if (root.compositor)
-                Logger.info("ShellInitialization", "Setting output orientation to: " + orientation);
+    // The display is off with the screen, and at the ear in a call; on
+    // e-paper it comes up for a moment to update the sleep screen.
+    function applyDisplayPower() {
+        if (root.compositor)
+            root.compositor.setCompositorActive((Display.screenOn || Display.sleepScreenUpdate) && !Display.proximityBlanked, !Display.screenOn);
+    }
 
-            if (root.compositor)
-                root.compositor.setOutputOrientation(orientation);
-        });
+    Component.onCompleted: {
+        Display.screenStateChanged.connect(applyDisplayPower);
+        Display.proximityBlankedChanged.connect(applyDisplayPower);
+        Display.sleepScreenUpdateChanged.connect(applyDisplayPower);
     }
 }

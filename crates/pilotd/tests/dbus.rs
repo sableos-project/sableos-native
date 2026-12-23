@@ -252,3 +252,147 @@ async fn only_the_asking_app_can_answer_its_card() {
     let _: String = p.call("Confirm", &(id.as_str(), true)).await.unwrap();
     assert!(log.all().iter().any(|l| l.starts_with("dial 112")));
 }
+
+fn denied<T: std::fmt::Debug>(r: &zbus::Result<T>) -> bool {
+    matches!(r, Err(zbus::Error::FDO(error)) if matches!(error.as_ref(), zbus::fdo::Error::AccessDenied(_)))
+}
+
+/// On Marathon a process that is neither the Pilot app nor the shell is
+/// refused: it cannot ask (and so say yes to a card of its own), read what
+/// Pilot remembers or wipe it. The shell, the process that owns
+/// `org.marathonos.Shell`, is answered.
+#[tokio::test]
+async fn on_marathon_only_pilot_and_the_shell_may_call() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let srv =
+        FakeHttp::start(|_: &common::Seen, _| Reply::ok(jev_reply(&[("timer", 0.97)], 0.0, 0.0)))
+            .await;
+    let log = Arc::new(Log::default());
+    let mut d = common::daemon(&srv.base, &log, None);
+    d.callers = Arc::new(pilotd::callers::Callers::new(
+        pilotd::callers::Policy::Marathon,
+    ));
+    let d = Arc::new(d);
+    let server = bus.connect().await.unwrap();
+    pilotd::daemon::serve_on(&d, &server).await.unwrap();
+
+    let app = bus.connect().await.unwrap();
+    let p = pilot(&app).await;
+    let asked: zbus::Result<String> = p.call("Ask", &("set a timer for 3 minutes", false)).await;
+    assert!(denied(&asked), "{asked:?}");
+    let memories: zbus::Result<String> = p.call("Memories", &()).await;
+    assert!(denied(&memories), "{memories:?}");
+    let wiped: zbus::Result<()> = p.call("Wipe", &()).await;
+    assert!(denied(&wiped), "{wiped:?}");
+    assert!(!log.all().iter().any(|l| l.starts_with("timer")));
+
+    let shell = bus.connect().await.unwrap();
+    shell.request_name("org.marathonos.Shell").await.unwrap();
+    let json: String = pilot(&shell)
+        .await
+        .call("Ask", &("set a timer for 3 minutes", false))
+        .await
+        .unwrap();
+    let r: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(r["cards"][0]["kind"], "timer");
+}
+
+/// The shell's `Navigation1`: records what it was asked to start.
+struct Navigation(Arc<std::sync::Mutex<Vec<String>>>);
+
+#[zbus::interface(name = "org.marathonos.Shell.Navigation1")]
+impl Navigation {
+    #[allow(clippy::needless_pass_by_value, reason = "a D-Bus method")]
+    fn start_app_in_background(&self, app_id: String) -> bool {
+        self.0.lock().unwrap().push(app_id);
+        true
+    }
+}
+
+/// Summoned, a frozen Pilot would never see `SheetRequested`: the shell
+/// wakes it (`StartAppInBackground` thaws a running app) before the signal.
+#[tokio::test]
+async fn summoning_wakes_pilot_before_asking_for_the_sheet() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let srv = FakeHttp::start(|_: &common::Seen, _| Reply::ok(Value::Null)).await;
+    let mut d = common::daemon(&srv.base, &Arc::new(Log::default()), None);
+    d.callers = Arc::new(pilotd::callers::Callers::new(
+        pilotd::callers::Policy::Marathon,
+    ));
+    let d = Arc::new(d);
+    let server = bus.connect().await.unwrap();
+    pilotd::daemon::serve_on(&d, &server).await.unwrap();
+
+    let started: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let shell = bus.connect().await.unwrap();
+    shell
+        .object_server()
+        .at(
+            "/org/marathonos/Shell/Navigation",
+            Navigation(Arc::clone(&started)),
+        )
+        .await
+        .unwrap();
+    shell.request_name("org.marathonos.Shell").await.unwrap();
+
+    let p = pilot(&shell).await;
+    let mut requested = p.receive_property_changed::<u32>("SheetRequested").await;
+    let () = p.call("ShowSheet", &()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ch) = requested.next().await {
+            if ch.get().await.unwrap() == 1 {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("SheetRequested changed");
+    assert_eq!(*started.lock().unwrap(), ["shoal-pilot"]);
+}
+
+#[tokio::test]
+async fn stop_ends_the_turn_in_flight() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    // A model that takes half a minute to answer.
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.9)], 0.9, 0.0)),
+        _ => Reply {
+            delay: Duration::from_secs(30),
+            ..Reply::us(chat_text("Too late."))
+        },
+    })
+    .await;
+    let log = Arc::new(Log::default());
+    let d = Arc::new(common::daemon(&srv.base, &log, None));
+    let server = bus.connect().await.unwrap();
+    pilotd::daemon::serve_on(&d, &server).await.unwrap();
+    let client = bus.connect().await.unwrap();
+    let p = pilot(&client).await;
+    let () = p.call("SetConsent", &("text_qa", true)).await.unwrap();
+
+    let asking = p.clone();
+    let asked = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let json: String = asking
+            .call("Ask", &("why is the sky blue?", false))
+            .await
+            .unwrap();
+        (json, started.elapsed())
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let () = p.call("Stop", &()).await.unwrap();
+    let (json, took) = tokio::time::timeout(Duration::from_secs(5), asked)
+        .await
+        .expect("Ask came back")
+        .unwrap();
+    let r: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(r["route"], "stopped", "{r}");
+    assert_eq!(r["cards"][0]["text"], "Stopped.");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+}

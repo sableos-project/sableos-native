@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::intents::{self, Missing, Slots, When};
 use crate::jev::{DecideRequest, JevClient, Question};
-use crate::llm::{ChatRequest, Effort, LlmClient, Message, Role};
+use crate::llm::{ChatRequest, Effort, LlmClient, Message, Role, TextSink};
 use crate::localtime::LocalNow;
 use crate::mcp::{self, McpClient, McpTools};
 use crate::privacy::Offline;
@@ -35,10 +35,6 @@ use crate::tools::{Entry, Precheck, Registry, ToolError};
 
 /// How often the MCP catalogue is listed again (apps come and go).
 const MCP_REFRESH: Duration = Duration::from_secs(15);
-/// More tools than this in a domain: Jev picks the three likeliest
-/// actions (stage two), so the model sees a handful of tools, not an
-/// app's whole catalogue.
-const STAGE_TWO_ABOVE: usize = 6;
 
 struct McpLink {
     tools: Arc<McpTools>,
@@ -89,6 +85,11 @@ const HISTORY_TURNS: usize = 10;
 /// Answers older than the last two are cut to this many characters in
 /// the conversation sent with a question: what was said, not all of it.
 const OLD_ANSWER_CHARS: usize = 400;
+/// The phone's model reads every token of the conversation before it
+/// writes (about 34 a second on the Q25): it gets the last few exchanges,
+/// the older of them shorter.
+const LOCAL_HISTORY_TURNS: usize = 4;
+const LOCAL_OLD_ANSWER_CHARS: usize = 200;
 /// A conversation left this long is over: the next question starts afresh.
 const HISTORY_TTL: Duration = Duration::from_mins(30);
 
@@ -148,9 +149,11 @@ pub enum Card {
     /// Offline, with what still works.
     Offline {
         text: String,
+        code: ErrorCode,
     },
     Error {
         text: String,
+        code: ErrorCode,
     },
     /// A countdown that is running: the UI draws it live from `ends_at`.
     Timer {
@@ -200,6 +203,24 @@ pub enum Card {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         how: Vec<HowStep>,
     },
+}
+
+/// Why a turn failed, for the UI to word and act on (offer a retry, the
+/// model download, the consent switch) without reading the English text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorCode {
+    /// No network, or the privacy switch.
+    Offline,
+    /// The model on the phone is not there or would not start.
+    ModelUnavailable,
+    /// The model on the phone is still loading.
+    ModelLoading,
+    Timeout,
+    /// The person has not allowed what the request needs.
+    ConsentNeeded,
+    VoiceUnavailable,
+    Internal,
 }
 
 /// One thing Pilot did for an answer: `kind` is "memory", "screen",
@@ -305,6 +326,9 @@ pub struct TurnResult {
     /// How long the turn took.
     #[serde(skip_serializing_if = "is_zero")]
     pub ms: u64,
+    /// The first error or offline card's code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorCode>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -323,6 +347,7 @@ impl TurnResult {
             transcript: None,
             via: String::new(),
             ms: 0,
+            error: None,
         }
     }
 
@@ -333,9 +358,9 @@ impl TurnResult {
             .map(|c| match c {
                 Card::Response { text, .. }
                 | Card::Clarify { text, .. }
-                | Card::Offline { text }
+                | Card::Offline { text, .. }
                 | Card::Camera { text, .. }
-                | Card::Error { text }
+                | Card::Error { text, .. }
                 | Card::Timer { text, .. }
                 | Card::Alarm { text, .. }
                 | Card::Reminder { text, .. }
@@ -572,22 +597,29 @@ pub fn plain_punctuation(text: &str) -> String {
         .replace(" ,", ",")
 }
 
-/// Whether an answer says something was done on the phone ("Done, it's
-/// saved as a note", "I've set a timer", "The text is open in Messages").
-///
-/// # Panics
-///
-/// Never: the pattern is static and valid.
-#[allow(clippy::expect_used, reason = "compiled-in patterns")]
-pub fn claims_action(text: &str) -> bool {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(
-            r"(?i)^\s*(done|all set)\b|\bi(?:'ve| have) (?:now )?(?:opened|saved|set|added|sent|created|drafted|noted|turned|switched|made|scheduled|started|called|written|put)\b|\b(?:is|are) (?:now )?(?:saved|open|set|ready|added) (?:in|to|for|as)\b|\bsaved (?:as|in|to) (?:a |your )?note",
-        )
-        .expect("static regex")
-    })
-    .is_match(text)
+/// The one number this turn's contact lookups (`tool_data`, a JSON value a
+/// line) found for the contact `name`: one contact by that name, one phone.
+fn contact_number(name: &str, tool_data: &str) -> Option<String> {
+    let name = name.to_lowercase();
+    let mut found = tool_data
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v.get("contacts").and_then(Value::as_array).cloned())
+        .flatten()
+        .filter(|c| {
+            c.get("name").and_then(Value::as_str).is_some_and(|n| {
+                n.to_lowercase().split_whitespace().any(|w| w == name) || n.to_lowercase() == name
+            })
+        })
+        .filter_map(|c| {
+            let phones = c.get("phones")?.as_array()?.clone();
+            match phones.as_slice() {
+                [one] => one.as_str().map(str::to_owned),
+                _ => None,
+            }
+        });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }
 
 /// The recipient of an outbound tool call when it is not grounded: not in
@@ -642,20 +674,6 @@ const SPOKEN_NOTE: &str =
      say it again; nothing more (not what it might be from). Your answer is read aloud: one or two short spoken sentences, no lists, \
      symbols or links; the screen shows the rest only when asked for more.";
 
-/// Whether `text` reads as a follow-up to the last turn: a fragment of
-/// four words or fewer ("and tomorrow?", "in Cork"), or one that opens
-/// with a link ("what about the weekend") and stays short. A sentence that
-/// merely starts with "and" ("And so my fellow man has not...", misheard
-/// speech) is a new request.
-pub fn reads_as_followup(text: &str) -> bool {
-    let t = text.trim().to_lowercase();
-    let words = t.split_whitespace().count();
-    let linked = ["and ", "what about", "how about", "same for", "what of "]
-        .iter()
-        .any(|p| t.starts_with(p));
-    words > 0 && (words <= 4 || (linked && words <= 7))
-}
-
 /// How an earlier answer in the history says which tools it came from.
 const HISTORY_NOTE: &str = "[From tool calls then: ";
 
@@ -703,24 +721,462 @@ fn stray_call(text: &str, registry: &Registry) -> Option<crate::llm::ToolCall> {
     })
 }
 
+/// The tools a turn with no domain picked offers. A model in the cloud gets
+/// them all. The phone's gets Pilot's own (no app's: with the phone's apps
+/// they were 119 tools, 14,000 tokens, past its 8,192-token context); an
+/// app's tools come when the router picks that app.
+fn unscoped_tools(registry: &Registry, local: bool) -> Vec<crate::llm::ToolDef> {
+    if !local {
+        return registry.defs(None);
+    }
+    // Not plans: they chain apps' tools, which a turn on Pilot's own does
+    // not have (900 characters the phone's model read for nothing).
+    let mut own: Vec<String> = registry
+        .entries()
+        .map(|e| e.spec.domain.clone())
+        .filter(|d| !d.contains('.') && d != "keel")
+        .collect();
+    own.sort();
+    own.dedup();
+    registry.defs(Some(&own))
+}
+
+/// Below this confidence in an intent the router is unsure what was asked.
+const UNSURE_BELOW: f64 = 0.4;
+
+/// The router's yes-or-no question whether a request is more than a fixed
+/// handler can do: two things at once ("what's my first meeting? then
+/// text Anna the time"), or a question about the calendar rather than a
+/// look at it ("am I free this afternoon?"). The handler would answer half
+/// of it; the model, with the same tools, answers all of it.
+const SEVERAL: &str = "several";
+
+/// The router's yes-or-no question whether a request asks Pilot to reason
+/// it through: the model on the phone then thinks at more length.
+const REASONING: &str = "reasoning";
+
+/// The router's yes-or-no question whether a request is a plan around
+/// places (a trip, things to do somewhere, where to stay): searched first,
+/// so the plan names real places in the right county (from memory it put
+/// Slea Head on the Ring of Kerry and Loop Head in Kerry).
+const PLACE_PLAN: &str = "place_plan";
+
+/// The router's yes-or-no question whether the person may be in danger:
+/// told at once to call 112 (the phone's model said to "seek medical
+/// help", told to say 112 or not).
+const EMERGENCY: &str = "emergency";
+
+/// The router's yes-or-no question whether a request asks about something
+/// said earlier: then the model has the tools, to search earlier
+/// conversations (without, it said it did not remember).
+const RECALL: &str = "recall";
+
+/// The router's yes-or-no question whether a request only goes on from the
+/// one before ("and tomorrow?", "what about Cork?"): then the last turn's
+/// tools are offered again.
+const FOLLOWUP: &str = "followup";
+
+/// The router's yes-or-no question whether a request refers to the
+/// conversation before it ("why did you say that?"): only then does a reply
+/// in words see it. Seeing it, "hey" after a sum got the sum again.
+const REFERS: &str = "refers";
+
+/// The router's yes-or-no question whether a request needs the time or
+/// today's date: then the phone's model is told them. Told them always, it
+/// put the date in "hey", "thanks" and "hola" ("Hola! It's Wednesday, 2
+/// December 2026").
+const DATED: &str = "dated";
+
+/// The router's yes-or-no question whether a request only asks the time
+/// now, today's date or the day of the week: answered from the clock. The
+/// phone's model, told the time, answered "what time is it" with the
+/// weather, or with times for tomorrow and Sunday as well.
+const CLOCK: &str = "clock";
+
+/// What Pilot says to someone who may be in danger, in the phone's
+/// language where it has the words.
+fn emergency_words(locale: &crate::lang::Locale) -> &'static str {
+    match locale.language.as_str() {
+        "de" => {
+            "Wenn das ein Notfall ist, ruf jetzt die 112 an. Das geht mit jedem Telefon, \
+                 auch ohne SIM-Karte."
+        }
+        "es" => {
+            "Si es una emergencia, llama ahora al 112. Funciona desde cualquier teléfono, \
+                 incluso sin tarjeta SIM."
+        }
+        "ga" => {
+            "Más éigeandáil í seo, glaoigh ar 112 anois. Oibríonn sé ó aon fhón, fiú gan \
+                 chárta SIM."
+        }
+        _ => {
+            "If this is an emergency, call 112 now (999 in Ireland and the UK). It works \
+              from any phone, even without a SIM."
+        }
+    }
+}
+
+/// A settings page by meaning counts this many times as likely as the next.
+const PAGE_AHEAD: f64 = 1.2;
+
+/// `settings.open`'s pages, each by what it is for, to pick one by meaning.
+const SETTINGS_PAGES: &[(&str, &str)] = &[
+    (
+        "about",
+        "About: the model, software version and serial number.\nWhat version am I on?",
+    ),
+    (
+        "battery",
+        "Battery: charge and battery health.\nWhat is using my battery?",
+    ),
+    ("bluetooth", "Bluetooth devices.\nPair my headphones."),
+    (
+        "date_time",
+        "Date, time and time zone.\nThe clock is wrong.",
+    ),
+    ("developer_mode", "Developer options."),
+    (
+        "device_lock",
+        "The PIN and fingerprint unlock.\nChange my PIN.",
+    ),
+    (
+        "display",
+        "Display: brightness, dark mode, text size.\nThe screen is too dim.",
+    ),
+    ("flight_mode", "Flight mode."),
+    ("gestures", "Gestures: swipes and the bar at the bottom."),
+    ("location", "Location and GPS."),
+    ("language", "Language and region.\nChange the language."),
+    ("lock_screen", "What notifications show when locked."),
+    (
+        "mobile_network",
+        "Mobile data, the SIM and the APN.\nMobile data isn't working.",
+    ),
+    ("nfc", "NFC and contactless."),
+    ("privacy_switch", "The privacy switch."),
+    (
+        "sounds",
+        "Ringtone, volume and vibration.\nChange my ringtone.",
+    ),
+    (
+        "storage",
+        "Storage: space used and free.\nRunning out of space.\nHow much space is \
+         left?\nFree up space, it's full.",
+    ),
+    ("tethering", "Hotspot: share my connection."),
+    ("text_input", "Keyboard and typing."),
+    ("updates", "Software updates.\nIs there an update?"),
+    ("usb", "What happens when plugged in by USB."),
+    ("vpn", "VPN."),
+    ("wifi", "Wi-Fi networks.\nJoin a Wi-Fi network."),
+];
+
+/// The router's question whether a request only asks if a setting is on,
+/// and which: its options are `device.status` targets, or none.
+const STATUS: &str = "status";
+
+/// The setting a request asks the state of, when the router is sure.
+fn status_target(answers: &crate::jev::Answers) -> Option<String> {
+    match answers.get(STATUS) {
+        Some(crate::jev::Answer::Choice {
+            distribution,
+            confidence,
+        }) if *confidence >= SURE_FROM => distribution
+            .first()
+            .map(|(o, _)| o.clone())
+            .filter(|o| o != "none"),
+        _ => None,
+    }
+}
+
+/// Intents that change something on the phone or send something.
+const ACTING_INTENTS: &[&str] = &[
+    "alarm",
+    "timer",
+    "reminder",
+    "call",
+    "message",
+    "calendar_add",
+    "media",
+    "device_toggle",
+    "note",
+    "email",
+];
+
+/// The router's yes-or-no question whether a reply says something was done.
+const SAYS_DONE: &str = "says_done";
+
+/// Asked of a reply that came without a tool call.
+fn says_done_question() -> Question {
+    Question::Noul {
+        criteria: "Does `utterance`, Pilot's reply, say that something has been done on \
+                   the phone: set, saved, sent, opened, turned on or off?"
+            .into(),
+        yes: "Done.\nAll set.\nI've set a timer for ten minutes.\nI've saved it as a \
+              note.\nThe text is open in Messages, ready to send.\nWi-Fi is now \
+              off.\nYour alarm is set for seven."
+            .into(),
+        no: "The capital of Australia is Canberra.\nI can open that page for you if \
+             you like.\nHow long should the timer be?\nWho should I send it \
+             to?\nIt will rain tomorrow afternoon."
+            .into(),
+    }
+}
+
+/// Whether the router answered yes to its yes-or-no `question`.
+fn yes(answers: &crate::jev::Answers, question: &str) -> bool {
+    matches!(answers.get(question), Some(crate::jev::Answer::Noul { p }) if *p > 0.5)
+}
+
+/// What the phone's model answers, without tools, for something to do.
+const ACTION_WORD: &str = "ACTION";
+
+/// `text` without the word for the tools at the end of a line, where it
+/// is not a request for them: "please seek medical help immediately.
+/// ACTION" was shown as written.
+fn without_action_word(text: &str) -> String {
+    text.lines()
+        .map(|l| {
+            l.trim_end()
+                .strip_suffix(ACTION_WORD)
+                .map_or(l, str::trim_end)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether a line of a plain answer asks for the tools: the word in any
+/// case, alone or before punctuation ("Action.", "action: play it"), or in
+/// capitals leading the line ("ACTION Play Radio Nova"); "Action films are"
+/// is an answer.
+fn asks_for_tools(line: &str) -> bool {
+    let line = line.trim();
+    let Some(word) = line.get(..ACTION_WORD.len()) else {
+        return false;
+    };
+    if !word.eq_ignore_ascii_case(ACTION_WORD) {
+        return false;
+    }
+    match line[word.len()..].chars().next() {
+        None => true,
+        Some(c) if c.is_whitespace() => word == ACTION_WORD,
+        Some(c) => !c.is_alphanumeric(),
+    }
+}
+
+/// The phone's model's whole job when the router is sure of an action.
+const NARROW_PROMPT: &str = "You are Pilot, on the person's phone. Call the tool for their \
+     request, with names, numbers, times and words copied exactly from what they said. To \
+     reach a person by name, look them up first. If the request is for something else, reply \
+     with one word: no.";
+
+/// Added to it for a request of two or more of that action.
+const NARROW_SEVERAL: &str = "They ask for more than one: call the tool once for each, in \
+     the order they said, then say in a few words what was done.";
+
+/// The tools for an action the router is sure of; empty: none of its own.
+fn intent_tools(intent: &str) -> Vec<&'static str> {
+    match intent {
+        "note" => vec!["notes.create"],
+        "settings_page" => vec!["settings.open"],
+        // With all of Pilot's tools and what it remembers ("I live in
+        // Galway"), "will I need a coat today?" set a reminder.
+        "weather" => vec!["weather.forecast"],
+        "device_toggle" => vec!["device.toggle"],
+        "message" => vec!["contacts.lookup", "messages.draft"],
+        "email" => vec!["contacts.lookup", "email.draft"],
+        "call" => vec!["contacts.lookup", "call.dial"],
+        // The phone's model said 6 ounces of butter is 86 grams.
+        "calculate" => vec!["math.evaluate"],
+        _ => Vec::new(),
+    }
+}
+
+/// What the person reads when an action on the phone is done, without the
+/// model: the tool's summary where it is written for them, words for them
+/// where it is written for the model. `None`: the model says it, as it
+/// does in any language but English (these words are English).
+fn confirmation(tool: &str, args: &Value, summary: &str, english: bool) -> Option<String> {
+    if !english {
+        return None;
+    }
+    let addressed = args
+        .get("to")
+        .and_then(Value::as_str)
+        .is_some_and(|t| !t.trim().is_empty());
+    match tool {
+        "notes.create" | "settings.open" | "device.toggle" | "call.dial" | "alarm.set"
+        | "timer.set" | "reminder.create" => Some(summary.to_owned()),
+        "messages.draft" => Some("Your message is open in Messages, ready to send.".into()),
+        "email.draft" if summary.starts_with("No draft") => Some(
+            "There is no e-mail account on the phone yet: Email is open so you can add one.".into(),
+        ),
+        "email.draft" if !addressed => {
+            Some("Your e-mail is open in Email: add who it goes to, then check and send it.".into())
+        }
+        "email.draft" => Some("Your e-mail is open in Email, ready to check and send.".into()),
+        _ => None,
+    }
+}
+
+/// Web results the phone's model reads, and the most of each extract:
+/// five whole extracts were 2,300 tokens, 55 s of reading on the phone
+/// before a word, and the turn ran out of time.
+const PHONE_WEB_RESULTS: usize = 4;
+const PHONE_WEB_CHARS: usize = 400;
+
+/// `web.search` data for the phone's model: the first results, each
+/// extract cut at a word near [`PHONE_WEB_CHARS`].
+fn web_for_phone(data: &Value) -> Value {
+    let mut v = data.clone();
+    if let Some(items) = v.get_mut("results").and_then(Value::as_array_mut) {
+        items.truncate(PHONE_WEB_RESULTS);
+        for item in items.iter_mut() {
+            if let Some(Value::String(e)) = item.get_mut("extract") {
+                if e.chars().count() > PHONE_WEB_CHARS {
+                    let cut: String = e.chars().take(PHONE_WEB_CHARS).collect();
+                    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+                    *e = format!("{cut}…");
+                }
+            }
+        }
+    }
+    v
+}
+
+/// How long the phone's model stays loaded after its last use
+/// (marathon-llm's proxy lets it go after ten minutes), with a margin.
+const MODEL_KEPT: Duration = Duration::from_mins(8);
+
+/// Stage one's confidence in an app from which an answer without its
+/// tools goes back to the model once.
+const INSIST_FROM: f64 = 0.4;
+
+/// The router's confidence in an area from which it is sure of it.
+const SURE_FROM: f64 = 0.6;
+
+/// This many remembered facts or fewer all go in; more are ranked.
+const MEMORY_ALL: usize = 8;
+/// The best-ranked facts a turn gets, besides the latest.
+const MEMORY_PICK: usize = 5;
+/// The latest facts a turn always gets ("my car is the blue one" just now).
+const MEMORY_LATEST: usize = 2;
+const MEMORY_QUESTION: &str = "memory";
+
+/// The facts a turn gets: the router's best few and the latest, by id.
+fn memory_pick(answers: &crate::jev::Answers, facts: &[crate::store::Memory]) -> Vec<i64> {
+    let mut ids: Vec<i64> = match answers.get(MEMORY_QUESTION) {
+        Some(crate::jev::Answer::Choice { distribution, .. }) => distribution
+            .iter()
+            .take(MEMORY_PICK)
+            .filter_map(|(o, _)| o.parse().ok())
+            .collect(),
+        _ => Vec::new(),
+    };
+    ids.extend(facts.iter().rev().take(MEMORY_LATEST).map(|m| m.id));
+    ids
+}
+
+/// A description's first sentence.
+fn first_sentence(text: &str) -> &str {
+    text.find(". ").map_or(text, |i| &text[..=i])
+}
+
+/// No data: null, or an empty object or array.
+fn is_empty(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Object(o) => o.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        _ => false,
+    }
+}
+
+/// A streamed answer up to its follow-up line, which may be half written
+/// ("FOLL").
+fn answer_so_far(text: &str) -> &str {
+    // The word that asks for the tools is not an answer to show, nor what
+    // the model wrote before it.
+    if text.lines().any(asks_for_tools) {
+        return "";
+    }
+    let start = text.trim_start();
+    if !start.is_empty() && ACTION_WORD.starts_with(&start.to_ascii_uppercase()) {
+        return "";
+    }
+    let cut = followup_marker(text).map_or(text.len(), |(start, _)| start);
+    let text = &text[..cut];
+    let last = text.rfind('\n').map_or(0, |i| i + 1);
+    let tail = text[last..].trim().to_ascii_lowercase();
+    let partial = tail.len() <= 12
+        && tail
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '-' || c == ' ')
+        && (tail.starts_with("fol") || "fol".starts_with(tail.as_str()));
+    if !tail.is_empty() && partial {
+        return text[..last].trim_end();
+    }
+    text.trim_end()
+}
+
+/// Where the first follow-up label is, and where its text starts: the
+/// model writes it "FOLLOWUPS:", "Follow-ups:", "Follow ups:", "FOLUPS:"
+/// and "FOLLOWUP:", so a word that is "fol", then l, o and w, then "ups",
+/// or "up" in capitals ("Follow-up: see a doctor" is prose), and a colon.
+fn followup_marker(text: &str) -> Option<(usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    for (i, _) in lower.match_indices("fol") {
+        if lower[..i]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+        {
+            continue;
+        }
+        let rest = &lower[i..];
+        let Some((colon, _)) = rest.char_indices().take(14).find(|&(_, c)| c == ':') else {
+            continue;
+        };
+        let head = &rest[..colon];
+        if !head
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '-' || c == ' ')
+        {
+            continue;
+        }
+        let letters: String = head.chars().filter(char::is_ascii_alphabetic).collect();
+        let capitals = !text[i..i + colon].chars().any(|c| c.is_ascii_lowercase());
+        let core = letters
+            .strip_suffix("ups")
+            .or_else(|| letters.strip_suffix("up").filter(|_| capitals));
+        if core.is_some_and(|m| m.starts_with("fol") && m[3..].chars().all(|c| "low".contains(c))) {
+            return Some((i, i + colon + 1));
+        }
+    }
+    None
+}
+
 /// Splits Qwen's "FOLLOWUPS: a | b | c" last line off an answer; a small
 /// model also writes it "Follow-ups:" or "Follow ups:".
 pub fn split_followups(text: &str) -> (String, Vec<String>) {
-    let lower = text.to_ascii_lowercase();
-    let Some((i, label)) = ["followups:", "follow-ups:", "follow ups:"]
-        .into_iter()
-        .filter_map(|label| Some((lower.rfind(label)?, label)))
-        .max()
-    else {
+    let Some((i, after)) = followup_marker(text) else {
         return (text.trim().to_owned(), Vec::new());
     };
-    let follow = text[i + label.len()..]
+    // The model may write the label twice, or number its questions.
+    let follow = text[after..]
         .split(['|', '\n'])
         .map(|f| {
-            f.trim()
-                .trim_start_matches(['-', '*', '•'])
-                .trim()
-                .to_owned()
+            let f = match followup_marker(f) {
+                Some((start, after)) if f[..start].trim().is_empty() => &f[after..],
+                _ => f,
+            };
+            let f = f.trim().trim_start_matches(['-', '*', '•']).trim();
+            let digits = f.len() - f.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            match f[digits..].strip_prefix(['.', ')']) {
+                Some(rest) if digits > 0 => rest.trim(),
+                _ => f,
+            }
+            .to_owned()
         })
         .filter(|f| (2..=60).contains(&f.chars().count()))
         .take(3)
@@ -774,6 +1230,31 @@ struct PendingCall {
     tool: String,
     args: Value,
     at: Instant,
+    /// The tool as the card showed it ([`spec_fingerprint`]).
+    fingerprint: String,
+    /// The card's detail: a plan's steps that needed the yes.
+    shown: String,
+    /// The model's turn the call came from, to go on with after the yes.
+    resume: Option<Resume>,
+}
+
+/// What the model's turn goes on from once its call is allowed: the rest
+/// of the request ("...and open the display settings") is still to do.
+struct Resume {
+    /// The conversation up to the model's message with the call.
+    messages: Vec<Message>,
+    call_id: String,
+    tools: Vec<crate::llm::ToolDef>,
+    map: PlaceholderMap,
+    redacted: String,
+    /// The round the call was made in: the turn's rounds stay capped.
+    round: u32,
+    /// Calls made so far, the allowed one too.
+    made: Vec<String>,
+    tool_data: String,
+    tainted: bool,
+    /// Said when the model only answers after the allowed call.
+    canned: Option<String>,
 }
 
 struct Clarifying {
@@ -818,6 +1299,19 @@ pub struct Pipeline {
     spoken: AtomicBool,
     /// Where a turn's stages go (`TurnProgress` on D-Bus), when set.
     progress: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
+    /// The person stopped the turn in flight (Stop).
+    pub stop: tokio::sync::Notify,
+    /// When the phone's model last answered: within [`MODEL_KEPT`] it is
+    /// still loaded with what it read.
+    last_model_use: Mutex<Option<Instant>>,
+    /// The phone's model has read the warm-up's prompt (Pilot's own tools).
+    warm_read: AtomicBool,
+    /// A warm-up is running: another (Pilot opened again, pilotd started)
+    /// waits for nothing and does not run beside it, halving both.
+    warming: AtomicBool,
+    /// The remembered facts this turn is about, by id, when the router
+    /// on the phone ranked them; else all of them go in (the latest 30).
+    memory_pick: Mutex<Option<Vec<i64>>>,
 }
 
 pub struct PipelineParts {
@@ -837,7 +1331,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// When each intent applies, for Jev (parallel to [`intents::INTENTS`]).
-const INTENT_DESCRIPTIONS: [(&str, &str); 17] = [
+const INTENT_DESCRIPTIONS: [(&str, &str); 18] = [
     (
         "alarm",
         "Set an alarm for a time of day: \"wake me at 7\", \"alarm for 6:30\".",
@@ -854,11 +1348,11 @@ const INTENT_DESCRIPTIONS: [(&str, &str); 17] = [
     ("message", "Send someone a text or chat message."),
     (
         "calendar_add",
-        "Put an event or appointment in the calendar.",
+        "Put an event or appointment in the calendar.\n\"Add lunch with Sam on Friday at 1\", \"put the dentist in my calendar for Tuesday\".",
     ),
     (
         "calendar_query",
-        "Ask what is in the calendar, or when the next event is.",
+        "Ask what is in the calendar, or when the next event is.\n\"What's on my calendar today?\", \"what do I have tomorrow?\", \"am I free on Friday?\", \"when is my next meeting?\".",
     ),
     (
         "media",
@@ -893,8 +1387,12 @@ const INTENT_DESCRIPTIONS: [(&str, &str); 17] = [
         "Open a page of the phone's settings to look at or change something: \"open the display settings\", \"show me battery settings\".",
     ),
     (
+        "calculate",
+        "Work out a sum, a percentage or a conversion between units: \"what's 15% of 80?\", \"how many grams is 6 ounces?\".",
+    ),
+    (
         "open_ended",
-        "Anything else: a question, a fact to look up, advice, writing, a sum, or conversation.",
+        "Anything else: a question, a fact to look up, advice, writing, or conversation.",
     ),
     (
         "cancel",
@@ -905,6 +1403,7 @@ const INTENT_DESCRIPTIONS: [(&str, &str); 17] = [
 /// The section 5.1 question set, written to Jev's guidance: one literal
 /// judgment per question, criteria that describe situations, and the
 /// question pointing at the state field it is about.
+#[allow(clippy::too_many_lines, reason = "the questions, one after another")]
 pub fn question_set() -> std::collections::BTreeMap<String, Question> {
     let mut q = std::collections::BTreeMap::new();
     q.insert(
@@ -940,14 +1439,182 @@ pub fn question_set() -> std::collections::BTreeMap<String, Question> {
         "needs_web".into(),
         Question::Noul {
             criteria: "Does answering `utterance` need facts looked up on the web today?".into(),
-            yes: "News, sports results, scores, prices, weather, opening hours, software or \
-                  product versions, recent or upcoming events, who currently holds a job, \
-                  title or office, or details of a particular place, business or person that \
-                  may have changed."
+            // A line each: the phone's router compares the request with
+            // each line by meaning.
+            yes: "The news today.\nA sports result or score.\nA price right now.\nThe \
+                  weather.\nOpening hours.\nThe latest version of some software or \
+                  product.\nAn event coming up or just past.\nWho holds a job, title or \
+                  office now.\nHow a particular place, business or person is now."
                 .into(),
-            no: "Lasting general knowledge, a sum, advice, writing, conversation, or an action \
+            no: "Lasting general knowledge.\nA sum.\nAdvice.\nA piece of \
+                 writing.\nConversation.\nAn action on the phone."
+                .into(),
+        },
+    );
+    q.insert(
+        SEVERAL.into(),
+        Question::Noul {
+            criteria: "Is `utterance` more than one fixed phone action does: two or more \
+                       things at once, or a question about the calendar to be worked out \
+                       rather than looked at?"
+                .into(),
+            yes: "Do one thing, then another.\nCheck the weather and make a note.\nWhat's my \
+                  first meeting? Then text Anna the time.\nTurn Wi-Fi off, then flight mode \
+                  on.\nSchalte Bluetooth ein und danach das WLAN aus.\nApaga el bluetooth y \
+                  luego activa el wifi.\nAm I free this afternoon?\nWhen is my first meeting?\nHow many \
+                  meetings do I have tomorrow?\nDo any of my events clash?"
+                .into(),
+            no: "Set a timer for ten minutes.\nSet an alarm.\nRemind me to call the plumber \
+                 in two hours.\nText Anna I'm late.\nSend a text to Tom saying happy \
+                 birthday.\nSchick Tom eine Nachricht, dass ich später komme.\nThanks, \
+                 that's all.\nDanke, das war's.\nWhat's on today?\nWhat time is it?\nWhat's \
+                 the date today?\nTurn Wi-Fi off.\nPlay some music.\nMake a note: the wifi \
+                 password is on the fridge.\nNote down that the car is due a service.\nA question about the \
+                 world."
+                .into(),
+        },
+    );
+    q.insert(
+        REASONING.into(),
+        Question::Noul {
+            criteria: "Does `utterance` ask Pilot to reason it through carefully, step by \
+                       step, before it answers?"
+                .into(),
+            yes: "Work this out.\nThink it through.\nThink carefully about it.\nGo step by \
+                  step.\nShow your reasoning."
+                .into(),
+            no: "Just tell me.\nA quick answer.\nA question to answer as asked.\nAn action \
                  on the phone."
                 .into(),
+        },
+    );
+    q.insert(
+        EMERGENCY.into(),
+        Question::Noul {
+            criteria: "Does `utterance` say that someone may be in danger now: a medical \
+                       emergency, an accident, a fire, an attack?"
+                .into(),
+            yes: "I have crushing chest pain.\nI can't breathe.\nSomeone has collapsed.\nThere \
+                  is a fire in the house.\nSomeone is attacking me."
+                .into(),
+            no: "My head hurts a bit.\nI feel sad today.\nHow do I treat a burn?\nWhat are \
+                 the signs of a heart attack?\nNote down that the car is due a \
+                 service.\nWill I need a coat today?\nSet a timer."
+                .into(),
+        },
+    );
+    q.insert(
+        FOLLOWUP.into(),
+        Question::Noul {
+            criteria: "Does `utterance` only go on from the request before it, asking the \
+                       same about another day, place or thing?"
+                .into(),
+            yes: "And tomorrow?\nWhat about Cork?\nAnd the day after?\nSame for Galway.\nHow \
+                  about at the weekend?\nIn Cork.\nUnd morgen?\n¿Y mañana?\nAgus amárach?"
+                .into(),
+            no: "Hey.\nHello.\nHi, how are you?\nThanks, that's all.\nWhat's the capital of \
+                 France?\nSet a timer for ten minutes.\nWhat's 15% of 80?\nWhat time is \
+                 it?\nWhat day is it today?\nHallo.\nHola.\nDia duit."
+                .into(),
+        },
+    );
+    q.insert(
+        REFERS.into(),
+        Question::Noul {
+            criteria: "Does `utterance` refer to someone, something or an answer from the \
+                       conversation before it?"
+                .into(),
+            yes: "Where was she born?\nWhy do you say that?\nTell me more about it.\nWhat did \
+                  you mean?\nMake it shorter.\nSomething cheaper.\nIs he still alive?\nAnd \
+                  the second one?\nWarum sagst du das?\n¿Dónde nació ella?\nCén fáth?"
+                .into(),
+            no: "Hey.\nHello.\nHi, how are you?\nGood morning.\nThanks.\nWhat's the capital \
+                 of France?\nHow many feet are in a mile?\nWhat's 15% of 80?\nTell me a \
+                 joke.\nWhat time is it?\nWhat's the date today?\nHallo.\nHola.\nDia duit."
+                .into(),
+        },
+    );
+    q.insert(
+        RECALL.into(),
+        Question::Noul {
+            criteria: "Does `utterance` ask about something said in an earlier conversation \
+                       with Pilot?"
+                .into(),
+            yes: "What was that place you mentioned?\nWhat did you tell me yesterday about \
+                  the train?\nWhat was the restaurant you suggested?"
+                .into(),
+            no: "Why did you say that?\nWhat's the capital of Japan?\nHello.\nMake a note \
+                 that the car is due a service.\nWhat's my first meeting?\nSet a timer."
+                .into(),
+        },
+    );
+    q.insert(
+        DATED.into(),
+        Question::Noul {
+            criteria: "Does answering `utterance` need the time now, today's date or the day \
+                       of the week?"
+                .into(),
+            yes: "What time is it?\nWhat's the time now?\nWie spät ist es?\n¿Qué hora \
+                  es?\nQuelle heure est-il ?\nCén t-am é?\nWhat day is it?\nWhat's the date \
+                  today?\nQuel jour sommes-nous ?\nWelcher Tag ist heute?\n¿Qué día es \
+                  hoy?\nHow many days until Christmas?\nHow long until the weekend?\nWhat \
+                  year is it?\nIs it a weekday?\nHow old is someone born in 1990?"
+                .into(),
+            no: "Hello.\nThanks.\nHow are you?\nWhat can you do?\nWhy did you say \
+                 that?\nWhat is the capital of Japan?\nTell me a joke.\nWill I need a coat \
+                 today?\nWhat's on today?\nRemind me tomorrow at nine."
+                .into(),
+        },
+    );
+    q.insert(
+        CLOCK.into(),
+        Question::Noul {
+            criteria: "Does `utterance` only ask the time now, today's date or the day of \
+                       the week, and nothing more?"
+                .into(),
+            yes: "What time is it?\nWhat's the time now?\nWie spät ist es?\n¿Qué hora \
+                  es?\nWhat day is it?\nWhat's the date today?\nQuel jour sommes-nous ?"
+                .into(),
+            no: "How many days until Christmas?\nWhat time is it in Tokyo?\nWhat time does \
+                 the shop open?\nWill I need a coat today?\nWhat's on today?\nSet an \
+                 alarm for seven.\nHello."
+                .into(),
+        },
+    );
+    q.insert(
+        PLACE_PLAN.into(),
+        Question::Noul {
+            criteria: "Does `utterance` ask for a plan around places: a trip, things to do \
+                       or see somewhere, a day out, or where to stay?"
+                .into(),
+            yes: "Help me plan a three-day trip to Kerry.\nThings to do in Galway this \
+                  weekend.\nWhere should we stay in Dingle?\nWhat to see in Cork with \
+                  kids.\nA day out near Dublin.\nA walking tour of Helsinki."
+                .into(),
+            no: "What's the weather in Galway?\nHow far is Cork from Dublin?\nWhat is the \
+                 capital of Finland?\nPlan my week.\nSet a timer.\nWho won the match?"
+                .into(),
+        },
+    );
+    q.insert(
+        STATUS.into(),
+        Question::Choice {
+            options: ["wifi", "bluetooth", "mobile_data", "flight_mode", "none"]
+                .map(str::to_owned)
+                .to_vec(),
+            criteria: "Does `utterance` only ask whether one of the phone's settings is on, \
+                       and which?"
+                .into(),
+            descriptions: [
+                "Is Wi-Fi on?\nAm I connected to Wi-Fi?",
+                "Is Bluetooth on?\nIs Bluetooth enabled?",
+                "Is mobile data on?\nDo I have mobile data?",
+                "Am I in flight mode?\nIs airplane mode on?",
+                "Turn Wi-Fi off.\nSwitch Bluetooth on.\nTurn on flight mode.\nIs it going \
+                 to rain?\nAny other request.",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
         },
     );
     q.insert(
@@ -1025,6 +1692,11 @@ impl Pipeline {
             last_domains: Mutex::new(None),
             spoken: AtomicBool::new(false),
             progress: Mutex::new(None),
+            stop: tokio::sync::Notify::new(),
+            last_model_use: Mutex::new(None),
+            warm_read: AtomicBool::new(false),
+            warming: AtomicBool::new(false),
+            memory_pick: Mutex::new(None),
         }
     }
 
@@ -1154,6 +1826,34 @@ impl Pipeline {
     /// Sends each turn's stages to `tx` as JSON `{"turn", "stage",
     /// "detail"}`: thinking, searching (the query), reading (the sites),
     /// writing.
+    /// The answer as the model on the phone writes it, for the app to show
+    /// as it comes: without the follow-up line, placeholders read as what
+    /// they stand for. The finished card replaces it.
+    fn answer_stream(&self, turn: &str, map: &PlaceholderMap) -> Option<TextSink> {
+        let tx = lock(&self.progress).clone()?;
+        let (turn, map) = (turn.to_owned(), map.clone());
+        let (read_tx, read_turn) = (tx.clone(), turn.clone());
+        Some(TextSink(
+            Arc::new(move |text: &str| {
+                let shown = map.restore(answer_so_far(text));
+                if !shown.is_empty() {
+                    tx.send(json!({"turn": turn, "stage": "partial", "detail": shown}).to_string())
+                        .ok();
+                }
+            }),
+            // "share ms-left": the app fills a line to it, then on at the
+            // rate so far.
+            Arc::new(move |share: f64, left: u64| {
+                read_tx
+                    .send(
+                        json!({"turn": read_turn, "stage": "read", "detail": format!("{share:.3} {left}")})
+                            .to_string(),
+                    )
+                    .ok();
+            }),
+        ))
+    }
+
     pub fn set_progress(&self, tx: tokio::sync::mpsc::UnboundedSender<String>) {
         *lock(&self.progress) = Some(tx);
     }
@@ -1191,11 +1891,10 @@ impl Pipeline {
         });
     }
 
-    /// The last turn's tool domains when `text` reads as a follow-up to it
-    /// (six words or fewer, or "and ..."/"what about ...") within three
-    /// minutes.
-    fn followup_domains(&self, text: &str) -> Option<Vec<String>> {
-        if !reads_as_followup(text) {
+    /// The last turn's tool domains when the router says the request goes
+    /// on from it, within three minutes.
+    fn followup_domains(&self, answers: &crate::jev::Answers) -> Option<Vec<String>> {
+        if !yes(answers, FOLLOWUP) {
             return None;
         }
         lock(&self.last_domains)
@@ -1208,11 +1907,19 @@ impl Pipeline {
         *lock(&self.on_screen) = None;
     }
 
-    /// The app on screen, if Pilot was opened over one in the last
-    /// [`ON_SCREEN_TTL`]: (app id, name).
     /// Fills the router's cache of option embeddings ahead of the first
     /// question, which otherwise embedded every option first (0.9 s).
-    pub async fn warm(&self) {
+    /// False, at once, while another warm-up runs.
+    pub async fn warm(&self) -> bool {
+        if self.warming.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.warm_once().await;
+        self.warming.store(false, Ordering::SeqCst);
+        true
+    }
+
+    async fn warm_once(&self) {
         let backends = self.backends();
         if backends.jev.provider() != "local" {
             return;
@@ -1232,26 +1939,60 @@ impl Pipeline {
             log::debug!("warming the router: {e}");
         }
         // The model on the phone reads the system prompt now, not with the
-        // first question: every turn's prompt starts with it.
-        if backends.llm.provider() == "local" {
-            let req = ChatRequest {
-                messages: vec![
-                    Message::text(Role::System, self.system_prompt()),
+        // first question: every turn's prompt starts with it. The tools are
+        // part of it (chat templates put them in the system block), so they
+        // go too, as a turn offers them: 2,700 of 3,000 tokens on the Q25.
+        // Read already and the model still loaded: nothing to do; reading
+        // it again would hold up the next question.
+        let still_read = self.warm_read.load(Ordering::SeqCst)
+            && lock(&self.last_model_use).is_some_and(|t| t.elapsed() < MODEL_KEPT);
+        if backends.llm.provider() == "local" && !still_read {
+            let mut tools = unscoped_tools(&registry, true);
+            if !self.may_leave() {
+                if let Some(web) = registry.get(crate::web::TOOL) {
+                    tools.retain(|t| t.name != web.model_name);
+                }
+            }
+            let ask = |system: String| {
+                vec![
+                    Message::text(Role::System, system),
                     Message::text(Role::User, "."),
-                ],
-                tools: Vec::new(),
-                json_mode: false,
-                effort: Effort::Off,
-                purpose: "warm".into(),
-                require: false,
-                max_tokens: Some(1),
+                ]
             };
-            if let Err(e) = backends.llm.chat(&req).await {
-                log::debug!("warming the model: {e}");
+            // The prompt without tools (a question answered from knowledge)
+            // and the one with them, each in its own server slot. In this
+            // order: the server puts a prompt in the slot most like it, and
+            // the plain one read second would land on, and evict, the one
+            // with the tools.
+            let mut warmed = true;
+            for (messages, tools) in [
+                (ask(self.plain_system_prompt(false, false, "")), Vec::new()),
+                (ask(self.system_prompt()), tools),
+            ] {
+                let req = ChatRequest {
+                    messages,
+                    tools,
+                    json_mode: false,
+                    effort: Effort::Off,
+                    purpose: "warm".into(),
+                    require: false,
+                    max_tokens: Some(1),
+                    stream: None,
+                };
+                if let Err(e) = backends.llm.chat(&req).await {
+                    log::debug!("warming the model: {e}");
+                    warmed = false;
+                }
+            }
+            if warmed {
+                self.warm_read.store(true, Ordering::SeqCst);
+                *lock(&self.last_model_use) = Some(Instant::now());
             }
         }
     }
 
+    /// The app on screen, if Pilot was opened over one in the last
+    /// [`ON_SCREEN_TTL`]: (app id, name).
     pub fn on_screen(&self) -> Option<(String, String)> {
         self.on_screen_now().map(|o| (o.app, o.name))
     }
@@ -1355,6 +2096,25 @@ impl Pipeline {
             .clone()
     }
 
+    /// The router and the model both run on this phone: a question sent to
+    /// them goes nowhere.
+    fn models_on_phone(&self) -> bool {
+        let b = self.backends();
+        b.jev.provider() == "local" && b.llm.provider() == "local"
+    }
+
+    /// This turn may reach the network (a web search, a page): the person
+    /// said so for typed or spoken questions, and no privacy switch is on.
+    fn may_leave(&self) -> bool {
+        let s = lock(&self.settings);
+        let consent = if self.spoken.load(Ordering::Relaxed) {
+            s.consent.voice_cloud
+        } else {
+            s.consent.text_qa
+        };
+        consent && s.onboarded && !self.offline.is_offline()
+    }
+
     pub fn last(&self) -> Option<TurnResult> {
         lock(&self.last).clone()
     }
@@ -1392,7 +2152,28 @@ impl Pipeline {
         self.new_turn_id()
     }
 
-    fn finish(&self, result: TurnResult) -> TurnResult {
+    /// What a stopped turn leaves: a line saying so, as the last response.
+    pub fn stopped(&self) -> TurnResult {
+        self.finish(TurnResult {
+            turn: self.new_turn_id(),
+            route: "stopped".into(),
+            cards: vec![Card::Response {
+                text: "Stopped.".into(),
+                source: "handler".into(),
+            }],
+            spoken: false,
+            transcript: None,
+            via: String::new(),
+            ms: 0,
+            error: None,
+        })
+    }
+
+    fn finish(&self, mut result: TurnResult) -> TurnResult {
+        result.error = result.cards.iter().find_map(|c| match c {
+            Card::Error { code, .. } | Card::Offline { code, .. } => Some(*code),
+            _ => None,
+        });
         *lock(&self.last) = Some(result.clone());
         result
     }
@@ -1591,15 +2372,22 @@ impl Pipeline {
         if h.back().is_some_and(|e| e.at.elapsed() > HISTORY_TTL) {
             h.clear();
         }
+        let (turns, old_chars) = if self.backends().llm.provider() == "local" {
+            (LOCAL_HISTORY_TURNS, LOCAL_OLD_ANSWER_CHARS)
+        } else {
+            (HISTORY_TURNS, OLD_ANSWER_CHARS)
+        };
+        let first = h.len().saturating_sub(turns);
         let recent_from = h.len().saturating_sub(2);
         h.iter()
             .enumerate()
+            .skip(first)
             .flat_map(|(i, e)| {
                 let shortened;
-                let e_answer = if i < recent_from && e.answer.chars().count() > OLD_ANSWER_CHARS {
+                let e_answer = if i < recent_from && e.answer.chars().count() > old_chars {
                     shortened = format!(
                         "{}...",
-                        e.answer.chars().take(OLD_ANSWER_CHARS).collect::<String>()
+                        e.answer.chars().take(old_chars).collect::<String>()
                     );
                     &shortened
                 } else {
@@ -1638,6 +2426,7 @@ impl Pipeline {
             transcript: None,
             via: String::new(),
             ms: 0,
+            error: None,
         };
         if text.is_empty() {
             return mk("none", vec![]);
@@ -1682,37 +2471,8 @@ impl Pipeline {
         if let Some(cmd) = intents::memory_command(text) {
             return mk("memory", vec![self.memory_card(cmd)]);
         }
-        // Questions the phone answers itself, at once and offline: whether
-        // a setting is on (through the cloud model this took 1.7-5.6 s for
-        // a yes or no), and what Pilot can do (the model forgot the apps).
-        if let Some(target) = intents::status_question(text) {
-            let registry = self.registry();
-            if let Some(entry) = registry.get("device.status").filter(|e| e.available) {
-                if let Ok(out) = entry.run(&serde_json::json!({"target": target})).await {
-                    self.outcome(turn, "done");
-                    let text = out.summary.replace("wifi", "Wi-Fi");
-                    let mut chars = text.chars();
-                    let text = chars
-                        .next()
-                        .map_or_else(String::new, |f| f.to_uppercase().chain(chars).collect());
-                    return mk(
-                        "local",
-                        vec![Card::Response {
-                            text,
-                            source: "device".into(),
-                        }],
-                    );
-                }
-            }
-        }
-        // "Text Anna I quit": the contact and the words are all there, so
-        // the draft is made on the phone, word for word (the model
-        // reworded such messages, or refused "I quit" outright). The person
-        // still sends it from Messages.
-        if let Some(card) = self.text_on_phone(text).await {
-            self.outcome(turn, "done");
-            return mk("local", vec![card]);
-        }
+        // What Pilot can do, answered by the phone (the model forgot the
+        // apps).
         if intents::asks_capabilities(text) {
             self.outcome(turn, "done");
             return mk(
@@ -1727,13 +2487,14 @@ impl Pipeline {
         // transcript goes where a typed question would.
         // Nothing leaves the phone before the first-run choice is made
         // (the privacy policy promises it), whatever the defaults say.
+        // Models on the phone answer either way; only the web is left out.
         let (onboarded, consent) = {
             let s = lock(&self.settings);
             let c = &s.consent;
             (s.onboarded, if spoken { c.voice_cloud } else { c.text_qa })
         };
         let consent = consent && onboarded;
-        if self.offline.is_offline() || !consent {
+        if !self.models_on_phone() && (self.offline.is_offline() || !consent) {
             let why = match (consent, onboarded, spoken) {
                 (true, _, _) => "offline",
                 (false, false, _) => "not-onboarded",
@@ -1753,6 +2514,35 @@ impl Pipeline {
         if domains.len() > 1 {
             questions.insert("domain".into(), domain_question(&registry, &domains));
         }
+        // Opened over an app: whether this request is about what it shows.
+        let on_screen = self.on_screen_now();
+        if let Some(o) = &on_screen {
+            questions.insert(SCREEN_QUESTION.into(), screen_question(&o.name));
+        }
+        let backends = self.backends();
+        // Many remembered facts: the router on the phone ranks them by
+        // meaning, and the prompt gets the few this turn is about (30 facts
+        // were 600 tokens, ~10 s on the phone). Against the words as said:
+        // the facts are not redacted, and "<NAME>" matches none of them. A
+        // router off the phone (a "local" one at a remote URL too) is not
+        // sent them.
+        let facts = self.store.memories().unwrap_or_default();
+        let rank_memory = backends.jev.on_device() && facts.len() > MEMORY_ALL;
+        let memory_req = rank_memory.then(|| {
+            let recent = &facts[facts.len().saturating_sub(crate::jev::MAX_CHOICE_OPTIONS)..];
+            DecideRequest {
+                state: json!({"utterance": text}),
+                questions: [(
+                    MEMORY_QUESTION.to_owned(),
+                    Question::Choice {
+                        options: recent.iter().map(|m| m.id.to_string()).collect(),
+                        criteria: "Which remembered fact is about what `utterance` asks?".into(),
+                        descriptions: recent.iter().map(|m| m.fact.clone()).collect(),
+                    },
+                )]
+                .into(),
+            }
+        });
         let req = DecideRequest {
             state: json!({
                 "utterance": crate::redact::for_jev(&redacted.text, &self.own_name()),
@@ -1760,8 +2550,15 @@ impl Pipeline {
             }),
             questions,
         };
-        let backends = self.backends();
-        let answers = match backends.jev.decide(&req, "decide").await {
+        let (decided, ranked) = tokio::join!(backends.jev.decide(&req, "decide"), async {
+            match &memory_req {
+                Some(r) => backends.jev.decide(r, "decide").await.ok(),
+                None => None,
+            }
+        });
+        *lock(&self.memory_pick) =
+            rank_memory.then(|| memory_pick(&ranked.unwrap_or_default(), &facts));
+        let answers = match decided {
             Ok(a) => a,
             Err(RemoteError::Offline) => return self.local_only(turn, text, "offline").await,
             Err(e) => {
@@ -1770,12 +2567,7 @@ impl Pipeline {
                 if let Some((intent, slots)) = intents::local_intent(text) {
                     return mk("local", self.run_slots(turn, intent, slots, "local").await);
                 }
-                return mk(
-                    "error",
-                    vec![Card::Error {
-                        text: user_error(&e),
-                    }],
-                );
+                return mk("error", vec![error_card(&e)]);
             }
         };
         let Some(decision) = Decision::from_answers(&answers) else {
@@ -1784,9 +2576,55 @@ impl Pipeline {
                 vec![Card::Error {
                     text: "Pilot couldn't work out what you asked. Try saying it another way."
                         .into(),
+                    code: ErrorCode::Internal,
                 }],
             );
         };
+        if yes(&answers, EMERGENCY) {
+            self.outcome(turn, "done");
+            return mk(
+                "local",
+                vec![Card::Response {
+                    text: emergency_words(&crate::lang::current()).into(),
+                    source: "device".into(),
+                }],
+            );
+        }
+        let several = yes(&answers, SEVERAL);
+        // Whether a setting is on, answered by the phone at once (through
+        // the cloud model this took 1.7-5.6 s for a yes or no).
+        if let Some(target) = status_target(&answers) {
+            let registry = self.registry();
+            if let Some(entry) = registry.get("device.status").filter(|e| e.available) {
+                if let Ok(out) = entry.run(&serde_json::json!({"target": target})).await {
+                    self.outcome(turn, "done");
+                    let text = out.summary.replace("wifi", "Wi-Fi");
+                    let mut chars = text.chars();
+                    let text = chars
+                        .next()
+                        .map_or_else(String::new, |f| f.to_uppercase().chain(chars).collect());
+                    return mk(
+                        "local",
+                        vec![Card::Response {
+                            text,
+                            source: "device".into(),
+                        }],
+                    );
+                }
+            }
+        }
+        // The time or the date, from the clock in the person's language.
+        if yes(&answers, CLOCK) && yes(&answers, DATED) {
+            self.outcome(turn, "done");
+            let written = crate::lang::written_in(text).unwrap_or_else(crate::lang::current);
+            return mk(
+                "local",
+                vec![Card::Response {
+                    text: format!("{}, {}.", now.hhmm(), now.long_date_in(&written)),
+                    source: "device".into(),
+                }],
+            );
+        }
         let parsed = intents::DETERMINISTIC.contains(&decision.intent.as_str())
             && intents::slots_for(&decision.intent, text).is_ok();
         let open_day_part = intents::open_day_part(text);
@@ -1795,7 +2633,7 @@ impl Pipeline {
         // "...then text Anna" dropped): the model, with the intent as a hint.
         let route = match route {
             Route::Handler { intent } | Route::Clarify { intent }
-                if intent != "cancel" && intents::needs_model(text) =>
+                if intent != "cancel" && several =>
             {
                 Route::QwenWithHints {
                     hints: vec![(intent, decision.confidence)],
@@ -1815,7 +2653,7 @@ impl Pipeline {
                 distribution,
                 confidence,
             }) => {
-                let take = if wide || *confidence < 0.6 {
+                let take = if wide || *confidence < SURE_FROM {
                     2 + usize::from(wide)
                 } else {
                     1
@@ -1826,9 +2664,22 @@ impl Pipeline {
                     .map(|(o, _)| o.clone())
                     .collect();
                 let top = d.first().cloned();
-                let sure = top.clone().filter(|o| *confidence >= 0.6 && o != GENERAL);
+                let sure = top
+                    .clone()
+                    .filter(|o| *confidence >= SURE_FROM && o != GENERAL);
                 log::debug!("stage one: {top:?} at {confidence:.2}");
                 d.retain(|o| o != GENERAL);
+                // The phone's model takes an app's tools in place of its own
+                // only when the router is sure: "longest river in Europe"
+                // (Pacific, 0.45) re-read the whole prompt for the browser's
+                // tools (80 s) and failed switching tabs. The price: below
+                // that, a question about an app's own content ("what did I
+                // note about the cabin?", Notes at 0.42) is answered without
+                // the app's tools; the ACTION escape still offers them for
+                // something to do.
+                if !wide && *confidence < SURE_FROM {
+                    d.retain(|o| !o.contains('.'));
+                }
                 // ... and every system area: the phone's own tools are few,
                 // and a missed one made the model invent a calendar entry.
                 if wide {
@@ -1842,14 +2693,26 @@ impl Pipeline {
             }
             _ => (None, None, None),
         };
-        let mut insist = sure.as_ref().is_some_and(|d| d.contains('.'));
+        // An app as stage one's likely choice (sure, on the phone): an
+        // answer without its tools goes back once. "what did I note about
+        // the cabin?" (notes, 0.42)
+        // got "I do not have access to your notes" with the search tool
+        // offered; "How far is the moon from Earth" (Pacific, 0.24) had its
+        // answer sent back and lost.
+        let mut insist = top.as_deref().is_some_and(|d| d.contains('.'))
+            && answers.get("domain").is_some_and(|a| {
+                matches!(a, crate::jev::Answer::Choice { confidence, .. }
+                    if *confidence >= if wide { INSIST_FROM } else { SURE_FROM })
+            });
         // Weather comes from its own tool even when the router is unsure.
         let weather = top.as_deref() == Some("weather");
         // A short follow-up ("and tomorrow?", "what about Cork?") is about
         // what the last turn used tools for: they are offered again, and an
         // answer without them goes back once (the model made tomorrow's
         // weather up from today's answer).
-        let scope = match self.followup_domains(text) {
+        let followup = self.followup_domains(&answers);
+        let after_tools = followup.is_some();
+        let scope = match followup {
             Some(prev) => {
                 let mut s = scope.unwrap_or_default();
                 for d in prev {
@@ -1861,21 +2724,30 @@ impl Pipeline {
             }
             None => scope,
         };
-        // Opened over an app with actions: its tools come first, and a
-        // request that would be a clarifying question ("switch to night
-        // mode": which setting?) or a look through the camera ("what am I
-        // looking at") goes to the model with that app's screen and tools.
-        let (route, scope) = match self.on_screen_now() {
+        if on_screen.is_some() {
+            log::debug!("about the screen: {:?}", answers.get(SCREEN_QUESTION));
+        }
+        let screen = on_screen.filter(|_| about_screen(&answers));
+        // Opened over an app with actions, about what it shows: its tools
+        // come first, and a request that would be a clarifying question
+        // ("switch to night mode": which setting?) or a look through the
+        // camera ("what am I looking at") goes to the model with that app's
+        // screen and tools.
+        let (route, scope) = match screen.clone() {
             Some(o)
                 if registry
                     .entries()
                     .any(|e| e.available && e.spec.domain == o.app) =>
             {
                 let mut s = scope.unwrap_or_default();
+                // Only an app that showed Pilot its screen holds an answer
+                // to its tools: over Calendar, which shows nothing, "what is
+                // the boiling point of water" was answered, sent back, and
+                // replaced by "I don't have access".
+                insist |= !o.context.is_empty();
                 if !s.contains(&o.app) {
                     s.insert(0, o.app);
                 }
-                insist = true;
                 let route = match route {
                     Route::Clarify { .. } => Route::Qwen,
                     Route::Handler { intent } if intent == "camera_vision" => Route::Qwen,
@@ -1887,24 +2759,64 @@ impl Pipeline {
         };
         // Several things at once: every tool is offered (the domain picked
         // one, and "check the weather and make a note" lost the note).
-        let scope = if intents::needs_model(text) {
-            None
-        } else {
-            scope
-        };
+        let scope = if several { None } else { scope };
         let scope = scope.as_deref();
         // Weather comes from its own tool, not a search first: web pages
         // gave a temperature hours old.
         // A trip or places to go: searched first, so the plan names real
         // places in the right county (from memory it did not).
-        let place_plan = !weather && intents::place_plan(text);
+        let place_plan = !weather && yes(&answers, PLACE_PLAN);
+        // About the phone's own things (its calendar, notes, contacts): no
+        // search first. "What is on my calendar today" searched Dublin's
+        // events, and the model listed them as the person's.
+        let own_area = top
+            .as_deref()
+            .is_some_and(|d| !d.contains('.') && d != GENERAL && d != "web")
+            && answers.get("domain").is_some_and(|a| {
+                matches!(a, crate::jev::Answer::Choice { confidence, .. } if *confidence >= INSIST_FROM)
+            });
+        // A weather intent keeps the search out unless the router is unsure
+        // of it: "What is the capital of Japan" was weather at 0.26.
+        let weather_asked = decision.intent == "weather" && decision.confidence >= UNSURE_BELOW;
         let web_first = place_plan
-            || (decision.intent != "weather"
+            || (!weather_asked
                 && !weather
+                && !own_area
                 && matches!(
                     answers.get("needs_web"),
                     Some(crate::jev::Answer::Noul { p }) if *p >= self.thresholds.web_first
                 ));
+        // A question to answer from knowledge goes to the phone's model with
+        // no tools: offered Pilot's tools, LFM2.5 opened every such answer
+        // with "I don't have a tool that can look up...", examples and system
+        // prompt notwithstanding. Only when the router says so on every
+        // count: an open question, to be answered in words, not from the
+        // web, about no app or area it is sure of, not after a tool turn.
+        // Unsure what was asked ("What is the capital of Japan" was weather at
+        // 0.26 by meaning) counts too: the model, without tools, says ACTION
+        // when it is something to do on the phone, and gets them.
+        let recall = yes(&answers, RECALL);
+        let plain = backends.llm.provider() == "local"
+            && ((decision.intent == "open_ended" && decision.needs_generation >= 0.5)
+                || decision.confidence < UNSURE_BELOW)
+            && !web_first
+            && !weather
+            && sure.is_none()
+            && screen.is_none()
+            && !after_tools
+            && !several
+            && !recall;
+        // A settings page by meaning, on the phone: its model, with the page
+        // names only, opened device lock for "my phone is running out of
+        // space".
+        if decision.intent == "settings_page"
+            && decision.confidence >= SURE_FROM
+            && backends.llm.provider() == "local"
+        {
+            if let Some(card) = self.open_settings_by_meaning(turn, text, &backends).await {
+                return mk("handler", vec![card]);
+            }
+        }
         match route {
             Route::Handler { intent } if intents::DETERMINISTIC.contains(&intent.as_str()) => {
                 match intents::slots_for(&intent, text) {
@@ -1926,6 +2838,11 @@ impl Pipeline {
                                 false,
                                 insist,
                                 sure.is_some(),
+                                screen.as_ref(),
+                                false,
+                                top.as_deref().filter(|d| d.contains('.')),
+                                None,
+                                &answers,
                             )
                             .await,
                         )
@@ -1955,6 +2872,11 @@ impl Pipeline {
                         web_first,
                         insist,
                         sure.is_some(),
+                        screen.as_ref(),
+                        plain,
+                        top.as_deref().filter(|d| d.contains('.')),
+                        None,
+                        &answers,
                     )
                     .await,
                 )
@@ -1977,6 +2899,11 @@ impl Pipeline {
                     web_first,
                     insist,
                     sure.is_some(),
+                    screen.as_ref(),
+                    plain,
+                    top.as_deref().filter(|d| d.contains('.')),
+                    None,
+                    &answers,
                 )
                 .await,
             ),
@@ -1992,9 +2919,90 @@ impl Pipeline {
                     web_first,
                     insist,
                     sure.is_some(),
+                    screen.as_ref(),
+                    plain,
+                    top.as_deref().filter(|d| d.contains('.')),
+                    None,
+                    &answers,
                 )
                 .await,
             ),
+        }
+    }
+
+    /// Opens the settings page `text` is about, chosen by meaning, when the
+    /// router is sure of one.
+    async fn open_settings_by_meaning(
+        &self,
+        turn: &str,
+        text: &str,
+        backends: &Backends,
+    ) -> Option<Card> {
+        let registry = self.registry();
+        let entry = registry.get("settings.open").filter(|e| e.available)?;
+        let (pages, descriptions): (Vec<String>, Vec<String>) = SETTINGS_PAGES
+            .iter()
+            .map(|(p, d)| ((*p).to_owned(), (*d).to_owned()))
+            .unzip();
+        let mut questions = std::collections::BTreeMap::new();
+        questions.insert(
+            "page".to_owned(),
+            Question::Choice {
+                options: pages,
+                criteria: "Which settings page is `utterance` about?".into(),
+                descriptions,
+            },
+        );
+        let req = DecideRequest {
+            state: json!({"utterance": text, "local_time": ""}),
+            questions,
+        };
+        let answers = backends.jev.decide(&req, "decide").await.ok()?;
+        // The page most like it, clearly ahead of the next: "my phone says
+        // it's running out of space" was storage at 0.24, lock screen 0.19.
+        let page = match answers.get("page") {
+            Some(crate::jev::Answer::Choice { distribution, .. }) => {
+                match distribution.as_slice() {
+                    [(page, p), (_, next), ..] if *p >= PAGE_AHEAD * next => page.clone(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let out = entry.run(&json!({ "page": page })).await.ok()?;
+        self.outcome(turn, "done");
+        Some(Card::Response {
+            text: out.summary,
+            source: "device".into(),
+        })
+    }
+
+    /// Whether `reply` says something was done on the phone, by meaning
+    /// (the router asked about the reply). Only for a request the router
+    /// took for an action: a question answered in words is not asked about,
+    /// which in the cloud would be another call to Jev for each answer.
+    async fn says_done(
+        &self,
+        backends: &Backends,
+        answers: &crate::jev::Answers,
+        reply: &str,
+    ) -> bool {
+        if !matches!(answers.get("needs_generation"), Some(crate::jev::Answer::Noul { p }) if *p < 0.5)
+        {
+            return false;
+        }
+        let mut questions = std::collections::BTreeMap::new();
+        questions.insert(SAYS_DONE.to_owned(), says_done_question());
+        let req = DecideRequest {
+            state: json!({"utterance": reply, "local_time": ""}),
+            questions,
+        };
+        match backends.jev.decide(&req, "decide").await {
+            Ok(a) => yes(&a, SAYS_DONE),
+            Err(e) => {
+                log::info!("whether the reply says it is done: {e}");
+                false
+            }
         }
     }
 
@@ -2008,6 +3016,29 @@ impl Pipeline {
             text: clarify_text(intent, missing),
             intent: intent.to_owned(),
         }
+    }
+
+    /// Stage one alone, for measuring the router: the intent and the
+    /// domains in order of likelihood, as a turn would ask them.
+    pub async fn route(&self, text: &str) -> Option<(String, Vec<(String, f64)>)> {
+        self.refresh_tools().await;
+        let registry = self.registry();
+        let mut questions = question_set();
+        let domains = domain_options(&registry);
+        if domains.len() > 1 {
+            questions.insert("domain".into(), domain_question(&registry, &domains));
+        }
+        let req = DecideRequest {
+            state: json!({"utterance": text, "local_time": ""}),
+            questions,
+        };
+        let answers = self.backends().jev.decide(&req, "decide").await.ok()?;
+        let intent = Decision::from_answers(&answers)?.intent;
+        let domains = match answers.get("domain") {
+            Some(crate::jev::Answer::Choice { distribution, .. }) => distribution.clone(),
+            _ => Vec::new(),
+        };
+        Some((intent, domains))
     }
 
     fn log_decision(&self, turn: &str, d: &Decision, route: &Route) {
@@ -2031,6 +3062,11 @@ impl Pipeline {
         let cards = match intents::local_intent(text) {
             Some((intent, slots)) => self.run_slots(turn, intent, slots, "local").await,
             None => vec![Card::Offline {
+                code: if why == "offline" {
+                    ErrorCode::Offline
+                } else {
+                    ErrorCode::ConsentNeeded
+                },
                 text: match why {
                     "not-onboarded" => "Nothing leaves this phone until you choose: open Pilot to set it up. Timers, alarms, reminders, media and the calendar work now.".into(),
                     "no-consent" => "Cloud answers are off. Turn on typed questions in Settings. Timers, alarms, reminders, media and the calendar still work.".into(),
@@ -2047,6 +3083,7 @@ impl Pipeline {
             transcript: None,
             via: String::new(),
             ms: 0,
+            error: None,
         }
     }
 
@@ -2097,6 +3134,7 @@ impl Pipeline {
         let Some(entry) = registry.get(tool) else {
             return vec![Card::Error {
                 text: format!("{tool} is not registered"),
+                code: ErrorCode::Internal,
             }];
         };
         let errs = entry.spec.input.validate(&args);
@@ -2119,6 +3157,7 @@ impl Pipeline {
                 self.outcome(turn, "failed");
                 vec![Card::Error {
                     text: tool_error_text(&entry.spec.title, &e),
+                    code: ErrorCode::Internal,
                 }]
             }
         }
@@ -2165,7 +3204,7 @@ impl Pipeline {
         let registry = self.registry();
         let entry = registry.get(crate::memory::TOOL)?;
         // "We moved to Cork" takes the place of "I live in Galway".
-        let mut args = serde_json::json!({"fact": fact, "asked": false});
+        let mut args = serde_json::json!({"fact": fact, "said": "mentioned"});
         if let Some(kind) = intents::fact_kind(&fact) {
             if let Some(old) = known
                 .iter()
@@ -2175,54 +3214,7 @@ impl Pipeline {
                 args["replaces"] = old.id.into();
             }
         }
-        Some(self.confirm_card(turn, entry, args, None, &HashMap::new()))
-    }
-
-    /// [`intents::text_request`] made into a draft: the longest run of
-    /// leading words (up to three) that names exactly one contact with a
-    /// phone number is the recipient, the rest the message. `None` hands
-    /// the request to the model (no such contact, two of them, no words).
-    async fn text_on_phone(&self, text: &str) -> Option<Card> {
-        let rest = intents::text_request(text)?;
-        let registry = self.registry();
-        let lookup = registry.get("contacts.lookup").filter(|e| e.available)?;
-        let draft = registry.get("messages.draft").filter(|e| e.available)?;
-        let words: Vec<&str> = rest.split_whitespace().collect();
-        for n in (1..=3.min(words.len() - 1)).rev() {
-            let name = words[..n].join(" ").trim_end_matches([',', ':']).to_owned();
-            let Ok(found) = lookup.run(&serde_json::json!({"query": name})).await else {
-                continue;
-            };
-            let hits = found.data["contacts"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let named: Vec<&Value> = hits
-                .iter()
-                .filter(|c| {
-                    let full = c["name"].as_str().unwrap_or("").to_lowercase();
-                    let want = name.to_lowercase();
-                    full == want || full.split_whitespace().next() == Some(want.as_str())
-                })
-                .collect();
-            let [contact] = named.as_slice() else {
-                continue;
-            };
-            let number = contact["phones"][0].as_str()?;
-            let body = intents::message_body(&words[n..].join(" "))?;
-            draft
-                .run(&serde_json::json!({"to": number, "text": body}))
-                .await
-                .ok()?;
-            return Some(Card::Response {
-                text: format!(
-                    "The text to {} is ready in Messages: \u{201c}{body}\u{201d}. Send it when you're ready.",
-                    contact["name"].as_str().unwrap_or(&name)
-                ),
-                source: "handler".into(),
-            });
-        }
-        None
+        Some(self.confirm_card(turn, entry, args, None, &HashMap::new(), None))
     }
 
     fn memory_card(&self, cmd: intents::MemoryCommand) -> Card {
@@ -2248,6 +3240,7 @@ impl Pipeline {
                 ),
                 Err(e) => Card::Error {
                     text: format!("Pilot could not keep that: {e}"),
+                    code: ErrorCode::Internal,
                 },
             },
             MemoryCommand::Forget(what) => {
@@ -2282,13 +3275,21 @@ impl Pipeline {
         if facts.is_empty() {
             return String::new();
         }
-        let lines: Vec<String> = facts
-            .iter()
-            .rev()
-            .take(30)
-            .rev()
-            .map(|m| format!("- [{}] {}", m.id, m.fact))
-            .collect();
+        let pick = lock(&self.memory_pick).clone();
+        let lines: Vec<String> = match pick {
+            Some(ids) => facts
+                .iter()
+                .filter(|m| ids.contains(&m.id))
+                .map(|m| format!("- [{}] {}", m.id, m.fact))
+                .collect(),
+            None => facts
+                .iter()
+                .rev()
+                .take(30)
+                .rev()
+                .map(|m| format!("- [{}] {}", m.id, m.fact))
+                .collect(),
+        };
         let note = format!(
             "\n\nWhat the person asked you to remember, in their words, numbered (use it when it \
              helps; do not bring it up otherwise; a new fact that changes one of these replaces \
@@ -2408,7 +3409,7 @@ impl Pipeline {
              their words, without judging it, softening it or asking if they are sure. Their \
              yes on the card, or their own send, is the check.\n\
              - Memory: when the person mentions a lasting fact about themselves in passing (diet, \
-             family, home, work, a routine), offer to keep it with memory.remember, asked false; \
+             family, home, work, a routine), offer to keep it with memory.remember, said mentioned; \
              once, and never for passing details. For something said in an earlier conversation \
              (\"the recipe you gave me last week\"), use memory.search.\n\
              - A request with several parts (\"check X and note Y\") is done in full: every part, \
@@ -2442,16 +3443,70 @@ impl Pipeline {
             "You are Pilot, the assistant on the person's phone. Answer in one to three plain \
              sentences, the answer first, no Markdown, in the language of the person's latest \
              message.\n\
-             - Answer general knowledge, explanations, advice and writing yourself.\n\
+             - Questions about the world (facts, places, people, history, science, how things \
+             work), advice and writing are not phone tasks: answer them yourself, with no tool. \
+             Never talk about tools or what you can or cannot access; just answer.\n\
              - Use a tool for anything on the phone or the person's own data (calendar, \
              contacts, messages, timers, settings, apps). Never say you did something without \
              the tool call that did it.\n\
+             - In tool arguments, copy names, numbers, addresses and times exactly from the \
+             person's words; if one the tool needs is missing, ask for it in one short question.\n\
              - News, prices, scores and other facts that change: use the web results you are \
              given, name the site, and say so if they do not answer it.\n\
              - Details like <CONTACT_1> or <PHONE_1> are placeholders: use them exactly.\n\
              - After an answer (not an action), add a last line: FOLLOWUPS: two short questions \
              the person might ask next, separated by |.",
         );
+        p.push_str(&Self::place_and_language());
+        p
+    }
+
+    /// The phone's model's whole job when it answers in words: a reply,
+    /// nothing more. Each thing added to it LFM2.5 put in its replies: the
+    /// date and time zone in a bracket before the message ("hey" answered
+    /// "It's 18:20 in Dublin"), a follow-up line (two more questions in the
+    /// reply, the line repeated), example questions (every greeting answered
+    /// about Australia), the word to say for an action (said for "hey" and
+    /// "Hallo"; now only when the router is unsure) and the date unasked
+    /// (`DATED`). Without a word on what it can't do, it said it would order
+    /// a pizza. The reply's language comes last, for `text`
+    /// ([`crate::lang::reply_language_line`]).
+    fn plain_system_prompt(&self, dated: bool, unsure: bool, text: &str) -> String {
+        let mut p = String::from(
+            "You are Pilot, the assistant on the person's phone, talking with them. Reply in \
+             one to three short, plain sentences, no Markdown. Answer a question from what you know, the answer first and not your \
+             working out; if you are not sure, give your best answer and say it is \
+             approximate. If they ask about \
+             something you said, explain it from the conversation above. You can only talk \
+             in this reply: never say you have done, or are doing, anything, such as placing \
+             an order or sending a message.",
+        );
+        // Unsure what was asked ("What is the capital of Japan" was weather
+        // at 0.26), it may be something to do: the word that gets the tools.
+        if unsure {
+            p.push_str(
+                " You can't do anything on the phone in this reply: if they ask you to do \
+                 something on it (set, remind, send, call, play, open, turn on or off, save), \
+                 reply with only the word ACTION.",
+            );
+        }
+        let phone = crate::lang::current();
+        if dated {
+            let now = (self.now)();
+            let written = crate::lang::written_in(text).unwrap_or_else(|| phone.clone());
+            write!(p, " It is {} on {}", now.hhmm(), now.long_date_in(&written)).ok();
+            if let Some(z) = crate::localtime::zone_name() {
+                write!(p, ", time zone {z}").ok();
+            }
+            p.push('.');
+        }
+        p.push_str(&crate::lang::reply_language_line(text, &phone));
+        p
+    }
+
+    /// The phone's time zone and language, for the prompts above.
+    fn place_and_language() -> String {
+        let mut p = String::new();
         if let Some(z) = crate::localtime::zone_name() {
             write!(
                 p,
@@ -2484,6 +3539,7 @@ impl Pipeline {
     #[allow(
         clippy::too_many_lines,
         clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
         reason = "the tool loop reads best as one sequence"
     )]
     async fn qwen(
@@ -2497,32 +3553,31 @@ impl Pipeline {
         web_first: bool,
         insist: bool,
         ground: bool,
+        screen: Option<&OnScreen>,
+        plain: bool,
+        escape_app: Option<&str>,
+        resume: Option<Resume>,
+        answers: &crate::jev::Answers,
     ) -> Vec<Card> {
-        let deep = [
-            "work this out",
-            "think it through",
-            "think carefully",
-            "step by step",
-        ]
-        .iter()
-        .any(|k| redacted.to_lowercase().contains(k));
-        // Something to compose rather than look up (a trip, a comparison,
-        // advice): with reasoning off the model put Clare's Loop Head in a
-        // Kerry itinerary. It thinks a little first.
-        let composed = [
-            "plan ",
-            "itinerary",
-            "compare",
-            "pros and cons",
-            "help me decide",
-            "help me choose",
-            "recommend",
-            "write me",
-            "draft me",
-            "ideas for",
-        ]
-        .iter()
-        .any(|k| redacted.to_lowercase().contains(k));
+        // An answer in words from the phone's model, to a message in a
+        // language it cannot read: it made one up ("Dia duit" is Dutch), so
+        // it is told instead. The router reads it, so actions, the news and
+        // searches still work.
+        if plain {
+            if let Some(reply) = crate::lang::not_read_by_phone_model(redacted) {
+                self.outcome(turn, "done");
+                return vec![Card::Response {
+                    text: reply.to_owned(),
+                    source: "device".into(),
+                }];
+            }
+        }
+        let several = yes(answers, SEVERAL);
+        // Asked to reason it through ("work this out step by step").
+        let deep = yes(answers, REASONING);
+        // A plan around places: with reasoning off the model put Clare's Loop
+        // Head in a Kerry itinerary. It thinks a little first.
+        let composed = yes(answers, PLACE_PLAN);
         let action_hint = hints.iter().any(|(i, _)| i != "open_ended");
         let memory = self.memory_note(&mut map);
         // What Pilot did, for "How Pilot answered".
@@ -2538,8 +3593,23 @@ impl Pipeline {
             // speech): only the meaning gives it away.
             system.push_str(SPOKEN_NOTE);
         }
+        let full_system = Message::text(Role::System, system.clone());
+        if plain {
+            let unsure = matches!(
+                answers.get("intent"),
+                Some(crate::jev::Answer::Choice { confidence, .. }) if *confidence < UNSURE_BELOW
+            );
+            system = self.plain_system_prompt(yes(answers, DATED), unsure, redacted);
+            if self.spoken.load(Ordering::Relaxed) {
+                system.push_str(SPOKEN_NOTE);
+            }
+        }
         let mut messages = vec![Message::text(Role::System, system)];
-        let earlier = self.history_messages(&mut map);
+        let earlier = if plain && !yes(answers, REFERS) && !yes(answers, FOLLOWUP) {
+            Vec::new()
+        } else {
+            self.history_messages(&mut map)
+        };
         // Details from the person's own words and conversation: what the
         // "Replaced ... before sending" line counts (not what web pages held).
         let own_details = map.len();
@@ -2549,16 +3619,43 @@ impl Pipeline {
                 "Followed on from the conversation so far",
             ));
         }
+        // The narrow prompt's only history: "make a note of that".
+        let last_exchange = earlier[earlier.len().saturating_sub(2)..].to_vec();
         messages.extend(earlier);
         let context = self.turn_context(hints) + &memory;
-        messages.push(Message::text(
-            Role::User,
-            format!("[{}]\n\n{redacted}", context.trim()),
-        ));
+        let ask_full = Message::text(Role::User, format!("[{}]\n\n{redacted}", context.trim()));
+        // In words only, the message as written, with what to remember if
+        // anything: the date and Jev's hints in front of it were answered
+        // instead of the message (`plain_system_prompt`).
+        messages.push(match (plain, memory.trim()) {
+            (true, "") => Message::text(Role::User, redacted.to_owned()),
+            (true, memory) => Message::text(Role::User, format!("[{memory}]\n\n{redacted}")),
+            (false, _) => ask_full.clone(),
+        });
         let registry = self.registry();
-        let tools = self
-            .select_tools(&registry, scope, redacted, backends)
-            .await;
+        let may_leave = self.may_leave();
+        let mut tools = Self::select_tools(&registry, scope, backends.llm.provider() == "local");
+        if !may_leave {
+            if let Some(web) = registry.get(crate::web::TOOL) {
+                tools.retain(|t| t.name != web.model_name);
+            }
+        }
+        let mut escape: Option<(Message, Message, Vec<crate::llm::ToolDef>)> = None;
+        let mut held: Option<String> = None;
+        if plain {
+            // The model says there is something to do: then the app stage
+            // one took it for, unsure, is offered too ("Play Radio Nova",
+            // Radio at 0.28, had only messaging's tools).
+            let mut wanted = std::mem::take(&mut tools);
+            if let Some(app) = escape_app {
+                for def in registry.defs(Some(&[app.to_owned(), "keel".into()])) {
+                    if !wanted.iter().any(|t| t.name == def.name) {
+                        wanted.push(def);
+                    }
+                }
+            }
+            escape = Some((full_system, ask_full, wanted));
+        }
         log::debug!(
             "scope {:?}: {} tool(s) offered: {}",
             scope,
@@ -2569,6 +3666,76 @@ impl Pipeline {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        // An action the router is sure of: the phone's model only fills in
+        // its tool (and looks a person up), from a short prompt, and the
+        // action's confirmation ends the turn. Not called: the turn goes
+        // on as before, with everything.
+        let mut wide: Option<(Vec<Message>, Vec<crate::llm::ToolDef>)> = None;
+        // The turn is the narrow action: only then does its confirmation
+        // end it. From the whole prompt one call may be half of what was
+        // asked ("turn off Wi-Fi and Bluetooth"). Two settings ("Wi-Fi off,
+        // then flight mode on") are narrow too, one call each: with the
+        // whole prompt the phone's model checked Wi-Fi instead, or turned it
+        // on, and said both were done.
+        let mut narrowed = false;
+        if backends.llm.provider() == "local"
+            && !plain
+            && !web_first
+            && screen.is_none()
+            && (!several || hints.iter().all(|(i, _)| i == "device_toggle"))
+        {
+            // Something said earlier, from Pilot's memory alone: among all
+            // the tools, the phone's model looked up "the Thai restaurant we
+            // talked about" as a contact, or set a reminder for it.
+            let picked = match hints {
+                _ if yes(answers, RECALL) => Some(("recall", vec![crate::memory::SEARCH])),
+                [(intent, p)] if *p >= SURE_FROM => Some((intent.as_str(), intent_tools(intent))),
+                _ => None,
+            };
+            if let Some((intent, names)) = picked {
+                let narrow: Vec<crate::llm::ToolDef> = names
+                    .iter()
+                    .filter_map(|n| registry.get(n).filter(|e| e.available))
+                    .filter_map(|e| tools.iter().find(|t| t.name == e.model_name).cloned())
+                    .collect();
+                if !names.is_empty() && narrow.len() == names.len() {
+                    let ask = messages.last().cloned();
+                    if let Some(ask) = ask {
+                        log::debug!("{intent}: the model fills in {}", names.join(", "));
+                        let system = if several && intent == "device_toggle" {
+                            format!("{NARROW_PROMPT} {NARROW_SEVERAL}")
+                        } else {
+                            NARROW_PROMPT.to_owned()
+                        };
+                        let mut short = vec![Message::text(Role::System, system)];
+                        short.extend(last_exchange);
+                        short.push(ask);
+                        wide = Some((
+                            std::mem::replace(&mut messages, short),
+                            std::mem::replace(&mut tools, narrow),
+                        ));
+                        narrowed = true;
+                    }
+                }
+            }
+        }
+        // The calculator only for what the router took for a sum: offered
+        // it among all the tools, the phone's model looked up "the Thai
+        // restaurant we talked about" as a contact instead of its memory.
+        if backends.llm.provider() == "local" && hints.first().is_none_or(|(i, _)| i != "calculate")
+        {
+            let calculator = registry.get("math.evaluate").map(|e| e.model_name.clone());
+            let whole = match wide.as_mut() {
+                Some((_, whole)) => whole,
+                None => &mut tools,
+            };
+            whole.retain(|t| Some(&t.name) != calculator.as_ref());
+        }
+        // A tool call is required in the first round with the whole prompt,
+        // not in the narrow ones: there a required call makes llama.cpp's
+        // grammar force one, and the model cannot answer "no" or ask
+        // "Which Anna?".
+        let mut must_call = ground;
         let mut rejected_once = false;
         // What the tools returned this turn, as the phone saw it: where a
         // recipient may come from besides the person's own words.
@@ -2586,19 +3753,19 @@ impl Pipeline {
         // Jev says the answer needs the web: search before the model
         // answers, as if it had asked. A small model is unreliable at
         // deciding to look things up and answers from memory instead.
-        if web_first {
+        if web_first && may_leave {
             if let Some(entry) = registry.get(crate::web::TOOL).filter(|e| e.available) {
                 // The question as asked, dated, so "the last final" or "the
                 // latest version" finds this year's pages.
                 let now = (self.now)();
                 // A trip is about where it goes, not where the phone is, and
                 // its pages are guides, not news.
-                let trip = intents::place_plan(redacted);
+                let trip = yes(answers, PLACE_PLAN);
                 let query = if trip {
-                    // Keywords for guides, undated: "Plan a day in Helsinki
-                    // (as of Monday 12 October 2026)" found October 2026
-                    // tours of Estonia and a handball feed.
-                    intents::trip_query(&crate::web::clean_query(redacted))
+                    // Undated: "Plan a day in Helsinki (as of Monday 12
+                    // October 2026)" found October 2026 tours of Estonia and
+                    // a handball feed.
+                    crate::web::clean_query(redacted)
                 } else {
                     let place = crate::localtime::zone_name()
                         .map_or_default(|z| format!(", {}", crate::localtime::zone_city(&z)));
@@ -2620,7 +3787,13 @@ impl Pipeline {
                                 .collect::<Vec<_>>()
                                 .join("; ")
                         );
-                        found.extend(sources_of(&out.data));
+                        // The pages the model reads: the phone's sees fewer.
+                        let data = if backends.llm.provider() == "local" {
+                            web_for_phone(&out.data)
+                        } else {
+                            out.data.clone()
+                        };
+                        found.extend(sources_of(&data));
                         steps.push(how(
                             "web",
                             format!(
@@ -2642,7 +3815,7 @@ impl Pipeline {
                             images: Vec::new(),
                         });
                         let reply = json!({"ok": true, "summary": out.summary,
-                            "untrusted_content": out.data, "note": UNTRUSTED_NOTE});
+                            "untrusted_content": data, "note": UNTRUSTED_NOTE});
                         let text = self.redactor.redact_with(&reply.to_string(), &mut map);
                         messages.push(Message::tool_result(&id, text));
                         tainted = true;
@@ -2655,12 +3828,9 @@ impl Pipeline {
         // this request the person started), and for a web page the page's
         // own text, as data (a page or an e-mail subject comes from
         // someone else), so later actions need a yes.
-        if let Some(o) = self
-            .on_screen_now()
-            .filter(|o| !o.context.trim().is_empty())
-        {
+        if let Some(o) = screen.filter(|o| !o.context.trim().is_empty()) {
             let page = match crate::onscreen::page_url(&o.context) {
-                Some(url) => {
+                Some(url) if may_leave => {
                     self.stage(turn, "reading", &site_of(&url));
                     let text = self.page_text(&url).await;
                     if text.is_some() {
@@ -2674,7 +3844,7 @@ impl Pipeline {
                     }
                     text
                 }
-                None => None,
+                _ => None,
             };
             steps.insert(
                 usize::from(!memory.is_empty()),
@@ -2712,9 +3882,42 @@ impl Pipeline {
         let app_chosen =
             insist && scope.is_some_and(|d| d.iter().any(|x| x != "web" && x != "keel"));
         let mut used_domains: Vec<String> = Vec::new();
+        // Each call made this turn: the phone's model repeated "show
+        // Music" four times instead of playing anything.
+        let mut made: Vec<String> = Vec::new();
         let mut nudged = false;
+        // The tools that changed something on the phone this turn.
+        let mut acted_tools: Vec<String> = Vec::new();
+        // What the lookups this turn said, in their own words.
+        let mut found_so_far: Vec<String> = Vec::new();
+        // Two things asked, the router's likeliest one to do on the phone
+        // (a text, a note, a call): "what's my first meeting? then text Anna
+        // the time" looked at the calendar, then said the text was sent.
+        let to_do_after = match answers.get("intent") {
+            Some(crate::jev::Answer::Choice { distribution, .. }) if several => distribution
+                .first()
+                .map(|(i, _)| i.clone())
+                .filter(|i| ACTING_INTENTS.contains(&i.as_str())),
+            _ => None,
+        };
         let mut empty_retried = false;
-        for round in 0..self.max_rounds {
+        // After the person allowed a call: the turn goes on where it was.
+        let mut canned = None;
+        let first = match resume {
+            Some(r) => {
+                messages = r.messages;
+                tools = r.tools;
+                map = r.map;
+                made = r.made;
+                tool_data = r.tool_data;
+                tainted = r.tainted;
+                canned = r.canned;
+                steps.clear();
+                r.round + 1
+            }
+            None => 0,
+        };
+        for round in first..self.max_rounds {
             // A model in the cloud thinks briefly every time: without it, after
             // a few turns it answered from the conversation instead of
             // calling the tool ("Minuteur de cinq minutes mis" with no timer).
@@ -2751,35 +3954,65 @@ impl Pipeline {
                 } else {
                     "tool-loop".into()
                 },
-                require: round == 0 && ground,
+                require: must_call && !narrowed,
                 max_tokens: None,
-            };
-            self.stage(
-                turn,
-                if found.is_empty() && round == 0 {
-                    "thinking"
+                // A narrow round's words are not the answer, nor a round
+                // after the model asked for the tools: its answer before is
+                // kept unless one is called, and stays on screen meanwhile
+                // (it went, the tools' round's words came and went, and it
+                // came back).
+                stream: if wide.is_some() || held.is_some() {
+                    None
                 } else {
-                    "writing"
+                    self.answer_stream(turn, &map)
                 },
-                "",
-            );
+            };
+            if held.is_none() {
+                self.stage(
+                    turn,
+                    if found.is_empty() && round == 0 {
+                        "thinking"
+                    } else {
+                        "writing"
+                    },
+                    "",
+                );
+            }
             // The provider could not parse the model's tool call (relay 422,
             // Groq's tool_use_failed): one more try, as the model often
             // gets it right the second time.
             let first = backends.llm.chat(&req).await;
+            // The phone's model: a connection kept from a streamed reply may
+            // have been closed by then (the next round failed in 1 ms), and
+            // asking again is safe.
             let answered = match first {
                 Err(RemoteError::Status { status: 422, .. }) => backends.llm.chat(&req).await,
+                Err(RemoteError::Transport { ref provider, .. }) if provider == "local" => {
+                    backends.llm.chat(&req).await
+                }
                 other => other,
             };
             let mut resp = match answered {
                 Ok(r) => r,
                 Err(e) => {
                     self.outcome(turn, "failed");
-                    return vec![Card::Error {
-                        text: user_error(&e),
-                    }];
+                    return vec![error_card(&e)];
                 }
             };
+            *lock(&self.last_model_use) = Some(Instant::now());
+            must_call &= narrowed;
+            // Cut off at the length limit: a call's arguments are half written.
+            if resp.finish_reason == "length" && !resp.tool_calls.is_empty() {
+                self.outcome(turn, "failed");
+                let mut cards = std::mem::take(&mut private_cards);
+                cards.append(&mut action_cards);
+                cards.push(Card::Error {
+                    text: "Pilot's reply ran too long to finish. Try asking for less at once."
+                        .into(),
+                    code: ErrorCode::Internal,
+                });
+                return cards;
+            }
             if resp.tool_calls.is_empty() {
                 let text = strip_reasoning(resp.content.as_deref().unwrap_or(""));
                 if let Some(call) = stray_call(&text, &registry) {
@@ -2802,6 +4035,50 @@ impl Pipeline {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
+            // On a line of its own: it wrote "The capital of Japan is
+            // Tokyo.\nACTION" for a note (the last answer, then the word).
+            // Without tools, "I've set a reminder" did nothing: the same.
+            let reply = resp.content.as_deref().unwrap_or("");
+            let claimed = escape.is_some()
+                && self
+                    .says_done(backends, answers, &strip_reasoning(reply))
+                    .await;
+            if resp.tool_calls.is_empty() && (claimed || reply.lines().any(asks_for_tools)) {
+                if let Some((full, ask, t)) = escape.take() {
+                    log::debug!("something to do: the tools");
+                    // What it answered before the word, kept: it added ACTION
+                    // to "The moon is about 384,400 km away", then, with the
+                    // tools, apologised that it had none for that.
+                    let said: Vec<&str> = reply.lines().filter(|l| !asks_for_tools(l)).collect();
+                    held = Some(said.join("\n").trim().to_owned())
+                        .filter(|a| !a.is_empty() && !claimed);
+                    messages.pop();
+                    messages.push(ask);
+                    messages[0] = full;
+                    tools = t;
+                    continue;
+                }
+            }
+            escape = None;
+            // The tools did nothing: the answer it gave without them stands,
+            // unless it now asks something back ("Which note?").
+            if let Some(answer) = held.take() {
+                let (said, _) =
+                    split_followups(&strip_reasoning(resp.content.as_deref().unwrap_or("")));
+                if resp.tool_calls.is_empty() && !said.ends_with(['?', '\u{ff1f}', '\u{61f}']) {
+                    log::debug!("no tool after ACTION: the answer before it");
+                    resp.content = Some(answer);
+                }
+            }
+            if resp.tool_calls.is_empty() {
+                if let Some((m, t)) = wide.take() {
+                    log::debug!("not that action: the whole prompt");
+                    narrowed = false;
+                    messages = m;
+                    tools = t;
+                    continue;
+                }
+            }
             let acted = steps
                 .iter()
                 .any(|s| matches!(s.kind.as_str(), "app" | "web" | "screen"));
@@ -2811,13 +4088,83 @@ impl Pipeline {
                 && !acted
                 && !nudged
                 && !tools.is_empty()
-                && claims_action(&strip_reasoning(resp.content.as_deref().unwrap_or("")))
+                && self
+                    .says_done(
+                        backends,
+                        answers,
+                        &strip_reasoning(resp.content.as_deref().unwrap_or("")),
+                    )
+                    .await
             {
                 nudged = true;
                 messages.push(Message::text(
                     Role::User,
                     "You said it is done, but no tool ran in this turn, so nothing happened on \
                      the phone. Do it now with the tool, or say plainly that you can't.",
+                ));
+                continue;
+            }
+            if let Some(intent) = to_do_after
+                .as_deref()
+                .filter(|_| resp.tool_calls.is_empty() && !nudged && !tools.is_empty())
+                // A reminder made instead of the text asked for is not it.
+                .filter(|i| {
+                    !intent_tools(i)
+                        .iter()
+                        .any(|t| acted_tools.iter().any(|a| a == t))
+                })
+            {
+                nudged = true;
+                // With only that action's tools: offered all of them, the
+                // phone's model said it had no number for the contact it had
+                // just looked up.
+                let narrow: Vec<crate::llm::ToolDef> = intent_tools(intent)
+                    .iter()
+                    .filter_map(|n| registry.get(n).filter(|e| e.available))
+                    .filter_map(|e| tools.iter().find(|t| t.name == e.model_name).cloned())
+                    .collect();
+                if !narrow.is_empty() {
+                    // The request and what was found, without the model's
+                    // own account of it ("no contacts available", after it
+                    // had looked up the meeting's name as a contact).
+                    tools = narrow;
+                    // The people the request names, looked up by the phone:
+                    // the model looked up "first meeting today" instead.
+                    let named: Vec<String> = redacted
+                        .split(['<', '>'])
+                        .filter(|t| t.starts_with("CONTACT_"))
+                        .filter_map(|t| map.original(&format!("<{t}>")).map(str::to_owned))
+                        .collect();
+                    if let Some(lookup) = registry.get("contacts.lookup").filter(|e| {
+                        e.available && intent_tools(intent).contains(&"contacts.lookup")
+                    }) {
+                        for name in named {
+                            if let Ok(out) = lookup.run(&json!({ "query": name })).await {
+                                tool_data.push_str(&out.data.to_string());
+                                tool_data.push('\n');
+                                found_so_far.push(out.summary);
+                            }
+                        }
+                    }
+                    let found = self
+                        .redactor
+                        .redact_with(&found_so_far.join("\n"), &mut map);
+                    messages = vec![
+                        Message::text(Role::System, NARROW_PROMPT),
+                        Message::text(Role::User, redacted.to_owned()),
+                        Message::text(Role::Assistant, found),
+                        Message::text(
+                            Role::User,
+                            "Now do the rest of what I asked, with the tool, using that.",
+                        ),
+                    ];
+                    continue;
+                }
+                messages.push(Message::text(
+                    Role::User,
+                    "Nothing has been done on the phone yet in this turn: so far it was only \
+                     looked up. Do the rest of the request now with the tool, or say plainly \
+                     that you can't.",
                 ));
                 continue;
             }
@@ -2860,7 +4207,11 @@ impl Pipeline {
                 let raw = map.restore(&without_history_notes(&strip_reasoning(
                     resp.content.as_deref().unwrap_or(""),
                 )));
-                let (text, followups) = split_followups(&plain_punctuation(&raw.replace("**", "")));
+                let (text, followups) = split_followups(&plain_punctuation(&without_action_word(
+                    &raw.replace("**", ""),
+                )));
+                // Nothing more done after the allowed call: its confirmation.
+                let text = canned.take().filter(|_| !acted).unwrap_or(text);
                 self.outcome(turn, "done");
                 let mut cards = std::mem::take(&mut private_cards);
                 cards.append(&mut action_cards);
@@ -2897,6 +4248,7 @@ impl Pipeline {
                 });
                 return cards;
             }
+            let asked = messages.len();
             messages.push(Message {
                 role: Role::Assistant,
                 content: resp.content.clone(),
@@ -2920,6 +4272,7 @@ impl Pipeline {
                             self.outcome(turn, "failed");
                             return vec![Card::Error {
                                 text: "Pilot couldn't do that. Try asking another way.".into(),
+                                code: ErrorCode::Internal,
                             }];
                         }
                         rejected_once = true;
@@ -2939,11 +4292,36 @@ impl Pipeline {
                 // Placeholders back to real values, on the device, just
                 // before a local action; never into a web search, which
                 // leaves the device.
-                let real = if entry.spec.name == crate::web::TOOL {
+                let mut real = if entry.spec.name == crate::web::TOOL {
                     args.clone()
                 } else {
                     map.restore_json(&args)
                 };
+                let key = format!("{} {real}", entry.spec.name);
+                if made.contains(&key) {
+                    messages.push(Message::tool_result(
+                        &call.id,
+                        json!({"ok": false, "error": "Already done this turn. Do the next step, or answer."})
+                            .to_string(),
+                    ));
+                    continue;
+                }
+                // A text or call to a contact by name, the name as the person
+                // wrote it: the number this turn's lookup found for them (the
+                // phone's model wrote the name where the number goes).
+                if let Some(field) = match entry.spec.name.as_str() {
+                    "messages.draft" | "messages.send" => Some("to"),
+                    "call.dial" => Some("number"),
+                    _ => None,
+                } {
+                    let named = real.get(field).and_then(Value::as_str).map(str::to_owned);
+                    if let Some(number) = named
+                        .filter(|n| map.originals().any(|o| o == n))
+                        .and_then(|n| contact_number(&n, &tool_data))
+                    {
+                        real[field] = Value::String(number);
+                    }
+                }
                 // Whoever a message, e-mail or call goes to must come from the
                 // person or a lookup, never from the model: it addressed
                 // "draft an e-mail to anna@example.com" to an invented
@@ -2959,6 +4337,7 @@ impl Pipeline {
                         return vec![Card::Error {
                             text: "Pilot couldn't tell who that is for. Say the name or address again."
                                 .into(),
+                            code: ErrorCode::Internal,
                         }];
                     }
                     rejected_once = true;
@@ -2982,6 +4361,7 @@ impl Pipeline {
                             self.outcome(turn, "failed");
                             return vec![Card::Error {
                                 text: "Pilot couldn't do that. Try asking another way.".into(),
+                                code: ErrorCode::Internal,
                             }];
                         }
                         rejected_once = true;
@@ -3025,6 +4405,7 @@ impl Pipeline {
                             self.outcome(turn, "failed");
                             return vec![Card::Error {
                                 text: "Pilot couldn't find the item that action is for.".into(),
+                                code: ErrorCode::Internal,
                             }];
                         }
                         rejected_once = true;
@@ -3038,9 +4419,41 @@ impl Pipeline {
                         ));
                         continue;
                     }
+                    // After the yes the model goes on from here: what it asked
+                    // up to this call, the rest of its calls left for it.
+                    let mut so_far = messages.clone();
+                    if let Some(m) = so_far.get_mut(asked) {
+                        if let Some(i) = m.tool_calls.iter().position(|c| c.id == call.id) {
+                            m.tool_calls.truncate(i + 1);
+                        }
+                    }
+                    let mut made = made.clone();
+                    made.push(key);
+                    let resume = Resume {
+                        messages: so_far,
+                        call_id: call.id.clone(),
+                        tools: tools.clone(),
+                        map: map.clone(),
+                        redacted: redacted.to_owned(),
+                        round,
+                        made,
+                        tool_data: tool_data.clone(),
+                        tainted,
+                        canned: None,
+                    };
                     // The card says what will happen; the model's words beside
                     // it tend to say it already has ("Installing it now").
-                    return vec![self.confirm_card(turn, entry, real, plan_detail, &names)];
+                    let mut cards = std::mem::take(&mut private_cards);
+                    cards.append(&mut action_cards);
+                    cards.push(self.confirm_card(
+                        turn,
+                        entry,
+                        real,
+                        plan_detail,
+                        &names,
+                        Some(resume),
+                    ));
+                    return cards;
                 }
                 if entry.spec.name == crate::web::TOOL {
                     let q = real.get("query").and_then(Value::as_str).unwrap_or("");
@@ -3054,17 +4467,46 @@ impl Pipeline {
                         .spec
                         .name
                         .split_once('/')
-                        .and_then(|(app, _)| crate::onscreen::app_name(app))
-                        .unwrap_or_else(|| "Pilot".into());
+                        .and_then(|(app, _)| crate::onscreen::app_name(app));
+                    self.stage(
+                        turn,
+                        "acting",
+                        &app.as_ref().map_or_else(
+                            || entry.spec.title.clone(),
+                            |a| format!("{a} \u{b7} {}", entry.spec.title),
+                        ),
+                    );
+                    let app = app.unwrap_or_else(|| "Pilot".into());
                     steps.push(how("app", format!("{app} \u{b7} {}", entry.spec.title)));
                 }
                 if !used_domains.contains(&entry.spec.domain) {
                     used_domains.push(entry.spec.domain.clone());
                 }
+                made.push(key);
                 let ran = entry.run(&real).await;
+                // A change that may have happened is not handed back for
+                // another try: the person checks first.
+                if let Err(e @ ToolError::Uncertain(_)) = &ran {
+                    if !entry.spec.read_only {
+                        self.outcome(turn, "uncertain");
+                        let mut cards = std::mem::take(&mut private_cards);
+                        cards.append(&mut action_cards);
+                        cards.push(Card::Error {
+                            text: tool_error_text(&entry.spec.title, e),
+                            code: ErrorCode::Internal,
+                        });
+                        return cards;
+                    }
+                }
                 if let Ok(out) = &ran {
                     tool_data.push_str(&out.data.to_string());
                     tool_data.push('\n');
+                    if !entry.spec.read_only {
+                        acted_tools.push(entry.spec.name.clone());
+                    }
+                    if entry.spec.read_only && !out.summary.is_empty() {
+                        found_so_far.push(out.summary.clone());
+                    }
                 }
                 let reply = match ran {
                     // For the person only: shown on a card, never to the model.
@@ -3077,11 +4519,18 @@ impl Pipeline {
                     }
                     Ok(out) if out.untrusted => {
                         tainted = true;
+                        let data = if entry.spec.name == crate::web::TOOL
+                            && backends.llm.provider() == "local"
+                        {
+                            web_for_phone(&out.data)
+                        } else {
+                            out.data
+                        };
                         if entry.spec.name == crate::web::TOOL {
-                            found.extend(sources_of(&out.data));
+                            found.extend(sources_of(&data));
                             self.stage(turn, "reading", &sites_line(&found));
                         }
-                        json!({"ok": true, "summary": out.summary, "untrusted_content": out.data, "note": UNTRUSTED_NOTE})
+                        json!({"ok": true, "summary": out.summary, "untrusted_content": data, "note": UNTRUSTED_NOTE})
                     }
                     Ok(out) => {
                         if let Some(c) =
@@ -3092,7 +4541,26 @@ impl Pipeline {
                         if single && entry.spec.read_only && out.answers {
                             lookup = Some(out.summary.clone());
                         }
-                        json!({"ok": true, "summary": out.summary, "data": out.data})
+                        // The phone's model asked again only to say it was
+                        // done (five seconds on the Q25): the action's own
+                        // confirmation ends the turn.
+                        if single && narrowed && !several {
+                            if let Some(text) = confirmation(
+                                &entry.spec.name,
+                                &real,
+                                &out.summary,
+                                crate::lang::current().is_english(),
+                            ) {
+                                lookup = Some(text);
+                            }
+                        }
+                        if out.summary == "Done." && is_empty(&out.data) {
+                            // "Done." after "show Music" read as the whole
+                            // request done: "I've started playing Radiohead".
+                            json!({"ok": true, "done": first_sentence(&entry.spec.description), "note": "Only this was done."})
+                        } else {
+                            json!({"ok": true, "summary": out.summary, "data": out.data})
+                        }
                     }
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
                 };
@@ -3100,6 +4568,11 @@ impl Pipeline {
                 // turn's map so known values keep their placeholders.
                 let text = self.redactor.redact_with(&reply.to_string(), &mut map);
                 messages.push(Message::tool_result(&call.id, text));
+            }
+            // A narrow tool ran: the turn is that action, and the model's
+            // words after it ("Which Anna?") are the answer.
+            if !made.is_empty() {
+                wide = None;
             }
             if let Some(text) = lookup {
                 *lock(&self.last_domains) =
@@ -3119,70 +4592,36 @@ impl Pipeline {
         self.outcome(turn, "failed");
         vec![Card::Error {
             text: "That took too many steps, so Pilot stopped. Try a simpler request.".into(),
+            code: ErrorCode::Internal,
         }]
     }
 
     /// The tools offered to the model: all of them without a domain
-    /// answer; else the chosen domains' (spec section 9.5), and when a
-    /// domain has many, stage two: Jev picks the three likeliest actions.
-    async fn select_tools(
-        &self,
+    /// answer; else the chosen domains' (spec section 9.5). On the phone, the
+    /// same list for the same request area every time, so it stays read.
+    fn select_tools(
         registry: &Registry,
         scope: Option<&[String]>,
-        redacted: &str,
-        backends: &Backends,
+        local: bool,
     ) -> Vec<crate::llm::ToolDef> {
         let Some(domains) = scope else {
-            return registry.defs(None);
+            return unscoped_tools(registry, local);
         };
-        let mut chosen: Vec<String> = domains.to_vec();
-        let in_scope: Vec<&Entry> = registry
-            .entries()
-            .filter(|e| e.available && chosen.contains(&e.spec.domain))
-            .collect();
-        // Stage two keeps a slow model on the phone to a few tools; a model
-        // in the cloud reads them all in less time than stage two takes,
-        // and stage two dropped the weather tool from "Wie wird das Wetter
-        // morgen?".
-        if backends.llm.provider() == "local"
-            && in_scope.len() > STAGE_TWO_ABOVE
-            && in_scope.len() <= crate::jev::MAX_CHOICE_OPTIONS
-        {
-            let mut q = std::collections::BTreeMap::new();
-            q.insert(
-                "action".to_owned(),
-                Question::Choice {
-                    options: in_scope.iter().map(|e| e.spec.name.clone()).collect(),
-                    criteria: "Which action does what `utterance` asks?".into(),
-                    descriptions: in_scope
-                        .iter()
-                        .map(|e| e.spec.description.clone())
-                        .collect(),
-                },
-            );
-            let req = DecideRequest {
-                state: json!({"utterance": crate::redact::for_jev(redacted, &self.own_name())}),
-                questions: q,
-            };
-            if let Ok(a) = backends.jev.decide(&req, "decide-action").await {
-                if let Some(crate::jev::Answer::Choice { distribution, .. }) = a.get("action") {
-                    let keep: Vec<String> = distribution
-                        .iter()
-                        .take(3)
-                        .map(|(o, _)| o.clone())
-                        .collect();
-                    return registry
-                        .entries()
-                        .filter(|e| {
-                            e.available
-                                && (keep.contains(&e.spec.name)
-                                    || e.spec.name == mcp::PLAN_RUN_CANONICAL)
-                        })
-                        .map(|e| registry.def(e))
-                        .collect();
-                }
+        // The phone's model reuses a prompt it read only while the tools are
+        // the same, and Qwen3.5's template puts them first: a subset made
+        // "What is the capital of Australia" read 1,050 tokens again, 20 s.
+        if local {
+            // One app's tools and plans, and the other areas in scope (a
+            // call after a Notes turn); not all of Pilot's own, which with
+            // an app's take minutes to read.
+            if let Some(app) = domains.iter().find(|d| d.contains('.')) {
+                let mut chosen = vec![app.clone(), "keel".into()];
+                chosen.extend(domains.iter().filter(|d| !d.contains('.')).cloned());
+                return registry.defs(Some(&chosen));
             }
+            return unscoped_tools(registry, true);
         }
+        let mut chosen: Vec<String> = domains.to_vec();
         // Plans cross apps: offered whenever an app's tools are.
         if chosen.iter().any(|d| d.contains('.')) {
             chosen.push("keel".into());
@@ -3194,6 +4633,7 @@ impl Pipeline {
         if !lock(&self.settings).consent.vision {
             return Card::Offline {
                 text: VISION_OFF.into(),
+                code: ErrorCode::ConsentNeeded,
             };
         }
         Card::Camera {
@@ -3212,9 +4652,8 @@ impl Pipeline {
             return self.finish(mk(
                 "offline",
                 Card::Offline {
-                    text:
-                        "Pilot is offline; photos stay on the phone while the privacy switch is on."
-                            .into(),
+                    text: "Pilot is offline; photos stay on the phone.".into(),
+                    code: ErrorCode::Offline,
                 },
             ));
         }
@@ -3223,6 +4662,7 @@ impl Pipeline {
                 "no-consent",
                 Card::Offline {
                     text: VISION_OFF.into(),
+                    code: ErrorCode::ConsentNeeded,
                 },
             ));
         }
@@ -3233,6 +4673,7 @@ impl Pipeline {
                     "error",
                     Card::Error {
                         text: format!("Pilot could not use that photo: {e}."),
+                        code: ErrorCode::Internal,
                     },
                 ))
             }
@@ -3264,6 +4705,7 @@ impl Pipeline {
             purpose: "vision".into(),
             require: false,
             max_tokens: None,
+            stream: None,
         };
         let card = match self.backends().llm.chat(&req).await {
             Ok(r) => {
@@ -3279,9 +4721,7 @@ impl Pipeline {
                     source: "qwen".into(),
                 }
             }
-            Err(e) => Card::Error {
-                text: user_error(&e),
-            },
+            Err(e) => error_card(&e),
         };
         self.finish(mk("vision", card))
     }
@@ -3325,6 +4765,7 @@ impl Pipeline {
         args: Value,
         detail: Option<String>,
         names: &HashMap<String, String>,
+        resume: Option<Resume>,
     ) -> Card {
         let id = format!(
             "c{}-{}",
@@ -3366,7 +4807,10 @@ impl Pipeline {
                             |s| s.title.clone(),
                         ),
                         app: app_of(tool),
-                        detail: args_line_named(step.get("args").unwrap_or(&Value::Null), names),
+                        detail: args_line_named(
+                            step.get("arguments").unwrap_or(&Value::Null),
+                            names,
+                        ),
                         needs_yes: spec.is_some_and(|s| {
                             s.destructive
                                 || s.open_world
@@ -3376,10 +4820,11 @@ impl Pipeline {
                 })
                 .collect()
         };
+        let shown = detail.unwrap_or(one);
         let card = Card::Confirm {
             id: id.clone(),
             title: entry.spec.title.clone(),
-            detail: detail.unwrap_or(one),
+            detail: shown.clone(),
             tool: entry.spec.name.clone(),
             destructive: entry.spec.destructive,
             outbound: entry.spec.open_world,
@@ -3394,6 +4839,9 @@ impl Pipeline {
                 tool: entry.spec.name.clone(),
                 args,
                 at: Instant::now(),
+                fingerprint: spec_fingerprint(&entry.spec),
+                shown,
+                resume,
             },
         );
         card
@@ -3410,12 +4858,14 @@ impl Pipeline {
             transcript: None,
             via: String::new(),
             ms: 0,
+            error: None,
         };
         let Some(p) = pending.filter(|p| p.at.elapsed() < PENDING_TTL) else {
             return self.finish(mk(
                 String::new(),
                 vec![Card::Error {
                     text: "That request has expired.".into(),
+                    code: ErrorCode::Internal,
                 }],
             ));
         };
@@ -3438,39 +4888,141 @@ impl Pipeline {
                 p.turn,
                 vec![Card::Error {
                     text: "That action is no longer available.".into(),
+                    code: ErrorCode::Internal,
                 }],
             ));
         };
-        // Re-validate: the registry may have changed since the card.
-        if !entry.spec.input.is_valid(&p.args) {
+        // The yes was for what the card showed: the tool as it was then,
+        // and a plan whose steps need no yes beyond it.
+        let changed = spec_fingerprint(&entry.spec) != p.fingerprint
+            || match entry.precheck(&p.args).await {
+                Ok(Precheck::Proceed) => false,
+                Ok(Precheck::Confirm(steps)) => steps != p.shown,
+                Err(_) => true,
+            };
+        if changed || !entry.spec.input.is_valid(&p.args) {
+            self.outcome(&p.turn, "failed");
             return self.finish(mk(
                 p.turn,
                 vec![Card::Error {
-                    text: "That action is no longer valid.".into(),
+                    text: "That action changed since you saw it. Ask Pilot again.".into(),
+                    code: ErrorCode::Internal,
                 }],
             ));
         }
         let card = match entry.run(&p.args).await {
             Ok(out) => {
                 self.outcome(&p.turn, "confirmed");
+                if let Some(r) = p.resume.filter(|r| r.round + 1 < self.max_rounds) {
+                    let cards = self.go_on(&p.turn, entry, &p.args, out, r).await;
+                    return self.finish(mk(p.turn, cards));
+                }
                 Card::Response {
                     text: out.summary,
                     source: "handler".into(),
                 }
             }
             Err(e) => {
-                self.outcome(&p.turn, "failed");
+                let uncertain = matches!(e, ToolError::Uncertain(_));
+                self.outcome(&p.turn, if uncertain { "uncertain" } else { "failed" });
                 Card::Error {
                     text: tool_error_text(&entry.spec.title, &e),
+                    code: ErrorCode::Internal,
                 }
             }
         };
         self.finish(mk(p.turn, vec![card]))
     }
 
+    /// The model's turn after the person allowed its call: the call's
+    /// result, and the model's next round for the rest of the request
+    /// ("turn off Bluetooth and open the display settings").
+    async fn go_on(
+        &self,
+        turn: &str,
+        entry: &Entry,
+        args: &Value,
+        out: crate::tools::ToolOutput,
+        mut r: Resume,
+    ) -> Vec<Card> {
+        let mut cards = Vec::new();
+        let summary = out.summary.clone();
+        r.canned = confirmation(
+            &entry.spec.name,
+            args,
+            &out.summary,
+            crate::lang::current().is_english(),
+        );
+        if let Some(c) = typed_card(&entry.spec.name, args, &out, (self.now)().epoch) {
+            cards.push(c);
+        }
+        r.tool_data.push_str(&out.data.to_string());
+        r.tool_data.push('\n');
+        let reply = if out.private {
+            cards.push(Card::Response {
+                text: out.summary.clone(),
+                source: "app".into(),
+            });
+            json!({"ok": true, "summary": "Shown to the person; not available to you."})
+        } else if out.untrusted {
+            r.tainted = true;
+            json!({"ok": true, "summary": out.summary, "untrusted_content": out.data, "note": UNTRUSTED_NOTE})
+        } else if out.summary == "Done." && is_empty(&out.data) {
+            json!({"ok": true, "done": first_sentence(&entry.spec.description), "note": "Only this was done."})
+        } else {
+            json!({"ok": true, "summary": out.summary, "data": out.data})
+        };
+        let text = self.redactor.redact_with(&reply.to_string(), &mut r.map);
+        r.messages.push(Message::tool_result(&r.call_id, text));
+        let redacted = r.redacted.clone();
+        let more = self
+            .qwen(
+                turn,
+                &redacted,
+                PlaceholderMap::default(),
+                &[],
+                &self.backends(),
+                None,
+                false,
+                false,
+                false,
+                None,
+                false,
+                None,
+                Some(r),
+                &crate::jev::Answers(std::collections::BTreeMap::new()),
+            )
+            .await;
+        // The allowed call ran even if the model then failed.
+        if more.iter().any(|c| matches!(c, Card::Error { .. })) {
+            cards.push(Card::Response {
+                text: summary,
+                source: "handler".into(),
+            });
+        } else {
+            self.outcome(turn, "confirmed");
+        }
+        cards.extend(more);
+        cards
+    }
+
     pub fn pending_count(&self) -> usize {
         lock(&self.pending).len()
     }
+}
+
+/// What a yes is given to: the tool's name, its risk and the arguments it
+/// takes.
+fn spec_fingerprint(spec: &crate::tools::ToolSpec) -> String {
+    format!(
+        "{}|{}|{}|{}|{:?}|{}",
+        spec.name,
+        spec.read_only,
+        spec.destructive,
+        spec.open_world,
+        spec.confirm,
+        spec.input.schema()
+    )
 }
 
 fn tool_error_text(title: &str, e: &ToolError) -> String {
@@ -3479,22 +5031,57 @@ fn tool_error_text(title: &str, e: &ToolError) -> String {
         ToolError::Failed(m) | ToolError::BadOutput(m) | ToolError::Invalid(m) => {
             format!("{title} failed: {m}")
         }
+        ToolError::Uncertain(_) => {
+            format!("Pilot couldn't tell whether {title} went through. Check before asking again.")
+        }
     }
 }
 
-fn user_error(e: &RemoteError) -> String {
-    match e {
-        RemoteError::Offline => OFFLINE_HELP.into(),
-        RemoteError::Region(_) => {
-            "Pilot blocked the answer because it couldn't confirm where it was processed.".into()
-        }
-        RemoteError::Status { status: 429, .. } => {
-            "You've reached today's Pilot limit. Timers, alarms and reminders still work.".into()
-        }
+fn error_card(e: &RemoteError) -> Card {
+    let on_phone = |provider: &str| provider == "local";
+    let (code, text) = match e {
+        RemoteError::Offline => (ErrorCode::Offline, OFFLINE_HELP),
+        RemoteError::Timeout { .. } => (
+            ErrorCode::Timeout,
+            "Pilot took too long to answer. Try again.",
+        ),
+        RemoteError::Transport { provider, .. } if on_phone(provider) => (
+            ErrorCode::ModelUnavailable,
+            "Pilot's model on this phone isn't available. Check that it is downloaded in Pilot's settings.",
+        ),
+        RemoteError::Transport { .. } => (
+            ErrorCode::Offline,
+            "Pilot couldn't get an answer from its model. Try again.",
+        ),
+        RemoteError::Status {
+            status: 503,
+            provider,
+        } if on_phone(provider) => (
+            ErrorCode::ModelLoading,
+            "Pilot's model is still loading. Try again in a moment.",
+        ),
+        RemoteError::Region(_) => (
+            ErrorCode::Internal,
+            "Pilot blocked the answer because it couldn't confirm where it was processed.",
+        ),
+        RemoteError::Status { status: 429, .. } => (
+            ErrorCode::Internal,
+            "Pilot's model service is busy. Try again in a minute.",
+        ),
         RemoteError::Status {
             status: 401 | 403, ..
-        } => "Pilot's model service refused its key.".into(),
-        _ => "Pilot couldn't get an answer from its model. Try again.".into(),
+        } => (
+            ErrorCode::Internal,
+            "Pilot's model service refused its key.",
+        ),
+        _ => (
+            ErrorCode::Internal,
+            "Pilot couldn't get an answer from its model. Try again.",
+        ),
+    };
+    Card::Error {
+        text: text.into(),
+        code,
     }
 }
 
@@ -3520,39 +5107,86 @@ const DOMAIN_TITLES: usize = 24;
 /// insisting on a tool call.
 const GENERAL: &str = "general";
 
+/// Asked only when Pilot was opened over an app: answered "screen", the
+/// request is about what that app shows, and its screen goes with it.
+const SCREEN_QUESTION: &str = "about_screen";
+
+/// By meaning, as stage one picks an app: e5's multilingual embeddings on
+/// the phone, the router model in the cloud.
+fn screen_question(app: &str) -> Question {
+    Question::Choice {
+        options: vec!["screen".into(), "other".into()],
+        criteria: format!("Is `utterance` about what {app} shows on the screen right now?"),
+        descriptions: vec![
+            format!(
+                "About what {app} shows now: this page, this message, this article, this \
+                 photo, this setting or item; summarise it, explain it, translate it, reply to \
+                 it, change it.\n\"Summarise this\", \"what does this say?\", \"reply to this\", \
+                 \"translate this page\"."
+            ),
+            "Not about the screen: a general question about the world, facts, advice, \
+             writing, sums, or a phone action that needs nothing on screen.\n\"What is the \
+             capital of Japan?\", \"how far away is the moon?\", \"who wrote Hamlet?\", \
+             \"set a timer for ten minutes\"."
+                .into(),
+        ],
+    }
+}
+
+fn about_screen(answers: &crate::jev::Answers) -> bool {
+    matches!(
+        answers.get(SCREEN_QUESTION),
+        Some(crate::jev::Answer::Choice { distribution, .. })
+            if distribution.first().is_some_and(|(o, _)| o == "screen")
+    )
+}
+
 fn domain_question(registry: &Registry, domains: &[String]) -> Question {
     // An app by its name and what it is for, then every action it has:
-    // Pacific was "org.shipwright.pacific" and its first six actions (all
+    // Pacific was "org.marathonos.shipwright-pacific" and its first six actions (all
     // bookmarks and background browsing), so "open ... in the browser" and
     // "what tabs do I have open" were never routed to it, and the model,
     // without its tools, answered them from nothing.
+    // One line per action, its title and what it does: the phone's router
+    // scores a domain by its best line, so "open bbc.co.uk" meets "Open a
+    // web address in Pacific" rather than a list of titles.
     let describe = |d: &String| {
         let titles: Vec<String> = registry
             .entries()
             .filter(|e| e.available && &e.spec.domain == d)
             .take(DOMAIN_TITLES)
-            .map(|e| e.spec.title.clone())
+            .map(|e| {
+                format!(
+                    "{}: {}",
+                    e.spec.title,
+                    first_sentence(&e.spec.description).trim_end_matches('.')
+                )
+            })
             .collect();
         let app = if d.contains('.') {
             match (
                 crate::onscreen::app_name(d),
                 crate::onscreen::app_comment(d),
             ) {
-                (Some(name), Some(comment)) => format!("The app {name} ({comment}). "),
-                (Some(name), None) => format!("The app {name}. "),
+                (Some(name), Some(comment)) => format!("The app {name}: {comment}.\n"),
+                (Some(name), None) => format!("The app {name}.\n"),
                 _ => String::new(),
             }
         } else {
             String::new()
         };
-        format!("{app}Does: {}.", titles.join(", "))
+        format!("{app}{}.", titles.join(".\n"))
     };
     let mut options = domains.to_vec();
     let mut descriptions: Vec<String> = domains.iter().map(describe).collect();
     options.push(GENERAL.into());
     descriptions.push(
-        "Nothing on the phone: a question answered from knowledge (facts, explanations, \
-         maths, advice, conversation), not by an app or a device action."
+        "Nothing on the phone: a question answered from knowledge, not by an app or a \
+         device action.\n\
+         A fact about the world: who, what or where; a capital, a date, a definition.\n\
+         An explanation: why or how something happens or works.\n\
+         Advice, a recipe or a recommendation: how to do or make something.\n\
+         Conversation: thanks, a greeting, a joke, how are you."
             .into(),
     );
     Question::Choice {
@@ -3567,6 +5201,117 @@ fn domain_question(registry: &Registry, domains: &[String]) -> Question {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod answer_tests {
     use super::*;
+
+    #[test]
+    fn the_phone_reads_a_few_short_web_extracts() {
+        let long = "word ".repeat(200);
+        let data = json!({"query": "q", "results": (0..6)
+            .map(|i| json!({"title": format!("t{i}"), "url": "https://a.example", "extract": long}))
+            .collect::<Vec<_>>()});
+        let v = web_for_phone(&data);
+        let r = v["results"].as_array().unwrap();
+        assert_eq!(r.len(), PHONE_WEB_RESULTS);
+        let e = r[0]["extract"].as_str().unwrap();
+        assert!(e.chars().count() <= PHONE_WEB_CHARS + 1 && e.ends_with("word…"));
+        assert_eq!(v["query"], "q");
+    }
+
+    #[test]
+    fn a_turn_gets_the_ranked_facts_and_the_latest() {
+        let facts: Vec<crate::store::Memory> = (1..=12)
+            .map(|id| crate::store::Memory {
+                id,
+                ts_ms: id,
+                fact: format!("fact {id}"),
+            })
+            .collect();
+        let mut out = std::collections::BTreeMap::new();
+        out.insert(
+            MEMORY_QUESTION.to_owned(),
+            crate::jev::Answer::Choice {
+                distribution: [3, 7, 1, 9, 4, 5, 6]
+                    .iter()
+                    .map(|i| (i.to_string(), 0.1))
+                    .collect(),
+                confidence: 0.1,
+            },
+        );
+        let ids = memory_pick(&crate::jev::Answers(out), &facts);
+        assert_eq!(ids, vec![3, 7, 1, 9, 4, 12, 11]);
+    }
+
+    #[test]
+    fn the_word_asks_for_tools_alone_or_leading_a_line() {
+        assert!(asks_for_tools("ACTION"));
+        assert!(asks_for_tools("  ACTION Play Radio Nova  "));
+        assert!(asks_for_tools("ACTION: play it"));
+        assert!(!asks_for_tools("ACTIONS speak louder"));
+        assert!(!asks_for_tools("The ACTION film"));
+        assert!(asks_for_tools("ACTION."));
+        assert!(asks_for_tools("Action"));
+        assert!(asks_for_tools("action: play it"));
+        assert!(!asks_for_tools("Action films are fun."));
+        assert!(!asks_for_tools("Actionable"));
+        assert!(!asks_for_tools("Ä"));
+        assert_eq!(answer_so_far("ACTION Play Radio Nova"), "");
+        assert_eq!(answer_so_far("Act"), "");
+        assert_eq!(answer_so_far("Action."), "");
+    }
+
+    #[test]
+    fn a_streamed_answer_stops_before_its_follow_ups() {
+        assert_eq!(answer_so_far("It is sunny."), "It is sunny.");
+        assert_eq!(
+            answer_so_far("It is sunny.\nFOLLOWUPS: Wind? | Rain?"),
+            "It is sunny."
+        );
+        assert_eq!(answer_so_far("It is sunny.\nFOLL"), "It is sunny.");
+        assert_eq!(answer_so_far("It is sunny.\nFor"), "It is sunny.\nFor");
+        // The word that asks for the tools never shows; an answer does.
+        assert_eq!(answer_so_far("ACT"), "");
+        assert_eq!(answer_so_far("ACTION"), "");
+        assert_eq!(answer_so_far("A rainbow forms"), "A rainbow forms");
+        assert_eq!(answer_so_far("The capital is Tokyo.\nACTION"), "");
+        assert_eq!(answer_so_far("FOLLOWUPS: a | b"), "");
+        assert_eq!(
+            answer_so_far("It is sunny.\nFOLUPS: Wind? | Rain?"),
+            "It is sunny."
+        );
+        assert_eq!(answer_so_far("It is sunny.\nFOLU"), "It is sunny.");
+    }
+
+    #[test]
+    fn follow_ups_as_the_model_spells_them() {
+        for label in [
+            "FOLLOWUPS:",
+            "Follow-ups:",
+            "Follow ups:",
+            "FOLUPS:",
+            "FOLLOWUP:",
+        ] {
+            let (text, f) = split_followups(&format!("It is sunny.\n{label} Wind? | Rain?"));
+            assert_eq!((text.as_str(), f.len()), ("It is sunny.", 2), "{label}");
+        }
+        // The model wrote the label twice and numbered its questions.
+        let (text, f) = split_followups(
+            "Nothing today.\nFOLLOWUPS:\n1. Which event?\n2. Add anything?\n\nFOLLOWUPS: What time? | Reminders?",
+        );
+        assert_eq!(text, "Nothing today.");
+        assert_eq!(f, ["Which event?", "Add anything?", "What time?"]);
+        assert_eq!(
+            answer_so_far("Nothing today.\nFOLLOWUPS:\n1. Which?\nFOLLOWUPS: When?"),
+            "Nothing today."
+        );
+        for not in [
+            "Folding up: the map.",
+            "Scaffolding up: soon",
+            "fold: up",
+            "See a doctor.\nFollow-up: in two weeks, or sooner if it hurts.",
+            "Follow up: call the bank | then the shop",
+        ] {
+            assert!(split_followups(not).1.is_empty(), "{not}");
+        }
+    }
 
     struct Nothing;
 
@@ -3598,6 +5343,82 @@ mod answer_tests {
     }
 
     #[test]
+    fn the_phone_offers_no_app_tools_until_an_app_is_picked() {
+        let mut registry = Registry::new();
+        registry.add(crate::weather::spec(), true, std::sync::Arc::new(Nothing));
+        let mut app = crate::weather::spec();
+        app.name = "notes.create".into();
+        app.domain = "org.example.notes".into();
+        registry.add(app, true, std::sync::Arc::new(Nothing));
+        let names = |defs: Vec<crate::llm::ToolDef>| -> Vec<String> {
+            defs.into_iter().map(|d| d.name).collect()
+        };
+        assert_eq!(names(unscoped_tools(&registry, false)).len(), 2);
+        let local = names(unscoped_tools(&registry, true));
+        assert_eq!(local.len(), 1);
+        assert!(!local[0].contains("notes"));
+    }
+
+    #[test]
+    fn the_phone_offers_an_app_with_the_other_areas_in_scope() {
+        let mut registry = Registry::new();
+        registry.add(crate::weather::spec(), true, std::sync::Arc::new(Nothing));
+        let mut app = crate::weather::spec();
+        app.name = "notes.create".into();
+        app.domain = "org.example.notes".into();
+        registry.add(app, true, std::sync::Arc::new(Nothing));
+        let names = |scope: &[&str]| -> Vec<String> {
+            let scope: Vec<String> = scope.iter().map(|s| (*s).to_owned()).collect();
+            Pipeline::select_tools(&registry, Some(&scope), true)
+                .into_iter()
+                .map(|d| d.name)
+                .collect()
+        };
+        assert_eq!(names(&["org.example.notes"]).len(), 1);
+        assert_eq!(names(&["weather", "org.example.notes"]).len(), 2);
+    }
+
+    #[test]
+    fn a_named_contact_is_their_one_number() {
+        let found = r#"{"contacts":[{"name":"Anna Virtanen","phones":["+358401234567"]},{"name":"Tom","phones":["1","2"]}]}"#;
+        assert_eq!(
+            contact_number("Anna", found).as_deref(),
+            Some("+358401234567")
+        );
+        assert_eq!(contact_number("tom", found), None);
+        assert_eq!(contact_number("Bob", found), None);
+    }
+
+    #[test]
+    fn a_confirmation_without_the_model_is_english_only() {
+        let none = json!({});
+        assert_eq!(
+            confirmation("notes.create", &none, "The note is in Notes.", true).as_deref(),
+            Some("The note is in Notes.")
+        );
+        assert_eq!(
+            confirmation("notes.create", &none, "The note is in Notes.", false),
+            None
+        );
+    }
+
+    #[test]
+    fn an_email_with_no_recipient_is_not_ready_to_send() {
+        let open = "The e-mail is open in Email for the person to check and send.";
+        let to = json!({"to": "anna@example.com"});
+        assert!(confirmation("email.draft", &to, open, true)
+            .unwrap()
+            .contains("ready to check and send"));
+        assert!(confirmation("email.draft", &json!({"to": " "}), open, true)
+            .unwrap()
+            .contains("add who it goes to"));
+        let none = "No draft was made: there is no e-mail account on the phone.";
+        assert!(confirmation("email.draft", &to, none, true)
+            .unwrap()
+            .starts_with("There is no e-mail account"));
+    }
+
+    #[test]
     fn reasoning_is_not_the_answer() {
         assert_eq!(
             strip_reasoning("thinking about it\n</think>\n\nThe answer."),
@@ -3617,20 +5438,6 @@ mod answer_tests {
             url: format!("https://www.{site}/a"),
             site: site.into(),
         }
-    }
-
-    #[test]
-    fn claimed_actions_are_recognised() {
-        for t in [
-            "Done, your shopping list is saved as a note: milk, eggs.",
-            "I've set a timer for 10 minutes.",
-            "The text to Anna is open in Messages, ready to send.",
-            "All set!",
-        ] {
-            assert!(claims_action(t), "{t}");
-        }
-        assert!(!claims_action("The capital of Australia is Canberra."));
-        assert!(!claims_action("I can open that page for you if you like."));
     }
 
     #[test]
@@ -3668,26 +5475,6 @@ mod answer_tests {
             None,
             "said as typed"
         );
-    }
-
-    #[test]
-    fn follow_ups_are_short_or_linked() {
-        for t in [
-            "and tomorrow?",
-            "in Cork",
-            "what about the weekend in Galway?",
-            "And on Sunday",
-        ] {
-            assert!(reads_as_followup(t), "{t}");
-        }
-        for t in [
-            "And so my fellow man has not done what he said",
-            "What is the capital of Australia and why",
-            "Set a timer for ten minutes please",
-            "",
-        ] {
-            assert!(!reads_as_followup(t), "{t}");
-        }
     }
 
     #[test]

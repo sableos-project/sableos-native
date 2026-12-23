@@ -63,6 +63,7 @@ Page {
         objectName: "storeSettingsView"
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         Column {
             id: column
@@ -113,7 +114,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 text: qsTr("Turning a source off hides its apps in the Store. Apps you installed stay.")
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeSmall
                 wrapMode: Text.Wrap
             }

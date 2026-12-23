@@ -3,64 +3,100 @@ pragma ComponentBehavior: Bound
 import MarathonOS.Shell 1.0
 import QtQuick
 import Sailfish.Silica 1.0 as Silica
-import "../core/Clock.js" as Clock
+import Marathon.Silica 1.0 as Silica
 
 Item {
     id: lockScreen
 
+    // Strokes of a trackpad combination entered so far.
+    property int comboLength: 0
+
     // The running app surface to blur behind the lock chrome, if any.
     // Set by MarathonShell.qml to appWindowContainer when an app is
     // open; null otherwise (the wallpaper renders through normally).
-    property Item appBackdrop: null
-    property var compositor: null
 
     property real swipeProgress: 0
+    // The app whose notification stack is open; the others show their newest.
+    readonly property string expandedApp: NotificationStacks.openApp
+    // The cards' ages count to here: the last show or change.
+    property double refreshedAt: Date.now()
+    // A finger on the sensor unlocks from here (MarathonShell listens).
+    readonly property bool fingerprintReady: Security.fingerprintAvailable && Security.fingerprintBlocked === ""
+    // A miss, or what the sensor asked for, in place of the hint for a moment.
+    property string fingerprintNote: ""
+    property bool fingerprintMissed: false
+    // fprintd says a finger is on the sensor; false where the driver can't tell.
+    readonly property bool fingerprintTouching: fingerprintReady && Security.fingerprintTouching
+    // Reading from a touch until the sensor answers. The driver drops the
+    // finger for a moment while it scores a frame and retakes, so a lift
+    // only ends it after readingHold.
+    property bool fingerprintReading: false
+    // A finger matched: the print fills, then the lock screen dissolves.
+    property bool fingerprintMatched: false
     // Finger travel that takes swipeProgress from 0 to 1.
     readonly property real swipeTravel: height * 0.15
     // Short/square screens (HackberryPi, Q25) place by height, not design px.
     readonly property bool compactLayout: Constants.isSquareScreen || Constants.screenHeight < 800
-    // Honour Settings → Display & Brightness → Screen Timeout for the
-    // lock screen too. SettingsManager.screenTimeout==0 means "Never"
-    // (handled below in idleTimer.running). Falls back to the previous
-    // hard-coded 30 s when the singleton hasn't published yet.
+    // A tall phone: the same layout, spaced out and larger.
+    readonly property bool tallLayout: !compactLayout && Constants.isTallScreen
+    readonly property real noteTitleSize: tallLayout ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeSmall
+    readonly property real noteTextSize: tallLayout ? Silica.Theme.fontSizeSmall : Silica.Theme.fontSizeExtraSmall
+    readonly property real quickButtonSize: tallLayout ? Silica.Theme.itemSizeLarge : Silica.Theme.itemSizeSmall
+    // Settings → Screen Timeout; 0 ("Never") disarms idleTimer.
     property int idleTimeoutMs: (typeof SettingsManagerCpp !== 'undefined' && SettingsManagerCpp.screenTimeout > 0) ? SettingsManagerCpp.screenTimeout : 30000
-    readonly property int roleIsRead: roleId("isRead")
-    readonly property int roleAppId: roleId("appId")
-    readonly property int roleIcon: roleId("icon")
-    readonly property int roleIdValue: roleId("id")
-    readonly property int roleTitle: roleId("title")
-    readonly property int roleBody: roleId("body")
-    readonly property int roleTimestamp: roleId("timestamp")
-    // Max notification cards shown directly; remainder collapse
-    // into the 'N more notifications' row.
-    readonly property int maxNotificationsShown: 2
-    // Fewer when the cards would run into the unlock controls.
-    property int shownLimit: maxNotificationsShown
-
+    // Woken and not unlocked, the screen goes off this long after the wake
+    // or the last use of the lock screen.
+    property int glanceMs: 10000
+    // First-run setup, locked until it ends: the shell's own idle timer covers it.
+    property bool inSetup: false
     signal unlockRequested
+    // The dissolve after acceptUnlock() is done: unlock without asking again.
+    signal unlockAccepted
     signal cameraLaunched
     signal phoneLaunched
     signal notificationTapped(int notifId, string appId, string title)
-    signal hubRequested
+    // Idle for the screen timeout: the shell blanks the screen or shows Nightshade.
+    signal idleExpired(string reason)
 
-    function roleId(name) {
-        if (!NotificationService || !name)
-            return -1;
+    function acceptUnlock() {
+        HapticManager.medium();
+        fingerprintMatched = true;
+        fingerprintReading = false;
+        fingerprintMissed = false;
+        fingerprintNote = "";
+        acceptDissolve.start();
+        acceptFallback.restart();
+    }
 
-        return NotificationService.roleId(name);
+    // Locked again before the lift ended: it doesn't unlock after all.
+    function cancelUnlock() {
+        acceptDissolve.stop();
+        acceptFallback.stop();
+        fingerprintMatched = false;
     }
 
     function resetIdleTimer() {
         idleTimer.rearm();
     }
 
-    // Relative-time formatter for notification cards.
-    // Returns 'now' / 'Nm' / 'Nh' / clock-time for older today.
+    function wakeFor(reason) {
+        if (!Display.screenOn)
+            Display.turnScreenOn(reason);
+        idleTimer.rearm();
+    }
+
+    // A touch alone may be a pocket or a bag: only using the lock screen
+    // (the unlock swipe, the PIN pad, a notification, the player) keeps
+    // the screen on.
+    function engaged() {
+        idleTimer.rearm();
+    }
+
+    // Relative-time formatter for notifications, as in the Hub.
     function relativeTime(ts) {
         if (!ts)
             return "";
-        const now = Date.now();
-        const diff = now - ts;
+        const diff = refreshedAt - ts;
         if (diff < 60 * 1000)
             //: Age of a notification under a minute
             return qsTr("now");
@@ -70,70 +106,53 @@ Item {
         if (diff < 24 * 60 * 60 * 1000)
             //: Age of a notification in hours, e.g. 3h
             return qsTr("%1h").arg(Math.floor(diff / 3600000));
-        return Clock.format(new Date(ts), SettingsManagerCpp.timeFormat);
+        if (diff < 7 * 24 * 60 * 60 * 1000)
+            //: Age of a notification in days, e.g. 2d
+            return qsTr("%1d").arg(Math.floor(diff / 86400000));
+        return new Date(ts).toLocaleDateString(Qt.locale(), Locale.ShortFormat);
     }
 
-    // Rebuilds the visible-notifications model from the global
-    // NotificationService — keeps only the first `maxNotificationsShown`
-    // unread items so the lock surface stays calm. The remainder are
-    // surfaced via the 'N more' card, which opens the Hub.
-    function refreshNotifications(keepLimit) {
-        if (!keepLimit)
-            shownLimit = maxNotificationsShown;
-        unreadModel.clear();
-        // Honour the "Show on Lock Screen" privacy setting. Previously this
-        // toggle wrote SettingsManagerCpp.showNotificationsOnLockScreen but
-        // nothing read it, so turning it off still leaked every notification
-        // onto the lock surface. Gate the whole list here.
-        if (typeof SettingsManagerCpp !== 'undefined' && !SettingsManagerCpp.showNotificationsOnLockScreen) {
-            moreCount = 0;
-            return;
-        }
-        let unread = 0;
-        for (let i = 0; i < NotificationService.rowCount(); i++) {
-            const idx = NotificationService.index(i, 0);
-            if (NotificationService.data(idx, roleIsRead))
-                continue;
-            if (unread < shownLimit) {
-                unreadModel.append({
-                    "notifId": NotificationService.data(idx, roleIdValue) || 0,
-                    "appId": NotificationService.data(idx, roleAppId) || "other",
-                    "icon": NotificationService.data(idx, roleIcon) || "bell",
-                    "title": NotificationService.data(idx, roleTitle) || "",
-                    "body": NotificationService.data(idx, roleBody) || "",
-                    "timestamp": NotificationService.data(idx, roleTimestamp) || 0
-                });
-            }
-            unread++;
-        }
-        moreCount = Math.max(0, unread - shownLimit);
+    function openStack(appId) {
+        refreshedAt = Date.now();
+        NotificationStacks.openApp = appId;
     }
 
-    function fitNotifications() {
-        const limit = lockScreenBottomBar.mapToItem(notificationStack.parent, 0, 0).y - Silica.Theme.paddingLarge;
-        if (notificationStack.y + notificationStack.height > limit && shownLimit > 1) {
-            shownLimit--;
-            refreshNotifications(true);
-        }
+    // Each dismissal changes the list, so the ids are taken first.
+    function dismissNotifications(ids) {
+        for (const id of ids)
+            NotificationService.dismissNotification(id);
     }
-
-    property int moreCount: 0
 
     anchors.fill: parent
     visible: opacity > 0.01
     onVisibleChanged: {
         if (visible) {
-            lockScreen.refreshNotifications();
+            lockScreen.fingerprintMatched = false;
+            lockScreen.openStack("");
+            NotificationStacks.active = true;
             SessionStore.isOnLockScreen = true;
         } else {
+            NotificationStacks.active = false;
             SessionStore.isOnLockScreen = false;
+        }
+    }
+    // A new touch starts a fresh read.
+    onFingerprintTouchingChanged: {
+        if (fingerprintTouching) {
+            fingerprintMissed = false;
+            fingerprintReading = true;
+            readingHold.stop();
+        } else if (fingerprintReady) {
+            readingHold.restart();
+        } else {
+            fingerprintReading = false;
         }
     }
     Component.onCompleted: {
         if (visible) {
             console.log("[LockScreen] SessionStore.isLocked =", SessionStore.isLocked);
             SessionStore.isOnLockScreen = true;
-            lockScreen.refreshNotifications();
+            NotificationStacks.active = true;
         }
     }
     // layer.enabled was true with layer.smooth — that turned the whole
@@ -150,11 +169,12 @@ Item {
     Timer {
         id: idleTimer
 
-        interval: lockScreen.idleTimeoutMs
+        interval: Math.min(lockScreen.glanceMs, lockScreen.idleTimeoutMs)
         // "Never" (SettingsManager.screenTimeout == 0) gates the timer off
         // — same logic as MarathonShell.idleScreenTimer. Otherwise a 0
         // interval fires every tick and blanks the lock screen immediately.
-        readonly property bool armed: lockScreen.visible && Display.screenOn && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
+        // Locked covers the PIN pad, which hides the lock screen.
+        readonly property bool armed: (lockScreen.visible || SessionStore.isLocked) && !lockScreen.inSetup && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
 
         function rearm() {
             if (armed)
@@ -166,37 +186,23 @@ Item {
         repeat: false
         onArmedChanged: rearm()
         Component.onCompleted: rearm()
+        // No app inhibitor holds it: nothing an app shows is visible here.
         onTriggered: {
-            if (lockScreen.compositor && lockScreen.compositor.hasIdleInhibitingSurface) {
-                Logger.info("LockScreen", "Idle inhibitor active (video playback?) - postponing screen blank");
-                idleTimer.rearm();
-                return;
-            }
             if (Power.hasActiveCalls) {
-                Logger.info("LockScreen", "Call ringing or active - postponing screen blank");
+                Logger.warn("LockScreen", "Idle blank postponed: a call is ringing or active");
                 idleTimer.rearm();
                 return;
             }
-            Logger.info("LockScreen", "Idle timeout - blanking screen");
-            Display.turnScreenOff("lock-screen idle timer (" + idleTimer.interval + "ms)");
+            lockScreen.idleExpired("lock-screen idle timer (" + idleTimer.interval + "ms)");
         }
     }
 
     Connections {
         function onNotificationReceived(notification) {
-            if (lockScreen.visible) {
-                Logger.info("LockScreen", "New notification: " + notification.title);
-                // Under Do Not Disturb, never light the screen for a
-                // notification — waking the display is the single most
-                // disruptive thing DND is supposed to prevent. Still refresh
-                // the list quietly so it's there when the user wakes it.
-                if (!NotificationService.isDndEnabled) {
-                    if (!Display.screenOn)
-                        Display.turnScreenOn();
-                    lockScreen.resetIdleTimer();
-                }
-                lockScreen.refreshNotifications();
-            }
+            // Only one that sounds lights the screen: not under Do Not
+            // Disturb, nor a silent, low-urgency or transient one.
+            if (lockScreen.visible && notification.alerts)
+                lockScreen.wakeFor("notification from " + notification.appId);
         }
 
         target: NotificationService
@@ -224,20 +230,17 @@ Item {
         target: Display
     }
 
-    // Visible-cards model — populated by refreshNotifications().
-    ListModel {
-        id: unreadModel
-    }
-
     Connections {
+        enabled: lockScreen.visible
+
         function onCountChanged() {
-            lockScreen.refreshNotifications();
+            lockScreen.refreshedAt = Date.now();
         }
         function onModelReset() {
-            lockScreen.refreshNotifications();
+            lockScreen.refreshedAt = Date.now();
         }
         function onDataChanged() {
-            lockScreen.refreshNotifications();
+            lockScreen.refreshedAt = Date.now();
         }
 
         target: NotificationService
@@ -253,39 +256,20 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            color: "black"
-            visible: lockWallpaper.status !== Image.Ready
+            color: MColors.eink ? MColors.background : "black"
+            visible: MColors.eink || lockWallpaper.status !== Image.Ready
         }
+        // E-paper shows paper, not the wallpaper.
         Image {
             id: lockWallpaper
 
             anchors.fill: parent
-            source: SettingsManagerCpp.wallpaperPath
+            visible: !MColors.eink
+            source: MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
+            // The home screen's size too, so both share one decoded image.
+            sourceSize: Qt.size(width, height)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-        }
-
-        MGlassBackdrop {
-            id: glassBackdrop
-
-            anchors.fill: parent
-        }
-
-        AppBackdropBlur {
-            anchors.fill: parent
-            source: lockScreen.appBackdrop
-            blurAmount: 1.0
-            // 24 instead of 64 — see AppBackdropBlur.qml. A wider kernel
-            // is invisible past ~24 on a 540×1140 screen but quadruples
-            // fillrate on etnaviv.
-            blurMax: MBlur.xl
-            saturation: 0.4
-            brightness: -0.15
-            tint: Qt.rgba(0, 0, 0, 0.25)
-            // The lock screen sits over an app that has been frozen by
-            // AppLifecycleManager — its surface texture does not change.
-            // Sample once, then stop.
-            live: false
         }
     }
 
@@ -373,9 +357,9 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 radius: Silica.Theme.paddingMedium
-                color: Silica.Theme.rgba("black", 0.85)
+                color: MColors.badge
                 border.width: 1
-                border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.1)
+                border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, MColors.badgeEdgeOpacity)
 
                 Rectangle {
                     id: callAvatar
@@ -445,171 +429,206 @@ Item {
             }
         }
 
-        // The time and the date below it each take the tone of their own
-        // backdrop: a clock over sky can sit above a date over land.
-        WallpaperTone {
-            id: clockTone
+        // ── Clock, player and notifications ─────────────────
+        // One column between the status bar and the unlock controls: the
+        // clock, the player under it and the notifications. It scrolls as a
+        // whole when they do not fit, the clock going up out of the way;
+        // when they fit it takes no touches, and a swipe anywhere unlocks.
+        ListView {
+            id: lockScroller
 
-            objectName: "lockClockTone"
-            x: clockColumn.x
-            y: clockColumn.y - clockColumn.spacing
-            width: clockColumn.width
-            height: lockClock.height + Math.round(1.5 * clockColumn.spacing)
-        }
+            objectName: "lockNotifications"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: statusBar.bottom
+            anchors.bottom: lockScreenBottomBar.top
+            anchors.bottomMargin: Silica.Theme.paddingLarge
+            clip: true
+            interactive: contentHeight > height && !MMotion.instant
+            boundsBehavior: Flickable.StopAtBounds
+            // The "Show on Lock Screen" privacy setting.
+            model: SettingsManagerCpp.showNotificationsOnLockScreen ? NotificationStacks : null
+            reuseItems: true
+            spacing: lockScreen.tallLayout ? Silica.Theme.paddingLarge : Silica.Theme.paddingMedium
+            onMovementStarted: lockScreen.engaged()
 
-        WallpaperTone {
-            id: dateTone
+            MEinkScroll {
+                flickable: lockScroller
+            }
+            z: 10
 
-            objectName: "lockDateTone"
-            x: clockColumn.x
-            y: clockColumn.y + lockClock.height + Math.round(clockColumn.spacing / 2)
-            width: clockColumn.width
-            height: clockColumn.height - lockClock.height + Math.round(clockColumn.spacing / 2)
-        }
+            header: Column {
+                width: lockScroller.width
+                spacing: Silica.Theme.paddingLarge * 2
+                bottomPadding: lockScroller.count > 0 ? spacing : 0
 
-        // ── Clock cluster ───────────────────────────────────
-        // Two layouts per the JSX: LockScreen() puts the clock at
-        // top:190 / 84 px / -2 tracking; LockMedia() shifts it up
-        // to top:170 / 76 px / -1.5 tracking so the media card at
-        // top:360 has breathing room. Switches automatically when
-        // MPRIS2Controller.hasActivePlayer flips.
-        Column {
-            id: clockColumn
+                // Where the clock sits: lower with nothing below it.
+                Item {
+                    width: 1
+                    height: Math.max(0, lockClock.screenY - statusBar.height - parent.spacing)
 
-            readonly property bool mediaActive: lockScreenMediaPlayer.hasMedia
-            // Re-read when the date string turns over at midnight.
-            readonly property date today: SystemStatusStore.dateString ? new Date() : new Date()
+                    Behavior on height {
+                        NumberAnimation {
+                            duration: MMotion.ms(MMotion.moderate)
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Constants.spacingSmall
-            width: parent.width * 0.9
-            anchors.top: parent.top
-            anchors.topMargin: lockScreen.compactLayout ? Math.round(lockScreen.height * (mediaActive ? 0.06 : 0.14)) : Math.round((mediaActive ? 170 : 190) * Constants.scaleFactor)
-            // layer.enabled was: true (with layer.smooth) to keep the
-            // pixelSize Behavior from chattering, but on Qt 6.10 + SDF
-            // QtRendering the extra FBO + bilinear pass renders the
-            // glyphs with a ghosted secondary stroke ~3 px inside each
-            // digit. Static composition is sharp; the size animation
-            // doesn't need an extra texture pass at this scale.
+                LockClock {
+                    id: lockClock
 
-            Behavior on anchors.topMargin {
-                NumberAnimation {
-                    duration: MMotion.moderate
-                    easing.type: Easing.OutCubic
+                    mediaActive: lockScreenMediaPlayer.hasMedia
+                    crowded: mediaActive || lockScroller.count > 0
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width * 0.9
+                }
+
+                // ── Media card (LockMedia variant) ──────────────────
+                // Per screens-shell.jsx:188-240 LockMedia(): absolute
+                // positioned at top:360, left/right:18. Visible only when
+                // MPRIS reports an active player — no card when nothing is
+                // playing (the LockScreen variant takes over).
+                MediaPlaybackManager {
+                    id: lockScreenMediaPlayer
+
+                    objectName: "lockMedia"
+                    x: Silica.Theme.horizontalPageMargin - Silica.Theme.paddingMedium
+                    width: parent.width - 2 * x
+                    visible: hasMedia
+                    onUsed: lockScreen.engaged()
                 }
             }
 
-            // The lock clock: large and extra-light, the weekday and
-            // the date beneath on their own lines, all in the primary colour.
-            Silica.Label {
-                id: lockClock
+            // ── Notifications ───────────────────────────────────
+            // Every unread one, stacked by app: tap a stack to open it.
+            delegate: Item {
+                id: notifCard
 
-                objectName: "lockClock"
-                text: SystemStatusStore.timeString
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                fontSizeMode: Text.HorizontalFit
-                font.pixelSize: Math.round(Silica.Theme.fontSizeHuge * (clockColumn.mediaActive ? 1.6 : 1.9))
-                font.weight: Font.ExtraLight
-                color: clockTone.glyph
-                style: Text.Outline
-                styleColor: clockTone.halo
-            }
+                required property int index
+                required property int notifId
+                required property string appId
+                required property string icon
+                required property string title
+                required property string body
+                required property var timestamp
+                required property int stackIndex
+                required property int stackSize
 
-            Silica.Label {
-                objectName: "lockDay"
-                text: Qt.formatDate(clockColumn.today, "dddd")
-                anchors.horizontalCenter: parent.horizontalCenter
-                font.pixelSize: clockColumn.mediaActive ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeLarge
-                color: dateTone.glyph
-                style: Text.Outline
-                styleColor: dateTone.halo
-            }
-            Silica.Label {
-                //: Qt date format pattern: keep the letters d, M, y; reorder or add separators only. Day and month for the lock screen date, e.g. 26 October
-                text: Qt.formatDate(clockColumn.today, qsTr("d MMMM"))
-                anchors.horizontalCenter: parent.horizontalCenter
-                font.pixelSize: clockColumn.mediaActive ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeLarge
-                color: dateTone.glyph
-                style: Text.Outline
-                styleColor: dateTone.halo
-            }
-        }
+                readonly property bool expanded: lockScreen.expandedApp === appId
+                // The top of a closed stack stands for all of it.
+                readonly property bool stacked: stackSize > 1 && !expanded
+                readonly property real headerHeight: expanded && stackIndex === 0 && stackSize > 1 ? lessLabel.implicitHeight + Silica.Theme.paddingMedium : 0
+                // Swiped right it goes, as in the Hub.
+                property real collapse: 1
 
-        // ── Media card (LockMedia variant) ──────────────────
-        // Per screens-shell.jsx:188-240 LockMedia(): absolute
-        // positioned at top:360, left/right:18. Visible only when
-        // MPRIS reports an active player — no card when nothing is
-        // playing (the LockScreen variant takes over).
-        MediaPlaybackManager {
-            id: lockScreenMediaPlayer
+                width: lockScroller.width - 2 * Silica.Theme.horizontalPageMargin
+                height: (headerHeight + cardBody.height) * collapse
+                clip: collapse < 1
+                // A list puts its delegates at x 0.
+                transform: Translate {
+                    x: Silica.Theme.horizontalPageMargin
+                }
+                ListView.onReused: {
+                    dismissAnimation.stop();
+                    snapBack.stop();
+                    cardBody.x = 0;
+                    collapse = 1;
+                }
 
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: Math.round(18 * Constants.scaleFactor)
-            anchors.rightMargin: Math.round(18 * Constants.scaleFactor)
-            anchors.top: parent.top
-            anchors.topMargin: lockScreen.compactLayout ? Math.round(lockScreen.height * 0.44) : Math.round(360 * Constants.scaleFactor)
-            visible: hasMedia
-            z: 8
-        }
+                SequentialAnimation {
+                    id: dismissAnimation
 
-        // ── Notification stack ──────────────────────────────
-        // The most recent unread notifications; the rest collapse into a
-        // 'N more' row beneath.
-        Column {
-            id: notificationStack
+                    NumberAnimation {
+                        target: cardBody
+                        property: "x"
+                        to: notifCard.width
+                        duration: MMotion.ms(MMotion.quick)
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: notifCard
+                        property: "collapse"
+                        to: 0
+                        duration: MMotion.ms(MMotion.quick)
+                        easing.type: Easing.InOutQuad
+                    }
+                    ScriptAction {
+                        script: lockScreen.dismissNotifications(notifCard.stacked ? NotificationStacks.ids(notifCard.appId) : [notifCard.notifId])
+                    }
+                }
 
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: Silica.Theme.horizontalPageMargin
-            anchors.rightMargin: Silica.Theme.horizontalPageMargin
-            anchors.top: lockScreenMediaPlayer.visible ? lockScreenMediaPlayer.bottom : clockColumn.bottom
-            anchors.topMargin: Silica.Theme.paddingLarge * 2
-            spacing: Silica.Theme.paddingMedium
-            visible: unreadModel.count > 0 || lockScreen.moreCount > 0
-            z: 10
-            onHeightChanged: Qt.callLater(lockScreen.fitNotifications)
+                NumberAnimation {
+                    id: snapBack
 
-            Repeater {
-                model: unreadModel
+                    target: cardBody
+                    property: "x"
+                    to: 0
+                    duration: MMotion.ms(MMotion.quick)
+                    easing.type: Easing.OutCubic
+                }
 
-                delegate: Item {
-                    id: notifCard
+                Item {
+                    objectName: "lockStackLess"
+                    width: parent.width
+                    height: notifCard.headerHeight
+                    visible: height > 0
+                    z: 2
 
-                    required property int index
-                    required property int notifId
-                    required property string appId
-                    required property string icon
-                    required property string title
-                    required property string body
-                    required property var timestamp
-
-                    width: notificationStack.width
-                    height: cardContent.implicitHeight + Silica.Theme.paddingLarge * 2
-
-                    MGlassPlatter {
+                    Silica.Label {
+                        id: lessLabel
+                        anchors.right: parent.right
+                        text: qsTr("Show less")
+                        color: Silica.Theme.highlightColor
+                        font.pixelSize: Silica.Theme.fontSizeExtraSmall
+                    }
+                    MouseArea {
                         anchors.fill: parent
-                        backdrop: glassBackdrop.texture
-                        pressed: notifArea.pressed
+                        onClicked: {
+                            HapticManager.light();
+                            lockScreen.engaged();
+                            lockScreen.openStack("");
+                        }
+                    }
+                }
+
+                Item {
+                    id: cardBody
+
+                    y: notifCard.headerHeight
+                    width: parent.width
+                    height: cardContent.implicitHeight + Silica.Theme.paddingMedium * 2
+
+                    // On the ambience, as in the Hub: pressed, a rounded inset highlight.
+                    MPressHighlight {
+                        anchors.fill: parent
+                        anchors.leftMargin: -Silica.Theme.paddingSmall
+                        anchors.rightMargin: -Silica.Theme.paddingSmall
+                        down: notifArea.pressed && !notifArea.swiping
                     }
 
                     Row {
                         id: cardContent
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: Silica.Theme.paddingLarge
-                        anchors.rightMargin: Silica.Theme.paddingLarge
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: Silica.Theme.paddingLarge
 
-                        GlyphIcon {
+                        Rectangle {
                             id: notifIcon
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: notifCard.icon
-                            size: Silica.Theme.iconSizeSmall
-                            color: Silica.Theme.highlightColor
+                            width: lockScreen.tallLayout ? Silica.Theme.iconSizeLarge : Silica.Theme.iconSizeMedium
+                            height: width
+                            radius: width / 2
+                            color: Silica.Theme.rgba(Silica.Theme.highlightColor, 0.16)
+
+                            NotificationIcon {
+                                anchors.centerIn: parent
+                                source: notifCard.icon
+                                // Mail's own icon ("mail-unread") is no glyph.
+                                fallback: ["mail", "email"].indexOf(notifCard.appId.toLowerCase()) >= 0 ? "mail" : "bell"
+                                size: hasImage ? notifIcon.width : lockScreen.tallLayout ? Silica.Theme.iconSizeSmall : Silica.Theme.iconSizeExtraSmall
+                                color: Silica.Theme.highlightColor
+                            }
                         }
 
                         Column {
@@ -627,7 +646,7 @@ Item {
                                     anchors.rightMargin: Silica.Theme.paddingMedium
                                     text: notifCard.title
                                     color: Silica.Theme.primaryColor
-                                    font.pixelSize: Silica.Theme.fontSizeSmall
+                                    font.pixelSize: lockScreen.noteTitleSize
                                     font.weight: Font.DemiBold
                                     truncationMode: Silica.TruncationMode.Fade
                                 }
@@ -637,88 +656,113 @@ Item {
                                     anchors.verticalCenter: nameText.verticalCenter
                                     text: lockScreen.relativeTime(notifCard.timestamp)
                                     color: Silica.Theme.secondaryColor
-                                    font.pixelSize: Silica.Theme.fontSizeExtraSmall
+                                    font.pixelSize: lockScreen.noteTextSize
                                     font.features: ({
                                             "tnum": 1
                                         })
                                 }
                             }
 
-                            Silica.Label {
+                            NotificationPreview {
+                                objectName: "lockNoteBody"
                                 width: parent.width
                                 text: notifCard.body
                                 color: Silica.Theme.secondaryColor
-                                font.pixelSize: Silica.Theme.fontSizeExtraSmall
-                                elide: Text.ElideRight
+                                font.pixelSize: lockScreen.noteTextSize
                                 maximumLineCount: 2
                                 wrapMode: Text.WordWrap
-                                visible: text.length > 0
+                            }
+
+                            Silica.Label {
+                                //: Notifications beneath the top one in an app's stack
+                                text: qsTr("%n more", "", notifCard.stackSize - 1)
+                                color: Silica.Theme.highlightColor
+                                font.pixelSize: lockScreen.noteTextSize
+                                visible: notifCard.stacked
                             }
                         }
-                    }
-
-                    MouseArea {
-                        id: notifArea
-                        anchors.fill: parent
-                        onClicked: {
-                            HapticManager.light();
-                            lockScreen.notificationTapped(notifCard.notifId, notifCard.appId, notifCard.title);
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: notificationStack.width
-                height: Silica.Theme.itemSizeSmall
-                visible: lockScreen.moreCount > 0
-
-                MGlassPlatter {
-                    anchors.fill: parent
-                    backdrop: glassBackdrop.texture
-                    pressed: moreArea.pressed
-                }
-                Accessible.role: Accessible.Button
-                Accessible.name: moreLabel.text
-                Accessible.onPressAction: lockScreen.hubRequested()
-
-                Row {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: Silica.Theme.paddingLarge
-                    anchors.rightMargin: Silica.Theme.paddingLarge
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Silica.Theme.paddingLarge
-
-                    GlyphIcon {
-                        id: moreIcon
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: "bell"
-                        size: Silica.Theme.iconSizeSmall
-                        color: Silica.Theme.highlightColor
-                    }
-
-                    Silica.Label {
-                        id: moreLabel
-
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - moreIcon.width - parent.spacing
-                        //: Shown under the lock screen notifications; %n is how many more there are
-                        text: qsTr("%n more notification(s)", "", lockScreen.moreCount)
-                        color: Silica.Theme.secondaryColor
-                        font.pixelSize: Silica.Theme.fontSizeSmall
-                        truncationMode: Silica.TruncationMode.Fade
                     }
                 }
 
                 MouseArea {
-                    id: moreArea
+                    id: notifArea
+
+                    property real pressX: 0
+                    property real pressY: 0
+                    property bool swiping: false
+                    property bool swiped: false
 
                     anchors.fill: parent
-                    onClicked: {
-                        HapticManager.light();
-                        lockScreen.hubRequested();
+                    enabled: !dismissAnimation.running
+                    onPressed: mouse => {
+                        const moving = snapBack.running || cardBody.x > 0;
+                        snapBack.stop();
+                        pressX = mouse.x - cardBody.x;
+                        pressY = mouse.y;
+                        swiping = moving;
+                        preventStealing = moving;
+                        swiped = false;
                     }
+                    onPositionChanged: mouse => {
+                        const dx = mouse.x - pressX;
+                        // Claimed before the scroller or the unlock swipe can take it.
+                        if (!swiping && dx > Application.styleHints.startDragDistance / 2 && dx > 2 * Math.abs(mouse.y - pressY)) {
+                            swiping = true;
+                            preventStealing = true;
+                        }
+                        if (swiping)
+                            cardBody.x = Math.max(0, dx);
+                    }
+                    onReleased: {
+                        if (!swiping)
+                            return;
+                        swiped = true;
+                        swiping = false;
+                        lockScreen.engaged();
+                        preventStealing = false;
+                        if (cardBody.x > notifCard.width / 3)
+                            dismissAnimation.start();
+                        else
+                            snapBack.start();
+                    }
+                    onCanceled: {
+                        swiping = false;
+                        preventStealing = false;
+                        snapBack.start();
+                    }
+                    onClicked: {
+                        if (swiped)
+                            return;
+                        HapticManager.light();
+                        lockScreen.engaged();
+                        if (notifCard.stacked)
+                            lockScreen.openStack(notifCard.appId);
+                        else
+                            lockScreen.notificationTapped(notifCard.notifId, notifCard.appId, notifCard.title);
+                    }
+                }
+            }
+
+            Silica.VerticalScrollDecorator {}
+        }
+
+        // A dot for each stroke of a trackpad combination, where the hint was.
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Silica.Theme.paddingLarge * 2
+            spacing: Silica.Theme.paddingMedium
+            visible: lockScreen.comboLength > 0
+            z: 11
+
+            Repeater {
+                model: lockScreen.comboLength
+
+                Rectangle {
+                    width: Silica.Theme.paddingMedium
+                    height: width
+                    radius: width / 2
+                    color: Silica.Theme.primaryColor
                 }
             }
         }
@@ -728,22 +772,25 @@ Item {
         Item {
             id: lockScreenBottomBar
 
+            // Quick settings open over the lock screen: its controls wait.
+            visible: UIStore.quickSettingsHeight === 0
+
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.leftMargin: Silica.Theme.horizontalPageMargin
             anchors.rightMargin: Silica.Theme.horizontalPageMargin
-            anchors.bottomMargin: Silica.Theme.paddingLarge
-            height: Silica.Theme.itemSizeSmall
+            anchors.bottomMargin: lockScreen.tallLayout ? Silica.Theme.paddingLarge * 2 : Silica.Theme.paddingLarge
+            height: lockScreen.quickButtonSize
             z: 10
 
             MCircularIconButton {
-                width: Silica.Theme.itemSizeSmall
+                width: lockScreen.quickButtonSize
                 height: width
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "phone"
-                iconSize: Silica.Theme.iconSizeSmall
+                iconSize: lockScreen.tallLayout ? Silica.Theme.iconSizeMedium : Silica.Theme.iconSizeSmall
                 variant: "secondary"
                 a11yName: qsTr("Phone")
                 onClicked: {
@@ -753,12 +800,12 @@ Item {
             }
 
             MCircularIconButton {
-                width: Silica.Theme.itemSizeSmall
+                width: lockScreen.quickButtonSize
                 height: width
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "camera"
-                iconSize: Silica.Theme.iconSizeSmall
+                iconSize: lockScreen.tallLayout ? Silica.Theme.iconSizeMedium : Silica.Theme.iconSizeSmall
                 variant: "secondary"
                 a11yName: qsTr("Camera")
                 onClicked: {
@@ -781,48 +828,209 @@ Item {
         Column {
             id: unlockHint
 
+            objectName: "unlockHint"
+            visible: UIStore.quickSettingsHeight === 0 && lockScreen.comboLength === 0
+
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: Silica.Theme.paddingLarge
+            anchors.bottomMargin: lockScreen.tallLayout ? Silica.Theme.paddingLarge * 2 + (lockScreen.quickButtonSize - (lockScreen.fingerprintReady ? unlockPrint.height : unlockGlyph.height)) / 2 : Silica.Theme.paddingLarge
             spacing: Silica.Theme.paddingSmall
             z: 11
+            transform: Translate {
+                id: missShake
+            }
+
+            Silica.Label {
+                objectName: "unlockLabel"
+                // Only a fingerprint's outcome: the glyph alone says how to unlock.
+                // Above it, so the glyph stays put.
+                visible: text !== ""
+                text: lockScreen.fingerprintNote
+                color: hintTone.glyph
+                style: Text.Outline
+                styleColor: hintTone.halo
+                font.pixelSize: lockScreen.tallLayout ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeExtraSmall
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+
+            // A finger on the sensor lights it and grows a fill from the core
+            // as it reads; a match fills it fast and whole; a miss drains it red.
+            Silica.FingerprintCoverage {
+                id: unlockPrint
+
+                objectName: "unlockPrint"
+                visible: lockScreen.fingerprintReady
+                width: Silica.Theme.iconSizeMedium
+                coverage: lockScreen.fingerprintMatched ? 1 : lockScreen.fingerprintReading && !lockScreen.fingerprintMissed ? 0.6 : 0
+                fillDuration: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched ? 900 : 260
+                touching: lockScreen.fingerprintReading && !lockScreen.fingerprintMatched
+                error: lockScreen.fingerprintMissed
+                restColor: hintTone.glyph
+                animated: !MMotion.reduceMotion
+                Accessible.role: Accessible.StaticText
+                Accessible.name: qsTr("Touch the sensor or swipe up")
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
 
             GlyphIcon {
+                id: unlockGlyph
+
+                objectName: "unlockGlyph"
+                visible: !lockScreen.fingerprintReady
                 name: "chevron-up"
-                size: Silica.Theme.iconSizeSmall
+                Accessible.role: Accessible.StaticText
+                Accessible.name: qsTr("Swipe up to unlock")
+                size: lockScreen.tallLayout ? Silica.Theme.iconSizeMedium : Silica.Theme.iconSizeSmall
                 color: hintTone.glyph
                 anchors.horizontalCenter: parent.horizontalCenter
 
                 SequentialAnimation on y {
-                    // A few bobs each time the lock screen appears, then
-                    // rest: any running animation makes the scene graph
-                    // redraw the whole screen every frame, which cost a
-                    // quarter of a core on the PinePhone's lock screen.
-                    running: MMotion.gate(lockScreen.visible)
-                    loops: 3
+                    // One bob each time the lock screen appears, then rest: it
+                    // is seen on every wake, and any running animation makes
+                    // the scene graph redraw the whole screen every frame.
+                    running: MMotion.gate(lockScreen.visible) && !lockScreen.fingerprintReady
+                    loops: 1
 
                     NumberAnimation {
                         to: -Silica.Theme.paddingSmall
-                        duration: 800
+                        duration: MMotion.ms(800)
                         easing.type: Easing.InOutQuad
                     }
 
                     NumberAnimation {
                         to: 0
-                        duration: 800
+                        duration: MMotion.ms(800)
                         easing.type: Easing.InOutQuad
                     }
                 }
             }
+        }
+    }
 
-            Silica.Label {
-                text: qsTr("Swipe up to unlock")
-                color: hintTone.glyph
-                style: Text.Outline
-                styleColor: hintTone.halo
-                font.pixelSize: Silica.Theme.fontSizeExtraSmall
-                anchors.horizontalCenter: parent.horizontalCenter
+    Connections {
+        function onFingerprintMismatch(message) {
+            lockScreen.fingerprintReading = false;
+            HapticManager.heavy();
+            secondBuzz.restart();
+            lockScreen.fingerprintMissed = true;
+            lockScreen.fingerprintNote = message;
+            noteTimer.restart();
+            if (!MMotion.reduceMotion)
+                missShakeAnimation.restart();
+        }
+
+        function onBiometricPrompt(message) {
+            lockScreen.fingerprintReading = false;
+            lockScreen.fingerprintMissed = false;
+            lockScreen.fingerprintNote = message;
+            noteTimer.restart();
+        }
+
+        // Too many misses: the PIN is next.
+        function onAuthenticationFailed(reason) {
+            if (!lockScreen.visible)
+                return;
+            lockScreen.fingerprintReading = false;
+            lockScreen.fingerprintMissed = true;
+            lockScreen.fingerprintNote = reason;
+            noteTimer.restart();
+        }
+
+        target: Security
+    }
+
+    Timer {
+        id: noteTimer
+
+        interval: 2500
+        onTriggered: {
+            lockScreen.fingerprintNote = "";
+            lockScreen.fingerprintMissed = false;
+        }
+    }
+
+    Timer {
+        id: readingHold
+
+        interval: 1000
+        onTriggered: lockScreen.fingerprintReading = false
+    }
+
+    Timer {
+        id: secondBuzz
+
+        interval: 120
+        onTriggered: HapticManager.heavy()
+    }
+
+    // The same lift a swipe ends with, once the print has filled.
+    SequentialAnimation {
+        id: acceptDissolve
+
+        PauseAnimation {
+            duration: MMotion.reduceMotion ? 0 : 260
+        }
+
+        NumberAnimation {
+            target: lockScreen
+            property: "swipeProgress"
+            to: 1
+            duration: MMotion.reduceMotion ? MMotion.micro : MMotion.moderate
+            easing.type: Easing.OutCubic
+        }
+
+        ScriptAction {
+            script: {
+                acceptFallback.stop();
+                lockScreen.unlockAccepted();
             }
+        }
+    }
+
+    // The unlock happens even if the lift can't run.
+    Timer {
+        id: acceptFallback
+
+        interval: 1500
+        onTriggered: {
+            acceptDissolve.stop();
+            lockScreen.swipeProgress = 1;
+            lockScreen.unlockAccepted();
+        }
+    }
+
+    // Every lock starts afresh, shown or not.
+    Connections {
+        function onIsLockedChanged() {
+            if (SessionStore.isLocked)
+                lockScreen.cancelUnlock();
+        }
+
+        target: SessionStore
+    }
+
+    SequentialAnimation {
+        id: missShakeAnimation
+
+        NumberAnimation {
+            target: missShake
+            property: "x"
+            to: Silica.Theme.paddingSmall
+            duration: 40
+        }
+
+        NumberAnimation {
+            target: missShake
+            property: "x"
+            to: -Silica.Theme.paddingSmall
+            duration: 80
+        }
+
+        NumberAnimation {
+            target: missShake
+            property: "x"
+            to: 0
+            duration: 40
         }
     }
 
@@ -833,33 +1041,35 @@ Item {
 
         anchors.fill: parent
         z: 0
+        enabled: !lockScreen.fingerprintMatched
         propagateComposedEvents: true
+        // A finger on the screen catches the lock screen wherever it is,
+        // also while it lifts away after a swipe.
         onPressed: mouse => {
             startY = mouse.y;
             isDragging = false;
-            if (unlockDrag.unlocking)
-                return;
+            unlockDrag.unlocking = false;
             unlockDrag.value = lockScreen.swipeProgress * lockScreen.swipeTravel;
             unlockDrag.press();
             base = unlockDrag.value;
-            lockScreen.resetIdleTimer();
         }
         onPositionChanged: mouse => {
             const totalDelta = startY - mouse.y;
-            if (totalDelta > Qt.styleHints.startDragDistance) {
+            // Caught on its way, it can be pushed back down too.
+            if (Math.abs(totalDelta) > Application.styleHints.startDragDistance && (totalDelta > 0 || base > 0)) {
+                if (!isDragging)
+                    lockScreen.engaged();
                 isDragging = true;
                 mouse.accepted = true;
             }
-            if (isDragging && !unlockDrag.unlocking)
+            if (isDragging)
                 unlockDrag.move(Math.max(0, Math.min(lockScreen.swipeTravel, base + totalDelta)));
         }
         // The swipe can unlock (or bring up the PIN pad) inside onReleased;
         // its composed click must not then land on whatever is now under the finger.
         onClicked: mouse => mouse.accepted = isDragging
         onReleased: mouse => {
-            if (unlockDrag.unlocking)
-                return;
-            if (isDragging) {
+            if (isDragging || base > 0) {
                 if (unlockDrag.release()) {
                     HapticManager.medium();
                     unlockDrag.unlocking = true;

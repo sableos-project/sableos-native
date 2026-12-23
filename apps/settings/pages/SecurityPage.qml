@@ -43,6 +43,45 @@ Page {
         dialog.accepted.connect(() => page.removePin(dialog.password));
     }
 
+    property string comboPending: ""
+
+    Component {
+        id: removeComboDialog
+
+        Dialog {
+            property alias pin: removePin.text
+
+            canAccept: pin.length >= 4
+
+            Column {
+                width: parent.width
+
+                DialogHeader {
+                    acceptText: qsTr("Remove")
+                    title: qsTr("Remove trackpad unlock")
+                }
+                PasswordField {
+                    id: removePin
+
+                    width: parent.width
+                    label: qsTr("Quick PIN")
+                    placeholderText: qsTr("Your quick PIN")
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    focus: true
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: Security
+
+        function onTrackpadComboSaved() {
+            Notices.show(page.comboPending === "removed" ? qsTr("Trackpad unlock removed") : qsTr("Trackpad unlock saved"));
+            page.comboPending = "";
+        }
+    }
+
     Connections {
         target: Security
 
@@ -52,6 +91,11 @@ Page {
             page.pending = "";
         }
         function onAuthenticationFailed(reason) {
+            if (page.comboPending !== "") {
+                page.comboPending = "";
+                Notices.show(reason);
+                return;
+            }
             const was = page.pending;
             page.pending = "";
             if (was === "set")
@@ -83,6 +127,7 @@ Page {
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
+        trackpadSelects: true
 
         Column {
             id: column
@@ -133,6 +178,30 @@ Page {
                 enabled: page.pending === ""
                 onClicked: page.openRemoveDialog()
             }
+            ActionItem {
+                objectName: "comboItem"
+                visible: Security.hasQuickPIN && Power.hasTrackpad
+                text: Security.hasTrackpadCombo ? qsTr("Change trackpad unlock") : qsTr("Set up trackpad unlock")
+                onClicked: {
+                    const dialog = pageStack.push(Qt.resolvedUrl("TrackpadComboDialog.qml"));
+                    dialog.accepted.connect(() => {
+                        page.comboPending = Security.hasTrackpadCombo ? "changed" : "set";
+                        Security.setTrackpadCombo(dialog.first, dialog.pin);
+                    });
+                }
+            }
+            ActionItem {
+                objectName: "removeComboItem"
+                visible: Security.hasTrackpadCombo
+                text: qsTr("Remove trackpad unlock")
+                onClicked: {
+                    const dialog = pageStack.push(removeComboDialog);
+                    dialog.accepted.connect(() => {
+                        page.comboPending = "removed";
+                        Security.setTrackpadCombo("", dialog.pin);
+                    });
+                }
+            }
             Row {
                 x: Theme.horizontalPageMargin
                 height: Theme.itemSizeSmall
@@ -152,17 +221,46 @@ Page {
             }
 
             SectionHeader {
+                text: qsTr("Fingerprint")
+                visible: Security.hasFingerprintReader
+            }
+            ListItem {
+                id: fingerprintItem
+
+                objectName: "fingerprintItem"
+                visible: Security.hasFingerprintReader
+                // A finger needs the PIN behind it.
+                enabled: Security.hasQuickPIN
+                contentHeight: fingerprintText.height + 2 * Theme.paddingMedium
+                onClicked: pageStack.push(Qt.resolvedUrl("FingerprintPage.qml"))
+
+                Column {
+                    id: fingerprintText
+
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Fingerprints")
+                        color: fingerprintItem.highlighted ? Theme.highlightColor : fingerprintItem.enabled ? Theme.primaryColor : Theme.secondaryColor
+                    }
+                    Label {
+                        objectName: "fingerprintSummary"
+                        width: parent.width
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: fingerprintItem.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                        truncationMode: TruncationMode.Fade
+                        text: Logic.fingerprintSummary(Security.hasQuickPIN, Security.enrolledFingers)
+                    }
+                }
+            }
+
+            SectionHeader {
                 objectName: "statusHeader"
                 text: qsTr("Status")
-                visible: fingerprint.visible || failedAttempts.visible || accountStatus.visible
-            }
-            DetailItem {
-                id: fingerprint
-
-                objectName: "fingerprint"
-                visible: Security.fingerprintAvailable
-                label: qsTr("Fingerprint")
-                value: qsTr("Enrolled")
+                visible: failedAttempts.visible || accountStatus.visible
             }
             DetailItem {
                 id: failedAttempts
@@ -196,7 +294,7 @@ Page {
                 bottomPadding: Theme.paddingMedium
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 text: Logic.dataEncryptionNote(Security.dataEncryption)
             }
 
@@ -208,7 +306,7 @@ Page {
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 text: qsTr("Your device password always unlocks the lock screen. The quick PIN is an optional shortcut, stored encrypted. Wrong attempts are logged, and after 5 you have to wait before trying again, longer each time.")
             }
         }

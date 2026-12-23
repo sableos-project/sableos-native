@@ -1,0 +1,1041 @@
+# MT6858 kernel, one for every board on the SoC: mainline at 4dce97c6c
+# (after v7.4-rc4) with the MT6858 series below, built from arm64 defconfig,
+# the series' mt6858.config and marathon.config. The patches are
+# git format-patch 4dce97c6c..d2c834312 of the jp2601/initial branch
+# plus 0185-0186 from jp2601/deckard and git format-patch
+# d2c834312..93ee882fe of jp2601/modem (the audio and flash LED series, the
+# battery fix, then the MD1 modem) from 0215, and git format-patch
+# 7b28de873..95d6c37c9 of jp2601/camera-r21 (the IMX616 and IMX766 sensors,
+# CAM_MAIN's bus protection, the camera SMI path, the MM IOMMU and its
+# GenieZone hyp-MMU sync) from 0274, then 0288-0289 from jp2601/power-r23
+# (the GPUEB mailbox RX race, the SUBx bus protection status), then 0290
+# from jp2601/camera-r24 (camsys_main out of the unused-clock sweep), then
+# 0291 from jp2601/devfix-r25 (the STK3A5X illuminance scale), then 0292
+# from jp2601/devfix-ovl34 (34-bit OVL addresses and DMA mask), then 0294-0295
+# from jp2601/camera-binned (the IMX766's 2048x1536 binned mode and its
+# analogue gain range), then 0296-0302 from jp2601/camera-af (the IMX214's
+# 4:3 modes, the DW9800W lens driver binding, the lens drivers, the
+# ultra-wide lens's I/O pull-up supply), then 0303-0305 from jp2601/devint
+# (the ST21NFCD's trace notifications, and the MD1 speech path of
+# jp2601/telephony), then git format-patch
+# 0596b5167..jp2601/drivers from 0310 (the fingerprint sensor's LDO,
+# binding, spidev ID and node; the video codec clocks, domains and larbs;
+# mtk clock removal fix), then 0318 (the earpiece is the 0x35 amplifier),
+# then 0319-0332 (the VCP's own IOVA region and GenieZone share region,
+# the VCP mailbox and remoteproc, the MT21S format, the stateful drain
+# fix, the vcodec VCP backend and its stateful decoder, the decoder's
+# binding and node), then 0333 (the microSD card detect is active high),
+# then 0334-0335 (the battery monitor reads its ADCs once per burst, and
+# takes the current and charge from the gauge's coulomb counter), then
+# 0336-0339 (MSDC1's host and bus gates turn off with it, and the UFS
+# M-PHY is powered through its guarded helper), then 0340-0341 (the MFG
+# EB is checked before each GPUFreq IPI, and Panthor powers its cores off
+# before the L2; safe, not sufficient: GPU runtime PM stays off), then
+# 0342-0343 (the AW2023 status LED breathes through the pattern trigger),
+# then 0344-0349 (the touchscreen and the VCP's display vote follow the
+# panel, so both go quiet with the screen off), then 0350 (Panthor
+# reads back before the GPU loses power on suspend), then 0351-0357
+# from jp2601/toh (the PMIC AUXADC's scale, its reg and its VIN inputs
+# without pull-up, I2C0, the MT6363 AUXADC, and The Other Half connector),
+# then 0358-0361 from jp2601/isp (the raw camera pipes' clocks, power
+# domains, larbs and IOMMU region), then 0362 (the MT6363 AUXADC's
+# result registers and VIN select), then 0363 (the TOH bus supply's
+# startup delay), then 0364 (MMDVFS votes for the VCP's clients, so the
+# camera can hold its clock), then 0365-0373 (the H.264 encoder on the VCP
+# firmware: the encoder's frame size and level limits, five fixes to the
+# stateful encoder for v4l2-compliance, its binding, the backend and its
+# node), then 0374-0377 (the encoder's H.264 header joined to the first
+# frame by default, CAPTURE buffers sized for the frame, its default frame
+# rate, and no USERPTR on the VCP), then 0378 (the NCI raw device that
+# hands the NFC controller to Android's NFC stack), then 0379-0381 (the
+# VCP decoder: a default bitstream buffer size, the stream's codec told to
+# the firmware, and the coded formats and sizes the firmware reports),
+# then 0383 (the battery's charge from the gauge's coulomb counter), then
+# 0384-0385 (the charger's temperature checked only on a charger), then
+# 0386 (no system-level idle while the GPUEB answers), then 0387 (the GPU
+# taken as off when the GPUEB misses an answer), then 0388-0403 (the SoC
+# drops 26 MHz and VCORE at screen-off: a bootloader-left default-off domain
+# is taken over, the VCP halts while unused, and DIS0 powers off with the
+# display, its SMI larbs restoring their setup), then 0404 (TF-A saves and
+# restores the MM IOMMU's banks 1-4 around an MM_INFRA power-off), then
+# 0405-0407 (the display wakes again: a failed power-off releases its bus
+# protection, and only DIS0 closes the display's bus gates), then
+# 0409-0411 (the boot framebuffer gets the panel's size, so the splash
+# draws at scale 2), then 0412-0418 (DIS0 powers off at screen-off again:
+# it powers on in the vendor's order, opening its SMI gates before its
+# SRAM, and mmsys puts back its boot settings and routes; MMSYS is a
+# post-init provider of the power controller, so mmsys still waits for it)
+# (devices/jolla/jp2601/BRINGUP.md says what each one is).
+pkgname=linux-mt6858
+pkgver=7.4.0_rc4_git20261124
+pkgrel=77
+_commit=4dce97c6c265544342e716e62fd24bbb232590c5
+_release=7.4.0-rc4-mt6858
+# MediaTek's CONNSYS (Wi-Fi, Bluetooth, GNSS) drivers that modules/ builds:
+# the vendor connectivity tree and the connectivity adapter's sources.
+_conn=9fe8054b021c59e1abfc9c8ca52a9e6c19156749
+_devmods=a7f9e9efa1ec7e31dd8aade57716cd61ae50da1a
+# MediaTek's ECCCI modem drivers that modules/ builds (modules/modem).
+_eccci=4d505a4292dab3176a45fec66dc85debc362e24c
+pkgdesc="MediaTek Dimensity 7100 (MT6858) kernel"
+url="https://github.com/patrickjquinn/Marathon-Shell"
+arch="aarch64"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps"
+# LLVM=1: the Rust binder Deckard needs (marathon.config).
+makedepends="
+	bash
+	bc
+	bison
+	clang
+	coreutils
+	elfutils-dev
+	findutils
+	flex
+	kmod
+	linux-headers
+	lld
+	llvm
+	openssl-dev
+	patch
+	perl
+	python3
+	rust
+	rust-bindgen
+	rust-src
+	zstd
+"
+subpackages="mt6858-connsys-modules:_connsys mt6858-modem-modules:_modem mt6858-camera-modules:_camera"
+install="mt6858-connsys-modules.post-install mt6858-connsys-modules.post-upgrade
+	mt6858-modem-modules.post-install mt6858-modem-modules.post-upgrade
+	mt6858-camera-modules.post-install mt6858-camera-modules.post-upgrade"
+source="linux-$_commit.tar.gz::https://github.com/torvalds/linux/archive/$_commit.tar.gz
+	kernel_xiaomi_tanzanite-mediatek_modules-$_conn.tar.gz::https://github.com/YaAlex3/kernel_xiaomi_tanzanite-mediatek_modules/archive/$_conn.tar.gz
+	kernel_xiaomi_tanzanite-modules-$_devmods.tar.gz::https://github.com/YaAlex3/kernel_xiaomi_tanzanite-modules/archive/$_devmods.tar.gz
+	android_kernel_modules_and_devicetree_oppo_mt6993-$_eccci.tar.gz::https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_mt6993/archive/$_eccci.tar.gz
+	0001-dt-bindings-vendor-prefixes-Add-Jolla-Mobile-Ltd.patch
+	0002-dt-bindings-arm-mediatek-Add-Jolla-Phone-JP2601.patch
+	0003-dt-bindings-mfd-syscon-Add-MT6858-bus-protection-blo.patch
+	0004-dt-bindings-mfd-mediatek-mt8195-scpsys-Add-MT6858.patch
+	0005-dt-bindings-serial-mediatek-uart-Add-MT6858.patch
+	0006-dt-bindings-watchdog-mediatek-mtk-wdt-Add-MT6858.patch
+	0007-dt-bindings-usb-mediatek-mtu3-Add-MT6858.patch
+	0008-dt-bindings-phy-mediatek-xsphy-Add-MT6858.patch
+	0009-arm64-dts-mediatek-Add-MT6858-SoC.patch
+	0010-arm64-dts-mediatek-mt6858-Add-UFS-and-USB-on-a-stand.patch
+	0011-arm64-dts-mediatek-Add-Jolla-Phone-JP2601.patch
+	0012-arm64-configs-Add-an-MT6858-first-boot-fragment.patch
+	0013-arm64-configs-mt6858-Leave-KVM-out.patch
+	0014-arm64-configs-mt6858-Add-the-16x32-console-font.patch
+	0015-dt-bindings-phy-mediatek-xsphy-Add-mediatek-force-vb.patch
+	0016-phy-mediatek-xsphy-Force-a-valid-B-session-in-device.patch
+	0017-usb-mtu3-Put-a-device-only-controller-s-PHYs-into-de.patch
+	0018-arm64-dts-mediatek-mt6858-jolla-jp2601-Force-VBUS-in.patch
+	0019-dt-bindings-spi-mediatek-spi-mt65xx-Add-MT6858.patch
+	0020-dt-bindings-input-touchscreen-Add-Hynitron-CST66xx.patch
+	0021-Input-Add-a-driver-for-Hynitron-CST66xx-SPI-touchscr.patch
+	0022-arm64-dts-mediatek-mt6858-Add-the-SPI-controllers.patch
+	0023-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-touch.patch
+	0024-arm64-configs-mt6858-Add-SPI-and-the-touchscreen.patch
+	0025-clk-mediatek-pll-Add-ops-for-PLLs-the-SoC-enables-it.patch
+	0026-dt-bindings-clock-mediatek-Add-MT6858-clock-controll.patch
+	0027-clk-mediatek-Add-MT6858-clock-drivers.patch
+	0028-arm64-dts-mediatek-mt6858-Add-the-clock-controllers.patch
+	0029-dt-bindings-mfd-Add-binding-for-MediaTek-MT6363-seri.patch
+	0030-mfd-Add-support-for-MediaTek-SPMI-PMICs-and-MT6363-7.patch
+	0031-mfd-mtk-spmi-pmic-Fix-the-interrupt-group-lookups.patch
+	0032-mfd-mtk-spmi-pmic-Check-the-chip-ID-and-mask-the-int.patch
+	0033-Input-mtk-pmic-keys-Support-PMICs-on-SPMI.patch
+	0034-Input-mtk-pmic-keys-Add-support-for-the-MT6363.patch
+	0035-dt-bindings-input-mediatek-pmic-keys-Add-MT6363.patch
+	0036-dt-bindings-mfd-mediatek-mt6363-Add-the-keys.patch
+	0037-dt-bindings-spmi-mediatek-mt8196-spmi-Add-MT6858.patch
+	0038-spmi-mtk-pmif-Set-up-the-software-channel-before-add.patch
+	0039-arm64-dts-mediatek-mt6858-Add-the-SPMI-arbiter-and-t.patch
+	0040-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-power.patch
+	0041-arm64-configs-mt6858-Add-the-SPMI-PMIC-and-its-keys.patch
+	0042-dt-bindings-clock-mediatek-Add-the-MT6858-vlpckgen.patch
+	0043-clk-mediatek-mt6858-Add-the-vlpckgen-clocks.patch
+	0044-arm64-dts-mediatek-mt6858-Add-the-vlpckgen-and-clock.patch
+	0045-dt-bindings-arm-mediatek-mmsys-Add-MT6858.patch
+	0046-dt-bindings-soc-mediatek-mutex-Add-MT6858.patch
+	0047-dt-bindings-clock-mediatek-Add-the-MT6858-mmsys-cloc.patch
+	0048-clk-mediatek-mt6858-Add-the-mmsys-clocks.patch
+	0049-soc-mediatek-mmsys-Add-MT6858-routing.patch
+	0050-soc-mediatek-mutex-Add-MT6858.patch
+	0051-dt-bindings-clock-mediatek-Add-the-MT6858-I2C-wrappe.patch
+	0052-clk-mediatek-mt6858-Add-the-I2C-wrapper-clocks.patch
+	0053-dt-bindings-i2c-mt65xx-Add-MT6858.patch
+	0054-arm64-dts-mediatek-mt6858-Add-the-I2C-controllers.patch
+	0055-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-I2.patch
+	0056-dt-bindings-mfd-Add-MediaTek-MT6720.patch
+	0057-mfd-Add-MediaTek-MT6720-SubPMIC.patch
+	0058-iio-adc-Add-MediaTek-MT6720-charger-ADC-and-fuel-gau.patch
+	0059-power-supply-Add-MediaTek-MT6720-charger-and-battery.patch
+	0060-arm64-configs-mt6858-Add-the-MT6720-drivers.patch
+	0061-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-MT672.patch
+	0062-mfd-mt6720-Mask-every-event-before-adding-the-irq-ch.patch
+	0063-dt-bindings-mfd-mediatek-mt6720-Add-the-charger-s-in.patch
+	0064-power-supply-mt6720-charger-Manage-charging-by-batte.patch
+	0065-arm64-dts-mediatek-mt6858-jolla-jp2601-Wire-the-MT67.patch
+	0066-arm64-configs-mt6858-Build-in-the-display-mmsys-and-.patch
+	0067-arm64-dts-mediatek-mt6858-Add-the-display-mmsys-and-.patch
+	0068-mfd-mtk-spmi-pmic-Complete-a-pending-RCS-request-at-.patch
+	0069-spmi-mtk-pmif-Fix-the-SID-decode-of-RCS-interrupts.patch
+	0070-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-hall-.patch
+	0071-dt-bindings-leds-leds-aw2013-Add-AW2023.patch
+	0072-leds-aw2013-Add-support-for-the-AW2023.patch
+	0073-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-statu.patch
+	0074-dt-bindings-pwm-mediatek-mt2712-pwm-Add-MT6858.patch
+	0075-arm64-dts-mediatek-mt6858-Add-the-PWM-controller.patch
+	0076-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-IR-tr.patch
+	0077-dt-bindings-spmi-mediatek-mt8196-spmi-Allow-a-bus-wi.patch
+	0078-spmi-mtk-pmif-Allow-a-bus-without-RCS-interrupt.patch
+	0079-dt-bindings-mfd-mediatek-mt6363-Add-MT6369.patch
+	0080-mfd-mtk-spmi-pmic-Add-the-MT6369.patch
+	0081-regulator-Add-a-driver-for-the-MT6369-vibrator-LDO.patch
+	0082-arm64-dts-mediatek-mt6858-Add-SPMI-P-and-the-MT6369.patch
+	0083-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-vibra.patch
+	0084-dt-bindings-display-mediatek-dsc-Add-MT8196-compatib.patch
+	0085-drm-mediatek-Implement-Display-Stream-Compression-su.patch
+	0086-drm-mediatek-mtk_dsi-Enable-interrupt-at-component-b.patch
+	0087-drm-mediatek-mtk_dsi-Enable-PM-Runtime-on-probe.patch
+	0088-dt-bindings-phy-mediatek-dsi-phy-Add-MT6858.patch
+	0089-phy-mediatek-mipi-dsi-Add-MT6858-support.patch
+	0090-dt-bindings-display-panel-Add-Visionox-VTDR6126.patch
+	0091-drm-panel-Add-Visionox-VTDR6126-panel-driver.patch
+	0092-dt-bindings-display-mediatek-dsc-Add-MT6858.patch
+	0093-drm-mediatek-Set-up-the-DSC-when-the-DSI-ends-the-pa.patch
+	0094-drm-mediatek-mtk_dsi-Support-DSC-in-video-mode.patch
+	0095-drm-mediatek-Add-the-MT6858-main-display-path.patch
+	0096-dt-bindings-display-mediatek-dsi-Add-MT6858.patch
+	0097-dt-bindings-display-mediatek-ovl-2l-Add-MT6858.patch
+	0098-drm-mediatek-mtk_dsi-Add-MT6858-support.patch
+	0099-arm64-dts-mediatek-mt6858-Add-the-display-engines.patch
+	0100-soc-mediatek-mutex-Start-from-an-empty-mutex-at-prep.patch
+	0101-soc-mediatek-mt6858-mmsys-Disconnect-the-unused-OVL_.patch
+	0102-drm-mediatek-dsc-Make-the-GCE-client-register-option.patch
+	0103-arm64-configs-mt6858-Build-in-the-CMDQ-helper.patch
+	0104-arm64-configs-mt6858-Build-in-mediatek-drm-and-the-M.patch
+	0105-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-di.patch
+	0106-regulator-mt6369-Include-of.h-for-of_match_ptr.patch
+	0107-dt-bindings-mailbox-mediatek-mt8196-gpueb-mbox-Add-M.patch
+	0108-mailbox-mtk-gpueb-Add-the-MT6858-GPUEB-mailbox.patch
+	0109-dt-bindings-power-mediatek-mt8196-gpufreq-Add-MT6858.patch
+	0110-pmdomain-mediatek-mtk-mfg-Add-MT6858-support.patch
+	0111-dt-bindings-gpu-mali-valhall-csf-Add-MediaTek-MT6858.patch
+	0112-drm-panthor-Add-the-MediaTek-MT6858-compatible.patch
+	0113-arm64-dts-mediatek-mt6858-Add-the-GPU.patch
+	0114-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-GP.patch
+	0115-arm64-configs-mt6858-Build-in-Panthor-and-the-GPUEB-.patch
+	0116-arm64-dts-mediatek-mt6858-jolla-jp2601-Disable-the-P.patch
+	0117-drm-panthor-Drop-the-MediaTek-MT6858-compatible.patch
+	0118-mfd-mtk-spmi-pmic-Log-the-ID-registers-on-an-unexpec.patch
+	0119-drm-mediatek-dsc-Fix-the-picture-group-width-height-.patch
+	0120-drm-mediatek-dsc-Add-MT6858-settings.patch
+	0121-drm-mediatek-Find-the-MT6858-display-mutex.patch
+	0122-phy-mediatek-mipi-dsi-mt6858-Put-the-clock-lane-in-c.patch
+	0123-drm-panel-visionox-vtdr6126-Use-sync-pulses-and-EoT-.patch
+	0124-phy-mediatek-mipi-dsi-mt6858-Stop-a-running-PLL-befo.patch
+	0125-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-Visio.patch
+	0126-arm64-configs-mt6858-Load-zstd-compressed-firmware.patch
+	0127-Revert-spmi-mtk-pmif-Allow-a-bus-without-RCS-interru.patch
+	0128-Revert-dt-bindings-spmi-mediatek-mt8196-spmi-Allow-a.patch
+	0129-arm64-dts-mediatek-mt6858-Reach-the-MT6369-through-S.patch
+	0130-spmi-mtk-pmif-Clear-the-RCS-flags-of-SIDs-without-a-.patch
+	0131-drm-mediatek-dsc-Parenthesize-the-PPS-register-index.patch
+	0132-drm-mediatek-mtk_dsi-Fix-the-fractional-DSC-bits-per.patch
+	0133-drm-mediatek-dsc-Write-the-last-RC-range-parameter-s.patch
+	0134-drm-mediatek-Clear-the-background-input-of-the-other.patch
+	0135-regulator-mt6369-Add-the-SD-card-LDOs.patch
+	0136-dt-bindings-mmc-mtk-sd-Add-MT6858.patch
+	0137-mmc-mtk-sd-Add-support-for-the-MT6858.patch
+	0138-arm64-dts-mediatek-mt6858-Add-MSDC1.patch
+	0139-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-micro.patch
+	0140-drm-mediatek-dsc-Program-the-RC-model-size-and-every.patch
+	0141-arm64-dts-mediatek-mt6858-jolla-jp2601-Fix-the-micro.patch
+	0142-drm-mediatek-mtk_dsi-Start-in-command-mode-at-power-.patch
+	0143-Revert-drm-mediatek-mtk_dsi-Enable-interrupt-at-comp.patch
+	0144-drm-mediatek-mtk_dsi-Stop-a-bootloader-video-stream-.patch
+	0145-mfd-mtk-spmi-pmic-Clear-the-RCS-done-flag-after-comp.patch
+	0146-drm-mediatek-mtk_dsi-Request-the-interrupt-before-re.patch
+	0147-drm-mediatek-mtk_dsi-Send-MT6858-DSC-video-as-compre.patch
+	0148-drm-mediatek-mtk_dsi-Program-MT6858-DSI0-like-the-bo.patch
+	0149-DEBUG-drm-mediatek-mtk_dsi-Log-the-DSI-state-at-each.patch
+	0150-DEBUG-mfd-mtk-spmi-pmic-Log-RCS_IRQ_DONE-around-the-.patch
+	0151-arm64-configs-mt6858-Reserve-128-MiB-of-CMA-for-scan.patch
+	0152-soc-mediatek-mtk-mutex-Add-the-MT6858-DSI0-as-a-mute.patch
+	0153-mfd-mtk-spmi-pmic-Complete-an-RCS-request-lost-durin.patch
+	0154-DEBUG-drm-panel-visionox-vtdr6126-Make-the-refresh-r.patch
+	0155-drm-panel-visionox-vtdr6126-Exit-sleep-in-enable-wit.patch
+	0156-DEBUG-drm-panel-visionox-vtdr6126-Read-the-panel-sta.patch
+	0157-Revert-DEBUG-mfd-mtk-spmi-pmic-Log-RCS_IRQ_DONE-arou.patch
+	0158-arm64-dts-mediatek-mt6858-jolla-jp2601-Drop-the-seco.patch
+	0159-DEBUG-drm-panel-visionox-vtdr6126-Optionally-keep-th.patch
+	0160-drm-mediatek-mtk_dsi-Use-the-bootloader-s-MT6858-lan.patch
+	0161-Revert-DEBUG-drm-panel-visionox-vtdr6126-Optionally-.patch
+	0162-Revert-DEBUG-drm-panel-visionox-vtdr6126-Read-the-pa.patch
+	0163-Revert-DEBUG-drm-panel-visionox-vtdr6126-Make-the-re.patch
+	0164-Revert-DEBUG-drm-mediatek-mtk_dsi-Log-the-DSI-state-.patch
+	0165-drm-panel-visionox-vtdr6126-Default-to-90-Hz.patch
+	0166-drm-mediatek-mtk_dsi-Refuse-transfers-while-the-DSI-.patch
+	0167-drm-panel-visionox-vtdr6126-Send-the-brightness-only.patch
+	0168-drm-panel-visionox-vtdr6126-Power-cycle-the-panel-be.patch
+	0169-regulator-mt6369-Add-the-CONNSYS-3.3-V-LDOs.patch
+	0170-arm64-dts-mediatek-mt6858-Add-the-CONN-power-domain.patch
+	0171-arm64-configs-mt6858-Build-in-the-MT6363-regulators.patch
+	0172-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-CONNS.patch
+	0173-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-CONN.patch
+	0174-ASoC-dt-bindings-awinic-aw88395-Add-AW88271.patch
+	0175-ASoC-codecs-aw88081-Add-AW88271-support.patch
+	0176-arm64-dts-mediatek-mt6858-Add-the-audio-power-domain.patch
+	0177-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-speak.patch
+	0178-arm64-dts-mediatek-mt6858-Add-the-MT6685.patch
+	0179-dt-bindings-iio-light-stk33xx-Add-STK3A5X.patch
+	0180-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-motio.patch
+	0181-arm64-configs-mt6858-Add-the-sensor-drivers.patch
+	0182-iio-light-stk3310-Add-support-for-the-STK3A5X.patch
+	0183-arm64-dts-mediatek-mt6858-jolla-jp2601-Orient-the-IM.patch
+	0184-arm64-dts-mediatek-mt6858-jolla-jp2601-Raise-the-pro.patch
+	0185-rust-bindgen-Keep-the-alignment-of-an-empty-sched_st.patch
+	0186-rust_binder-Look-up-freeze-targets-in-the-caller-s-p.patch
+	0187-arm64-dts-mediatek-mt6858-Add-the-CPU-performance-co.patch
+	0188-arm64-configs-mt6858-Build-in-the-CPU-frequency-driv.patch
+	0189-arm64-dts-mediatek-mt6858-Add-the-memory-mapped-time.patch
+	0190-arm64-dts-mediatek-mt6858-Add-the-CPU-idle-states.patch
+	0191-arm64-dts-mediatek-mt6858-jolla-jp2601-Make-a-crash-.patch
+	0192-arm64-dts-mediatek-mt6858-jolla-jp2601-Leave-LK-s-lo.patch
+	0193-arm64-configs-mt6858-Use-transparent-huge-pages-only.patch
+	0194-arm64-configs-mt6858-Add-the-LZ4-and-zstd-backends-t.patch
+	0195-rtc-mt6397-Add-support-for-the-MT6685.patch
+	0196-arm64-dts-mediatek-mt6858-Add-the-MT6685-RTC.patch
+	0197-arm64-configs-mt6858-Build-in-the-PMIC-RTC-driver.patch
+	0198-dt-bindings-clock-Add-the-MediaTek-MT6685-clock-buff.patch
+	0199-dt-bindings-mfd-mediatek-mt6363-Add-the-MT6685.patch
+	0200-mfd-mtk-spmi-pmic-Add-the-MT6685.patch
+	0201-clk-mediatek-Add-the-MT6685-clock-buffer-driver.patch
+	0202-arm64-dts-mediatek-mt6858-Describe-the-MT6685-clock-.patch
+	0203-spmi-mtk-pmif-Split-transfers-into-commands-of-up-to.patch
+	0204-spmi-mtk-pmif-Move-at-most-2-bytes-per-command-on-th.patch
+	0205-mfd-mtk-spmi-pmic-Read-the-MT6685-chip-ID-at-0x0b-li.patch
+	0206-arm64-dts-mediatek-mt6858-Give-the-AFE-its-topckgen.patch
+	0207-dt-bindings-thermal-mediatek-Add-the-MT6858-LVTS-con.patch
+	0208-thermal-drivers-mediatek-lvts-Support-controllers-th.patch
+	0209-thermal-drivers-mediatek-lvts-Add-the-MT6858.patch
+	0210-arm64-dts-mediatek-mt6858-Add-the-LVTS-sensors-and-t.patch
+	0211-arm64-configs-mt6858-Build-in-the-LVTS-thermal-drive.patch
+	0212-arm64-dts-mediatek-mt6858-Poll-the-thermal-zones-les.patch
+	0213-thermal-drivers-mediatek-lvts-Poll-a-firmware-run-do.patch
+	0214-arm64-dts-mediatek-mt6858-Let-the-LVTS-driver-poll-t.patch
+	0215-ASoC-codecs-aw88395-lib-Accept-register-only-multi-b.patch
+	0216-ASoC-dt-bindings-Add-the-MediaTek-MT6858-AFE.patch
+	0217-ASoC-mediatek-Add-the-MT6858-AFE-platform-driver.patch
+	0218-ASoC-codecs-Add-an-MT6369-codec-driver-uplink.patch
+	0219-ASoC-mediatek-mt6858-Add-the-MT6858-MT6369-machine-d.patch
+	0220-arm64-dts-mediatek-mt6858-jolla-jp2601-Release-the-I.patch
+	0221-ASoC-mediatek-mt6858-mt6369-Set-the-MTKAIF-protocol-.patch
+	0222-ASoC-codecs-mt6369-Add-the-MTKAIF-calibration-helper.patch
+	0223-ASoC-dt-bindings-mediatek-mt6858-afe-pcm-Add-the-top.patch
+	0224-ASoC-mediatek-mt6858-Look-up-the-topckgen.patch
+	0225-ASoC-mediatek-mt6858-mt6369-Calibrate-the-MTKAIF-pha.patch
+	0226-ASoC-mediatek-mt6858-Balance-the-clocks-on-removal.patch
+	0227-ASoC-mediatek-mt6858-Ungate-the-UL0-timing-clock-for.patch
+	0228-clk-mediatek-mt6685-Take-XO_BBCK5-under-register-con.patch
+	0229-ASoC-dt-bindings-Add-the-MediaTek-MT6369-codec.patch
+	0230-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-MT636.patch
+	0231-arm64-configs-mt6858-Add-the-audio-drivers.patch
+	0232-dt-bindings-leds-Add-the-Awinic-AW36515-flash-LED-dr.patch
+	0233-leds-flash-Add-a-driver-for-the-Awinic-AW36515.patch
+	0234-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-flash.patch
+	0235-arm64-configs-mt6858-Add-the-AW36515-flash-LED-drive.patch
+	0236-power-supply-mt6720-battery-Report-100-at-the-charge.patch
+	0237-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+	0238-dt-bindings-net-nfc-st-st-nci-Add-ST21NFCD.patch
+	0239-nfc-st-nci-i2c-Enable-an-optional-reference-clock.patch
+	0240-nfc-st-nci-Add-support-for-the-ST21NFCD.patch
+	0241-clk-mediatek-mt6685-Add-XO_BBCK4.patch
+	0242-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+	0243-arm64-configs-mt6858-Add-the-ST21NFCD-NFC-driver.patch
+	0244-iio-magnetometer-mmc5633-Report-the-zero-field-offse.patch
+	0245-power-supply-mt6720-battery-Report-the-battery-s-hea.patch
+	0246-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-the-batt.patch
+	0247-arm64-dts-mediatek-mt6858-jolla-jp2601-Detect-the-mi.patch
+	0248-power-supply-mt6720-battery-Import-the-IIO-consumer-.patch
+	0249-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-MD1-its-.patch
+	0250-arm64-configs-mt6858-Turn-lockups-and-RCU-stalls-int.patch
+	0251-arm64-configs-mt6858-Make-the-soft-lockup-panic-nume.patch
+	0252-arm64-dts-mediatek-mt6858-Give-the-MM_INFRA-and-DIS0.patch
+	0253-clk-mediatek-mt6858-Keep-the-bootloader-s-clocks-for.patch
+	0254-dt-bindings-clock-mediatek-Add-the-MT6858-camsys_mai.patch
+	0255-clk-mediatek-Add-the-MT6858-camsys_main-clock-driver.patch
+	0256-dt-bindings-regulator-Add-the-Dioo-DIO8018-camera-PM.patch
+	0257-regulator-Add-a-driver-for-the-Dioo-DIO8018-camera-P.patch
+	0258-arm64-dts-mediatek-mt6858-Add-the-camsys-clocks-and-.patch
+	0259-arm64-configs-mt6858-Add-the-camsys-clocks-DIO8018-a.patch
+	0260-ASoC-codecs-aw88081-Clear-the-AW88271-s-LPC-bit-befo.patch
+	0261-dt-bindings-vendor-prefixes-Add-Halo-Microelectronic.patch
+	0262-dt-bindings-usb-fcs-fsa4480-Add-the-Halo-HL5280.patch
+	0263-dt-bindings-usb-mediatek-mtk-xhci-Add-MT6858.patch
+	0264-dt-bindings-usb-Add-the-MediaTek-MT6720-port-control.patch
+	0265-mfd-mt6720-Add-a-regmap-for-the-port-controller.patch
+	0266-usb-typec-tcpci_mt6720-Add-a-driver-for-the-MediaTek.patch
+	0267-arm64-configs-mt6858-Add-the-MT6720-Type-C-driver.patch
+	0268-power-supply-mt6720-charger-Add-the-OTG-VBUS-regulat.patch
+	0269-usb-mtu3-Set-the-PHYs-mode-on-role-switches.patch
+	0270-arm64-dts-mediatek-mt6858-Add-the-xHCI-host-under-th.patch
+	0271-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+	0272-ASoC-codecs-mt6369-Add-the-headphone-downlink.patch
+	0273-pmdomain-mediatek-mtk-mfg-Wait-for-each-EB-answer-in.patch
+	0274-media-dt-bindings-Add-the-Sony-IMX616-image-sensor.patch
+	0275-media-i2c-Add-a-driver-for-the-Sony-IMX616.patch
+	0276-media-dt-bindings-Add-the-Sony-IMX766-image-sensor.patch
+	0277-media-i2c-Add-a-driver-for-the-Sony-IMX766.patch
+	0278-arm64-configs-mt6858-Add-the-IMX616-and-IMX766-senso.patch
+	0279-clk-mediatek-mt6858-cam-Drop-runtime-PM.patch
+	0280-arm64-dts-mediatek-mt6858-Give-CAM_MAIN-the-camsys-g.patch
+	0281-dt-bindings-clock-mediatek-Drop-the-MT6858-camsys_ma.patch
+	0282-dt-bindings-memory-mediatek-Add-the-MT6858-SMI.patch
+	0283-memory-mtk-smi-Add-the-MT6858-larbs.patch
+	0284-dt-bindings-iommu-mediatek-Add-the-MT6858-MM-IOMMU.patch
+	0285-iommu-mediatek-Add-the-MT6858-MM-IOMMU.patch
+	0286-arm64-dts-mediatek-mt6858-Add-the-camera-SMI-path-an.patch
+	0287-iommu-mediatek-Keep-the-GenieZone-hyp-MMU-in-sync-on.patch
+	0288-mailbox-mtk-gpueb-Clear-the-RX-state-before-passing-.patch
+	0289-pmdomain-mediatek-mt6858-Poll-the-SUBx-bus-protectio.patch
+	0290-clk-mediatek-mt6858-cam-Keep-the-unused-clock-sweep-off.patch
+	0291-iio-light-stk3310-Give-the-STK3A5X-its-own-illuminan.patch
+	0292-drm-mediatek-ovl-Address-34-bits-on-the-MT6858.patch
+	0294-media-i2c-imx766-Add-the-4x4-binned-2048x1536-mode.patch
+	0295-media-i2c-imx766-Fix-the-analogue-gain-range.patch
+	0296-media-i2c-imx214-Give-each-mode-its-line-length-and-.patch
+	0297-media-i2c-imx214-Report-each-mode-s-analogue-crop.patch
+	0298-media-i2c-imx214-Add-the-4208x3120-and-binned-2104x1.patch
+	0299-dt-bindings-media-i2c-dw9719-Add-the-DW9800W.patch
+	0300-arm64-configs-mt6858-Enable-the-DW9714-and-DW9719-le.patch
+	0301-dt-bindings-media-i2c-dongwoon-dw9714-Add-the-I-O-pu.patch
+	0302-media-i2c-dw9714-Power-the-I-O-pull-up-supply.patch
+	0303-nfc-st-nci-Take-the-ST21NFCD-s-firmware-trace-notifi.patch
+	0304-ASoC-mediatek-mt6858-Add-the-MD1-speech-path.patch
+	0305-ASoC-codecs-aw88081-Follow-the-stream-s-sample-rate-.patch
+	0310-regulator-mt6369-Add-the-fingerprint-sensor-LDO.patch
+	0311-dt-bindings-clock-mediatek-Add-the-MT6858-vdecsys-an.patch
+	0312-clk-mediatek-Add-the-MT6858-vdecsys-and-vencsys-cloc.patch
+	0313-clk-mediatek-Keep-the-clock-description-for-removal.patch
+	0314-arm64-dts-mediatek-mt6858-Add-the-video-codec-domain.patch
+	0315-dt-bindings-misc-Add-the-Goodix-GF3956-fingerprint-s.patch
+	0316-spi-spidev-Add-the-Goodix-GF3956-fingerprint-sensor.patch
+	0317-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-finge.patch
+	0318-arm64-dts-mediatek-mt6858-jolla-jp2601-The-earpiece-.patch
+	0319-iommu-mediatek-mt6858-Give-the-VCP-its-own-IOVA-regi.patch
+	0320-iommu-mediatek-Share-the-MT6858-VCP-s-region-with-th.patch
+	0321-dt-bindings-mailbox-mediatek-mt8196-vcp-mbox-Add-MT6.patch
+	0322-dt-bindings-remoteproc-Add-the-MediaTek-MT6858-VCP.patch
+	0323-remoteproc-mediatek-Add-the-MT6858-VCP-driver.patch
+	0324-arm64-dts-mediatek-mt6858-Add-the-VCP-and-its-mailbo.patch
+	0325-arm64-configs-mt6858-Enable-the-VCP-and-the-video-co.patch
+	0326-media-v4l2-Add-the-MediaTek-MT21S-pixel-format.patch
+	0327-media-mediatek-vcodec-Refuse-a-second-stop-while-dra.patch
+	0328-media-mediatek-vcodec-Add-the-VCP-firmware-interface.patch
+	0329-media-mediatek-vcodec-Decode-on-the-MT6858-VCP-firmw.patch
+	0330-media-mediatek-vcodec-Map-the-VCP-firmware-s-bitstre.patch
+	0331-dt-bindings-media-Add-the-MediaTek-MT6858-video-deco.patch
+	0332-arm64-dts-mediatek-mt6858-Add-the-video-decoder.patch
+	0333-arm64-dts-mediatek-mt6858-jolla-jp2601-Take-the-card.patch
+	0334-power-supply-mt6720-battery-Read-the-ADCs-once-per-b.patch
+	0335-power-supply-mt6720-battery-Report-current-and-charg.patch
+	0336-dt-bindings-mmc-mtk-sd-Add-the-MT6858-bus-clock-gate.patch
+	0337-clk-mediatek-mt6858-Let-MSDC1-s-host-and-bus-gates-t.patch
+	0338-arm64-dts-mediatek-mt6858-Give-MSDC1-its-host-and-bu.patch
+	0339-scsi-ufs-mediatek-Power-the-M-PHY-through-its-guarde.patch
+	0340-pmdomain-mediatek-mtk-mfg-Check-that-MT6858-s-EB-is-.patch
+	0341-drm-panthor-Power-the-cores-off-before-the-L2-on-a-f.patch
+	0342-leds-aw2013-Breathe-the-AW2023-through-hw_pattern.patch
+	0343-arm64-configs-mt6858-Add-the-LED-pattern-trigger.patch
+	0344-dt-bindings-input-touchscreen-hynitron-cst66xx-Add-t.patch
+	0345-Input-hynitron-cst66xx-Power-down-with-the-panel.patch
+	0346-arm64-dts-mediatek-mt6858-jolla-jp2601-Power-the-tou.patch
+	0347-dt-bindings-remoteproc-mediatek-mt6858-vcp-Add-the-p.patch
+	0348-remoteproc-mediatek-vcp-Vote-for-the-display-only-wh.patch
+	0349-arm64-dts-mediatek-mt6858-jolla-jp2601-Vote-for-the-.patch
+	0350-drm-panthor-Read-back-before-the-GPU-loses-power-on-s.patch
+	0351-iio-adc-mt6359-auxadc-Scale-readings-by-the-ADC-s-re.patch
+	0352-dt-bindings-iio-adc-mediatek-mt6363-auxadc-Add-the-V.patch
+	0353-dt-bindings-iio-adc-mediatek-mt6359-auxadc-Allow-reg.patch
+	0354-iio-adc-mt6359-auxadc-Add-the-MT6363-s-VIN-inputs-wi.patch
+	0355-arm64-dts-mediatek-mt6858-Add-I2C0.patch
+	0356-arm64-dts-mediatek-mt6858-Add-the-MT6363-AUXADC.patch
+	0357-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-The-Other.patch
+	0358-dt-bindings-clock-mediatek-Add-the-MT6858-camsys_raw.patch
+	0359-clk-mediatek-mt6858-cam-Add-the-camsys_rawa-and-cams.patch
+	0360-iommu-mediatek-mt6858-Keep-the-raw-camera-pipes-belo.patch
+	0361-arm64-dts-mediatek-mt6858-Add-the-raw-camera-pipes-c.patch
+	0362-iio-adc-mt6359-auxadc-Fix-the-MT6363-s-result-regist.patch
+	0363-arm64-dts-mediatek-mt6858-jolla-jp2601-Let-the-TOH-b.patch
+	0364-remoteproc-mediatek-vcp-Let-clients-vote-for-their-M.patch
+	0365-media-mediatek-vcodec-Let-a-platform-set-the-encoder.patch
+	0366-media-mediatek-vcodec-Give-the-encoder-s-default-OUT.patch
+	0367-media-mediatek-vcodec-Signal-the-end-of-the-encoder-.patch
+	0368-media-mediatek-vcodec-Set-the-encoder-up-at-stream-o.patch
+	0369-media-mediatek-vcodec-Number-the-encoder-s-buffers-a.patch
+	0370-media-mediatek-vcodec-End-an-encoder-stream-stopped-.patch
+	0371-dt-bindings-media-Add-the-MediaTek-MT6858-video-enco.patch
+	0372-media-mediatek-vcodec-Encode-on-the-MT6858-VCP-firmw.patch
+	0373-arm64-dts-mediatek-mt6858-Add-the-video-encoder.patch
+	0374-media-mediatek-vcodec-Default-the-encoder-to-a-joine.patch
+	0375-media-mediatek-vcodec-Size-encoder-CAPTURE-buffers-f.patch
+	0376-media-mediatek-vcodec-Fix-the-encoder-s-default-fram.patch
+	0377-media-mediatek-vcodec-Offer-no-USERPTR-on-the-VCP-en.patch
+	0378-nfc-nci-Add-a-raw-device-for-userspace-NCI-stacks.patch
+	0379-media-mediatek-vcodec-Size-the-decoder-s-bitstream-b.patch
+	0380-media-mediatek-vcodec-Tell-the-VCP-firmware-which-co.patch
+	0381-media-mediatek-vcodec-Offer-the-coded-formats-and-si.patch
+	0382-arm64-dts-mediatek-mt6858-jolla-jp2601-Move-ramoops-.patch
+	0383-power-supply-mt6720-battery-Count-the-charge-with-th.patch
+	0384-dt-bindings-mfd-mediatek-mt6720-Require-the-charger-.patch
+	0385-power-supply-mt6720-charger-Poll-the-temperature-onl.patch
+	0386-pmdomain-mediatek-mtk-mfg-Keep-the-CPUs-awake-while-.patch
+	0387-pmdomain-mediatek-mtk-mfg-Take-the-GPU-as-off-when-t.patch
+	0388-pmdomain-mediatek-Take-over-a-default-off-domain-the.patch
+	0389-dt-bindings-remoteproc-mediatek-mt6858-vcp-Add-the-c.patch
+	0390-arm64-dts-mediatek-mt6858-Give-the-VCP-its-configura.patch
+	0391-remoteproc-mtk_vcp-Count-the-VCP-s-users.patch
+	0392-media-mediatek-vcodec-Hold-the-VCP-while-a-codec-ins.patch
+	0393-remoteproc-mtk_vcp-Halt-the-VCP-while-nothing-uses-i.patch
+	0394-dt-bindings-soc-mediatek-mutex-Add-MT6858-s-display-.patch
+	0395-soc-mediatek-mtk-mutex-Take-all-the-clocks-the-DT-gi.patch
+	0396-soc-mediatek-mtk-mutex-Enable-runtime-PM.patch
+	0397-soc-mediatek-mtk-mmsys-Enable-runtime-PM-in-a-power-.patch
+	0398-clk-mediatek-mt6858-mm-Power-the-display-domain-to-r.patch
+	0399-memory-mtk-smi-Set-up-a-larb-that-no-IOMMU-binds.patch
+	0400-memory-mtk-smi-Restore-the-MT6858-display-larbs-as-t.patch
+	0401-dt-bindings-display-mediatek-ovl-2l-Add-mediatek-lar.patch
+	0402-drm-mediatek-Link-the-DRM-device-to-its-components-S.patch
+	0403-arm64-dts-mediatek-mt6858-Describe-the-display-s-SMI.patch
+	0404-iommu-mediatek-Have-TF-A-save-and-restore-the-MT6858.patch
+	0405-pmdomain-mediatek-Undo-the-power-off-steps-when-a-po.patch
+	0406-clk-mediatek-gate-Add-ops-for-a-set-clr-gate-that-on.patch
+	0407-clk-mediatek-mt6858-mm-Let-only-the-display-domain-c.patch
+	0409-of-property-Don-t-make-a-simple-framebuffer-wait-for.patch
+	0410-dt-bindings-display-panel-visionox-vtdr6126-Allow-th.patch
+	0411-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-the-boot.patch
+	0412-soc-mediatek-mtk-mmsys-Restore-the-MT6858-set.patch
+	0413-pmdomain-mediatek-Let-a-domain-wait-for-its-f.patch
+	0414-pmdomain-mediatek-Open-a-domain-s-SMI-clocks-.patch
+	0415-dt-bindings-mfd-syscon-Add-MT6858-MDPSYS.patch
+	0416-dt-bindings-power-mediatek-Add-MMSYS-and-MDPS.patch
+	0417-pmdomain-mediatek-mt6858-Power-the-display-do.patch
+	0418-arm64-dts-mediatek-mt6858-Give-the-power-cont.patch
+	marathon.config
+"
+builddir="$srcdir/linux-$_commit"
+
+unpack() {
+	tar -C "$srcdir" -xzf "$SRCDEST/linux-$_commit.tar.gz"
+	tar -C "$srcdir" -xzf "$SRCDEST/kernel_xiaomi_tanzanite-mediatek_modules-$_conn.tar.gz" \
+		"kernel_xiaomi_tanzanite-mediatek_modules-$_conn/connectivity"
+	tar -C "$srcdir" -xzf "$SRCDEST/kernel_xiaomi_tanzanite-modules-$_devmods.tar.gz" \
+		"kernel_xiaomi_tanzanite-modules-$_devmods/drivers/misc/mediatek/connectivity"
+	local m=android_kernel_modules_and_devicetree_oppo_mt6993-$_eccci/kernel/kernel_device_modules-6.12/drivers/misc/mediatek
+	tar -C "$srcdir" -xzf "$SRCDEST/android_kernel_modules_and_devicetree_oppo_mt6993-$_eccci.tar.gz" \
+		"$m/eccci" "$m/ccci_util" "$m/ccmni" "$m/include/mt-plat" "$m/conn_md/include"
+}
+
+prepare() {
+	default_prepare
+	cp "$srcdir/marathon.config" arch/arm64/configs/marathon.config
+	make ARCH=arm64 LLVM=1 defconfig mt6858.config marathon.config
+	# A fragment line the config dropped is a dependency it lacks.
+	local line missing=
+	while read -r line; do
+		case $line in CONFIG_*=*) ;; *) continue ;; esac
+		grep -qxF "$line" .config || missing="$missing $line"
+	done < "$srcdir/marathon.config"
+	[ -z "$missing" ] || { error "not in .config:$missing"; return 1; }
+}
+
+_dtbs() {
+	local d
+	for d in arch/arm64/boot/dts/mediatek/mt6858-*.dts; do
+		echo "mediatek/$(basename "$d" .dts).dtb"
+	done
+}
+
+build() {
+	unset LDFLAGS
+	export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH")"
+	make ARCH=arm64 LLVM=1 DTC_FLAGS=-@ Image vmlinuz.efi modules $(_dtbs)
+	[ "$(cat include/config/kernel.release)" = "$_release" ]
+	JOBS="${JOBS:-2}" sh "$startdir/modules/build.sh" "$builddir" "$builddir" \
+		"$srcdir/kernel_xiaomi_tanzanite-mediatek_modules-$_conn" \
+		"$srcdir/kernel_xiaomi_tanzanite-modules-$_devmods" "$srcdir/connsys" \
+		"$srcdir/android_kernel_modules_and_devicetree_oppo_mt6993-$_eccci/kernel/kernel_device_modules-6.12/drivers/misc/mediatek"
+}
+
+package() {
+	make ARCH=arm64 LLVM=1 INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 modules_install
+	rm -f "$pkgdir"/usr/lib/modules/$_release/build
+	install -Dm644 arch/arm64/boot/vmlinuz.efi "$pkgdir"/boot/linux.efi
+	install -Dm644 arch/arm64/boot/Image "$pkgdir"/boot/vmlinuz
+	install -Dm644 arch/arm64/boot/Image "$pkgdir"/usr/lib/modules/$_release/vmlinuz
+	local dtb
+	for dtb in $(_dtbs); do
+		install -Dm644 "arch/arm64/boot/dts/$dtb" "$pkgdir/boot/dtbs/$dtb"
+	done
+	install -Dm644 include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/mt6858/kernel.release
+}
+
+_connsys() {
+	pkgdesc="MediaTek MT6858 CONNSYS (Wi-Fi, Bluetooth, GNSS) drivers for linux-mt6858"
+	depends="kmod $pkgname=$pkgver-r$pkgrel"
+	local m
+	for m in "$srcdir"/connsys/modules/*.ko; do
+		install -Dm644 "$m" "$subpkgdir/usr/lib/modules/$_release/extra/mt6858-connsys/${m##*/}"
+	done
+}
+
+_modem() {
+	pkgdesc="MediaTek MT6858 ECCCI (MD1 modem) drivers for linux-mt6858"
+	depends="kmod $pkgname=$pkgver-r$pkgrel"
+	local m n=0
+	for m in "$srcdir"/connsys/modem/*.ko; do
+		install -Dm644 "$m" "$subpkgdir/usr/lib/modules/$_release/extra/mt6858-modem/${m##*/}"
+		n=$((n + 1))
+	done
+	# ccci_util_lib, ccmni, ccci_auxadc, ccci_md_all, ccci_ccif, ccci_dpmaif
+	[ "$n" = 6 ]
+}
+
+_camera() {
+	pkgdesc="MediaTek MT6858 camera drivers (SENINF, CAMSV, CSI PHY, the CAM_A raw pipe) and the JP2601 camera overlay for linux-mt6858"
+	depends="kmod $pkgname=$pkgver-r$pkgrel"
+	local m n=0
+	for m in "$srcdir"/connsys/camera/*.ko; do
+		install -Dm644 "$m" "$subpkgdir/usr/lib/modules/$_release/extra/mt6858-camera/${m##*/}"
+		n=$((n + 1))
+	done
+	# mtk-seninf6s, mtk-camsv6s, phy-mtk-mipi-csi-2-1, mtk-isp6s-p1, jp2601-cam-dt
+	[ "$n" = 5 ]
+	install -Dm644 "$srcdir/connsys/camera/jp2601-camera.dtbo" \
+		"$subpkgdir/usr/lib/firmware/jp2601-camera.dtbo"
+}
+
+sha512sums="
+f2bc059644b6199343e6c2667e10f1e17dac3fef8f59227af3a2d3c332ef22417eb883aea7225edef1edcb87a3fec589578e067c5d870f55269f602303221098  linux-4dce97c6c265544342e716e62fd24bbb232590c5.tar.gz
+cf56e889525f6d9d0b753b370b17a2417c168a67bb48475f18167f157e3867ed5f7bfbfbfd1791a628c1192df6dbffbeb7ee74ced2c8defe91e25c5cbe4e396b  kernel_xiaomi_tanzanite-mediatek_modules-9fe8054b021c59e1abfc9c8ca52a9e6c19156749.tar.gz
+4e30570d16ab00055a8664a8a4b76a03c66ebd5c60c42d135a790b4802e622ab9d7049ca954da2457f6c54e83abb8036e8c9e4b24c7d694c2a2351fd2871d3fd  kernel_xiaomi_tanzanite-modules-a7f9e9efa1ec7e31dd8aade57716cd61ae50da1a.tar.gz
+a7650aa5da31a79a3cdeb93a9f8b7bb8b2c6170a2eac5eac91560bd9fd49ebf2aab340ed95e9e57dbcd263ec3e9486d6ffb9067dce24e26eacc2833f8705dff4  android_kernel_modules_and_devicetree_oppo_mt6993-4d505a4292dab3176a45fec66dc85debc362e24c.tar.gz
+13922cc76ea944e1e98fe389ad74af03ea712f3a7cdaf088ff8ae4e49dd5d5e200a39fa8755f1db803805c48651f02fc1bf90edb6aafd3a55cd0971f8c3b271a  0001-dt-bindings-vendor-prefixes-Add-Jolla-Mobile-Ltd.patch
+e7c952007001480cedbc3d9c8ce74d8baa6934e1736008cac2d57aa6659a4354e60db6179346221476a3463ae562046ad7900b178223a220ce8a7ca4e38b0957  0002-dt-bindings-arm-mediatek-Add-Jolla-Phone-JP2601.patch
+f11cca2626c0505b4b7e9b958433cc5265e448952cfeb79fb9b966779ac1a01df28b0a30914346f780eabd01bb7eb593a8eeaedc0b63f076caa6a43692685df0  0003-dt-bindings-mfd-syscon-Add-MT6858-bus-protection-blo.patch
+1b926b11ff0896d680d0680b40ab62ce555dcc330ffb48748b6a17b8c59134602d404b01745095ce92b7f07036355065bd440d05dd9d749f4559094e69314cb0  0004-dt-bindings-mfd-mediatek-mt8195-scpsys-Add-MT6858.patch
+53802286a9008f31e6adc1d3f39332ee62788bdbc8bd70b3508002ba8601204a5fcf22fde311a8ae30a115ee8cf505477e9775c6ae153dd4f02e6d2682cfeb98  0005-dt-bindings-serial-mediatek-uart-Add-MT6858.patch
+d6e88bc46118292ee09e9a9f6f0798de22e2c5037166286fae5204177ea84398f965ec5900aee894358720bc0dd3fe6a9ad61d42f6f323a1cab33bd899e7a9d3  0006-dt-bindings-watchdog-mediatek-mtk-wdt-Add-MT6858.patch
+b49124278db6284bda579d611288839ce61654fa1448005ef0cd215172284a93dfb49fff9f7ea071fe4c065738a1d9997040495fea3ad44425ee789290db427d  0007-dt-bindings-usb-mediatek-mtu3-Add-MT6858.patch
+d9932cb4f3a55ea648056295263ad8e8a5793c5129ff0395a09774d38a7d8a5759e08a05bcd04d63f935c47fc083a798b818ddf2ba5c494992941b905d91eb03  0008-dt-bindings-phy-mediatek-xsphy-Add-MT6858.patch
+94a3afae3b9c97f4312ae314f7fffeb6a98da643043b9f72d4bf28d8a5afed6b52674880378f5eb62c14e0b005fadf266e36f2333542a8a5d988712f6bd82f9c  0009-arm64-dts-mediatek-Add-MT6858-SoC.patch
+20e43aed7361f1f306159bcd0cf613e445f2ce577c344034a0c747da6cfbc95b5086fa6221e0cfde99827fc06653e3290a875b369d74022ce4c064c1efb95c1b  0010-arm64-dts-mediatek-mt6858-Add-UFS-and-USB-on-a-stand.patch
+030a4a5781146d5231444ea135e3afc4e229f6011116f96715d551a2b2a95b3a55e426fa27a5da75ac4b0a81642be39de63b0c24b210696d043bac214f800387  0011-arm64-dts-mediatek-Add-Jolla-Phone-JP2601.patch
+b21d77018fd530827523996b6620e81a1db0e1105dcbd40d2b6cb4132dcc949abe2b8035b6241944ec06d2f081bfcb610adcafd7f498e85f10910920f5a6c636  0012-arm64-configs-Add-an-MT6858-first-boot-fragment.patch
+fb986c4a25b9b0a9007c62ef2fc2561aac0a4b94a29dd5573ce81f2d69811b2735cef2555edf044cad8b95d3bbd049a26f5b9a10e36128232170fecfde821850  0013-arm64-configs-mt6858-Leave-KVM-out.patch
+37b68891c12e67c7afe7bc72dbb742fe83132778f098101078c587ef42a01743daa07d8a79041237289de31f108b1953b1c8f497f446bbb68370457adbe63337  0014-arm64-configs-mt6858-Add-the-16x32-console-font.patch
+81f14ff2e737eda669e459c0fb664d45093007198d8735bd09aab3cc411b36ee694cf44e80898a9001e077bb7f82f3d115c819359cfcd4034d6237cbef14c42a  0015-dt-bindings-phy-mediatek-xsphy-Add-mediatek-force-vb.patch
+da038bb845a932f0d724e0fb3d28795e8f9fc0a3473edaf28d7607b895621462c85f4db2180763fea67f1a9ba73f610b938fc3948ea68cba28bcbd47e40a51b8  0016-phy-mediatek-xsphy-Force-a-valid-B-session-in-device.patch
+44707595fdb388d2cefd3969464828e5cdf7efbad2044757b1f9170bfca100b5be032b04274a1269063a765e0ccfbcbbd02c21dac8df98aa17ab7892516761cf  0017-usb-mtu3-Put-a-device-only-controller-s-PHYs-into-de.patch
+f2725cd3b77d68b44e8c419563b56a687688e8d40dc0cf79fc634b4658c031a6f121475eaa96e11baf4db8353213c44a73a2b5cbffa4f2304d0f4a3c09abd65f  0018-arm64-dts-mediatek-mt6858-jolla-jp2601-Force-VBUS-in.patch
+de11c8c5ec4f7dcdae19b6a444c8bc3503d358e5f926189e5afb0ad0472a200ca02b90176d1745ac8251fd10b7e97be6f826d41fb2352ef024ec4381b71b04d2  0019-dt-bindings-spi-mediatek-spi-mt65xx-Add-MT6858.patch
+0e2d5e7dc5a252b4548f437f35cfe9dafd100863186e2d4f60d5400092e5843712452fbb0ccc37edc120fa36766a80cbf1030dc4e24e6a97f02db3bb9e05d752  0020-dt-bindings-input-touchscreen-Add-Hynitron-CST66xx.patch
+082846263d074c563ab52f1c31a0427f3b51334eecf16b23f150f59feb36cfd0360f3962d60675780c085dd7260626dae09e301d2aacc4eb26039b232f3e2158  0021-Input-Add-a-driver-for-Hynitron-CST66xx-SPI-touchscr.patch
+0ba14e48e8cb8edc2ce1cc6d216d9e20f8eebb3efe4787cf508039c3ee6db319b306ea2afcd5ca874986ff79d90f39a5ad20ba8c061ea9e4bfff743c8f6a0847  0022-arm64-dts-mediatek-mt6858-Add-the-SPI-controllers.patch
+93124c8ed5b979a6743a6205cd334b5c9908ab8c497a866b1f84861dc9ce159195e2a9e10fb653dfa084cd8a3e358358112033d397877f0593c98d161fa3b634  0023-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-touch.patch
+8cb14fd8f3e4a0ea68454988386c87c1c88afd9f900e7d328ea0cf6769440eafd24ad4aa09ac6754cf302ac732f109349b2ced5b39010e0173bd3f0befa42870  0024-arm64-configs-mt6858-Add-SPI-and-the-touchscreen.patch
+df19f164f1dc1191c6787f5461ef60316b2d68207aefca51a265f6a9c3c3ff520ea89d851dc71b06e8a68cdadd742705b7e4dc63a5970b32b45d58c77745b8c4  0025-clk-mediatek-pll-Add-ops-for-PLLs-the-SoC-enables-it.patch
+c3aaadc49ee8a9e69ae860d3d6d05b8eac17af6add33ff7855633a631eac228503466d56ecdddf603f91b53fabb6e0d267cbe44c568825c971a29994498feb64  0026-dt-bindings-clock-mediatek-Add-MT6858-clock-controll.patch
+8530f3c6082eac073f701427e6bfd6558a130706181bd0d0020471cd0cf05a92bf92f43348d508a5762d3e53eabf3e458dd0d075cfa917422fa0201051b1e0c3  0027-clk-mediatek-Add-MT6858-clock-drivers.patch
+ef5b5446216c58b25d1c6d19ab5883bf09cec4799cba41770b67a80bbd25e24cdaefa1d6cf6ec134da11f7bca166b64cc1f9e51125c3e698410a97e3048981c3  0028-arm64-dts-mediatek-mt6858-Add-the-clock-controllers.patch
+86beb088de2bf0a3d9cd0747ca8719c3b4e98140dab53d9d66707aa55d25ab98fd01c5d0f0351da1b512133438a2258884dad63d51ec0ffd8f186b9b7660613d  0029-dt-bindings-mfd-Add-binding-for-MediaTek-MT6363-seri.patch
+175ca82beef1901b190b93ee514b4cc45081401bfe6ea958320894b6785829168704ba13298d0ad7f35e1986f32fdfc9c814ec85297b6e9e9c0b28e4fc55d42c  0030-mfd-Add-support-for-MediaTek-SPMI-PMICs-and-MT6363-7.patch
+aab8229eea6eb327b29c01c5773070a3cc9202ad50254211ae6f2a8434da30886ae966e25d3dd9ea7d4f5eb306eaee463bea69f7d1206413ac75676562d73bc2  0031-mfd-mtk-spmi-pmic-Fix-the-interrupt-group-lookups.patch
+05040fd6cac41d7f06de2fda1e0579baa12a08b7841e7f3bce6a8ea4ca6918c0c65c6b67e236d99eb55eb5b020196396cea0a4d067b8be0aa01f4de459862ef8  0032-mfd-mtk-spmi-pmic-Check-the-chip-ID-and-mask-the-int.patch
+e2cfa4a433fd7dee4c18d4295be77d16d649c08004a6b4838efd5542a60be2659f3c954670c68ac8699959d0187e5199d959284cd04edf7c32caf0d300b9c1bb  0033-Input-mtk-pmic-keys-Support-PMICs-on-SPMI.patch
+f50862ac6b7113cf37b636146772b73686690b449a8033ac59dd5f8e69ebf44489a79966823335895a7b59fc18d04882856b38fa2e1fd65120f8e231d1f72ba5  0034-Input-mtk-pmic-keys-Add-support-for-the-MT6363.patch
+97d7f0eae1dd569ec93d961acc23696b3d722e601c30f6c4228d2e3ae18a3ffc702edd60af6947810398cbc9b558cdc655abfba18b8cf509a224ab465e4374de  0035-dt-bindings-input-mediatek-pmic-keys-Add-MT6363.patch
+0b070699bc9b88b99fe47fd14db2bd3b9ada6896e94c8d2262887715a1668bc6dbd0b89323e8ed8d318c60baf8067f7255c5c07308d85d083c658c201943ecac  0036-dt-bindings-mfd-mediatek-mt6363-Add-the-keys.patch
+5556cbd1e1e5945657d81ee9e5fe72f4b79074068e52a3e685fcfdfc5349728737e384a1cedc974c37b9f362596936e1788d9d5ba1539c02a9a0c31d3525495d  0037-dt-bindings-spmi-mediatek-mt8196-spmi-Add-MT6858.patch
+b75829f9ac882eb0f1e77aec9cff8227c140953a4c535ac15aff6845607cdb6d7f25deb6a850dedede194c3544ba467513681c00eb5671d7c111d763840f023c  0038-spmi-mtk-pmif-Set-up-the-software-channel-before-add.patch
+f718ed6ab0263465b33773c6195baabe2ab71381897d574c6c3581a96cd85bb28dd9e93eaf51d0b21107b66fbe8d4c092fd7eb901dd047e99c34bc070c86b5db  0039-arm64-dts-mediatek-mt6858-Add-the-SPMI-arbiter-and-t.patch
+31455f61d3086f87a0f77716c19ed424e211c3e4de60da6f188f045082c4d945998de02ab9210fc70f9ebd02e7640c1eae829638eac9c09cc062d313e4668b37  0040-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-power.patch
+9248b01a383be4b99bd149383ee3da4bd0c7d262345ad2ea702bffbfe786e50f8a4116cce9dafbc5df7531b732f99285b2037f0767c2e9266bba38f141e0139e  0041-arm64-configs-mt6858-Add-the-SPMI-PMIC-and-its-keys.patch
+63b711374d22ec0d776abdbeca493546f2f37b8a07857e4d0ae89fc9b638e4c8d940570b499c3d8185646e77ed9f7c371cf39c47888dc6e97e519df7642856ee  0042-dt-bindings-clock-mediatek-Add-the-MT6858-vlpckgen.patch
+173426c4abdbd33538de5bf20d6f3fdb97dead1099bfcf27b5ab42075df63dcd9f3a551de5d83093075ed2f73afa3353341cfedeb5b965ec633e1764a4fbd90d  0043-clk-mediatek-mt6858-Add-the-vlpckgen-clocks.patch
+01652deae04beeeae054d86341aaf97020745ec5a0b000fbac147c0653790f43a93e0d374f5e1a4de6c259c7297123f262e0d96282b2a717d136f9fd68b5e3ee  0044-arm64-dts-mediatek-mt6858-Add-the-vlpckgen-and-clock.patch
+258d275454d45b074f788dab1f4b62ea913882890fe30de49f5333f211fba29b7aaa62e760f97238a956b7432aec23f6797e61bd372fa2da3825443518cf5dd2  0045-dt-bindings-arm-mediatek-mmsys-Add-MT6858.patch
+c291e14ff42efae798d73f547abf86284e6752c22ae87623bc99e07a652b84d706475a23a1e5036da0d9f824ecc4281ff4e388fbc5eb4f26d6184bbae926f76d  0046-dt-bindings-soc-mediatek-mutex-Add-MT6858.patch
+e4cd5a1e926a4bf531497b98956abd92cf872ed9b99c05b6b1708a84960ea6ed103aa10785bd8cb8405884970cf6b2220a26d1ae6525df98758abd860bf4239f  0047-dt-bindings-clock-mediatek-Add-the-MT6858-mmsys-cloc.patch
+22e8d91a3795dc7b981c93b3966f5362dbe8afbb132366d79d47ffbee0651cd5e62f657e37ad73e2fa0e71b79d661d93713346cb6c0ab3cf01452c49119c7107  0048-clk-mediatek-mt6858-Add-the-mmsys-clocks.patch
+213c761d0a7d7a8f8bce9ec99c1cc0ebbfcfa56c7fd3fb5a71c2999cde215daaea62c7097224c29a70673eeaa16d3f3463c050cc125c8aeb1d44e0f80356179b  0049-soc-mediatek-mmsys-Add-MT6858-routing.patch
+bc863478808d56f57d5fb7c7d80094910d304eec0b69a2ec4ea5902a6ed3ba376d185cda685e68f57a829cfe725784bf91942f317a7915e4495b6cfbeff212cf  0050-soc-mediatek-mutex-Add-MT6858.patch
+f7e02a1355491c518c300cea69e8e6031c64ac24317b6cf05678c9a3c50fd14a1e94fb72a5476a4bd748039d293de2cf25c2e6f4d66c7d52ae051c38193a55bd  0051-dt-bindings-clock-mediatek-Add-the-MT6858-I2C-wrappe.patch
+fe61da88b9b95270da7d1027fc7adc40c46c4e29588d5554e45183b98359d352f07879361f021d2b59c65587d2b718d53b2d642fabf9e5c7b8dc7102ce2c1412  0052-clk-mediatek-mt6858-Add-the-I2C-wrapper-clocks.patch
+3ce9a935f784446607a0de9a7c87a855c9151adeb9302c76ffcc028695d8323f8d23838a5d20ecc97f3359f49d2df897dd80661a12785175578b9d830cea6586  0053-dt-bindings-i2c-mt65xx-Add-MT6858.patch
+dec2f98dc7585f1701ab8a6e9fe08b6ccfea33c56958c0770b68b5febc62706f357eea276babbb2e61505853db6e05b7541bbc1e6f370e8e85f2562bedced0e7  0054-arm64-dts-mediatek-mt6858-Add-the-I2C-controllers.patch
+441bbf825a868f9e4089f5ba3ad1d503d36dd686f3175de1ca1ab4832ec54497ac353a792f77d0056b57d9281e13636a2357e60666a609297b26985c3690c9a3  0055-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-I2.patch
+b19186658267b46e6f63e178354dd7d1fd7ddf85e66279ec0d7bf8ba98db2ff2a94b929edda952bc70ebc70bbc988211ef403f8bdc09905749c6e5e61c879bc1  0056-dt-bindings-mfd-Add-MediaTek-MT6720.patch
+6a3c1ed0e70a24f4912bbb62e8ca4852d17a898a3c193b6b2b54a302a58676480e14755016521de59290ea99deaed49ebc3f892f7e1da076ec2446efcfcc793d  0057-mfd-Add-MediaTek-MT6720-SubPMIC.patch
+aabdb5e73baed441789ddf701d152b3eae4237f40c73a7fb7660a5c7672919706b3890591641c60c9fc7e97a89539ecac0f3eea858bb61d2e554131fb451ff74  0058-iio-adc-Add-MediaTek-MT6720-charger-ADC-and-fuel-gau.patch
+cec3157cd54f073101cf9904944b68813e5577c6b5f9c7e6c93b48a70863b69288e78fdea506e35eb5bb83fb7df1cf770a1a75216c0dd2ed94941162694525a8  0059-power-supply-Add-MediaTek-MT6720-charger-and-battery.patch
+37fe55670920b11118b5d9dff79ef013ff8d2d2faf46516ad227239ccdf4f9cbf33848c0d6ea239a8256fc21554c3500c9d2b95fa7b0e5672491f64a82722a73  0060-arm64-configs-mt6858-Add-the-MT6720-drivers.patch
+cb3ce80ae628c9f1201f32c52bca8f7f2cf0f399a106423a77e8e71ddde898dd372498cd64d7648286a0e3458ed8a4664225497b87c47e0c607ceb8b95997d96  0061-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-MT672.patch
+802f04f8a3f545000026944db7537491fccf7b4734f2808ef5b6fbe302d183ae414c727742568001c19401b6385102e7cbbc895cc7bf59881a8e684844abcce4  0062-mfd-mt6720-Mask-every-event-before-adding-the-irq-ch.patch
+c964fc073bf44b807a3d1ba86972c84a48513008f1357b66953e12c86741fc4529551bcfbd9e8713ab0b7d581ed7f470b63b7e47264d4ee4d6662905a2f5e2ae  0063-dt-bindings-mfd-mediatek-mt6720-Add-the-charger-s-in.patch
+846c59981fa496d813c7c7b128f0b9c2149a25a98ae1453b69c13244fcfe54d6d26a9adc449482f5da7b10aa1b318b0e1a7144856a2ae7d08c08a02977a6fd29  0064-power-supply-mt6720-charger-Manage-charging-by-batte.patch
+136a0189afa31f884d72d61d625d3d3233c25e6e5c4e37b66487d0439dd9ba8c276d85db60566811a8216b16d3d94e543d337144fbd13f425e75fdbfc68e41de  0065-arm64-dts-mediatek-mt6858-jolla-jp2601-Wire-the-MT67.patch
+8aa47c35df138bf66622c325eb66fd66ade56c1b55b6961e7d8f2819a4c28acf9c241ebbd8417c3b785a3edfb15c2bc1800e780fa3f837a786c7ad79c48bbefc  0066-arm64-configs-mt6858-Build-in-the-display-mmsys-and-.patch
+e9a531c78db3c96691df0c18476c6ba6ad20cc66fe07d73956b20b254565c24342425464c3b2a7bde0ace39fa9f79a64b19ad040f392f0688038593fab6e7453  0067-arm64-dts-mediatek-mt6858-Add-the-display-mmsys-and-.patch
+01b2e2d9ddbc68a5eb9b0124b66b2cea45a2dbd9a20cf58dfccb383cf6e91dbf478d8658944c3098e2fee80bd8ce8eb66abfd407b2db35c4a56b758ec178fdbc  0068-mfd-mtk-spmi-pmic-Complete-a-pending-RCS-request-at-.patch
+3d9fafab56870c9f9f4e12be371a4f03c2f4668ca07a6cb50f6140e08e9e34231a079faffb40b97beaf2790bf1b60a3a7cf0cc84d56530f50b186e353cdfdd40  0069-spmi-mtk-pmif-Fix-the-SID-decode-of-RCS-interrupts.patch
+2965d861f492b074a275205b68311dc43fdf1a2cf5c80cc74f20df5edc7640f6e674f2bc3cd707a8000b7479d0916744327b2df5b07c637458ec1f9046639bee  0070-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-hall-.patch
+b2023010580fb027d987c861d663a1d12e7bd4b18a266a3818071ef35229c39c909ea34e576c76ddd9d46bc30ffa8d89e7803e2e78f21ce8391974f4c0a04300  0071-dt-bindings-leds-leds-aw2013-Add-AW2023.patch
+d45d0fe8d68ca09aafed9cfba548dc77892717d59a299702274dc095039fc38012bdb65f8e713e674697ca9fc8bcf6cc53685e0e60c88276b5ac8ad6b9db9664  0072-leds-aw2013-Add-support-for-the-AW2023.patch
+913505606867d423f19a1c44c13440acb62ab6077cf3f931138015b68ea420a5ac73775c98fc831727d0b4a7160d9f9bca3a00702b4e60feb4fe087d8072124d  0073-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-statu.patch
+85247c4f2251a9d7dd9a2a59a164ded962120324d3f8ad9d8ca1f5119752335aab1ab13a12bbf6ea6f3e5b90663c89bf9a32b397f339e21a13ead63d1ddff771  0074-dt-bindings-pwm-mediatek-mt2712-pwm-Add-MT6858.patch
+3e4674290fbc042b003b227c72d0d2208bc8dc6ad1bf03d0d9a6fc70c886279f29909b69f1412c888501e2107cba80fcf49c71174f7425fd5d8937e728db4da1  0075-arm64-dts-mediatek-mt6858-Add-the-PWM-controller.patch
+3a115cbf05917162d2e2e515694c3e13afaffa4b429a0ddc5c391e3944adcad29cd99c972ca904b833bf3295b7d971ad881de5ec698fbbe6a8ce43d428b45ab4  0076-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-IR-tr.patch
+0220a07536ffe4bbbe66933d5f3648101564e10fd71f4b2be72c66a0a2308115776e65390612832a7624028708d97744de0857db5d62e7231c88683fb34623b1  0077-dt-bindings-spmi-mediatek-mt8196-spmi-Allow-a-bus-wi.patch
+690f3f5fa34314b1788ecb427ce048689d7f0cd8d18927af5ec19cafbebbae1b6be7daaab58b76b82a390e0aa1aaac5d3b0db7e29bede869bffe3ca4fc9a6374  0078-spmi-mtk-pmif-Allow-a-bus-without-RCS-interrupt.patch
+fb88d3e0a1b6e7a61f5a19acdf614e4ee8b0142d1efae1216972dd51401223a1f27c6f574826d80fcdd4373dc05b6bd0967d2e3f11d53bdd3348f20839b33826  0079-dt-bindings-mfd-mediatek-mt6363-Add-MT6369.patch
+d6df46d837800095dba8f14dccfe296a18f7c5c8695e54b808131a3eaaa8fff2c7e3427c464ee36ec398d91c14a9ed4a68badcf00f44afcc66fac79569fc3638  0080-mfd-mtk-spmi-pmic-Add-the-MT6369.patch
+7aebbe3eb47178a2752ecdf30d6f37d61df9201edbc4c646f297212e65fdab4ac9ca0b445f19ce96dc1e2a0ca9f6a50be3e495812527d825fa5ca21b62e8de3e  0081-regulator-Add-a-driver-for-the-MT6369-vibrator-LDO.patch
+f5204779ca8dec551d10501e98d5263aeb044951abcfab205c665c645c976ae27d5955b10b53e407978c33e467fb09411bd72fe9a5c86d1abaddd9c9a179e06a  0082-arm64-dts-mediatek-mt6858-Add-SPMI-P-and-the-MT6369.patch
+3d1c8af602c20eedee4252a117ef24e9c37dc22fb065ac9c3906dd95cb83b5c0ae63fd5d86e3bccf0dfe22405d3d51d5520b10fe6f738e7834b972fcfe5d87f6  0083-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-vibra.patch
+b7ed5bc973145c9a0ff13a611f7593884b9499505d42b3c091b8a9455d383057cab1625a9b8810e006c7a07e36580e0b5b2d2285ec27e1079c3ebe70f38970c1  0084-dt-bindings-display-mediatek-dsc-Add-MT8196-compatib.patch
+d64ae9d75d92937b43e84e20e4d0e1ee1325165a6adf8a622c07f9c3f25ce413771c52f5e623bc5987081980138b6ee24a8c14a33c125bded7d101e6ef4f7f24  0085-drm-mediatek-Implement-Display-Stream-Compression-su.patch
+a752537cc3472d75b6f14757b3f887d5daf8db3d41c7641f68f65c6a0c56b07bda06151b0f9529a37c2c9b163d33bab927d581a2d609a5ff8141a02f205af349  0086-drm-mediatek-mtk_dsi-Enable-interrupt-at-component-b.patch
+c98dc520da8f25d3f071225910b7bba9a5b8bc990977d657e5359140ee6c195fee95b7ae4f879fafa1d31461ec9fa60bc32f264e2c01b015d1ffc40395c7de00  0087-drm-mediatek-mtk_dsi-Enable-PM-Runtime-on-probe.patch
+2288b5d5ff85c21205cfb78fb2d3902c22af3bb79042a9d08c1b73b9e7f999c866bc7422fd1a054c9404583531becf6580beec0e483e5fd5839704aec3ef31d4  0088-dt-bindings-phy-mediatek-dsi-phy-Add-MT6858.patch
+a8be9c2a477ec539e94aac80e7a48b60c5b431fd625f081730b1ec8e02159fd9345e6220d8bed2856e4a50ec6a248d7072a43ae46e7f17eeeb0acb52367d63c4  0089-phy-mediatek-mipi-dsi-Add-MT6858-support.patch
+a3c475a979a0ca8c5a68f0e797f2b2a839a314923002f707358d1a5aae778e71f341a90ed50738c4f5936f938303d0a65b6fb0ef7c69de33ff5fedcbde37550c  0090-dt-bindings-display-panel-Add-Visionox-VTDR6126.patch
+1d254ea30d3df415a30e0713db14480f0bba7efefec250de988db0f1a8ea6b2b0a721d6dc264961c6a841b270501bc61d0ad5afc6b948ffbc0c6beef33efd37e  0091-drm-panel-Add-Visionox-VTDR6126-panel-driver.patch
+8c41d03a9ada73d9e28b7695f94a22a72d5f60911b8c53c589acdffd71fb077303fa7e0f21faf76386dbb4034cf0da5aa7356ef7e1bbb2a81bf9d6b8d719fb4d  0092-dt-bindings-display-mediatek-dsc-Add-MT6858.patch
+969a4e323b9159b5c84ef72361db40f2c117669e253759324462c8f7867ed68a5f6e7aa2e1ae8b08e025901c4416e4fd78b4587c0ab5022f8c191a924b3daf17  0093-drm-mediatek-Set-up-the-DSC-when-the-DSI-ends-the-pa.patch
+b8e64bb90c98d2a6bbbe87e40155103c09f54f43f47bbd733b8d8c6390194c74ecac8b451f42fc251272da79eca53091bf295a757ecbf04f39be01cfcb9674dc  0094-drm-mediatek-mtk_dsi-Support-DSC-in-video-mode.patch
+d62001210eb909d5cf2e46c3ec397dab9726fcaa35873bfccf56241fc8c7dad05d7c8a06a6324609dce7f7befb2b21133156e617210b54762400e6daba9ffb26  0095-drm-mediatek-Add-the-MT6858-main-display-path.patch
+5fb2c380a87c3e51b568296d123b5c078125807a67031490b89afb58cfbd219aef409472f4ca5583f79cdeaec546bf25fac773c2805e806bc28c869f4da71951  0096-dt-bindings-display-mediatek-dsi-Add-MT6858.patch
+252dcf731d87977032c7e36e02951a6ab34a692838b74a806ef6c38c1b57c5529d57a42022111efd2b6299fa2cfe9af24d64acaf624a35976e42a6dbe14a6448  0097-dt-bindings-display-mediatek-ovl-2l-Add-MT6858.patch
+163ff58ddc8bc08a40b2b55ba900c5f4741a628600b6fb172f709b9ee143557ba15e572aa1450657cf07372e8103a0b95d06a61f8bc3e48c7e06e30572f7d128  0098-drm-mediatek-mtk_dsi-Add-MT6858-support.patch
+0e27ddafc4206b107b41e834d5a9e48481c3fde6dc995fab50b94a0396f7d75b0e0e03d6f0aec5bbcdc7d2a967cbc464223b4965d7619d2b670b0eaab62181ce  0099-arm64-dts-mediatek-mt6858-Add-the-display-engines.patch
+1147c097d7a9ea81fa9b0b2f8455584c5e0aeab5ae991d52d20072c3c66d06bd2d1b18e5b2a238edda4262fb3ee4b864bb204d812417add953c031efb0824762  0100-soc-mediatek-mutex-Start-from-an-empty-mutex-at-prep.patch
+976e7909be57030f90b49c21567790b0070db9cd0ab1f75bfee941ca1bbbe10a827805bcca3e94501d91b0c1b800dadf1266b72206846f3facc889b4dd7e3bea  0101-soc-mediatek-mt6858-mmsys-Disconnect-the-unused-OVL_.patch
+7eb0030a4887c8c1830757eb17a680037f961b693164d260ac969a38d786a9cbf543ae2d1de0ccd6a83b808423a412d77663e910c3ed06751c56fcd4bedf99a3  0102-drm-mediatek-dsc-Make-the-GCE-client-register-option.patch
+c8a5398b1537f96c7d5512262d5dc4acec8063ad695883f8211b6eee4d627973befb4c9224730a8a2a3cd4e269437a98aa05170ce38bdd5bad14c13a7ee2a1de  0103-arm64-configs-mt6858-Build-in-the-CMDQ-helper.patch
+b553cf2a4686620005709a89bdfe8dcf236192e14b26ae7bd4c5a56a137bd1cdec91353d4ccef19105d1e6da4abc1c96db2755aa4171f05d3c26cd3ec7629d90  0104-arm64-configs-mt6858-Build-in-mediatek-drm-and-the-M.patch
+6f37c9606d12f069478d80e45387fe23fbf58043601f04fe894a0331887f56418a1d73fe0ff4081782ddec11f29a9dd03cd65d940d6ff7aceb4aed458b84d945  0105-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-di.patch
+21356624820e77621dc814b8b8d5e14eb90f887063b80b230ef51ca21b19608815313cefdbb4b979b5d59408f52a0d2c0f84f7cc61dc896e3b2ab3c2f7f49081  0106-regulator-mt6369-Include-of.h-for-of_match_ptr.patch
+8bbb9acb20ac02ba0c54583a10318f1685757e1cad112658796d5f2ba22044cacf5ec8780490c09383c080660576c3520b7f96cabc4287c7b691466e04b9d466  0107-dt-bindings-mailbox-mediatek-mt8196-gpueb-mbox-Add-M.patch
+87c6eb34ce2e8251d0e6720a39d788ab5f1f274d268851c588c22450214abfe3c83dc943aa8bfea13232027870a00984bd907e0d4ad927270848613deffff95b  0108-mailbox-mtk-gpueb-Add-the-MT6858-GPUEB-mailbox.patch
+611636fd4716f576b50885a314cfd99e4c7ba4c239004e309b08ce114d12cc81bc989697550f6a3eb51a6707eba34d38b2bf5ca87b1efcd3e587727a6ffb8a9e  0109-dt-bindings-power-mediatek-mt8196-gpufreq-Add-MT6858.patch
+2f299cfe0db4258c7e54eba737009fd0e81cb00b92e0d77fb0fe691c9b4a621ae47bec4b6f8e1b1676d17d471846839bf708d8ad985fef562dce88fbc4cff19b  0110-pmdomain-mediatek-mtk-mfg-Add-MT6858-support.patch
+50cd5f2f74953c8bf599ab7fb9f59dd89e2b8529d4c99f9a329c67dac797a955155b86787a66f5becf29828c5c340ce25d1e88bc30fc7a798fedfcff871736dc  0111-dt-bindings-gpu-mali-valhall-csf-Add-MediaTek-MT6858.patch
+41f1d158a6f98961db0e68bbc132370f7b8c627f48f263d7bea1d545bd2f0138ebd4a0195a15a7fb15aab46355c151c46534089adfe58d8fa9e94e9bf8101f0b  0112-drm-panthor-Add-the-MediaTek-MT6858-compatible.patch
+f5665d2426e2d7d7a0cc66b23a5627ed9c57c683d8aa77381743bc3564c8449f2079da898ee7af55a96a64842ccf96b88f3dd9ac4a6912827c234feaef134048  0113-arm64-dts-mediatek-mt6858-Add-the-GPU.patch
+4b6c2b3ff0e59e4532ccff193edda269c8fd77f054bcd65ff2b09e67adb989b231bf1a0fc273fa98d92690b32f64b6b28a71f5022b71dd131c6eb825f9c76215  0114-arm64-dts-mediatek-mt6858-jolla-jp2601-Enable-the-GP.patch
+9f855698a3f11384d22a2edd9b502c06d9348fa6d2fafa9bece6f8fc23987b6e7d95be2f41c9ae9bfb7764084b03fe76785ed784b177d21295155e1bc177fb8a  0115-arm64-configs-mt6858-Build-in-Panthor-and-the-GPUEB-.patch
+032f8fd6e0a879d53958d2bc7ad13c6e6f4dbe4158b6ea86d9c95e2fbc4c8fa958786dc802516ae742d9bdd738cc06840584d564dc3015cc5d06a9e64aa7d46c  0116-arm64-dts-mediatek-mt6858-jolla-jp2601-Disable-the-P.patch
+772a8a07edb7353369c3f43bf3ef1504b08552f29f137e2ce3eba1cd2fb1aa90a6366f483624c0112752da6937b382180f954b50b170db55f15cd18f5213d808  0117-drm-panthor-Drop-the-MediaTek-MT6858-compatible.patch
+4e4a1db6f73a905d3eceb6bfd022b236205571f1e3f178b299fed06924e7fad4597d7093874de107e16b99ef41033b6553c57a4553b1ebad64885c4c9bd47109  0118-mfd-mtk-spmi-pmic-Log-the-ID-registers-on-an-unexpec.patch
+6397f659e9d876a16cc055012da61617742b6c07301601ce53358fa69dddbeaca8bab45513e39afc7d7dee95085e16b92b0bb4e0d0b806c83c9143d5701306c6  0119-drm-mediatek-dsc-Fix-the-picture-group-width-height-.patch
+e60b991eacfed1c67272167d9fa7a506583549a4a073a42dad88c1d11896527a93b00adcdeec979c869eff53b5eff675631e82510214b3044a331fcac8d9f6ad  0120-drm-mediatek-dsc-Add-MT6858-settings.patch
+6ac22c80878c66bb9dce669faefff4c2594c6e95a5059f5f94e2ca906530b60d8451662d2ec6980af195a6c97c3e3bd6b44cca42e0aa55dbffdcee3935e74f61  0121-drm-mediatek-Find-the-MT6858-display-mutex.patch
+6715b4b8d3620aeceee1f01905436ce1f24addd3df7a065e609c7d0464d3004b6a62b6f48c3ed0e7618196f60149a341e21bb872ac22ae15c7f265b55d71b40e  0122-phy-mediatek-mipi-dsi-mt6858-Put-the-clock-lane-in-c.patch
+f538bc6d6643a9cf0c40b7d8c311e5f71ac9a07143889b0d29134c896859c88a7a312392d4a47e9c8e0090d3666f622b6926a95910e91aa3fe44204004467dd5  0123-drm-panel-visionox-vtdr6126-Use-sync-pulses-and-EoT-.patch
+d269a6228965dcd2f4f90e433684eed19f22105f0569468ca7c7294146ac35aec1adf4474dc3ddaa72c66ef5802b7f993f1696333541e7fe207f2f995fea7713  0124-phy-mediatek-mipi-dsi-mt6858-Stop-a-running-PLL-befo.patch
+b14ce384b93e5fe00ef72b37f4f4f5fda5bba6857d8a407a6ddf3edf5367eba792be1d8dce55dede4cd5920954c125dfb4d3a600568b9cb1200a18f9cdb670cf  0125-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-Visio.patch
+c0327252d20c67184900780cfec49480a5167ebef646cfd7f63cce733336c8f0bebe873aea82997bbcc5f46fbf753799efef3b5083f3603b76751e1ad198b565  0126-arm64-configs-mt6858-Load-zstd-compressed-firmware.patch
+d55762bc6bdf3c75c07da02a988bde158e0c02cee92a89e3239a88b5c613a571de8184ca2309893ceed9cb2f70f4de2d093db8aec6613ddd1988611059540b25  0127-Revert-spmi-mtk-pmif-Allow-a-bus-without-RCS-interru.patch
+9e6b3df7494cf190a2070add45d5c89eea7edb53ba4ca84b114d3e2a2873b4602c9b6b0707a686c8bfba01fde935ab922208137197595ee4aeada5393b90d81e  0128-Revert-dt-bindings-spmi-mediatek-mt8196-spmi-Allow-a.patch
+164924e206152e6e2493483781f5e47c5234e3d15f86ba1a423a82de247f456e73baeaac519cc6cb043d339354115c65ad2cdb2b348e7e5045f7065f157f6f93  0129-arm64-dts-mediatek-mt6858-Reach-the-MT6369-through-S.patch
+b5b8b3a9328f2e71f20dc0ab4c3db0ae66b944e7495a9587e65a4d01d163795583e47fc24512f2074e948b8fde1de11061d53a8583c7435c25279121322e184d  0130-spmi-mtk-pmif-Clear-the-RCS-flags-of-SIDs-without-a-.patch
+230e3586899c55c71850103d7b7ea220f5913d18cd805bdb2a6e00c70b8580f97e016e4494244be8099ada9353603c02f415a6015222ebaa7da942c514ac9e45  0131-drm-mediatek-dsc-Parenthesize-the-PPS-register-index.patch
+57181e3650b7dc2322e44e8d9247e7e18709e5e6a4006af6144d0f92c9d3ce01e053f0d5dc4424771b47e322853eb11a0d51e046a0898e8cc9599df58e54bebc  0132-drm-mediatek-mtk_dsi-Fix-the-fractional-DSC-bits-per.patch
+c39b3292bdfe6c1c115c5515f0a410e91d9042d5cb734a8ebeb21f07292d30f1d5960f1c1ef8ab5ff995bb52f2851722fcb8dfe12b5164bdd6f473ce42c302cf  0133-drm-mediatek-dsc-Write-the-last-RC-range-parameter-s.patch
+d1aec5ee71b3fdb28fbb072d89d050243fe7230501c191af8182a920264e98eefdc5bb25856f5ce5a0d90cb57d1a98cc8fea190fc86581dc8fe98da762cbecbc  0134-drm-mediatek-Clear-the-background-input-of-the-other.patch
+07c9185fac3de04e4c8f64c00eb9d13b801336315140128cb84ff2532e7df112ef471d18dce237fab0c9962a14c36e15bdf54696f69c911042c6be32a5aa3a58  0135-regulator-mt6369-Add-the-SD-card-LDOs.patch
+9d537b333373742669c33021c0a46384a1458c37e2eb092c21bb5db4b38a09e0fe5e7498ff84676b5d0e230169d5a1b4eb8a98e376c696d25505a8bdaeae8c94  0136-dt-bindings-mmc-mtk-sd-Add-MT6858.patch
+e493a090a55917303d8ae497117ae20c75a3db87566d7ab9e72c550df95850a8bdf2c449971d1ab9742654721cc751180e433fcdfef21597c0a4a560a5aaed0f  0137-mmc-mtk-sd-Add-support-for-the-MT6858.patch
+545a37ffc8b826dffc4ff475d681f314c7b8d07f3357bc262a77e9fd3c9f62016b4ad3e041d2b02095faed524a24661a252364ff90efc13c89ee015645173eab  0138-arm64-dts-mediatek-mt6858-Add-MSDC1.patch
+79a714b9c243edf428d7d470b0e119e99e1acdf594082e0e6e60c1597cdac2ceaafc625273e3cc0b4b730ffafe26205bc95762499464316c3da6f32e13947115  0139-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-micro.patch
+973168e7954891917998a3787134a24279e1a8720c0bba37e4d0f3a2c932df736921b8a378431bd737be894feacf050bf568509a562bf70abc1757657a4eed48  0140-drm-mediatek-dsc-Program-the-RC-model-size-and-every.patch
+2c75926a8c3128a4daf42e3651e1844c33af4b3ae8b8ac105118dcd6342e602eec57737568133fe24394d94b13479cb2df7d7ef03cb22ec109719f9d7e04bc0f  0141-arm64-dts-mediatek-mt6858-jolla-jp2601-Fix-the-micro.patch
+2a795ae9d42409d829b7edf57842ddae57002e1764baab6bb973da383cb1b1d1203bb2c24d7d2a742b01269c03eeedd87e6900f18c6e83cae9db4d62e2ead279  0142-drm-mediatek-mtk_dsi-Start-in-command-mode-at-power-.patch
+37fc7ad1453a8a0243360cc6a704564f359e07283f2b2aeaee4de3a032c5864cfa718fb0cf5b9b728fc0a0aa54cebd53a3f5b79d5d6d64063367fcc3fc0e379c  0143-Revert-drm-mediatek-mtk_dsi-Enable-interrupt-at-comp.patch
+68bef3402a588ea7d994408a624b53bab93261d2f2fb0b1ea0842cb2ceb54834b0756d45173104f19a414fd24a91fdb4549d6090d3a59c64cad90822387d98a1  0144-drm-mediatek-mtk_dsi-Stop-a-bootloader-video-stream-.patch
+8ae14f898e44f1216d2743e73b3b0050e1316de6e929bf422d5d6489a804323fb519f6a676e79102630aa84283994ba1ae7a1056ef28f0ed2bc114836789825c  0145-mfd-mtk-spmi-pmic-Clear-the-RCS-done-flag-after-comp.patch
+5dcc1f6144587603df80ee4a0d61521a83b5156e188e826a7541fba4c8c271b23c35bf09e42647e159033baec3aa50fbfee5fe4ab07974ff43228f3cea905c1b  0146-drm-mediatek-mtk_dsi-Request-the-interrupt-before-re.patch
+499f95627e23639642d94173082de044387ca72440c5b5671bfc1e372bc569b8ad1f17fd6b04704d086925cc47dc57349008f624efa59c2e2171cad4a39fbb12  0147-drm-mediatek-mtk_dsi-Send-MT6858-DSC-video-as-compre.patch
+22bb881a4c6040f348bb4a1ca602b66686c02be8352a2cdf06e862bc68ae4fba09d001eb97564f0fb00270a3512a4e875bb0ad5382a368d93a58c416924d63fd  0148-drm-mediatek-mtk_dsi-Program-MT6858-DSI0-like-the-bo.patch
+dd206f0457b97555c76a0fa5ecaf38e6107566bed80d25cca87608d1bbc660b136a21e02d829e0366e041395a752ab2ef7ebc46e07460d71a86da5cface9b24b  0149-DEBUG-drm-mediatek-mtk_dsi-Log-the-DSI-state-at-each.patch
+7cacb9e0d84794e2ef74df3a4e332fa76e4188edf56eab16de655a82a702547218c6d3beeb75d1cc5d6cafce00595c7c6790176aac92f0f4d57809e14ec06a2e  0150-DEBUG-mfd-mtk-spmi-pmic-Log-RCS_IRQ_DONE-around-the-.patch
+c96f5b94d030c22e3240b44e77de10c67c75db342c01d558eaa6779af879e603ebec3b9172e791c220950585a8929f8714a56a79d16055e1101218889070c676  0151-arm64-configs-mt6858-Reserve-128-MiB-of-CMA-for-scan.patch
+8f5fd905de64c8a78ef96216cdc247716a90cde5f4e459d521897be301b49a0856b96d995427994a14b75269a64463047b65aa0cba7c195fec4149d854efd65b  0152-soc-mediatek-mtk-mutex-Add-the-MT6858-DSI0-as-a-mute.patch
+b13437989bd6b4af1bbfaa50e5baf6a43ea639801143c16f7717c9c0909dd3146f9142a1ec71526830b525ed6090e71c9493c52316698ae1aa65539451f9eb99  0153-mfd-mtk-spmi-pmic-Complete-an-RCS-request-lost-durin.patch
+32fa71eb9119f03ea77421284751fb8bc273f3813e67430f5b1bd036c818ccb24a944dbf7376d1318e2b4a7a8c07f94e84e25057c06eed1fe1a192a3ca866694  0154-DEBUG-drm-panel-visionox-vtdr6126-Make-the-refresh-r.patch
+ad51bc0e7255d6ed706d5f5834ba2e46ba23ee250806d927b63b371c60ddde5a21254f2425af48a1dc3bf6429e416792b97c6fd6bf98b409b2947573344551d5  0155-drm-panel-visionox-vtdr6126-Exit-sleep-in-enable-wit.patch
+ce27454a876919f26a050263c4c7bdb2f47a4b6359087353663ad7c4efe04f04c943cfdec42ccaffd2a80aed62865172379e2593364bb4a01ad613d96c2e4b77  0156-DEBUG-drm-panel-visionox-vtdr6126-Read-the-panel-sta.patch
+c85cd752e40678f33a4d34e6f06d85ad9985ab0e17a8e9931f0866d3e077227bab1cd0b56e1aa3b8ac86304f80edce9f67c434b7c436142e439a302be1b8c7fd  0157-Revert-DEBUG-mfd-mtk-spmi-pmic-Log-RCS_IRQ_DONE-arou.patch
+736a9e9e7026c1508eed16c346f173f4f5f0e99cd23515cdff8c10d25bd43526ad6b0ae7855506936b2983847b8ef231543b2201b6169fcbc669117af3e23d64  0158-arm64-dts-mediatek-mt6858-jolla-jp2601-Drop-the-seco.patch
+628c3d5a1466361b42829361497d24f31104dfb066ce715833935fe3ace4a3d79206421b27e9087b0befaeb5e9fc2ffbb4a8173b44741af1c0ea3a552213dc55  0159-DEBUG-drm-panel-visionox-vtdr6126-Optionally-keep-th.patch
+195c45ff5e8bdffd18f8a9fc9be17c96e7dfa6128cea4dfe9b81f0f1798081e823d058ba6a944e830b9cdd0d87ad467e9b820b36c736f115ea1e1037673a7417  0160-drm-mediatek-mtk_dsi-Use-the-bootloader-s-MT6858-lan.patch
+53d5af4d2f8934396bc736de32accc26f764c082d4ae8551e0ddf24db94db5fd6b589ef0c4861a64b11fd8448646e23a8d3bf3dbaf8566697cb4401a4be4eec0  0161-Revert-DEBUG-drm-panel-visionox-vtdr6126-Optionally-.patch
+12735d11e3b28affd746d75c5fbb522ad9083881ef6faab6eda28bc119d1f570610f9c30033d15029fd2189b50c72a15536efb35dc5d8590e887b95162549981  0162-Revert-DEBUG-drm-panel-visionox-vtdr6126-Read-the-pa.patch
+98f616b0285d87f4021d4e60a9103049c40a054357a1adedf823450ff7c4cac7812a504c745976949dcdbab1ac3306d7dcaa34fd9d16894a97a95fd8d1a562ef  0163-Revert-DEBUG-drm-panel-visionox-vtdr6126-Make-the-re.patch
+fedecd862ff98f9e3f766deaafa1e37d575c51086d10866ea1839e8e0128f1d46e3d30c94c009636165bef51a653ee0586de87a2d8f60a11911d5691d71c7624  0164-Revert-DEBUG-drm-mediatek-mtk_dsi-Log-the-DSI-state-.patch
+ab9957c9d7ab08db33b90eb77029c1826531e4c1cb3fdc8bcf44d76d20b8573e3cc3a9442953ac6334317e63a8635f5245b81a6e519530bc0d4c20a4f619d364  0165-drm-panel-visionox-vtdr6126-Default-to-90-Hz.patch
+81b470eb885f72ef4e78ddcb9ee04dc8fc653a931da590f65b103c696a5d86d9adee53bc121d7d1f8fcb8bf25aad75f5f17b5607fa6023e8deca70a56d8e3ab6  0166-drm-mediatek-mtk_dsi-Refuse-transfers-while-the-DSI-.patch
+26b7d7eaffb29d36ac09d668ac99598846759ce0fee194656d2ad46a05e65b601eddff364639d5e22e35c1d80499f16127134a2b288999367694f262bb057261  0167-drm-panel-visionox-vtdr6126-Send-the-brightness-only.patch
+f4565a9bf371b9a6a5d8308b11fb824a1aa119da9860f1e0c3705bc55ca6b74cc45f24c210d8188f44e01c6af571eb0811d67ab04f4a99f6c9ca7bd2b0165a91  0168-drm-panel-visionox-vtdr6126-Power-cycle-the-panel-be.patch
+e484607519c6c6c7e8030adce3bb341dad075b1baf156009158914de78a451ac518537eca641071638850553cfc28db09bf79f7dce6fd57be234866dec2bb1a8  0169-regulator-mt6369-Add-the-CONNSYS-3.3-V-LDOs.patch
+696bd01bd25c675d1515a9e3e6e71b0c7858fbfae359de488404898be2ed71cc1ee9b9c6d5478881be0f990a446a6bfb78778384cb5cdb4f6fcea0aec27ed254  0170-arm64-dts-mediatek-mt6858-Add-the-CONN-power-domain.patch
+9597640d3c9370f6c27d18a5dc1a29fa70fd20096730e8f1d07f1d401633ceefe8a3e902395375c1a5f7274d664df8b8170b2514c34d20398424f6281cdfb019  0171-arm64-configs-mt6858-Build-in-the-MT6363-regulators.patch
+4d70f7c94c85f1bfad6dea23e61f3cf8958babab20ad704fe56aaa3494163f9a6a3a23507a662752046e786025c76660594b08ffb25822aa3ed2219ad665d6d3  0172-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-CONNS.patch
+bd49976b34d3a2f1a8ccde4f3081d20a4858330b34dff66179371b2c16133c308feb6e686799003d825c5d77465651013e73fc2add2750bbea8ef827ca952c18  0173-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-CONN.patch
+9cde4183a9232c3148401ce63c126f46e2e45935aa038b4cf531a82a51de94dc2acffa5b88c09e16057b2e0f60b76054ae671b9f573f35cc6d490967d8091c59  0174-ASoC-dt-bindings-awinic-aw88395-Add-AW88271.patch
+e366a8ec41992acaaeea13ce46e309dcd18eec8ef3e25eec670f322eac9db9cb3a784124e1d82225558ecd1bf3813c716239e57458f349435d6a0f0cc69c095d  0175-ASoC-codecs-aw88081-Add-AW88271-support.patch
+b64910659d1e50d891ed4be997b818fb3ab4d9ebf03a1d4a34aa2acc4de91301c8ae4f81ff60c225a9c7807e22c747a32003ca1ebf0a79282c0ab9eca6a204f7  0176-arm64-dts-mediatek-mt6858-Add-the-audio-power-domain.patch
+6c9ba9980c16c53f9763b21fee8aece05ae4aca6bc68234051f117d0e81fb1e08c3d6888c6c325972d66a49d7bee30569e84a9f19c2036c67e4b1e31d28fc581  0177-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-speak.patch
+9273cf99918bb6b51294d3871f6b8050be553a6b852a7061820172d006b9fab957c0f07325b2dd88a746826aca2ec7bd9742d0b7eb458506f3527ecbde796b01  0178-arm64-dts-mediatek-mt6858-Add-the-MT6685.patch
+82090f9fa51933903a6fedac5df922b2bd6819e677bd40f196899264e3c4c02b56f35d7adf3b2112a811a0c4044bc573bef37bbf9abed848cc5360efff84ac90  0179-dt-bindings-iio-light-stk33xx-Add-STK3A5X.patch
+d34fe674fea7e26bc123dfa6b6ec28c7cf2dfdda86c278c4505f96e66cd78958ea9a2fbce892ea5f11d913b4970a4015aea1ed00b977f69c84d1e261f13d6c7e  0180-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-motio.patch
+32e4581ed6291e075049036d904448ba4b639bb57ad3ad4787846d7b6d84ec653d8703619f90722666f7835d3abdbbc9fdbfa07cb6790ca48b4290f02d092cf7  0181-arm64-configs-mt6858-Add-the-sensor-drivers.patch
+482a32d1f1300ec69d00081aca209fb13d7b4b9acd5a81c8f66fa6e10aba2d482b0154577cc9a3107629f197b98fa2db6cf8ce9f50a230b19d7c8a23bc8d0241  0182-iio-light-stk3310-Add-support-for-the-STK3A5X.patch
+ebbc417f35ec565a4dd810089492c8ef0efd57e3c486bcee963bf44f5466c24b1b947d6f85ff4a2cad547add5f2b7ee62869b59cf72f6ccc8a79204353b8d51c  0183-arm64-dts-mediatek-mt6858-jolla-jp2601-Orient-the-IM.patch
+f8d7ef5018b774501e2611a15d08a9fd1858d14f6630c65051175f28dfff2cf4c53b8822aedc97d1fc30f589143133fcf824425f3c85aed4840c776ea1f051d6  0184-arm64-dts-mediatek-mt6858-jolla-jp2601-Raise-the-pro.patch
+083a5822543329624f338cbce67f6c459d280c3b0fc9db9dd8afb81927d7cfc67e952e0e0744e1eb63c43ef23102e2f1c7c15e95799ef1dc88b9b8d32a4a911e  0185-rust-bindgen-Keep-the-alignment-of-an-empty-sched_st.patch
+e69f5f237076c588824f584dd563f62ad9c2712dbf706be0cee32d86a461b4ef288d11dfa8a52f9300e44466d9d002f2d30715319dee8612d31ca93a050eb949  0186-rust_binder-Look-up-freeze-targets-in-the-caller-s-p.patch
+f26c1a245c5d37be9f399deafc2838ea61cbf2f83a087cd73af4d5e7dee43019a2f78410a3bcd050bff58ded6e17e77b21710d676533192851a3a32f2558e650  0187-arm64-dts-mediatek-mt6858-Add-the-CPU-performance-co.patch
+8bcfbb4f6c4f021371d6f19e5f78fe34f06fdeef8c4941bbbbd6c50c04c2f4f7d5c4ddbf8cb657b42f0216a875a66351e32f35424b8625a22f0c0d04b7e078bd  0188-arm64-configs-mt6858-Build-in-the-CPU-frequency-driv.patch
+51c0e777762ed803f401dd3b751921ed0d64b760e1b2ac361ca8639b60e0a4398e5d13e33eb2923fffe075a137dfe48730d43815f463e515f11f28b70a098bfc  0189-arm64-dts-mediatek-mt6858-Add-the-memory-mapped-time.patch
+3bdd1ac5a9351c0dd9629e03658c69b126141e753e8816657b604074011d496249db97b2291a4bfe03111310591ef6891958055ea7b74771407f32a0aa27f444  0190-arm64-dts-mediatek-mt6858-Add-the-CPU-idle-states.patch
+2d37f396b1463e0a677a79fa7cb034f3d92ad1c7d5380e1c5d22180d3c447e080256bdfc9394a350bcc03c2d25dac06bb4454b640545bd9bb09642a130c2f2ad  0191-arm64-dts-mediatek-mt6858-jolla-jp2601-Make-a-crash-.patch
+f723c62b7801d201430d5ef1707b52f52a89d1dcccec816ac8966441f3f08d716f2fe95c4fb765b5dfeec5c3b80a13b6de556762c194b3734cdcacafa2829df9  0192-arm64-dts-mediatek-mt6858-jolla-jp2601-Leave-LK-s-lo.patch
+5f8401cbcf47506aff6b25a10e444aabd0ed5126c0e9901194144c3df5d391105a02063084d72f517dacbb2887551be27d2a475169e3a5cefbaaa5ca0193d2a6  0193-arm64-configs-mt6858-Use-transparent-huge-pages-only.patch
+86b271156e1615f0995848ab9cd9a2422b57d52165630bddcc170da731cfc7edc6b96f6ef968828bef918290a9f7ea6d4aff571f78aecfbdcdee701d7d2fcca9  0194-arm64-configs-mt6858-Add-the-LZ4-and-zstd-backends-t.patch
+c19675597a1557f5d0ddbe45883a6aaa38e6aa75b1112000f5afb897c3e9ed549816ae43c750b4219c8421faadd8b44c4f29fb05796bd8e7e0474fbd05ff20a1  0195-rtc-mt6397-Add-support-for-the-MT6685.patch
+233a0e239c0c9a742d5fc4bdcf57dbaca422e4c710fe3efe330b997f190689f7e6e3cf14f83fbcae8b004254886fc791ad16d135e440bf53407fcbfcaaf6c3ee  0196-arm64-dts-mediatek-mt6858-Add-the-MT6685-RTC.patch
+03009d0c2537256a17cff621fcdf5f381c2a6265a9734b83e78d281590513910e3cf01cd39aeeb82de8ba0f68c63b4cb4ec9af7d0315bca05aff7876be96c301  0197-arm64-configs-mt6858-Build-in-the-PMIC-RTC-driver.patch
+e226daa6244aa3ba84b9bd5c0ccfa18631b4a4bdde2b759cf91ba0ab5ec8c4acff33539f6a4f1170459fee3089c6fb2d6144de33cfd50e46a2f5b88e2ed7654c  0198-dt-bindings-clock-Add-the-MediaTek-MT6685-clock-buff.patch
+8c48daf4a2fc52c398ec02ed1de9e2767be34a8a88b0f791c35110a17e757799fdda8b6860656cf2475132f1bec7c3dc39227365214f315549416d30efd39750  0199-dt-bindings-mfd-mediatek-mt6363-Add-the-MT6685.patch
+07fb7ba4210ae96b93ac3896e0faccf719e02f0b4d93501aa585140e037fde422f9ed0cacdc64fa5eff4e3c06b51c16d1a6c3ddfe5bd2575ab3902b5e5f4e0cf  0200-mfd-mtk-spmi-pmic-Add-the-MT6685.patch
+2b2e6ec05a5a5b6a88b0dbbc371055906d06d54406c8902e6e0e2b1ec2ac37a9fc66ea38254af593df025e6bcb27353f0f5dde39c1066798785ec1eef1424fbc  0201-clk-mediatek-Add-the-MT6685-clock-buffer-driver.patch
+32a94a2206aefbf9499c02760bd555b6e497c1d445a346f5769517086b99f4f004334b76762e4bbdff22d23ff38378494bb7842e582ed97d31a7475a1d6c6a78  0202-arm64-dts-mediatek-mt6858-Describe-the-MT6685-clock-.patch
+2cb59e55390e172dda89260e2764b8557872f316204b71fc00d713944d47fba024acaa13b2a02526581f321c035a59e6d4f3ec23f0df3a96757421c983e10ba5  0203-spmi-mtk-pmif-Split-transfers-into-commands-of-up-to.patch
+984d564ad0b0c77b0e10a4d3b52348f1d826376ea28119493b82bfee778bbd809318eadab25fd7741e328d6cfc97456cafd774af8d071762c2f5b46711cc02df  0204-spmi-mtk-pmif-Move-at-most-2-bytes-per-command-on-th.patch
+6e47d793a1ed0790b282529f4f178a04413925e6456f0ceb154f3172fbd5f4676747d3b7838384ce792b23c6dac7834a3dd1d4907cca70fedecf010579ac4359  0205-mfd-mtk-spmi-pmic-Read-the-MT6685-chip-ID-at-0x0b-li.patch
+bdbb9b6f7fb3e6d7a4c75a1cd51ff0fcab479df8cb0d816e8dbc23e29830b04f585481e3832440121ecbff07f1f65edb0949ac09e729047f2b950c49d2e826b0  0206-arm64-dts-mediatek-mt6858-Give-the-AFE-its-topckgen.patch
+b3a125cf06f42d9afbf7e7849d5c7c833dc43fa9698db579802791f4f77f96dbff4881e0a9b3447c99465b14d202a27083437a64193831c019c5597bc54806ef  0207-dt-bindings-thermal-mediatek-Add-the-MT6858-LVTS-con.patch
+e88baa420731cfbf39dc39832d5bf2d9bbe6309c28723fcfbe106d6aff15f16fdb88086dd85d2fdecb94f745b3e8b0e2d0f610c3b9b1f5aa3c61d8549645a143  0208-thermal-drivers-mediatek-lvts-Support-controllers-th.patch
+2c79883eb99b6dbcca28def132368f2678520f5a67fa45369e6345394aabd207f9d73145c7c99ff76ecc3eafc54e29b2ff854dc16b97ccf47b2075b9255a6333  0209-thermal-drivers-mediatek-lvts-Add-the-MT6858.patch
+c1e7e960736bd2479bc776019abfb30f09b59a8ef89a2bd556177a32b381906fa1ee67f4fa87bfa969a828ca147116492f409f5f698dc0ad35119180edd7abdf  0210-arm64-dts-mediatek-mt6858-Add-the-LVTS-sensors-and-t.patch
+67a866e151fc7c9c7de0e12b70290ab803768f115956d797f0e9237486e198f7105417fbc2e41399b80eaa086b550df32def87b5224b432e1b5a405cbda61c46  0211-arm64-configs-mt6858-Build-in-the-LVTS-thermal-drive.patch
+7e2219a87a5e49c82d7e88a58b0c03b5d858bea4bef2b4593b899b23600805c14181e075e40dd912e8cf8949b08766345ab7edd128c8c12bfd694a463ce3fabf  0212-arm64-dts-mediatek-mt6858-Poll-the-thermal-zones-les.patch
+34461580c9019753eaca4943d7e05a5c5f1eaad5a66027277484ab070beb8897b2dd3541378846698e52ac4b27aba802709f0aa0eebfe42bb437de7146cfd9e5  0213-thermal-drivers-mediatek-lvts-Poll-a-firmware-run-do.patch
+70cd7f12fe8ed4d4a077816737ef1141bb7bf918e763ee487a0c6d734d008dcb29f99d9912d8033bb2fc3e55a59c7e56708c32f93cecc98c6f1c32ce647b3eb0  0214-arm64-dts-mediatek-mt6858-Let-the-LVTS-driver-poll-t.patch
+4812b3dd57678350d7979a1d1a8111d9b09d6965a3e9858dbbf8b44f0d75d100238b4627a39b065851d69e2c1fdd83500d585ac1675fd2aa788d904c18aa7855  0215-ASoC-codecs-aw88395-lib-Accept-register-only-multi-b.patch
+920273a2077372b805c642c0dcb2e05482a7fa0262f9baa393927d8d251e72e0035290009eb86940c0e79a660639f45cf0f9175984f0358a5fc1626a677332b0  0216-ASoC-dt-bindings-Add-the-MediaTek-MT6858-AFE.patch
+e08f294d1640c258655da563ee565ff9dd832ee2bdd25377237bf132a63caead0bb729c9df66ebfcadd92b270c334dd71fca4a818d5a9a1b7078ce1fdb47bcdb  0217-ASoC-mediatek-Add-the-MT6858-AFE-platform-driver.patch
+1bdfc0de527f93bdb69e8bbaf506190548b3de2b6fd9a9329bdd915bd549e4ccc667765c113430114cb516cbdb3f39819f93bfa6a9df9e02b582e93d872d37fe  0218-ASoC-codecs-Add-an-MT6369-codec-driver-uplink.patch
+a70525ac9f7d337f4d5677bc58a254f0efe5bdd2260e2ec8cccc4d55b74dace62e36954a9f5a51f792adf8b186e1f658555b5414ea02a9899580a8c7ee7900f3  0219-ASoC-mediatek-mt6858-Add-the-MT6858-MT6369-machine-d.patch
+6058a45746764fad199f24e3825a78473d4efbeecd54cf79cc189c5510d8cf97275b5a2dd1d12cc6c718f22e53d6f0d6ff774558e8f31d6b831876eb1474b5d4  0220-arm64-dts-mediatek-mt6858-jolla-jp2601-Release-the-I.patch
+2a62b46d622aface05bc1cacaf3107ad198c1e9a36b6842d11c517139d5fa1eae60127a8dbaf2a622e2c68838444c71540b47517e8061190a0abb5c34572b986  0221-ASoC-mediatek-mt6858-mt6369-Set-the-MTKAIF-protocol-.patch
+87a178fb69c9d0831c84a11d8b803f0db0531ddabda82d677b952d4d1bf8440d853ce49fbbd3f5bc0983b88446c5c8c2809b4ffce806e0972f22dc0f19c926b2  0222-ASoC-codecs-mt6369-Add-the-MTKAIF-calibration-helper.patch
+54cb1f8ea9bc84a6d53971879c8baf35f591c4dbad398fd7e3fa3c1bab1ff08405e040a4b1d0be676799c0daf59429c468d14319cb3458e1a2f58319a3fc4010  0223-ASoC-dt-bindings-mediatek-mt6858-afe-pcm-Add-the-top.patch
+7db46c2e27b2e13add43f60ef440537355c5bf8005abfbb9ad02755cf8a35caecb9f8ab167a3a5b3870abba420fda284a62b2ea5981e19d348923b3abd3508b3  0224-ASoC-mediatek-mt6858-Look-up-the-topckgen.patch
+8dc3b04f80e0e6ecb7fa9cd15b50ad0b71a1f457d8fe4d97e90c6cca986693d19fa70164ac36c31a2b74a94f2653ea0fc5c62a6bcd88e0790a7b38a7612e3879  0225-ASoC-mediatek-mt6858-mt6369-Calibrate-the-MTKAIF-pha.patch
+6a516f8e170fa5e3003c61cf2a02b62a1c20b0a5f1d206a98c12ae8a40f976f5574a077f6709d4a5886935d751dd95676be4a0187b4c36d24e57db71a247e084  0226-ASoC-mediatek-mt6858-Balance-the-clocks-on-removal.patch
+bbf129998359afa5c8bd3c7a4f6785793fc022e954c3d19e8913c5bf8b06ccdbb16fc8f0d3c9b824ace0e268bd81334246207bfe275b7387bd285d279b63d3ca  0227-ASoC-mediatek-mt6858-Ungate-the-UL0-timing-clock-for.patch
+a826e98ada4edb96edac5fa4a7bd72e781c77bca282d4f75ceea93a3a392bb5e73ba8ec97e3185c0418cfaf9f53573dcc16810aa0285a178e290cc97c4087a9b  0228-clk-mediatek-mt6685-Take-XO_BBCK5-under-register-con.patch
+895bd5e3d87fc7e7ce1433a0cf6758137c5d793af653ec8ef272f8237e238a3e39b8101501472ad9a880087dc682e64fff1275431fc85bc4fd948b501f21f319  0229-ASoC-dt-bindings-Add-the-MediaTek-MT6369-codec.patch
+6baabd6ba430744f68c95e975368c0c6a76ddf79a2133725ac8784f8aad106656b6686d8dff63378d53000a9787aafb117aa9b715b414049100e643d5d920b4a  0230-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-MT636.patch
+a548010b2d2019388123fc300da19c62ed851dfdab15ee3425b981e7d0ea0e97d33e672f0d406dc42c0baf4039b8d3920084d7eb6bfa53cddb73ea0810efe0f5  0231-arm64-configs-mt6858-Add-the-audio-drivers.patch
+52ef6284b9bb4fb418a76af482d9e7241f46cd41d8ab8046aa51689195acae03af0748307de72a2dbabf354386a04e8829ee6a9e1163ca7252bee3ff6442d027  0232-dt-bindings-leds-Add-the-Awinic-AW36515-flash-LED-dr.patch
+25ffbba38281c28b525d224a49e36d3eeda131236b8dde52c3b81de3f2bddfdb14e2d6ee169564dd9d6dd14123176f4a228fc8a691a9fa477f4ec55790c8a8c2  0233-leds-flash-Add-a-driver-for-the-Awinic-AW36515.patch
+73d85eeb7caa28dfe9179d350b89dd203553cefd0e019c8e6d022e944118ea9d01f3be0681ece0daef5abc1e6f9923476758d166bfb8b9ed0c5309e90a7e0fb0  0234-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-flash.patch
+aecf88263fc24d0dcb279e39909ce823d8ef52691933febb17724090d64647709201ce56cd43dc1731e09cf241630b5d9e8641096ea96235ec4bfcd312491a9b  0235-arm64-configs-mt6858-Add-the-AW36515-flash-LED-drive.patch
+a98e655fe8c633088dbcdb73ce465659d23d9812cd0443fa7eaa9aec8eccb2a88e80f9ee018006f5a803e509d77a4d1e60b2926db3b92b8cd59cb4ade3d4f749  0236-power-supply-mt6720-battery-Report-100-at-the-charge.patch
+3b1f3db3b3a641939c078ce9f7f9717a54fa853f93770fb6340fed03cd160bbb2208019776edaf3456a901f0202fecade30cd4a326b5a1b42c2053b6b4be708b  0237-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+47f90baec780973e98b15e3e441fe6cca24be3474459aead1cd0df26c72a8449cc7ee5cd215d88af0117c670459f43dd3aa1d8fc6c9f45a1ac5392a066ef7f9a  0238-dt-bindings-net-nfc-st-st-nci-Add-ST21NFCD.patch
+45f5feb972281de8135c738c91a8a4953e722c19baa7d383d57af7c08ad0fc4d363546dc0398680cae04958b93c3e0967a7972265a12ae4ae384e6fe961601af  0239-nfc-st-nci-i2c-Enable-an-optional-reference-clock.patch
+b161c8bbaf35dd9e9560714ea8469c975531d71b173d1827fed806e083e888e529e20dd71cd300ce0f939b653a65d661a0e76fac00851a1c2c2a32949fb3a9a2  0240-nfc-st-nci-Add-support-for-the-ST21NFCD.patch
+7c216f5c42d1a8dad02a20545bd6cddb0a3b67db11f280d12ad6b559aaa0c56ee06f23c2553684a94949a49fe066bc1e8d1d42b0a4daf59fe7633e8c913d83b5  0241-clk-mediatek-mt6685-Add-XO_BBCK4.patch
+38c1f9e313d94b6a0cd6386bf08409e407328d7d6004ca907d91f12802c00851ae072f089863e57006e375eb272724046514c73ada3eb602644caada105c03cd  0242-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+07a439e82f011620a5b14c4438d258d1bec92ff1e50b5a9a8b22fac5493a35f88f8307a76bc36df9bd47b1edcbe7c2bf18a585b5d00f60c2d0aaaa08b676f66b  0243-arm64-configs-mt6858-Add-the-ST21NFCD-NFC-driver.patch
+4577abebba882f374c734c178893e89770b4b8bb3a72379557a03f87f1065343e35b4bd600b78b7958818939499309c66c914feeb069036d102153e464076fee  0244-iio-magnetometer-mmc5633-Report-the-zero-field-offse.patch
+de2f5640070e2524403579b1cc21d24cd306f97694bd285965f95577921616355ea0c4272d6f66379432a4b7eb66c8eb43481072eb9711645ef09131aee1ba32  0245-power-supply-mt6720-battery-Report-the-battery-s-hea.patch
+dbdb75931808816e1186125da6f76e8debda61cb91f1e9b39fcbde624a04869b18287999b34cd0ae09fb10e7e249c8d1167be653b075bfe59bef2095158b9c6e  0246-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-the-batt.patch
+ec0e0b06ffd215c9a80ccc63a0d5541bc870aec461765f38230cc5764c7847f0a64bda322bd4f9a1ab9dad09e8abfdfc6405a8d5a829947be3dda780c99957f0  0247-arm64-dts-mediatek-mt6858-jolla-jp2601-Detect-the-mi.patch
+a3504ca83ce68ade70455db5f1c96fbe98341d24b34a537269fbcce76ad1d2a565f634792f7b0acc866add940ce6c06b5ecaebdf498978816ff711050864d25a  0248-power-supply-mt6720-battery-Import-the-IIO-consumer-.patch
+832a3018de0120ab700c9c5c710899178e93b975cb2ae99b1699df066eb3be8d98898207d7834948366c9bc03999e9976f4f14d99753be300835da9aa0b20a3f  0249-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-MD1-its-.patch
+aa724556c61b2f85539790f6ef94d70bd23041bd2c602358989daabb57a90526958b3864e37daf3e10b96e8f28a13da32f75ffdde56b420defe97f97abbfcc4b  0250-arm64-configs-mt6858-Turn-lockups-and-RCU-stalls-int.patch
+c6ee19147309d67893c91b6e7e27ae7f2e75b5e4dafba449be04ffd6a57d10febe7adb54d773b4b3358a2aaea32efa6319b807b1af06a299f08a46d847cda37b  0251-arm64-configs-mt6858-Make-the-soft-lockup-panic-nume.patch
+3ce0b56c1b0b6e2d061ffba0815400d97436d6e79b590ef900dabb60d6ca3394db55d809d85fad89145d092393ee8a9576c7d9ab9d577da5168787107d5c72de  0252-arm64-dts-mediatek-mt6858-Give-the-MM_INFRA-and-DIS0.patch
+14f7360764a3518cae4201dcc0996341b0f9726a67a6c03b8690d1a4546183d5947ccc64927a1762edc8c19ac2ca235092df8b014c98ee01cc1e7688473cc9bc  0253-clk-mediatek-mt6858-Keep-the-bootloader-s-clocks-for.patch
+eb3288daf82197e92ffd0e24bd201515f7c9e5f4a1b2d4568bbe76d66f887adeadfeef0e1ec00b0a43e45e0f822a2ded6544d756d1b49a8db9e48972856fbb3f  0254-dt-bindings-clock-mediatek-Add-the-MT6858-camsys_mai.patch
+4a5401049179e1e05718daafb80e658e52b6cdeef1417e6c19c545b84ed8d3d115e45f674923fba25062037778ee5e659f3d89e15ddb9bab0325d352098852f2  0255-clk-mediatek-Add-the-MT6858-camsys_main-clock-driver.patch
+856fed27b07e9271312398b7dbf29d9a1a74b181450aad7d74eba1858677a8606bc138501cba72e6a44a6cfd3de07d2d159cab014d02bfdcabc1f9ec4df2ae02  0256-dt-bindings-regulator-Add-the-Dioo-DIO8018-camera-PM.patch
+f8bd38910b29e092978382bf5799fe1cb5be992a68e377d30599a9663e19ebf5b204b2dd692c882bac658da8d1ae7a477a38eced7d15c3f597497c6b928ef7e7  0257-regulator-Add-a-driver-for-the-Dioo-DIO8018-camera-P.patch
+0669c0ecaf1395c4a67f9daac36cbf81f53804f942d9411a1a40815745a0a87be408493616d96a9a116df5b5c7ea7653f1c1437dda1ee5876786f1485094bf35  0258-arm64-dts-mediatek-mt6858-Add-the-camsys-clocks-and-.patch
+6df810ffc7682f35d501c8cbec6f3ee699400039d1a9f7fb32a49e755c1f3a51cd750e60352348ef2d751724934d4ec684e5e7358e3a2b8cb451eb4d7164907c  0259-arm64-configs-mt6858-Add-the-camsys-clocks-DIO8018-a.patch
+ff4f6f5784eb68c61b50ae52fb6292252cdd8d1adeff5e07adcf9f7163c0cc7a7517e728b6a8c3ebc3f29d1d5cc2af41d18b0567adf8953b368dfbd7df3ad4de  0260-ASoC-codecs-aw88081-Clear-the-AW88271-s-LPC-bit-befo.patch
+5cd2226c862499925a05216c43f1886833178fa847199e07480c9aa0b78ff26cc5b06e750798081a66f61f6dfa17329f76a2f3842fc181ad6c6931005b522e98  0261-dt-bindings-vendor-prefixes-Add-Halo-Microelectronic.patch
+d1758a974b13ccbe2feef975264d238fa8ee3e23b3d20e713660839cbd507e9013804f9dab2819848019d3514ba667b7d4775546653061bdcdcb774602933e09  0262-dt-bindings-usb-fcs-fsa4480-Add-the-Halo-HL5280.patch
+20ebb8e1d438f83e70f985d2515156734e95485467654c58d93e697381fdfb90d7627b037227902f445ae6aaf9fae28070a3a7247dbd7f9a3c30c52cd841e315  0263-dt-bindings-usb-mediatek-mtk-xhci-Add-MT6858.patch
+9892b5718b9787e32058aa67031fe27588884d814321888726b826cc0e9a0fe49fe066a039ac78b9d1d0ce5196be8deb5004938fd5643cd8fd36e1d02ef64ad4  0264-dt-bindings-usb-Add-the-MediaTek-MT6720-port-control.patch
+c1fc47803e3e341bef758eeaf10e694e708f900b15bc17204beeebeb08ca18dd6cac1b81d590981714fb68d6d906f623789468ce0edb792456dc75324b741c37  0265-mfd-mt6720-Add-a-regmap-for-the-port-controller.patch
+a26ff2944ba3c9129ae259e66042fad0ae7336f14a19a26da6fedf4950b5ba9c77d28b849a1303ca54d17eb5a12189c55e6ec42c381bf952544d24be58f04902  0266-usb-typec-tcpci_mt6720-Add-a-driver-for-the-MediaTek.patch
+e37c9d88aee1e63b8d17a9c7c3c54fa9c0cee01ddb93f673b29a101ce74b4c60de27a6a3dc2d6b2703f549f595b6fef5d939b6132297a090dc348c27f1f3c241  0267-arm64-configs-mt6858-Add-the-MT6720-Type-C-driver.patch
+b10e09361384d22ed9248e2fba44520cb5eaeb344e38a3ed60706bf5b1cb48d65b5596c471eaeab5ac72b5b59c4e6b39e00cf0586d3343bdba3a5d7ad2948c22  0268-power-supply-mt6720-charger-Add-the-OTG-VBUS-regulat.patch
+cacfa62b1b4922c8ebbf2392d52452ab6dffe5785db63c097df5b338fe30ed81521e3c749e0986996e99d60cebe5dd841aca2e1830a8eab8ce8224f1c610b4cc  0269-usb-mtu3-Set-the-PHYs-mode-on-role-switches.patch
+beb02b52369af24786b157a0281eaf61db3b8ce9559125b1a0aa7162a397845efda01d25f332688f40021578f6f15581f12d9ff7ff03861b664b9205d7f942df  0270-arm64-dts-mediatek-mt6858-Add-the-xHCI-host-under-th.patch
+132ccd22a4ebc9be084dfdfbfa21568cd2c7495455e7d5f6154a17aa1bec435032845faea72a71d423ccdf5d312dd14490ff943bed93213190fc725bd6b6e172  0271-arm64-dts-mediatek-mt6858-jolla-jp2601-Describe-the-.patch
+a51a77c9708c212953a4c981febb736e1c7b282f603d75e28595036617dc96b3b1d1d7817e1b0873d6b19d28d8430a9a0ea93e8f24e4313790143a10106b878c  0272-ASoC-codecs-mt6369-Add-the-headphone-downlink.patch
+918111625573fd25e2192bfbf3781e81a70ac9a13bd44fc95d35d66ca26096289397398ed9105a9a5d1930f3ad6dc1d3c76d4b911c075f61dc5a5529b0ec4cce  0273-pmdomain-mediatek-mtk-mfg-Wait-for-each-EB-answer-in.patch
+79dd827da7a1a061ec5bb7ada9dbf1446c9f99d8d33336cbe164a15270008eb69efdf6c45c9c0a817478eeaf38a3101d8ec959d6d7615aa2c3a34e1702184860  0274-media-dt-bindings-Add-the-Sony-IMX616-image-sensor.patch
+9a5711bf2496b181e5cae57b6fdaf0a1ac0e1341d564e8a96e04043733c863bd0db12468adf0e61f93c932a4951a3f6675a0e69a87dd2f49abecbe765c443e13  0275-media-i2c-Add-a-driver-for-the-Sony-IMX616.patch
+dec493316b71c7931f95f6a9ce1567cd6b6000106e474dbc1c613eaaef609133274adc72d17d5f7b9d5b17d6dd9c36d71118b047bbff474b1753ad5a34eac804  0276-media-dt-bindings-Add-the-Sony-IMX766-image-sensor.patch
+53643f09580108d524c62cde171f3431808ee8d60f2564a704a55054e804e0fde4b7924207e159df3aeafe7f70ec3cc5b6a43171239e04b4e555029c180b234e  0277-media-i2c-Add-a-driver-for-the-Sony-IMX766.patch
+38df1e7037e2e2d87f7f510e8bbe2152c04c7e87171d68688f6aa18255e4ae880fde4eb8c12c74a8ed5dcc8e4029223f3a23d2023fd70f58ea14743bf9673214  0278-arm64-configs-mt6858-Add-the-IMX616-and-IMX766-senso.patch
+7172e8bbad679e27a441cefeb94be614f3f50b05698a4aa681b832a8b0575f97b9d19c8b0cf64f7dbe622aacd600b7181a37788ea8e80daa9734b449257c4252  0279-clk-mediatek-mt6858-cam-Drop-runtime-PM.patch
+f55d7a28796c21d2854f1b3b7a88f695ea5a7340c84c8f162869259c0fe5ec77cc1a67d82b87e1ba03231e2fc893fcc6211794cf30612ef2e52b2b78bf8404ca  0280-arm64-dts-mediatek-mt6858-Give-CAM_MAIN-the-camsys-g.patch
+b94e9f6b7bbb4c6a5b7349063ff0b0f8ed1b5709ad33ff7cde02fa3541adfbe5742bf8066ad35d1fadce726e5bcc597eeb5eeb8a12afa346427102c032a0433b  0281-dt-bindings-clock-mediatek-Drop-the-MT6858-camsys_ma.patch
+5bb3f741501fb4a5c6033b0aa3bedd6a79dfb6c330463f6932b5bf0db94775eeefbf1b18bea8c11f35c2574113ebe06c7e49655df5dad732c8c0ddd49a3dcf93  0282-dt-bindings-memory-mediatek-Add-the-MT6858-SMI.patch
+322a83bfec954b8929d293f3368c8a3ff571f0d6a503e40c8544b22856d15bfcedc7cf3195fc50de720652eac2d84de5601231c951d882a470c5bd357c48ed95  0283-memory-mtk-smi-Add-the-MT6858-larbs.patch
+b29dc0c9b5c051bab5c442c06f28339742006f84702189c9842d43e099dfbef7ec818f36d8ff7afc4dfa03376ce728965b996b24a340f0519666690034dcedbe  0284-dt-bindings-iommu-mediatek-Add-the-MT6858-MM-IOMMU.patch
+c90460d5ed2daad5c260e7f68d6601d369dd2192a3552fb6a7212ecd63b921832124d8e7c62e3e75abc56cdf73749d17d25689be6b49ff4034a2a4db7486750e  0285-iommu-mediatek-Add-the-MT6858-MM-IOMMU.patch
+9ebc8a90c50212db3386022f17454fccc5c9ddbe7ab21446f42aeca382faaea79bbd05c6f2bc3f5b5669bb4cc6e3a703df549615ad4e7a72e543eeadf3a93977  0286-arm64-dts-mediatek-mt6858-Add-the-camera-SMI-path-an.patch
+9225be5ec8923cdb32fd3977051a0945b0435645cbe459405a3ec74ef82c8d51c7ac0df83445abfc52f0b1dd08e4dea65ac33e2ab040f2da85e93eed06241c1f  0287-iommu-mediatek-Keep-the-GenieZone-hyp-MMU-in-sync-on.patch
+9b49d027f0bc6eb0c558c4c5194e58e3099093cd5ae7a6ecdaca8d8fb079e27eefa6941a964456b132b91ccc361756ee291638256b84e218074a206b2410f4bd  0288-mailbox-mtk-gpueb-Clear-the-RX-state-before-passing-.patch
+b40d3725c8383c45c1174181cf1d627834766200cd569a1d3861b3a3477374ccb50ce96500be189fdd0f2cb15185525040142f7cd83112e64ced2540e1855a9e  0289-pmdomain-mediatek-mt6858-Poll-the-SUBx-bus-protectio.patch
+8c7e58867a29e089e73fecaad362c687f388c2391a87adebcae9fad97f5d1ab88b8cfe45d1aa538d83512b32d14d7e9b9b0e6ec485a35e5ba23286d9a0a03084  0290-clk-mediatek-mt6858-cam-Keep-the-unused-clock-sweep-off.patch
+b1dd01777d0b470ebf321b887457ffea5e60b35c5247530fbf54d190100b51c6bf9ad17d1ddbf9863454e5a77ef1e8b898895542ac1ba8c16d44209a194924e5  0291-iio-light-stk3310-Give-the-STK3A5X-its-own-illuminan.patch
+9002bd68b0feeed46669395f148e59d033558a26e019fb01f4885ad37fea1a6b250cf338c72df9b983845b3f8f10b05bde28d3f47007692bc912d3cd9ee9e403  0292-drm-mediatek-ovl-Address-34-bits-on-the-MT6858.patch
+17b30914abf3f35bde08fc1de2865451169ccfece4ac0fb1070a5e17751b32157a582f4364319c3bc45e4261980342e5e8e13b31bf6e5e473465298eda9e67ed  0294-media-i2c-imx766-Add-the-4x4-binned-2048x1536-mode.patch
+dbd2b504702a97376b059a759b136c58643a60d3a4445c5b28e60f878ecdef98319b629c68cd6f628dd45a8439ac8aa356d8c544b4e65a8ff633b18722564765  0295-media-i2c-imx766-Fix-the-analogue-gain-range.patch
+8d22021c0501769d6ea1a07514bf6c26b0cf7bf48ffd44860c38ec1380075ed8fdafe1f6ab6c9b946cf1bb4d6d3dc80ae532879f4eab485ac22e4625ed077cd2  0296-media-i2c-imx214-Give-each-mode-its-line-length-and-.patch
+2d43a661c08275040d81775d4e09b7fa01b76a80fe6650f15102af4a2809793f0133b4c038c990f808d8b485dc103b79abe8e7abc81865e62ce308449cc5dedc  0297-media-i2c-imx214-Report-each-mode-s-analogue-crop.patch
+f9e00c7d119a4cd31ae792d64ab5cc0d1a356330657cad74e0a33d4ea4b9774f72027f1097188e31ababb71398a0e3d1429f622269b25b840d543a344ecaeb38  0298-media-i2c-imx214-Add-the-4208x3120-and-binned-2104x1.patch
+db30c45fb0d22a6c6a6cacbfe49d26882797ccc36b00c374b4158b26fae0bec35cdd7127d409ef99bb47d2365fd6a681a329f1626409c68ac43d4d5027bbb363  0299-dt-bindings-media-i2c-dw9719-Add-the-DW9800W.patch
+3908c7d563b98e9b7fa2cc51f7d86c6fa16eea36ec4b3de0f6182705f2caba29b041ae913f2db12735a3bc7daa36de30b025c8880cf5a253e68476cdbb84a35f  0300-arm64-configs-mt6858-Enable-the-DW9714-and-DW9719-le.patch
+2661ddf5fdb51ceb9a0aa4b36681a1cefaa615e92572f05499370007c7a6023b74a1214e32080f321e995e61fb121e7abb0bddec57346a274ee20be9132a4b6c  0301-dt-bindings-media-i2c-dongwoon-dw9714-Add-the-I-O-pu.patch
+fba6ade63d4b576cbe929be2adf890c2ec8b2b437501e2c2a5667bf1bfb3dff4fb0029ae58a1d6b8a0b97e8af5faa960416d327c6f89a33b5898c52383873de1  0302-media-i2c-dw9714-Power-the-I-O-pull-up-supply.patch
+141224db14f8d605d233143df6f57b1fe987d12ed7d3c23e7804665a2721702c0485502d7d379be689fc2e945117d3c1973a2284621d4cb812a4f7c5abd2586a  0303-nfc-st-nci-Take-the-ST21NFCD-s-firmware-trace-notifi.patch
+47aa9ebeac78421fe3c812e4107985e5f9450486658563ffacaa1e31095d5b4f0d870b56f5a3841c73cbdf1c732900bb2f8ab3ebb54f2c385b70621bae40d21f  0304-ASoC-mediatek-mt6858-Add-the-MD1-speech-path.patch
+06e1199fa41b0aec858a6404515c9b5c5b2677f29f25a0fe5aeb71afed93f69f5318b4cef6e9746982018a137ea893006e08d9733d1fcddda828ebcd16da0a5b  0305-ASoC-codecs-aw88081-Follow-the-stream-s-sample-rate-.patch
+c55a37d25a092388aaa72c277880c482fb88915dfeae36976a128fa75523f41e1d1c52a04dcb07f0e7f9cef6a1c90d0915b19792935d4cfd66dc57017c13698b  0310-regulator-mt6369-Add-the-fingerprint-sensor-LDO.patch
+8fcc850bec61f2fae425cc72e2f5e6b8740bf76d6cdc3eb3e0aa45b60755a41ef7963c0bfa060cf4dcffdd87198304da2ae1875ce8c49be86f7a4b3f326d5095  0311-dt-bindings-clock-mediatek-Add-the-MT6858-vdecsys-an.patch
+3953b6b8ddbb7e17ce61813ec1d6d9dabf3413f1a8db0a92afd2550581cf44a0a6a5063ac4e4b5f195ee5dee34515829e8476bd8dbc1f6b7b33ed14c8ddf3107  0312-clk-mediatek-Add-the-MT6858-vdecsys-and-vencsys-cloc.patch
+56d8bb932f4f2703b23e2db8996a65522ad3895453f99dbd26614c91243d6e3c1baace8a993e541141b5124e8fae7ad2d6da1bf636759a61af153d161e9eb789  0313-clk-mediatek-Keep-the-clock-description-for-removal.patch
+bba3794b4d69e939f1a95dfbf7e06085b23332c17dc037d72763a507460c7d8c352decf516f604dc8391d6a5b9128e29b993165aa5112d8d2ed200975b77fa9a  0314-arm64-dts-mediatek-mt6858-Add-the-video-codec-domain.patch
+0645335614abb61ab4901072c07a55f6fafb095f01116c5c07c96130cee0dd14b186ccf0e7cfbbf884ac85ad022ea16a2baedd4f2f874bf19f0065c643a80a55  0315-dt-bindings-misc-Add-the-Goodix-GF3956-fingerprint-s.patch
+83261f0d71c4d896f6f5d8fa2bb19b00c8ae52ca1c55cf8ee62c41c1a1be7a91b2e4315fd1c49d301630b5680c653068eeb59cfd8f591968a81f0f7bd4ab1075  0316-spi-spidev-Add-the-Goodix-GF3956-fingerprint-sensor.patch
+1ede08d34fc07c378710f23924724f2b91159c80885482d52263d7e85b2f4cb40c84467a3dd617619065a3d21eaa48cc2985c271a98ce1c5fe575c4f6c1ec310  0317-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-the-finge.patch
+cbcf4c3d3a4ddb853e15c83ddd7a616b1638591edad4c62a704c8cb4c2b4ab49360653b949e75bed63f2c6813252161b3eab82c92ecf727245abcc05bf7a723f  0318-arm64-dts-mediatek-mt6858-jolla-jp2601-The-earpiece-.patch
+07ece74fd67d5a5c22cc99d530cb5514b4a82f814be4cb9da4ddf1d90b033462dfd4fd9cc7b05124d049471a9c6f65f98e42d6c9892a7e668321d0c13ad45538  0319-iommu-mediatek-mt6858-Give-the-VCP-its-own-IOVA-regi.patch
+9da720006bdb8a371767a3c2b5b9201aa211c4d0d863b7e90c1acf619abee9462ba9d5dd4e8270377d9798e3c11ecbb876f75ccf3b1235fa8fb19e00b89e7606  0320-iommu-mediatek-Share-the-MT6858-VCP-s-region-with-th.patch
+a6ea3d01bafbfc2294ac6cf61ef12310c5b2104838d9e3944e52f5c96bf0c39dc7b1d34bb87aef57aa63a63c6297c982f18e4c73e5aed75ea9a918595867cc04  0321-dt-bindings-mailbox-mediatek-mt8196-vcp-mbox-Add-MT6.patch
+09c2a1590aeda348c9963f7c12a53bc736100570deb061c1527cc03d59e84ffc4b78b33080a56cab685e0894674e23caf50ce1bf0801feacebc757baefde91f3  0322-dt-bindings-remoteproc-Add-the-MediaTek-MT6858-VCP.patch
+25ee57c2fce935f2d4d8070ea1d627800c45e8f2f86183ea1fe48a6ad0076ed30c38b5816d8a7526409c48e154dc3c5cd50c81b594ac27d096030ef46a379b78  0323-remoteproc-mediatek-Add-the-MT6858-VCP-driver.patch
+5b4baeabb1c89a498eb3b8b8d89ff1a37ad50864d17c58989e77e92954f7f67b47dd7f48ffe652cc821907f449c609448ef54b5f7f6c5b1e141011e194e2987c  0324-arm64-dts-mediatek-mt6858-Add-the-VCP-and-its-mailbo.patch
+124b0b6ea8818bd20c17056fde9c006807e033ab6d2389782c37682f607a43c6efc4226bdfaec583a430ef5015507e9b2bac1e358d75189d9b8629597fdbf97e  0325-arm64-configs-mt6858-Enable-the-VCP-and-the-video-co.patch
+a431987812a9d9bff2a4a424ece9344420e3dbbaad6a2d8eda8ef43d554432739c4e82d000bdd0d42468a015eb8d3ecb6be7532115eddb6176b0fc523355acf3  0326-media-v4l2-Add-the-MediaTek-MT21S-pixel-format.patch
+d9a29825e17cb5f66a231f72f06737c40b0ff963506f4eb33cb72220134ec9d5f5bff5a56d3c0e4b409c0a863a7bb1f00886f1eb9eca9a27d28f800c66ab7b71  0327-media-mediatek-vcodec-Refuse-a-second-stop-while-dra.patch
+f8430a77844fe87e0b1cf9f60ce6bd5bac28a8d051695a6e14e86a54911396297805be0bdbecfe49574ca6c84a42d0c9498765435e43c2d43fac800bab958a3a  0328-media-mediatek-vcodec-Add-the-VCP-firmware-interface.patch
+c6011b428e5745b2947b127c1400f2e6fb03281bee41ceebcf6c88e5e1411043de0beebd6850e4ea6b035ce3757d24c9ec86cfb6911e851c752d138a7c01c3e3  0329-media-mediatek-vcodec-Decode-on-the-MT6858-VCP-firmw.patch
+0d383cd5ba408a8ef87cdd9de409aaca5751fc9c134a7de01df7011ffc02435f1073872ddb22d2a076bb97308074195e9a0f8497191d1ecde9a44544ae4db44e  0330-media-mediatek-vcodec-Map-the-VCP-firmware-s-bitstre.patch
+2ccde06e10cc3ae69454b58b07157c2bf279571def94ed0fd93f9345f2d5c68f4924de50c7a57ddc3b6a0ac212462299989895f14f4ca179080c6e21faa7a1ae  0331-dt-bindings-media-Add-the-MediaTek-MT6858-video-deco.patch
+fd975f5f55efe85ea33106a5eabaa60334ee4c04c6c3da172dcb8d458696b392f25e32c71f7ac5e722fce37a7dc681256310507b5b9f949538855d682cc30f42  0332-arm64-dts-mediatek-mt6858-Add-the-video-decoder.patch
+c6e2f1aa4461de60d9eaddce2cc9ce9402ccc95d7fd5fef8a5df7f150ac8304d887976ee02feecddfbb2c270a72a91cf8342936bdebaa22819ddd5f4ba6e76f1  0333-arm64-dts-mediatek-mt6858-jolla-jp2601-Take-the-card.patch
+d679e39d82ff36bc6b924110e5c2d23be4f13f3b4bdc820e00d35c1a3eb0e3f2d571291c4afe713ed24e3d8ff4c1557520a7ddb3849b9d4a21f11822e1bf1b46  0334-power-supply-mt6720-battery-Read-the-ADCs-once-per-b.patch
+089dbe17b229ca9f9cdf34df174b3bc7aadacfe5cc517047834384d4d58b99e7e1dc69d9aae721155bb89d47e5cc4cc3fdfca6b9796582780e77710f74db0895  0335-power-supply-mt6720-battery-Report-current-and-charg.patch
+c287f4fe65f42ed714058bdb19ba8c9d1e1a7c6e2f8c94dcdce0984604edd52ad84beb23f85682b8d3ba4bc1b3fd213d28151ffc684bd951cdbf344fa3570d67  0336-dt-bindings-mmc-mtk-sd-Add-the-MT6858-bus-clock-gate.patch
+68f7e1796e84f156cf160930b74156f626af3d7fc453ee701c379adf13e712a05a36575d7a7f9e58fd4ad7244c9c89df4b9afa8d6ac53cb81d77547e2a386683  0337-clk-mediatek-mt6858-Let-MSDC1-s-host-and-bus-gates-t.patch
+03364eb4d00cb23b60aa90bff77257395fcd8110e2c007d4a511f9590303fdf87c8e7019ab298ef28b6ab9c2098332189bf4ed955290a07054a0b340e305469b  0338-arm64-dts-mediatek-mt6858-Give-MSDC1-its-host-and-bu.patch
+7e046518db3a2f5904ca40902f87030c2be08b687ce1e80db0d8ac7ea0a7bf7755228bcc07e09dac9fc3a3f2ed8c2dc633e0efb37e50609bc7e4c99b63d49415  0339-scsi-ufs-mediatek-Power-the-M-PHY-through-its-guarde.patch
+e25bfa515800aac09dce4b8ca22403cecbfa7f97e7d556812483e05d9398847355200f7fc8ca2239b688fa05056daca18c5c4fb06516d15e58369e0657ee6e1c  0340-pmdomain-mediatek-mtk-mfg-Check-that-MT6858-s-EB-is-.patch
+4c3372d272748d6849a349bd167a1606d5fd110c4bdc355dd0e3c1a57ddb50ebc90d514c98b7c4d1b6f23b2c00ba4b4dcf4b025778a4b977c8eb1d6e495be940  0341-drm-panthor-Power-the-cores-off-before-the-L2-on-a-f.patch
+cdd1c31c5392b183da28f5688610e9d5c78e0cfb7483eae55267c8b150fc36bf0002ab1398a4ebb3670faea9ab7d7039821a45eb8cbf7166055a4c3140cd8f20  0342-leds-aw2013-Breathe-the-AW2023-through-hw_pattern.patch
+e80cb05192fe3d7d8b1beabb1403cbd42a8bfebb6a5373550b2748b21c6f718edc06a0adbd501ee416b0088ef09d6e502f775cca81a5a79990c812342a802b03  0343-arm64-configs-mt6858-Add-the-LED-pattern-trigger.patch
+a0d5b78dba138b43a6a5ebe82e3dc5dd5ee90cb6ea902c49a36426339179f013f74a5652554424bb04c72008db174dcf0c7ef67010f1b6107641b8847456f93c  0344-dt-bindings-input-touchscreen-hynitron-cst66xx-Add-t.patch
+3751e54feaa04b0f5251151e62f0d6ffc7cd5012218f7f5723c8e36544c01fb3689b2c5026c82e4146980b0ce5a751a2e35aafd4ae809cae039cee8b62f980bb  0345-Input-hynitron-cst66xx-Power-down-with-the-panel.patch
+c06839c52fef8d5d3db5a43c850b3c8423ba85f91833848b4a3925d2f2929f72c15372c78e09977bc1d047564565c4680ad2d074ffc3939b740df334ce4d1367  0346-arm64-dts-mediatek-mt6858-jolla-jp2601-Power-the-tou.patch
+b912c9b8df6de2b888a9aecd1f851721887ff4e0beba22a4490643555d6cf705e5cae903bb1f30ed0b16dbb7a4f181093b828730743624e9c2dbc9cfe22c0a65  0347-dt-bindings-remoteproc-mediatek-mt6858-vcp-Add-the-p.patch
+8bd50def56b1ece274b722a4602ef0a923f8e2899f23da74efed67f25d4b32ecfda3bd99b844a19f37f208cd851c9792d2631f43b97d272a2b753087008f10c1  0348-remoteproc-mediatek-vcp-Vote-for-the-display-only-wh.patch
+b40863ffc082af4e928debb450bde67c26c25d1903cdb92968b3d29c894b0f891bdb66ae7f65c0b05cd3daea82719991e1349101481e87b02211ffc59def3ebc  0349-arm64-dts-mediatek-mt6858-jolla-jp2601-Vote-for-the-.patch
+c76b1c8ecfd8fe37a13df95354becb3a8cc7e274c6106c8bc90c5c440857f6bacd7699acf74dfd1f0952957bd17b67e07ff7d0be2fa804aea9a02277b2d6acc5  0350-drm-panthor-Read-back-before-the-GPU-loses-power-on-s.patch
+8352a8fa9d8e89b97ce69281928823fdaf5e518ff49282af03a6993adba807674e588713f1a13ff1fa0576cb594492bce869704a212370246548292ee5987618  0351-iio-adc-mt6359-auxadc-Scale-readings-by-the-ADC-s-re.patch
+83c5978728478a6fecc0a0b54ac93f881c3a168a31dd712b94168744b2c672a05916a5916317eb495b1f779454c1ca4d1c71f7b8ce5ed5a42db3d0dd6cbfa2c1  0352-dt-bindings-iio-adc-mediatek-mt6363-auxadc-Add-the-V.patch
+ec1afe9d3c9ad0503b68f9beb2086211ec8b05d0e732c9547931c15b860c6134ca1d355085010a6ace91d5591af1a41b781b121177741baae0fa09490b46028f  0353-dt-bindings-iio-adc-mediatek-mt6359-auxadc-Allow-reg.patch
+2f874c8c019fd4e06b7efa82a2144e8c500f9bc926a3eb8bd5c2c31bc4634a821a0bed85a779ebda5cc6575f322f2a11fc2d9258b4d793471553a6eb9c869e3e  0354-iio-adc-mt6359-auxadc-Add-the-MT6363-s-VIN-inputs-wi.patch
+7ae89149418675fdc947208d1701a99e0243b610d3a9e4fd1622d71d1e044c177aa1104c9b6cfb65ab752572b6a233f2a7f8439477b645f2ba141d1672c1b3c9  0355-arm64-dts-mediatek-mt6858-Add-I2C0.patch
+c9a66aa0094c4402ee24b6c65d55c62d9d89bd2f5045af41467e115888f22898fd90f2c0c54e9dd049a5910c6f4e1ea9266826df594e33dcb6504e6d9323f26b  0356-arm64-dts-mediatek-mt6858-Add-the-MT6363-AUXADC.patch
+5c0be2441047763749f33fa55ce342b005196bb835612271fc0c85cc4135f41012b058ab7cbef54cd1ad236c3b96342c5f28751adbbad42d8c73ae5b1c45784e  0357-arm64-dts-mediatek-mt6858-jolla-jp2601-Add-The-Other.patch
+66185e0d832749dc26c7f7067d290b407608c6ebc544000419b013065cbdefd6d1c0964abb058d99f0b4c700128f9fc8123a47643c036de0ee9bf6e5c98ce9d0  0358-dt-bindings-clock-mediatek-Add-the-MT6858-camsys_raw.patch
+80db99edaf2d73b0af08a43b71d814c6d09cf2eb358e8d162940c91e5904ad6d239f4a03bc3c54076482579d68867d50be5ed895e48fbdf93843b361c2802298  0359-clk-mediatek-mt6858-cam-Add-the-camsys_rawa-and-cams.patch
+9f073e7f02f2053466f35efaf3fa6d5f9e90625559f7033eeea56c27d9bbda96a7b3087df5eb2c284c5a3b57b35f48f051a6cffea7de96f6400991672d0b225e  0360-iommu-mediatek-mt6858-Keep-the-raw-camera-pipes-belo.patch
+7c08e63cffd62b9d5b206a83e970e191dd6b63bc770ee84cddc3c13694a7090f04540b1fed4862ebff2d9207f8d5d2019446c0fd9983fe2a32cf6841f50c71d6  0361-arm64-dts-mediatek-mt6858-Add-the-raw-camera-pipes-c.patch
+26389e9d2553ef7eb9ce5b3657fb2092f78c33d537150cac40ae330dca60b9e7bc1eba16c25cbe00441c43d76361ce553014d3e07b803aa43fa0e72e995e95dc  0362-iio-adc-mt6359-auxadc-Fix-the-MT6363-s-result-regist.patch
+0fd191a234ae929fe4c6dab23968df1ec4c5974ac7fbf6dd0a48dde461bb7682104588e699ce335f04f8b4f75a1534c9166b8b934a4b3270a108df30f67a8384  0363-arm64-dts-mediatek-mt6858-jolla-jp2601-Let-the-TOH-b.patch
+dac277460b09c88434329d03841d996ef8d798f196cd2208f9587613a188c16b8cf9eab72a65bce13f34946564f62f37a9340ec998c90b8bc89585fd15ccca88  0364-remoteproc-mediatek-vcp-Let-clients-vote-for-their-M.patch
+5bc9f08c3a623c1360d7ff49124316a8a5ac6f4a23de026faf64282c8d9eba87a35dcf5e80aac22bba5c250f9e2034d01f63df787515c8c4f203cae4cfd31071  0365-media-mediatek-vcodec-Let-a-platform-set-the-encoder.patch
+d1d4d287afab1d9104069a8de13cf4e783bb419c8da75e311226d15479e404752481e8991ad73d1f0859fc89ed337a162affd6275d6948e20d6249238d5ba35e  0366-media-mediatek-vcodec-Give-the-encoder-s-default-OUT.patch
+e47afb03b5f5cf04836e4392f6e950fb324775882753c5edacc687602842aac76968f8ea70ccc8892bc3f412a7079a586e950d23a19fdb5aff4001e245751831  0367-media-mediatek-vcodec-Signal-the-end-of-the-encoder-.patch
+639bb85be253b9255460ec2cc0fdab257c7558b278acfdc9f6fd0feebf074ec1f4d8190b51e9d7f6150b261c1e8055fcd33ffcadc6f15acd6ababcd79ba3f950  0368-media-mediatek-vcodec-Set-the-encoder-up-at-stream-o.patch
+3eb2b7d7830b785a479e3f879d05f91d8a81a616a345f4701fa787359e3f5169a4eb66cf924a9d8d0de0ab44407bde60298069129e127e433bbc75b7000b3b46  0369-media-mediatek-vcodec-Number-the-encoder-s-buffers-a.patch
+fe9257e09195b7a522e26c694d883d5e89cd5f737de42093dc0bee9c579662e29095ba17cbf6ad3ea60311ebc288a0cfdf846aef5dca896479b06bff6bada7cc  0370-media-mediatek-vcodec-End-an-encoder-stream-stopped-.patch
+2e343f4301ec860e794e7493dd543f6d6e6a8f7c7aade1efacdab25831cb383821b99d085980b58e578e6166ebcf2eb00ba2182ef930b957d15a601bb346bad0  0371-dt-bindings-media-Add-the-MediaTek-MT6858-video-enco.patch
+da967bd55d8f4814ce05a0c7ab0ced7a4faf06f7b34f9d28c2b457351ed2e80d7cd2d750dfd5ddeef57308c568bd61dd0a1b8e2a9f3d5dbe174e7d8df6729d40  0372-media-mediatek-vcodec-Encode-on-the-MT6858-VCP-firmw.patch
+33aef99df596ab20accbe6742a08766ce0a5f4891ecd353d7ad96af8c9978ab1d1969e8aac2417d8d9b2adf13abae6d80edac9cf70c013e2c81e9f2efc6bef6f  0373-arm64-dts-mediatek-mt6858-Add-the-video-encoder.patch
+2a02508647b6e83ae1aceefae6aa644c1e6084528869256dd978c802fa2493d187020f91eeccdbdcbcc6b1fbbe9e36a8334c5f9c998032bac58e8ae0b48d7939  0374-media-mediatek-vcodec-Default-the-encoder-to-a-joine.patch
+2f324fcf8d478d7dcc7992473fd37e72a4b48e32cf105dabf2adc234a15cc2a95c70da453a096ef54d570d27ab85c4a7a8acdf6f42276bb5094fb55aeec3e8f4  0375-media-mediatek-vcodec-Size-encoder-CAPTURE-buffers-f.patch
+6149303a5ea45a0d09b774b50fc3c3467a491f32a591966d7b37a9751bbcf03912e9e06aa79f717ea0e245a9597961dda9d3089ec76ee3ba9e6246ea18b5939c  0376-media-mediatek-vcodec-Fix-the-encoder-s-default-fram.patch
+519b7509052681860a6e348b42c35873dee86f9ecf8682af0fe4d4371481f2e30f78a04d0643d63003447bf486980921784089803360a87c3b96ceea967a1faa  0377-media-mediatek-vcodec-Offer-no-USERPTR-on-the-VCP-en.patch
+9c096b243be486af9ded89615061145ea74082315be400a222e16ef75cc66d9eb116245d297a829aa78fb0b83faecd28d476d63a1c53ac5cf831e49a3213446f  0378-nfc-nci-Add-a-raw-device-for-userspace-NCI-stacks.patch
+528115031dd4877ba65de885ac03190ac781574b92f735c73719cd49e225f9ec69db242a11b5fdc32b736e93a8aacc9b0731e60597bdf7ea52cf01c8c796104d  0379-media-mediatek-vcodec-Size-the-decoder-s-bitstream-b.patch
+4cfb714ebf821e945be43dea14540b9cd6ea460b9afc5f985af636dc2a7bae54488c4c44df2b5f440765bab57f6e27d8afe1b496ec8e411e01d864d7efa7b272  0380-media-mediatek-vcodec-Tell-the-VCP-firmware-which-co.patch
+f3869442a8e618d7d4e6ccb3b72c5a1793c08acfc48e8285c473992afcaf31d1a46f3af52c890d7654babb600930e39b3fd19750fab6dd45a6660f1cbfe74742  0381-media-mediatek-vcodec-Offer-the-coded-formats-and-si.patch
+1f301491c030297b117558254158f0982731cad5a92271518940c179a837bc4e24afa2c824ea056f482bcf6566755b06cc781e20f0af054f51fcae2756249bd0  0382-arm64-dts-mediatek-mt6858-jolla-jp2601-Move-ramoops-.patch
+63745361ebb11a5041cc9feeec9a3f3b1171e21975d62744ffb67c9077ede3f68e012f59cf74102b3ec05c1e97e5cf82983b47cd608e84e402ad00bc6d0fcc71  0383-power-supply-mt6720-battery-Count-the-charge-with-th.patch
+461621cf2be2d04cc07abc2ac9ceb2cbe58724260f354dccf94773c2db35d63b822ce330861097803ad984b8795441dc4b91d2f0b4978bebeb6ee88a9abc3daa  0384-dt-bindings-mfd-mediatek-mt6720-Require-the-charger-.patch
+1221588df62ec08cbcaf324336cbc6fcf2bd02f37ae2b324a209e165aa0ecd030ec12bda4191789c38f9e3b5c62d546111a41e8abeb24190f7fb6089d745e894  0385-power-supply-mt6720-charger-Poll-the-temperature-onl.patch
+87c32f66f4a139fe55215d768af8dcd9c090dcdc63306b273a51a8af78f2105ca4f5819bdc76cc76b0f94faabbcd5d1c3168f53d6eb3f5078beff53ca2c55340  0386-pmdomain-mediatek-mtk-mfg-Keep-the-CPUs-awake-while-.patch
+f051fd7c011ba4c34982b5d6ef2f0799d03345ffd8c4361fd26e992121ef9b8c9ae736df82b452b82d8ecf3a9cce85e1697f1e6d3ffcab64d5b1342ecd5e79a1  0387-pmdomain-mediatek-mtk-mfg-Take-the-GPU-as-off-when-t.patch
+e135b25dc3f693ba4453632659d48aa37ba8a00eb5df66c6a0572098bbd7565e3a74e9a3f42860b6784e80b0869b6a12672c3e822ce34936fd6fb4ad56264c60  0388-pmdomain-mediatek-Take-over-a-default-off-domain-the.patch
+dca696317d32986add348db04dc9dfcc8ec714ef2d3b05de57b523185a256e88a7bbb6f601f9daf6d95fce636b454d447e1c747b0715b0548f3e19a72308e865  0389-dt-bindings-remoteproc-mediatek-mt6858-vcp-Add-the-c.patch
+5a2b8b22b7fd8bdbee5868c7b82225a0788c2b6c1bfa9d425baf9094fbfa252aa19c076f01b5f3f7de932fb6d35070d2a562c3a5ae17a5df7c24be79c5bb5a54  0390-arm64-dts-mediatek-mt6858-Give-the-VCP-its-configura.patch
+d913dcd33fc1a73afc76046d2b496f56967ff62ec3e420a41ca1c9f27a62f3d12fdff5fe482bc210bd2ecc48704aa804a035efb541b6bf565dd7d0cbc7ecc904  0391-remoteproc-mtk_vcp-Count-the-VCP-s-users.patch
+4c76c992ab92b70a6b4b6c88e43ff8574cd644f7367a904eaed79edaf78a297cd94c35cc62397a2b531c267943e9eeaa29837c7f55fc7e447666769f99ff9f3a  0392-media-mediatek-vcodec-Hold-the-VCP-while-a-codec-ins.patch
+ade741aabcb2ddb2df8cca0488b112462e84cdb5fc6ebca07b08c0e5ed0098ee1c84e785a48b19cb7d50bc83e1c5e3b5bf3eba2089483d85fe1ab969eacba4e2  0393-remoteproc-mtk_vcp-Halt-the-VCP-while-nothing-uses-i.patch
+1cda4669db6c87e87581fe1e0885c17e8013d4b6618155bc1aedce89ddf2a0b56d00052e823a2c66163af1704b93cb4f97e7bf4c263d2fc2f54d8f0c1bee9b6e  0394-dt-bindings-soc-mediatek-mutex-Add-MT6858-s-display-.patch
+5f9fd13f4a41f5e3f582a7f82c117b3612157487e9de232e9aa7157a12d335be4125f8806319a4c00dd7177e47df845b0a6356774f9d95c4f5655008dc57cb2b  0395-soc-mediatek-mtk-mutex-Take-all-the-clocks-the-DT-gi.patch
+d77476fa63aab5ff7a86998377448a782fa2207558dfd7e556b4ddd5ccc5155f8f228dc50cd6f99a499d74387748ef8cd90bcdafa3a54cd0c1aeaf740941792e  0396-soc-mediatek-mtk-mutex-Enable-runtime-PM.patch
+eb7904cecf099fc2a8f5dcaf68522abf521b30f02079372fc4e0738a8b4b3be21113c935c1cca97315cfd7c109b3bed324eea831ee70ef0bf7266919096e3e11  0397-soc-mediatek-mtk-mmsys-Enable-runtime-PM-in-a-power-.patch
+a5ae518f24a38262a1ad064a52ceec56325b044db02eca8a2f038141a3bab1ac236a7d184d488469ff6f7c3c984e4d7478d11317e9bce767180a1f95e4085d42  0398-clk-mediatek-mt6858-mm-Power-the-display-domain-to-r.patch
+14da0e15be73b7cb80e945dc4b0cd77da15531e9632a202bbe0aad68e578e11c71f9583c60c7268ecdc027b1c16bc0a464332b2b4eb781f34869cd64c948e987  0399-memory-mtk-smi-Set-up-a-larb-that-no-IOMMU-binds.patch
+e9ca79d4e23fb84b6dbd9a1558879328a50a51fbd47983ba146c1d6bfead39f6269b918bd36671766e9df7bb693339ecaa5d31592ef32133e8597f15db20443f  0400-memory-mtk-smi-Restore-the-MT6858-display-larbs-as-t.patch
+2ff38fb0a5f15b51bc42b6a17696e3859ecb00026cc1e36e5b1037719c7fb3909d16d2c754913c00f747c19e900b272bdc74424f9acc3f94116f970464be6cd9  0401-dt-bindings-display-mediatek-ovl-2l-Add-mediatek-lar.patch
+103316573912e32b3e352b814bb998f4e3da479b7298d6c287c5835b06984ba91bee851a360c860d9b2d814c7c72895a434378ea8eb058d38b50dce31aa5abac  0402-drm-mediatek-Link-the-DRM-device-to-its-components-S.patch
+b25af639e0b46582000b14cd78a94d6329f2e35500750b2e01d77734c9cf829e7758ad014681496d638a53226ec3e44184792bc69dbcd12632828b9de9d646f9  0403-arm64-dts-mediatek-mt6858-Describe-the-display-s-SMI.patch
+bb7d03561a0d53cf1deb1474cf0e2b8e082922d83d344b816ae27f6d5aca8ab3207bc31f1f50adb704427e96a177db9d4e44c2d92e73d940bfd99f1e6e3d812e  0404-iommu-mediatek-Have-TF-A-save-and-restore-the-MT6858.patch
+7397957fa70b4fc533d78daded4147840466e0525a6f0a92b4d74b93b14a94753c1b9c8eb1fa926d5c80dfb9b301e6fa45935bd629fda546b2fca5ea4962e5cb  0405-pmdomain-mediatek-Undo-the-power-off-steps-when-a-po.patch
+494c284808d069de85e25e4230a74c1219fd965e651b09dc24f88d226098c0589da8a11ed29fa447689eddb54f9059e057700c76e4003b74a3c9ded04e6a5c4a  0406-clk-mediatek-gate-Add-ops-for-a-set-clr-gate-that-on.patch
+80f1a3aa22f7b28ded07b3cc172e0852850d0eecbb47bb8d82ffec5bb2ab3dc61142c26fa71ba60633e6654b78dbfbce5a74ece992ede241775179dc8f73af9a  0407-clk-mediatek-mt6858-mm-Let-only-the-display-domain-c.patch
+ad4229eec3db66bcaa9915ee3a327bf1223cc21327f2c35d1c81ad0a04a51f5cb82b3396038c464ed942b5c549ce242c9c92acac74127b22ec8514a42678228c  0409-of-property-Don-t-make-a-simple-framebuffer-wait-for.patch
+49142493d3c0be222fabd49dbe9cdd54c0ce03d64f14fbc22891b6143a19b7374de7c645d96a09d83d25fbee5a4a7777fb83e4eed980513bc25dd2df08b96937  0410-dt-bindings-display-panel-visionox-vtdr6126-Allow-th.patch
+cc70fca85246d21610c03399848e2b49e5b280551317eddeead25b902603190c61cc25419ec46635eaf78e67d4c5ed26075574ffb1b7478db22358c88fa46041  0411-arm64-dts-mediatek-mt6858-jolla-jp2601-Give-the-boot.patch
+843a1174ccadb436ad0882b00b9e4a90528993e858186f8a5c3ad128b32a20d0fff8fd9fdfe2fc4f2d26b2c42b0777c7d3f08faafa479d6d880833c65d37b017  0412-soc-mediatek-mtk-mmsys-Restore-the-MT6858-set.patch
+6738387922bca9960256a9d8d4c5832ec2bead192e0edd08c0236eecd228de3cd3d78e836faa93ea8c85fedaea6d3ce4abec1eebeb22696f2a343ef1148535c0  0413-pmdomain-mediatek-Let-a-domain-wait-for-its-f.patch
+ae7e48c3bf230490f46efadb4027bbd02372a446eb47a9c27156fd05425f72a70a9367a605e0a836006ea497821b6c63a779ebd80873b8817c37f3e9935075b4  0414-pmdomain-mediatek-Open-a-domain-s-SMI-clocks-.patch
+14544887e9d47db8e88c2759ea9b718bcb8a7130be2d9e032e3ef196a5aaa71605167cbc61d47fdf0dcecc631e1066836df55a2df5ab4999659b0f3a75eb27f2  0415-dt-bindings-mfd-syscon-Add-MT6858-MDPSYS.patch
+642f7a1c49f89e02e616adf37932750e646cb38017bb691c7b91d4131c07376b3660f693dd5e6a9b89f940e948bcea6c0a9b29f4da5711f028a9de1112be132b  0416-dt-bindings-power-mediatek-Add-MMSYS-and-MDPS.patch
+82bdb35596a0280e54e6f2f772f8e97fdbe7656752881848cbaf23410cd525c68ebe8642f6e815184adc30d8577eed0cddf1c7438cd9511d42fd2ab8623d552b  0417-pmdomain-mediatek-mt6858-Power-the-display-do.patch
+667869196c363c5406f3cff101d363ff93330fb12ec3b2e8a5f11a559561f6b2eb121a21413d537f3cf9a69d05fb8fe394458e2a39aa7dacecce7331dbb1c762  0418-arm64-dts-mediatek-mt6858-Give-the-power-cont.patch
+b76dfb9a045072934f5913d42ea4a359ab22c933b8de1aef5615e3542d993b4b20deba8a76132b0fd2316b9676bfe59a0a9b338a0c77c41a1f8cef42e2cfb22b  marathon.config
+"

@@ -3,14 +3,18 @@
 // Route names (deep links, search) to page files under pages/.
 const pages = {
     wifi: "WiFiPage.qml",
+    savednetworks: "SavedNetworksPage.qml",
     bluetooth: "BluetoothPage.qml",
+    nfc: "NfcPage.qml",
     cellular: "CellularPage.qml",
+    apn: "ApnPage.qml",
     display: "DisplayPage.qml",
     scale: "DisplayPage.qml",
     screentimeout: "DisplayPage.qml",
     ambience: "AmbiencePage.qml",
     wallpaper: "AmbiencePage.qml",
     datetime: "DateTimePage.qml",
+    timezone: "TimeZonePage.qml",
     sound: "SoundPage.qml",
     notifications: "NotificationsPage.qml",
     storage: "StoragePage.qml",
@@ -22,7 +26,10 @@ const pages = {
     privacy: "PrivacyPage.qml",
     updates: "UpdatesPage.qml",
     keyboard: "KeyboardPage.qml",
+    speedkeys: "SpeedKeysPage.qml",
+    keyremap: "KeyRemapPage.qml",
     assistkey: "AssistKeyPage.qml",
+    privacyswitch: "PrivacySwitchPage.qml",
     trackpad: "TrackpadPage.qml",
     appmanager: "AppManagerPage.qml",
     appinfo: "AppManagerPage.qml",
@@ -31,6 +38,7 @@ const pages = {
     hiddenapps: "HiddenAppsPage.qml",
     appsort: "AppLayoutPage.qml",
     themedapps: "ThemedAppsPage.qml",
+    pilot: "PilotPage.qml",
     store: "StorePage.qml",
     erase: "ErasePage.qml",
     developer: "DeveloperPage.qml",
@@ -38,8 +46,19 @@ const pages = {
     androidapps: "AndroidAppsPage.qml",
     androidaccess: "AndroidAccessListPage.qml",
     mms: "MmsPage.qml",
-    permissions: "PermissionsPage.qml"
+    permissions: "PermissionsPage.qml",
+    adblock: "AdBlockPage.qml"
 };
+
+// Routes that land on one row of their page, which the page scrolls to.
+const rows = {
+    scale: "scale",
+    screentimeout: "timeout"
+};
+
+function pageRow(route) {
+    return rows[String(route || "").replace(/^\/+/, "").split(/[/?]/)[0].toLowerCase()] || "";
+}
 
 function pageFile(route) {
     const name = String(route || "").replace(/^\/+/, "").split(/[/?]/)[0].toLowerCase();
@@ -51,6 +70,16 @@ function routeArgument(route) {
     return String(route || "").replace(/^\/+/, "").split("?")[0].split("/").slice(1).join("/");
 }
 
+// A link's parameters (JSON); {} for none, or for what is no JSON object.
+function routeParams(json) {
+    try {
+        const params = JSON.parse(json);
+        return params !== null && typeof params === "object" ? params : {};
+    } catch (e) {
+        return {};
+    }
+}
+
 // What the main page lists, in order, and what search looks through.
 const sections = [
     {
@@ -58,13 +87,14 @@ const sections = [
         entries: [
             { page: "wifi", title: qsTr("Wi-Fi"), icon: "image://theme/icon-m-wlan", keywords: "wifi wireless network internet wlan password" },
             { page: "bluetooth", title: qsTr("Bluetooth"), icon: "image://theme/icon-m-bluetooth", keywords: "pair devices headphones speaker wireless" },
+            { page: "nfc", title: qsTr("NFC"), icon: "image://theme/icon-m-nfc", keywords: "nfc tag card contactless near field" },
             { page: "cellular", title: qsTr("Mobile network"), icon: "image://theme/icon-m-cellular", keywords: "cellular data roaming sim carrier operator 4g 5g lte" }
         ]
     },
     {
         title: qsTr("Device"),
         entries: [
-            { page: "display", title: qsTr("Display"), icon: "image://theme/icon-m-display", keywords: "screen brightness rotation auto-brightness reduce motion animation timeout sleep scale text size" },
+            { page: "display", title: qsTr("Display"), icon: "image://theme/icon-m-display", keywords: "screen brightness rotation auto-brightness reduce motion animation timeout sleep scale text size navigation bar navbar gestures" },
             { page: "ambience", title: qsTr("Ambience"), icon: "image://theme/icon-m-ambience", keywords: "wallpaper background home screen theme colour color" },
             { page: "sound", title: qsTr("Sounds"), icon: "image://theme/icon-m-volume", keywords: "volume ringtone alarm audio mute" },
             { page: "notifications", title: qsTr("Notifications"), icon: "image://theme/icon-m-notifications", keywords: "alerts lock screen per-app do not disturb" },
@@ -72,9 +102,10 @@ const sections = [
             { page: "datetime", title: qsTr("Date and time"), icon: "image://theme/icon-m-clock", keywords: "time zone timezone clock 24-hour 12-hour format city" },
             { page: "battery", title: qsTr("Battery"), icon: "image://theme/icon-m-battery", keywords: "power saver profile charging" },
             { page: "storage", title: qsTr("Storage"), icon: "image://theme/icon-m-storage", keywords: "disk space memory usage free" },
-            { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize" },
+            { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize speed keys shortcuts launch apps remap remapping key mapping" },
             { page: "assistkey", title: qsTr("Assistant key"), icon: "image://theme/icon-m-keys", keywords: "button side key shortcut camera pilot voice talk convenience" },
-            { page: "trackpad", title: qsTr("Trackpad"), icon: "image://theme/icon-m-gesture", keywords: "trackpad touchpad pointer mouse cursor scroll caret optical" }
+            { page: "privacyswitch", title: qsTr("Privacy switch"), icon: "image://theme/icon-m-privacy", keywords: "slider side switch microphone camera location mute silent kill" },
+            { page: "trackpad", title: qsTr("Trackpad"), icon: "image://theme/icon-m-gesture", keywords: "trackpad touchpad pointer mouse cursor scroll caret optical natural scrolling direction reverse invert" }
         ]
     },
     {
@@ -82,6 +113,7 @@ const sections = [
         entries: [
             { page: "security", title: qsTr("Security"), icon: "image://theme/icon-m-device-lock", keywords: "pin password lock fingerprint biometric encryption" },
             { page: "permissions", title: qsTr("App permissions"), icon: "image://theme/icon-m-privacy", keywords: "privacy camera microphone location contacts calendar files notifications android apps allow deny revoke" },
+            { page: "adblock", title: qsTr("Ad blocking"), icon: "image://theme/icon-m-adblock", keywords: "ad blocker adblock adblocker ads adverts advertising trackers tracking adaway pi-hole dns hosts allow site privacy scam malware" },
             { page: "accounts", title: qsTr("Accounts"), icon: "image://theme/icon-m-people", keywords: "carddav caldav sync nextcloud contacts calendar" }
         ]
     },
@@ -93,7 +125,8 @@ const sections = [
             { page: "hiddenapps", title: qsTr("Hidden apps"), icon: "image://theme/icon-m-hidden", keywords: "hide drawer" },
             { page: "appsort", title: qsTr("App grid"), icon: "image://theme/icon-m-app-grid", keywords: "grid columns icons layout filter desktop native search badges" },
             { page: "themedapps", title: qsTr("Themed apps"), icon: "image://theme/icon-m-ambience", keywords: "ambience theme colour color accent gtk gnome libadwaita kde qt android material flatpak" },
-            { page: "store", title: qsTr("App Store"), icon: "image://theme/icon-m-package", keywords: "store flathub f-droid fdroid sources phone mobile desktop automatic updates metered anti-features" }
+            { page: "store", title: qsTr("App Store"), icon: "image://theme/icon-m-package", keywords: "store flathub f-droid fdroid sources phone mobile desktop automatic updates metered anti-features" },
+            { page: "pilot", title: qsTr("Pilot"), icon: "image://theme/icon-m-chat", keywords: "assistant ai ask questions help talk voice" }
         ]
     },
     {
@@ -195,15 +228,16 @@ function batterySummary(level, charging) {
     return charging ? qsTr("%1% · charging").arg(level) : qsTr("%1%").arg(level);
 }
 
-function batteryStatus(charging, pluggedIn, secondsLeft) {
+// minutesLeft is Power.estimatedBatteryTime, which the shell gives in minutes.
+function batteryStatus(charging, pluggedIn, minutesLeft) {
     if (charging)
         return qsTr("Charging");
     if (pluggedIn)
         return qsTr("Charged");
-    if (!(secondsLeft > 0))
+    if (!(minutesLeft > 0))
         return qsTr("Discharging");
-    const hours = Math.floor(secondsLeft / 3600);
-    const minutes = Math.floor(secondsLeft % 3600 / 60);
+    const hours = Math.floor(minutesLeft / 60);
+    const minutes = Math.floor(minutesLeft % 60);
     return hours > 0 ? qsTr("%1 h %2 min left").arg(hours).arg(minutes) : qsTr("%1 min left").arg(minutes);
 }
 
@@ -227,14 +261,14 @@ const tiles = [
     { id: "cellular", label: qsTr("Mobile data"), desc: qsTr("Toggle cellular data"), needs: "modem" },
     { id: "bluetooth", label: qsTr("Bluetooth"), desc: qsTr("Connect to devices") },
     { id: "airplane", label: qsTr("Airplane mode"), desc: qsTr("Disable all radios") },
-    { id: "dnd", label: qsTr("Do not disturb"), desc: qsTr("Silence notifications and calls") },
+    { id: "silent", label: qsTr("Silent"), desc: qsTr("Mute ring and notification sounds") },
     { id: "torch", label: qsTr("Torch"), desc: qsTr("Toggle flashlight"), needs: "torch" },
     { id: "location", label: qsTr("Location"), desc: qsTr("GPS and location services") },
     { id: "hotspot", label: qsTr("Hotspot"), desc: qsTr("Share internet connection") },
     { id: "nightlight", label: qsTr("Night light"), desc: qsTr("Reduce blue light") },
     { id: "rotation", label: qsTr("Auto-rotate"), desc: qsTr("Turn the screen with the phone"), needs: "rotation" },
     { id: "autobrightness", label: qsTr("Auto-brightness"), desc: qsTr("Automatic brightness adjustment"), needs: "lightSensor" },
-    { id: "lowpower", label: qsTr("Battery saver"), desc: qsTr("Low power mode") },
+    { id: "trackpad", label: qsTr("Trackpad pointer"), desc: qsTr("Switch the trackpad between scrolling and a pointer"), needs: "trackpad" },
     { id: "vibration", label: qsTr("Vibration"), desc: qsTr("Haptic feedback"), needs: "vibrator" },
     { id: "power", label: qsTr("Power menu"), desc: qsTr("Show power options") }
 ];
@@ -249,12 +283,17 @@ function presentTiles(hardware) {
 const scales = [
     { factor: 0.75, title: qsTr("75%"), description: qsTr("Compact") },
     { factor: 0.9, title: qsTr("90%"), description: qsTr("Small") },
-    { factor: 1, title: qsTr("100%"), description: qsTr("Default") },
+    { factor: 1, title: qsTr("100%"), description: qsTr("Medium") },
     { factor: 1.1, title: qsTr("110%"), description: qsTr("Comfortable") },
     { factor: 1.25, title: qsTr("125%"), description: qsTr("Large") },
     { factor: 1.4, title: qsTr("140%"), description: qsTr("Extra large") },
     { factor: 1.5, title: qsTr("150%"), description: qsTr("Huge") }
 ];
+
+// The size the device starts at (Settings.defaultUserScaleFactor) reads as its default.
+function scaleDescription(scale, deviceDefault) {
+    return scales[nearestIndex(scales.map(s => s.factor), deviceDefault)].factor === scale.factor ? qsTr("Default") : scale.description;
+}
 
 // The shell's screenTimeout is in milliseconds; 0 keeps the screen on.
 // What the key between the volume keys does (Settings.assistKeyPress, assistKeyHold).
@@ -265,11 +304,63 @@ const assistKeyActions = [
     { id: "none", title: qsTr("Do nothing") }
 ];
 
+// What the side switch does (Settings.privacySwitch): "silent", else the
+// comma list of what it cuts.
+const privacySwitchModes = [
+    { id: "privacy", title: qsTr("Privacy switch"), description: qsTr("Cuts what you choose below for every app, Android apps too.") },
+    { id: "silent", title: qsTr("Silent switch"), description: qsTr("Turns Silent on and off, as its Quick Settings tile does.") }
+];
+const privacySwitchCuts = [
+    { id: "microphone", title: qsTr("Microphones") },
+    { id: "camera", title: qsTr("Cameras") },
+    { id: "location", title: qsTr("Location") }
+];
+
+function privacySwitchCovers(value) {
+    return value === "silent" ? [] : privacySwitchCuts.map(k => k.id).filter(k => value.split(",").includes(k));
+}
+
+function privacySwitchToggled(value, id) {
+    const cuts = privacySwitchCovers(value);
+    return privacySwitchCuts.map(k => k.id).filter(k => cuts.includes(k) !== (k === id)).join(",");
+}
+
+function privacySwitchSummary(value) {
+    if (value === "silent")
+        return qsTr("Silent switch");
+    const cuts = privacySwitchCovers(value);
+    return cuts.length ? privacySwitchCuts.filter(k => cuts.includes(k.id)).map(k => k.title).join(" · ") : qsTr("Cuts nothing");
+}
+
 // What the keyboard's trackpad does (Settings.trackpadMode).
 const trackpadModes = [
     { id: "gesture", title: qsTr("Scroll and navigate"), description: qsTr("Swipe to scroll, or to move the cursor in text. Press to select.") },
     { id: "mouse", title: qsTr("Pointer"), description: qsTr("Move a pointer around the screen. Press to click.") }
 ];
+
+// Settings > Ad blocking's choices (marathon-adblockd's modes).
+const adBlockModes = [
+    { id: "off", title: qsTr("Off"), description: qsTr("Nothing is blocked.") },
+    { id: "standard", title: qsTr("Standard"), description: qsTr("Ads, trackers, scams and malware. Sites and apps work as usual.") },
+    { id: "strict", title: qsTr("Strict"), description: qsTr("Blocks more trackers too. Now and then a site or app needs allowing.") }
+];
+
+function adBlockSummary(mode, domains, updating) {
+    const choice = adBlockModes.find(m => m.id === mode);
+    if (!choice || mode === "off")
+        return qsTr("Off");
+    if (domains === 0)
+        return updating ? qsTr("Downloading list") : qsTr("%1 · no list yet").arg(choice.title);
+    return choice.title;
+}
+
+// Why the list didn't download; with no list yet nothing is blocked.
+function adBlockProblem(problem, domains) {
+    if (problem === "")
+        return "";
+    const why = problem === "offline" ? qsTr("No internet connection.") : qsTr("The list couldn't be downloaded.");
+    return why + " " + (domains > 0 ? qsTr("The last list is still in use.") : qsTr("Nothing is blocked until it downloads."));
+}
 
 function trackpadModeTitle(id) {
     const mode = trackpadModes.find(m => m.id === id);
@@ -279,6 +370,19 @@ function trackpadModeTitle(id) {
 function assistKeyActionTitle(id) {
     const action = assistKeyActions.find(a => a.id === id);
     return action ? action.title : "";
+}
+
+// While Pilot is off its actions are neither offered nor done.
+function assistKeyChoices(pilotEnabled) {
+    return assistKeyActions.filter(a => pilotEnabled || !isPilotAction(a.id));
+}
+
+function assistKeyAction(id, pilotEnabled) {
+    return !pilotEnabled && isPilotAction(id) ? "none" : id;
+}
+
+function isPilotAction(id) {
+    return id === "pilot" || id === "pilot-voice";
 }
 
 const screenTimeouts = [
@@ -294,6 +398,25 @@ const nightLightSchedules = [
     { id: "sunset", title: qsTr("Sunset to sunrise"), description: qsTr("Sun times where your time zone is") },
     { id: "custom", title: qsTr("Custom"), description: qsTr("Between times you choose") }
 ];
+
+const nightshadeTints = [
+    { id: "red", title: qsTr("Red") },
+    { id: "amber", title: qsTr("Amber") },
+    { id: "green", title: qsTr("Green") }
+];
+
+const nightshadeItems = [
+    { id: "clock", title: qsTr("Clock") },
+    { id: "battery", title: qsTr("Battery") },
+    { id: "weather", title: qsTr("Weather") },
+    { id: "notifications", title: qsTr("Notification count") }
+];
+
+// The shown items with id switched on or off, in their own order.
+function toggledItems(shown, id) {
+    const on = shown.indexOf(id) < 0;
+    return nightshadeItems.map(i => i.id).filter(i => i === id ? on : shown.indexOf(i) >= 0);
+}
 
 // Night light warmth, 0-100, over 4500 K (mild) to 2700 K (candlelight).
 function nightLightKelvin(warmth) {
@@ -369,6 +492,89 @@ function dataEncryptionNote(state) {
     return qsTr("Marathon doesn't encrypt data on this phone yet.");
 }
 
+// fprintd's finger names, in the order Add fingerprint offers them.
+const fingers = ["right-thumb", "right-index-finger", "left-thumb", "left-index-finger", "right-middle-finger", "left-middle-finger", "right-ring-finger", "left-ring-finger", "right-little-finger", "left-little-finger"];
+
+function fingerName(finger) {
+    switch (finger) {
+    case "right-thumb":
+        return qsTr("Right thumb");
+    case "right-index-finger":
+        return qsTr("Right index finger");
+    case "right-middle-finger":
+        return qsTr("Right middle finger");
+    case "right-ring-finger":
+        return qsTr("Right ring finger");
+    case "right-little-finger":
+        return qsTr("Right little finger");
+    case "left-thumb":
+        return qsTr("Left thumb");
+    case "left-index-finger":
+        return qsTr("Left index finger");
+    case "left-middle-finger":
+        return qsTr("Left middle finger");
+    case "left-ring-finger":
+        return qsTr("Left ring finger");
+    case "left-little-finger":
+        return qsTr("Left little finger");
+    }
+    return finger;
+}
+
+function fingersLeft(enrolled) {
+    return fingers.filter(f => enrolled.indexOf(f) < 0);
+}
+
+function fingerprintSummary(hasPin, enrolled) {
+    if (!hasPin)
+        return qsTr("Set a quick PIN first");
+    if (enrolled.length === 0)
+        return qsTr("None added");
+    return enrolled.map(fingerName).join(", ");
+}
+
+// Which edge a press sensor's last quarter of touches takes in: -1 before
+// it, then 0 the tip, 1 one side, 2 the other.
+function enrollEdge(passed, stages) {
+    if (stages <= 0 || passed * 4 < stages * 3)
+        return -1;
+    return Math.min(2, Math.floor((passed * 4 - stages * 3) * 3 / stages));
+}
+
+// What to say after fprintd's latest enrolment result ("" before the first
+// touch): { title, detail, retry }. A swipe's second half takes in the
+// edges; a press sensor's third quarter is touched with the grip that will
+// unlock, and its last quarter takes in the tip and sides.
+function enrollGuidance(result, passed, stages, scanType) {
+    const swipe = scanType === "swipe";
+    const edges = stages > 0 && passed * 2 >= stages;
+    switch (result) {
+    case "enroll-stage-passed":
+        if (swipe)
+            return { title: qsTr("Swipe again"), detail: edges ? qsTr("Now a little to each side, to take in the edges") : qsTr("Keep the same speed"), retry: false };
+        switch (enrollEdge(passed, stages)) {
+        case 0:
+            return { title: qsTr("Now the edges"), detail: qsTr("Touch with the tip of your finger"), retry: false };
+        case 1:
+            return { title: qsTr("Now the edges"), detail: qsTr("Roll your finger a little onto one side"), retry: false };
+        case 2:
+            return { title: qsTr("Now the edges"), detail: qsTr("Roll it a little onto the other side"), retry: false };
+        }
+        return { title: qsTr("Lift, then touch again"), detail: edges ? qsTr("Hold the phone as you do to unlock, and move your thumb along the key a little each touch") : qsTr("Move your finger a little each time"), retry: false };
+    case "enroll-retry-scan":
+        return { title: qsTr("Didn't catch that"), detail: swipe ? qsTr("Swipe in one smooth movement") : qsTr("Hold still a moment longer"), retry: true };
+    case "enroll-swipe-too-short":
+        return { title: qsTr("Swipe too short"), detail: qsTr("Swipe the whole length of the sensor"), retry: true };
+    case "enroll-finger-not-centered":
+        if (swipe)
+            return { title: qsTr("Off center"), detail: qsTr("Place your finger in the middle of the sensor"), retry: true };
+        return { title: qsTr("Cover the sensor"), detail: qsTr("Rest more of your finger on it"), retry: true };
+    case "enroll-remove-and-retry":
+        return { title: qsTr("Lift your finger"), detail: qsTr("Then touch the sensor again"), retry: true };
+    }
+    return swipe ? { title: qsTr("Swipe your finger"), detail: qsTr("Down the sensor, from the top joint to the tip"), retry: false } : { title: qsTr("Touch the sensor"), detail: qsTr("Rest the pad of your finger flat on it"), retry: false };
+}
+
 // SettingsController.remoteAddresses()' kinds.
 function remoteAddressLabel(kind) {
     return kind === "usb" ? qsTr("USB") : kind === "wifi" ? qsTr("Wi-Fi") : qsTr("Ethernet");
@@ -428,6 +634,16 @@ function androidAccessKind(kind) {
 }
 
 // MMS carrier settings (mmsd-tng). Its placeholders for "not set".
+// A phone number as the SIM can store it, as marathon-telephonyd checks it:
+// an optional +, then 3 to 20 digits among spaces, dashes, dots and brackets.
+function ownNumberValid(text) {
+    const t = String(text).trim();
+    if (!/^\+?[0-9 ().-]*$/.test(t))
+        return false;
+    const digits = t.replace(/[^0-9]/g, "").length;
+    return digits >= 3 && digits <= 20;
+}
+
 function mmsValue(value) {
     const v = String(value || "");
     return v === "http://mms.invalid" || v === "apn.invalid" || v === "NULL" ? "" : v;
@@ -474,10 +690,53 @@ function apnError(text) {
     return "";
 }
 
+// "" when NetworkManager takes text as a mobile data APN.
+function dataApnError(text) {
+    const t = String(text || "").trim();
+    if (t.length > 64)
+        return qsTr("An APN is at most 64 characters");
+    if (!/^[A-Za-z0-9._-]*$/.test(t))
+        return qsTr("Use letters, digits, dots, hyphens and underscores only");
+    return "";
+}
+
 // Android refuses to remove its own Deckard packages.
 // Android refuses to remove its system apps and Deckard's own; the shell's
 // home grid uses the same rule.
 function androidRemovable(pkg) {
     const name = String(pkg || "");
     return name !== "" && !["com.android.", "com.google.android.", "org.lineageos.", "org.marathonos."].some(p => name.indexOf(p) === 0);
+}
+
+// Brings a ListModel of { <key> } rows in line with `items` without moving
+// a row: gone ones are removed, new ones appended in the items' order. A
+// list the backend re-sorts or republishes on every scan then stops jumping
+// under the finger, and a row's open menu survives the update.
+function syncKeys(model, items, key) {
+    const present = {};
+    for (const item of items)
+        present[item[key]] = true;
+    for (let i = model.count - 1; i >= 0; --i) {
+        if (!present[model.get(i)[key]])
+            model.remove(i);
+    }
+    const listed = {};
+    for (let i = 0; i < model.count; ++i)
+        listed[model.get(i)[key]] = true;
+    for (const item of items) {
+        if (!listed[item[key]]) {
+            listed[item[key]] = true;
+            const row = {};
+            row[key] = item[key];
+            model.append(row);
+        }
+    }
+}
+
+// The items by their `key`.
+function byKey(items, key) {
+    const map = {};
+    for (const item of items)
+        map[item[key]] = item;
+    return map;
 }

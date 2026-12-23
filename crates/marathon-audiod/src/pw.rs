@@ -3,11 +3,14 @@
 //! and carries out the writes the graph plans.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::io::Cursor;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use pipewire as pw;
+use pw::client::{Client as PwClient, ClientListener};
 use pw::device::{Device, DeviceListener};
 use pw::metadata::{Metadata as PwMetadata, MetadataListener};
 use pw::node::{Node as PwNode, NodeListener};
@@ -25,6 +28,9 @@ use crate::graph::{
     SPEAKERPHONE_SETTING,
 };
 
+/// libpipewire reports a lost connection as this error on the core.
+const EPIPE: i32 = 32;
+
 pub struct Request {
     pub op: Op,
     /// Signalled once `PipeWire` has handled the write and sent its events.
@@ -33,6 +39,8 @@ pub struct Request {
 
 fn wanted(media_class: &str) -> bool {
     media_class == "Stream/Output/Audio"
+        || media_class == "Stream/Input/Audio"
+        || media_class == "Stream/Input/Video"
         || [Direction::Output, Direction::Input]
             .iter()
             .any(|d| d.media_classes().contains(&media_class))
@@ -43,6 +51,7 @@ fn wanted(media_class: &str) -> bool {
 struct RouteEnum {
     sync: AsyncSeq,
     routes: BTreeMap<i32, (RouteId, Mix)>,
+    wired: BTreeSet<i32>,
     again: bool,
 }
 
@@ -51,6 +60,7 @@ struct State {
     core: pw::core::CoreRc,
     nodes: HashMap<u32, (PwNode, NodeListener)>,
     devices: HashMap<u32, (Device, DeviceListener)>,
+    clients: HashMap<u32, (PwClient, ClientListener)>,
     metadata: HashMap<u32, (Metadata, PwMetadata, MetadataListener)>,
     /// The Route param flags each device last announced; their serial bit
     /// flips whenever its routes change.
@@ -62,7 +72,7 @@ struct State {
     known: bool,
     ready: Option<Box<dyn FnOnce()>>,
     published: Option<Snapshot>,
-    publish: Box<dyn Fn(Snapshot)>,
+    publish: Rc<dyn Fn(Snapshot)>,
 }
 
 /// A level is `mute` and `channelVolumes` together, as `WirePlumber`'s mixer
@@ -91,14 +101,20 @@ fn object_of(pod: &Pod) -> Option<Object> {
     }
 }
 
-fn route_of(pod: &Pod) -> Option<(RouteId, Mix)> {
+/// A route, its level, and whether it is headphones or a headset (by its
+/// UCM or ACP port name, e.g. "[Out] Headphones", "analog-output-headphones").
+fn route_of(pod: &Pod) -> Option<(RouteId, Mix, bool)> {
     let route = object_of(pod)?;
-    let (mut index, mut device, mut mix) = (None, None, None);
+    let (mut index, mut device, mut mix, mut wired) = (None, None, None, false);
     for p in route.properties {
         match (p.key, p.value) {
             (spa_sys::SPA_PARAM_ROUTE_index, Value::Int(i)) => index = Some(i),
             (spa_sys::SPA_PARAM_ROUTE_device, Value::Int(d)) => device = Some(d),
             (spa_sys::SPA_PARAM_ROUTE_props, Value::Object(o)) => mix = mix_of(&o),
+            (spa_sys::SPA_PARAM_ROUTE_name, Value::String(n)) => {
+                let n = n.to_ascii_lowercase();
+                wired = n.contains("headphone") || n.contains("headset");
+            }
             _ => {}
         }
     }
@@ -108,6 +124,7 @@ fn route_of(pod: &Pod) -> Option<(RouteId, Mix)> {
             device: device?,
         },
         mix?,
+        wired,
     ))
 }
 
@@ -154,34 +171,92 @@ fn update_node(node: &mut Node, props: &DictRef) {
     node.description = s("node.description").unwrap_or_default();
     node.media_class = s("media.class").unwrap_or_default();
     node.app_name = s("application.name");
+    node.pid = props
+        .get("application.process.id")
+        .and_then(|v| v.parse().ok());
     node.device = props.get("device.id").and_then(|v| v.parse().ok());
     node.profile_device = props
         .get("card.profile.device")
         .and_then(|v| v.parse().ok());
+    node.client = props.get("client.id").and_then(|v| v.parse().ok());
 }
 
 type Shared = Rc<RefCell<State>>;
 
-/// Runs until the connection to `PipeWire` is lost. `publish` gets every
-/// changed [`Snapshot`]; `ready` is called once the initial graph is known.
+/// The first wait before reconnecting to `PipeWire`, doubled after each
+/// connection that fails before its graph is known.
+const RETRY_FIRST: Duration = Duration::from_millis(250);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Serves the graph for as long as the process lives. `publish` gets every
+/// changed [`Snapshot`]; `ready` is called once the first graph is known.
+/// When the connection to `PipeWire` is lost (it restarts, and `WirePlumber`
+/// with it) this reconnects, waiting longer after each failed attempt; the
+/// last snapshot stands until the new graph is known. Returns only if the
+/// loop itself cannot be set up.
 pub fn run(
     requests: pw::channel::Receiver<Request>,
     publish: impl Fn(Snapshot) + 'static,
     ready: impl FnOnce() + 'static,
-) -> Result<(), pw::Error> {
+) -> Result<Infallible, pw::Error> {
     let main_loop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main_loop, None)?;
+    let publish: Rc<dyn Fn(Snapshot)> = Rc::new(publish);
+    let mut ready: Option<Box<dyn FnOnce()>> = Some(Box::new(ready));
+    let current: Rc<RefCell<Weak<RefCell<State>>>> = Rc::default();
+
+    // Between connections a request is dropped: its caller hears that
+    // PipeWire is gone.
+    let _requests = requests.attach(main_loop.loop_(), {
+        let current = Rc::clone(&current);
+        move |request: Request| {
+            if let Some(state) = current.borrow().upgrade() {
+                state.borrow_mut().apply(request);
+            }
+        }
+    });
+    let retry = main_loop.loop_().add_timer({
+        let main_loop = main_loop.downgrade();
+        move |_| {
+            if let Some(l) = main_loop.upgrade() {
+                l.quit();
+            }
+        }
+    });
+
+    let mut delay = RETRY_FIRST;
+    loop {
+        match session(&main_loop, &context, &current, &publish, &mut ready) {
+            Ok(true) => delay = RETRY_FIRST,
+            Ok(false) => {}
+            Err(e) => crate::log(&format!("connecting to PipeWire: {e}")),
+        }
+        retry.update_timer(Some(delay), None).into_result()?;
+        main_loop.run();
+        delay = (delay * 2).min(RETRY_MAX);
+    }
+}
+
+/// One connection, until it is lost; whether its graph came to be known.
+fn session(
+    main_loop: &pw::main_loop::MainLoopRc,
+    context: &pw::context::ContextRc,
+    current: &RefCell<Weak<RefCell<State>>>,
+    publish: &Rc<dyn Fn(Snapshot)>,
+    ready: &mut Option<Box<dyn FnOnce()>>,
+) -> Result<bool, pw::Error> {
     let core = context.connect_rc(None)?;
     let registry = core.get_registry_rc()?;
-    let state = Rc::new(RefCell::new(State::new(
-        core.clone(),
-        Box::new(publish),
-        Box::new(ready),
-    )));
-
     // Two round trips: the first lists the globals, the second their info
     // and params; then the routes those announce.
     let initial = core.sync(0)?;
+    let state = Rc::new(RefCell::new(State::new(
+        core.clone(),
+        Rc::clone(publish),
+        ready.take(),
+    )));
+    *current.borrow_mut() = Rc::downgrade(&state);
+
     let _core_listener = core
         .add_listener_local()
         .done({
@@ -205,7 +280,9 @@ pub fn run(
             let main_loop = main_loop.downgrade();
             move |id, _seq, res, message| {
                 crate::log(&format!("PipeWire error on {id}: {res} {message}"));
-                if id == pw::core::PW_ID_CORE {
+                // Only a broken connection ends the session; other errors on
+                // the core (a proxy for a removed global) are harmless.
+                if id == pw::core::PW_ID_CORE && res == -EPIPE {
                     if let Some(l) = main_loop.upgrade() {
                         l.quit();
                     }
@@ -235,17 +312,10 @@ pub fn run(
         })
         .register();
 
-    let _requests = requests.attach(main_loop.loop_(), {
-        let state = Rc::downgrade(&state);
-        move |request: Request| {
-            if let Some(state) = state.upgrade() {
-                state.borrow_mut().apply(request);
-            }
-        }
-    });
-
     main_loop.run();
-    Ok(())
+    let mut s = state.borrow_mut();
+    *ready = s.ready.take();
+    Ok(s.known)
 }
 
 fn bind(
@@ -267,14 +337,15 @@ fn bind(
                     let state = Weak::clone(&weak);
                     // Props come only with the events that change them.
                     move |info| {
-                        if !info.change_mask().contains(pw::node::NodeChangeMask::PROPS) {
-                            return;
+                        let Some(state) = state.upgrade() else { return };
+                        let mut s = state.borrow_mut();
+                        let node = s.graph.nodes.entry(id).or_default();
+                        node.running = matches!(info.state(), pw::node::NodeState::Running);
+                        let changed = info.change_mask().contains(pw::node::NodeChangeMask::PROPS);
+                        if let Some(props) = info.props().filter(|_| changed) {
+                            update_node(node, props);
                         }
-                        if let (Some(state), Some(props)) = (state.upgrade(), info.props()) {
-                            let mut s = state.borrow_mut();
-                            update_node(s.graph.nodes.entry(id).or_default(), props);
-                            s.changed();
-                        }
+                        s.changed();
                     }
                 })
                 .param(move |_seq, kind, _index, _next, pod| {
@@ -326,6 +397,7 @@ fn bind(
                 .register();
             state.borrow_mut().devices.insert(id, (device, listener));
         }
+        ObjectType::Client => bind_client(registry, state, global),
         ObjectType::Metadata => {
             let which = match prop("metadata.name") {
                 Some("default") => Metadata::Default,
@@ -353,32 +425,67 @@ fn bind(
     }
 }
 
+/// A client, for the process and the Flatpak behind its streams.
+fn bind_client(
+    registry: &pw::registry::RegistryRc,
+    state: &Shared,
+    global: &pw::registry::GlobalObject<&DictRef>,
+) {
+    let id = global.id;
+    let weak = Rc::downgrade(state);
+    let Ok(client) = registry.bind::<PwClient, _>(global) else {
+        return;
+    };
+    let listener = client
+        .add_listener_local()
+        .info(move |info| {
+            let (Some(state), Some(props)) = (weak.upgrade(), info.props()) else {
+                return;
+            };
+            let mut s = state.borrow_mut();
+            let c = s.graph.clients.entry(id).or_default();
+            c.pid = props.get("pipewire.sec.pid").and_then(|v| v.parse().ok());
+            c.app_id = props
+                .get("pipewire.access.portal.app_id")
+                .map(str::to_owned);
+            s.changed();
+        })
+        .register();
+    state.borrow_mut().clients.insert(id, (client, listener));
+}
+
 impl State {
     fn new(
         core: pw::core::CoreRc,
-        publish: Box<dyn Fn(Snapshot)>,
-        ready: Box<dyn FnOnce()>,
+        publish: Rc<dyn Fn(Snapshot)>,
+        ready: Option<Box<dyn FnOnce()>>,
     ) -> Self {
         Self {
             graph: Graph::default(),
             core,
             nodes: HashMap::new(),
             devices: HashMap::new(),
+            clients: HashMap::new(),
             metadata: HashMap::new(),
             route_flags: HashMap::new(),
             route_enums: HashMap::new(),
             pending: Vec::new(),
             settled: None,
             known: false,
-            ready: Some(ready),
+            ready,
             published: None,
             publish,
         }
     }
 
     fn changed(&mut self) {
+        // A graph still being listed has no levels yet: after a reconnect
+        // the last one's stand until then.
+        if !self.known {
+            return;
+        }
         // Only on a whole graph: a route still being listed reads as none.
-        if self.known && self.route_enums.is_empty() {
+        if self.route_enums.is_empty() {
             for write in self.graph.fold_device_level() {
                 self.execute(&write);
             }
@@ -418,7 +525,9 @@ impl State {
             .collect();
         for device in complete {
             if let Some(e) = self.route_enums.remove(&device) {
-                self.graph.devices.entry(device).or_default().routes = e.routes;
+                let d = self.graph.devices.entry(device).or_default();
+                d.routes = e.routes;
+                d.wired = e.wired;
                 if e.again {
                     self.enumerate_routes(device);
                 }
@@ -462,6 +571,7 @@ impl State {
                 RouteEnum {
                     sync,
                     routes: BTreeMap::new(),
+                    wired: BTreeSet::new(),
                     again: false,
                 },
             );
@@ -469,7 +579,12 @@ impl State {
     }
 
     fn route(&mut self, device: u32, pod: &Pod) {
-        if let (Some(e), Some((route, mix))) = (self.route_enums.get_mut(&device), route_of(pod)) {
+        if let (Some(e), Some((route, mix, wired))) =
+            (self.route_enums.get_mut(&device), route_of(pod))
+        {
+            if wired {
+                e.wired.insert(route.device);
+            }
             e.routes.insert(route.device, (route, mix));
         }
     }
@@ -487,6 +602,8 @@ impl State {
     fn remove(&mut self, id: u32) {
         self.nodes.remove(&id);
         self.devices.remove(&id);
+        self.clients.remove(&id);
+        self.graph.clients.remove(&id);
         self.route_flags.remove(&id);
         self.route_enums.remove(&id);
         self.graph.nodes.remove(&id);
@@ -563,8 +680,9 @@ mod tests {
         };
         let value = route_value(route, props_value(Some(&vec![0.25, 0.25]), Some(true)));
         let bytes = serialize(&value).unwrap();
-        let (parsed, mix) = route_of(Pod::from_bytes(&bytes).unwrap()).unwrap();
+        let (parsed, mix, wired) = route_of(Pod::from_bytes(&bytes).unwrap()).unwrap();
         assert_eq!(parsed, route);
+        assert!(!wired);
         assert_eq!(
             mix,
             Mix {

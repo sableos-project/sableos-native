@@ -2,6 +2,7 @@ use cxx_qt_build::CxxQtBuilder;
 
 fn main() {
     CxxQtBuilder::new()
+        .file("src/adblock.rs")
         .file("src/alarms.rs")
         .file("src/android.rs")
         .file("src/apps.rs")
@@ -12,6 +13,7 @@ fn main() {
         .file("src/contacts.rs")
         .file("src/dav.rs")
         .file("src/display.rs")
+        .file("src/files.rs")
         .file("src/haptics.rs")
         .file("src/keel.rs")
         .file("src/history.rs")
@@ -27,6 +29,9 @@ fn main() {
         .file("src/network.rs")
         .file("src/notifications.rs")
         .file("src/permissions.rs")
+        .file("src/pilot.rs")
+        .file("src/portal_permissions.rs")
+        .file("src/pilot/photo.rs")
         .file("src/power.rs")
         .file("src/rt.rs")
         .file("src/runner.rs")
@@ -43,5 +48,8 @@ fn main() {
         .file("src/updates.rs")
         .file("src/wallpapers.rs")
         .file("src/world_clock.rs")
+        // Pilot's photo scaling reads and writes images with Qt Gui.
+        .qt_module("Gui")
+        .cpp_file("cpp/pilotphoto.cpp")
         .build();
 }

@@ -1,0 +1,6 @@
+# All but debug messages reach pstore's console record, so a hang that never
+# panics leaves its run-up (loglevel=3 let only critical ones through).
+kernel.printk = 7 4 1 7
+# RT tasks don't run a cluster at fmax (needs CONFIG_UCLAMP_TASK): psimon,
+# PipeWire and the irq threads are RT and wake often.
+kernel.sched_util_clamp_min_rt_default = 0

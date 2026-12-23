@@ -5,9 +5,10 @@ use evdev::{
 use std::env;
 use std::error::Error;
 use std::io::{self, BufRead};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ABS_MAX: i32 = 32_767;
 
@@ -98,6 +99,33 @@ fn touch_down(device: &mut VirtualDevice, x: i32, y: i32, tracking: i32) -> io::
     ])
 }
 
+/// One contact of a scripted multi-touch sequence: `slot` keeps its
+/// tracking id from `down` to `up`.
+fn slot_event(
+    device: &mut VirtualDevice,
+    slot: i32,
+    tracking: Option<i32>,
+    at: Option<(i32, i32)>,
+    touching: bool,
+) -> io::Result<()> {
+    let mut events = vec![abs(AbsoluteAxisCode::ABS_MT_SLOT, slot)];
+    if let Some(tracking) = tracking {
+        events.push(abs(AbsoluteAxisCode::ABS_MT_TRACKING_ID, tracking));
+    }
+    if let Some((x, y)) = at {
+        events.push(abs(AbsoluteAxisCode::ABS_MT_POSITION_X, x));
+        events.push(abs(AbsoluteAxisCode::ABS_MT_POSITION_Y, y));
+        events.push(abs(AbsoluteAxisCode::ABS_X, x));
+        events.push(abs(AbsoluteAxisCode::ABS_Y, y));
+    }
+    events.push(event(
+        EventType::KEY,
+        KeyCode::BTN_TOUCH.0,
+        i32::from(touching),
+    ));
+    device.emit(&events)
+}
+
 fn touch_up(device: &mut VirtualDevice) -> io::Result<()> {
     device.emit(&[
         abs(AbsoluteAxisCode::ABS_MT_SLOT, 0),
@@ -120,9 +148,67 @@ fn duration(ms: i32) -> Result<Duration, Box<dyn Error>> {
     Ok(Duration::from_millis(u64::try_from(ms)?))
 }
 
+/// Contacts held down by `down`, by slot: their tracking ids.
+#[derive(Default)]
+struct Held {
+    tracking: [Option<i32>; 5],
+    next: i32,
+}
+
+fn slot_number(value: Option<&str>) -> Result<i32, Box<dyn Error>> {
+    let slot = value.map_or(Ok(0), str::parse::<i32>)?;
+    if !(0..5).contains(&slot) {
+        return Err("slot must be between 0 and 4".into());
+    }
+    Ok(slot)
+}
+
+fn scripted<'a>(
+    device: &mut VirtualDevice,
+    held: &mut Held,
+    size: (i32, i32),
+    command: &str,
+    mut parts: impl Iterator<Item = &'a str>,
+) -> Result<(), Box<dyn Error>> {
+    if command == "up" {
+        let slot = slot_number(parts.next())?;
+        if parts.next().is_some() {
+            return Err("too many up arguments".into());
+        }
+        let index = usize::try_from(slot)?;
+        if held.tracking[index].take().is_none() {
+            return Err(format!("slot {slot} is not down").into());
+        }
+        let touching = held.tracking.iter().any(Option::is_some);
+        return Ok(slot_event(device, slot, Some(-1), None, touching)?);
+    }
+    let x = absolute(number(parts.next(), "x")?, size.0);
+    let y = absolute(number(parts.next(), "y")?, size.1);
+    let slot = slot_number(parts.next())?;
+    if parts.next().is_some() {
+        return Err(format!("too many {command} arguments").into());
+    }
+    let index = usize::try_from(slot)?;
+    let tracking = if command == "down" {
+        if held.tracking[index].is_some() {
+            return Err(format!("slot {slot} is already down").into());
+        }
+        held.next += 1;
+        held.tracking[index] = Some(100 + held.next);
+        held.tracking[index]
+    } else {
+        if held.tracking[index].is_none() {
+            return Err(format!("slot {slot} is not down").into());
+        }
+        None
+    };
+    Ok(slot_event(device, slot, tracking, Some((x, y)), true)?)
+}
+
 fn run_command(
     device: &mut VirtualDevice,
     keyboard: &mut Option<(KeyCode, VirtualDevice)>,
+    held: &mut Held,
     size: (i32, i32),
     line: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -167,6 +253,9 @@ fn run_command(
             }
             touch_up(device)?;
         }
+        // Scripted contacts: `down X Y [SLOT]`, `move X Y [SLOT]`, `up [SLOT]`,
+        // each one report; a `move` of any distance is the same contact.
+        "down" | "move" | "up" => scripted(device, held, size, command, parts)?,
         "key" => {
             let name = parts.next().ok_or("missing key name")?;
             if parts.next().is_some() {
@@ -201,18 +290,58 @@ fn run_command(
     Ok(())
 }
 
+/// Whether a process other than this one has `node` open.
+fn opened_elsewhere(node: &Path) -> bool {
+    let own = std::process::id().to_string();
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    processes.flatten().any(|process| {
+        process.file_name() != own.as_str()
+            && std::fs::read_dir(process.path().join("fd")).is_ok_and(|fds| {
+                fds.flatten()
+                    .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == node))
+            })
+    })
+}
+
+/// Waits until the compositor has opened the device: touches sent before
+/// are lost, and a device gone before it is opened crashed Qt's evdevtouch.
+fn wait_until_opened(device: &mut VirtualDevice) {
+    let node: Option<PathBuf> = device
+        .enumerate_dev_nodes_blocking()
+        .ok()
+        .and_then(|mut nodes| nodes.find_map(Result::ok));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(node) = &node {
+        if opened_elsewhere(node) || Instant::now() >= deadline {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let settle = if node.is_some() { 100 } else { 400 };
+    sleep(Duration::from_millis(settle));
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let size = screen_size()?;
     let mut device = touch_device(size.0, size.1)?;
-    sleep(Duration::from_millis(400));
+    wait_until_opened(&mut device);
     let mut keyboard = None;
+    let mut held = Held::default();
     let arguments: Vec<String> = env::args().skip(1).collect();
     if arguments.is_empty() || arguments == ["-"] {
         for line in io::stdin().lock().lines() {
-            run_command(&mut device, &mut keyboard, size, &line?)?;
+            run_command(&mut device, &mut keyboard, &mut held, size, &line?)?;
         }
     } else {
-        run_command(&mut device, &mut keyboard, size, &arguments.join(" "))?;
+        run_command(
+            &mut device,
+            &mut keyboard,
+            &mut held,
+            size,
+            &arguments.join(" "),
+        )?;
     }
     sleep(Duration::from_millis(200));
     Ok(())

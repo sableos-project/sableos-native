@@ -71,6 +71,17 @@ TestCase {
         found.clicked();
     }
 
+    function menuText(combo, index) {
+        let n = 0;
+        let text = null;
+        combo.menu._foreachMenuItem(function (item) {
+            if (n++ === index)
+                text = item.text;
+            return text === null;
+        });
+        return text;
+    }
+
     function test_display() {
         const s = open("display");
         const slider = child(s.page, "brightnessSlider");
@@ -98,6 +109,10 @@ TestCase {
 
         const scale = child(s.page, "scaleCombo");
         compare(scale.currentIndex, 2);
+        compare(menuText(scale, 2), "100% · Default");
+        Settings.defaultUserScaleFactor = 1.25;
+        compare(menuText(scale, 2), "100% · Medium");
+        compare(menuText(scale, 4), "125% · Default");
         pick(scale, 4);
         compare(Settings.userScaleFactor, 1.25);
 
@@ -106,10 +121,66 @@ TestCase {
         compare(findChild(s.page, "wallpaperButton"), null);
     }
 
+    // A drag along a slider's groove, as a finger does it.
+    function drag(slider, from, to) {
+        const x = f => slider.leftMargin + f * slider._grooveWidth;
+        const y = slider.height / 2;
+        waitForRendering(slider);
+        mousePress(slider, x(from), y);
+        wait(20);
+        for (let i = 1; i <= 10; ++i) {
+            mouseMove(slider, x(from + (to - from) * i / 10), y);
+            wait(20);
+        }
+        mouseRelease(slider, x(to), y);
+        wait(20);
+    }
+
+    // A slider the user has dragged still follows the system: the volume
+    // keys, Quick Settings, automatic brightness.
+    function test_slidersFollowTheSystemAfterADrag() {
+        let s = open("display");
+        const brightness = child(s.page, "brightnessSlider");
+        drag(brightness, 0.2, 0.7);
+        verify(Display.brightness > 0.6, "dragged to " + Display.brightness);
+        Display.brightness = 0.1;
+        compare(brightness.value, 10);
+        child(s.page, "nightLightSwitch").clicked(null);
+        const warmth = child(s.page, "nightLightWarmth");
+        drag(warmth, 0.2, 0.7);
+        Display.nightLightTemperature = 2700;
+        compare(warmth.value, 100);
+
+        s = open("sound");
+        const volume = child(s.page, "volumeSlider");
+        drag(volume, 0.2, 0.7);
+        verify(Audio.volume > 0.6, "dragged to " + Audio.volume);
+        Audio.volume = 0.1;
+        compare(volume.value, 10);
+        Audio.streams.append({
+            streamId: 7,
+            appName: "Music",
+            volume: 0.5,
+            muted: false
+        });
+        const stream = child(s.page, "streamVolumeSlider");
+        let flick = stream.parent;
+        while (flick.contentY === undefined)
+            flick = flick.parent;
+        waitForRendering(s.page);
+        flick.contentY = flick.contentHeight - flick.height;
+        drag(stream, 0.2, 0.7);
+        verify(Audio.streams.get(0).volume > 0.6, "dragged to " + Audio.streams.get(0).volume);
+        Audio.streams.setProperty(0, "volume", 0.1);
+        compare(stream.value, 10);
+    }
+
     function test_nightLight() {
         const s = open("display");
+        verify(!child(s.page, "nightLightWarmth").enabled);
         child(s.page, "nightLightSwitch").clicked(null);
         verify(Display.nightLightEnabled);
+        verify(child(s.page, "nightLightWarmth").enabled);
 
         const warmth = child(s.page, "nightLightWarmth");
         compare(warmth.value, 61);
@@ -140,6 +211,66 @@ TestCase {
         verify(!from.visible);
     }
 
+    // On a schedule Night light is off between its hours; its warmth stays settable.
+    function test_nightLightWarmthOnSchedule() {
+        const s = open("display");
+        const warmth = child(s.page, "nightLightWarmth");
+        verify(!warmth.enabled);
+        pick(child(s.page, "nightLightSchedule"), 1);
+        compare(Display.nightLightSchedule, "sunset");
+        verify(!Display.nightLightEnabled);
+        verify(warmth.enabled);
+        compare(warmth.label, "Warmth");
+    }
+
+    // A warm front light: the same warmth, as a share of the warm LEDs.
+    function test_nightLightWarmLight() {
+        const s = open("display");
+        const warmth = child(s.page, "nightLightWarmth");
+        compare(warmth.valueText, "3400 K");
+        Display.warmLightAvailable = true;
+        compare(warmth.valueText, "61%");
+        verify(child(s.page, "nightLightSwitch").description.indexOf("front light") >= 0);
+    }
+
+    function test_nightshade() {
+        const s = open("display");
+        const from = child(s.page, "nightshadeFrom");
+        const tint = child(s.page, "nightshadeTint");
+        verify(!from.visible);
+        verify(!tint.visible);
+        compare(findChild(s.page, "nightshade-clock"), null);
+
+        child(s.page, "nightshadeSwitch").clicked(null);
+        verify(Settings.nightshadeEnabled);
+        verify(from.visible);
+        verify(child(s.page, "nightshadeTo").visible);
+
+        from.clicked(null);
+        const dialog = pushed(s.app, s.page);
+        compare(dialog.hour, 22);
+        compare(dialog.minute, 0);
+        Settings.nightshadeFrom = 0;
+        dialog.accept();
+        tryCompare(Settings, "nightshadeFrom", 22 * 60);
+        compare(Settings.nightshadeTo, 7 * 60);
+        tryCompare(s.page, "status", PageStatus.Active);
+
+        compare(tint.currentIndex, 0);
+        pick(tint, 1);
+        compare(Settings.nightshadeTint, "amber");
+        Settings.nightshadeTint = "green";
+        compare(tint.currentIndex, 2);
+
+        const weather = child(s.page, "nightshade-weather");
+        verify(weather.checked);
+        weather.clicked(null);
+        compare(Settings.nightshadeItems, ["clock", "battery", "notifications"]);
+        verify(!weather.checked);
+        weather.clicked(null);
+        compare(Settings.nightshadeItems, ["clock", "battery", "weather", "notifications"]);
+    }
+
     function test_displayHidesAbsentSensors() {
         Display.lightSensorAvailable = false;
         Display.rotationAvailable = false;
@@ -147,6 +278,33 @@ TestCase {
         verify(!child(s.page, "autoBrightnessSwitch").visible);
         verify(!child(s.page, "rotationSwitch").visible);
         verify(child(s.page, "reduceMotionSwitch").visible);
+        verify(!child(s.page, "restingRefreshCombo").visible);
+        verify(!child(s.page, "autoClearSwitch").visible);
+        verify(!child(s.page, "fullRefreshButton").visible);
+    }
+
+    // An e-paper panel's refresh: where it rests, automatic clears and a
+    // clear now. Reduce motion has nothing to reduce there.
+    function test_displayEpaper() {
+        Display.refreshControls = true;
+        const s = open("display");
+        verify(!child(s.page, "reduceMotionSwitch").visible);
+        const resting = child(s.page, "restingRefreshCombo");
+        verify(resting.visible);
+        compare(resting.currentIndex, 0);
+        pick(resting, 1);
+        compare(Display.restingRefreshMode, "text");
+        Display.restingRefreshMode = "quality";
+        compare(resting.currentIndex, 0);
+
+        const autoClear = child(s.page, "autoClearSwitch");
+        verify(autoClear.checked);
+        autoClear.clicked(null);
+        verify(!Display.autoClear);
+        verify(!autoClear.checked);
+
+        child(s.page, "fullRefreshButton").clicked(null);
+        compare(Display.fullRefreshes, 1);
     }
 
     function test_noModemNoRingtone() {
@@ -160,6 +318,14 @@ TestCase {
         Haptics.available = false;
         verify(!child(open("sound").page, "vibrationSwitch").visible);
         verify(!child(open("keyboard").page, "hapticSwitch").visible);
+    }
+
+    function test_swipeTypingCanBeTurnedOff() {
+        const swipe = child(open("keyboard").page, "swipeTypingSwitch");
+        verify(swipe.checked);
+        swipe.clicked(null);
+        verify(!KeyboardSettingsStore.swipeTypingEnabled);
+        verify(!swipe.checked);
     }
 
     function test_ambience() {
@@ -234,6 +400,18 @@ TestCase {
         compare(Settings.ringtone, "/sounds/ring_classic.wav");
     }
 
+    function test_timerSoundPicker() {
+        const s = open("sound");
+        compare(child(s.page, "timerSoundButton").value, "Hourglass");
+        child(s.page, "timerSoundButton").clicked(null);
+        const picker = pushed(s.app, s.page);
+        compare(picker.title, "Timer sound");
+        compare(child(picker, "soundList").count, 2);
+        child(picker, "sound-Finish").clicked(null);
+        compare(Settings.timerSound, "/sounds/timer_finish.ogg");
+        compare(Settings.alarmSound, "/sounds/alarm_dawn.wav");
+    }
+
     function test_notifications() {
         const s = open("notifications");
         child(s.page, "dndSwitch").clicked(null);
@@ -260,6 +438,11 @@ TestCase {
         verify(clock.checked);
         clock.clicked(null);
         compare(Settings.timeFormat, "12h");
+        const units = child(s.page, "unitsCombo");
+        compare(units.currentIndex, 0);
+        pick(units, 1);
+        compare(Settings.units, "metric");
+        compare(units.description, "°C, km/h and mm");
         compare(child(s.page, "zoneButton").value, "London (UTC+00:00)");
         child(s.page, "zoneButton").clicked(null);
         const zones = pushed(s.app, s.page);
@@ -335,8 +518,14 @@ TestCase {
         const s = open("battery");
         compare(child(s.page, "levelLabel").text, "80%");
         compare(child(s.page, "statusLabel").text, "Discharging");
+        compare(child(s.page, "voltageItem").value, "3.87 V");
+        compare(child(s.page, "currentItem").label, "Current");
+        compare(child(s.page, "currentItem").value, "173 mA");
+        compare(child(s.page, "powerItem").value, "0.67 W");
+        verify(!child(s.page, "temperatureItem").visible);
         Power.isCharging = true;
         compare(child(s.page, "statusLabel").text, "Charging");
+        compare(child(s.page, "currentItem").label, "Charging current");
         compare(findChild(s.page, "saverSwitch"), null);
         const profile = child(s.page, "profileCombo");
         compare(profile.currentIndex, 1);
@@ -382,5 +571,161 @@ TestCase {
         Settings.vibrationEnabled = false;
         verify(!child(s.page, "hapticSwitch").enabled);
         compare(child(s.page, "hapticSwitch").description, "Turn on Vibration in Sounds first");
+    }
+
+    function test_trackpadScrollDirection() {
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadNaturalScroll = true;
+        const s = open("trackpad");
+        const natural = child(s.page, "trackpadNaturalScroll");
+        verify(natural.visible);
+        verify(natural.checked);
+        natural.clicked(null);
+        verify(!Settings.trackpadNaturalScroll);
+        verify(!natural.checked);
+        Settings.trackpadMode = "mouse";
+        verify(!natural.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadNaturalScroll = true;
+    }
+
+    function test_trackpadSpeed() {
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadSpeed = 3;
+        const s = open("trackpad");
+        const speed = child(s.page, "trackpadSpeed");
+        verify(speed.visible);
+        compare(speed.value, 3);
+        compare(speed.valueText, "Normal");
+        speed.value = 2;
+        compare(Settings.trackpadSpeed, 2);
+        compare(speed.valueText, "Slower");
+        Settings.trackpadMode = "mouse";
+        verify(!speed.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadSpeed = 3;
+    }
+
+    function test_trackpadAndroidArrows() {
+        Settings.trackpadMode = "gesture";
+        const s = open("trackpad");
+        const arrows = child(s.page, "trackpadAndroidArrows");
+        verify(arrows.visible);
+        verify(!arrows.checked);
+        arrows.clicked(null);
+        verify(Settings.trackpadAndroidArrows);
+        Settings.trackpadMode = "mouse";
+        verify(!arrows.visible);
+        Settings.trackpadMode = "gesture";
+        Settings.trackpadAndroidArrows = false;
+    }
+
+    function test_navigationBarSwitch() {
+        const s = open("display");
+        const bar = child(s.page, "navigationBarSwitch");
+        verify(bar.visible);
+        verify(bar.checked);
+        bar.clicked(null);
+        verify(!Settings.showNavigationBar);
+        verify(!bar.checked);
+        Power.hasNavigationKeys = false;
+        verify(!bar.visible);
+    }
+
+    function test_speedKeysAssignByPressingAKey() {
+        Settings.speedKeys = {
+            "c": "camera"
+        };
+        const s = open("speedkeys");
+        verify(child(s.page, "speedKey-c") !== null);
+        child(s.page, "assignSpeedKey").clicked(null);
+        const capture = pushed(s.app, s.page);
+        compare(capture.objectName, "speedKeyCapture");
+        keyClick(Qt.Key_F);
+        const apps = pushed(s.app, capture);
+        compare(apps.objectName, "speedKeyApps");
+        compare(apps.letter, "f");
+    }
+
+    function test_speedKeysOpenAndroidApps() {
+        AndroidApps.apps = [
+            {
+                id: "deckard.org.example.aardvark",
+                pkg: "org.example.aardvark",
+                name: "Aardvark"
+            }
+        ];
+        Settings.speedKeys = {};
+        const s = open("speedkeys");
+        child(s.page, "assignSpeedKey").clicked(null);
+        const capture = pushed(s.app, s.page);
+        keyClick(Qt.Key_A);
+        const apps = pushed(s.app, capture);
+        child(apps, "speedKeyApp-deckard.org.example.aardvark").clicked(null);
+        compare(Settings.speedKeys.a, "deckard.org.example.aardvark");
+        compare(s.page.nameOf("deckard.org.example.aardvark"), "Aardvark");
+        AndroidApps.reset();
+    }
+
+    function test_keyRemapCapturedKeyToAction() {
+        Settings.keyRemaps = {};
+        const s = open("keyremap");
+        child(s.page, "addKeyRemap").clicked(null);
+        const capture = pushed(s.app, s.page);
+        compare(capture.objectName, "keyRemapCapture");
+        tryCompare(Settings, "keyCapture", true);
+        Settings.keyCaptured(100);
+        const targets = pushed(s.app, s.page);
+        compare(targets.objectName, "keyRemapTargets");
+        compare(targets.code, 100);
+        verify(!Settings.keyCapture);
+        child(targets, "keyRemapTarget-action:flashlight").clicked(null);
+        compare(Settings.keyRemaps["100"], "action:flashlight");
+        verify(child(s.page, "keyRemap-100") !== null);
+    }
+
+    function test_keyRemapPressAnotherKey() {
+        Settings.keyRemaps = {
+            "100": "action:flashlight"
+        };
+        const s = open("keyremap");
+        child(s.page, "keyRemap-100").clicked(null);
+        const targets = pushed(s.app, s.page);
+        child(targets, "keyRemapTargetList").positionViewAtEnd();
+        child(targets, "keyRemapTarget-press").clicked(null);
+        const capture = pushed(s.app, targets);
+        compare(capture.forCode, 100);
+        tryCompare(Settings, "keyCapture", true);
+        Settings.keyCaptured(100);
+        compare(Settings.keyRemaps["100"], "action:flashlight");
+        Settings.keyCaptured(1);
+        compare(Settings.keyRemaps["100"], "key:1");
+    }
+
+    function test_keyRemapToAppAndBack() {
+        AndroidApps.apps = [
+            {
+                id: "deckard.org.example.aardvark",
+                pkg: "org.example.aardvark",
+                name: "Aardvark"
+            }
+        ];
+        Settings.keyRemaps = {
+            "41": "key:1"
+        };
+        const s = open("keyremap");
+        child(s.page, "keyRemap-41").clicked(null);
+        const targets = pushed(s.app, s.page);
+        child(targets, "keyRemapTarget-app").clicked(null);
+        const apps = pushed(s.app, targets);
+        compare(apps.objectName, "keyRemapApps");
+        child(apps, "keyRemapApp-deckard.org.example.aardvark").clicked(null);
+        compare(Settings.keyRemaps["41"], "app:deckard.org.example.aardvark");
+        child(s.page, "keyRemap-41").clicked(null);
+        const again = pushed(s.app, s.page);
+        child(again, "keyRemapTarget-none").clicked(null);
+        compare(Object.keys(Settings.keyRemaps).length, 0);
+        Settings.keyRemaps = {};
+        AndroidApps.reset();
     }
 }

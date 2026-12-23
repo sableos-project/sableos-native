@@ -13,6 +13,7 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 async-channel = "2.5.0"
 async-executor = "1.14.0"
 async-io = "2.6.0"
+inotify = { version = "0.11.5", default-features = false }
 async-lock = "3.4.2"
 async-tungstenite = { version = "0.35.0", default-features = false, features = ["handshake", "smol-runtime", "futures-rustls-webpki-roots"] }
 blocking = "1.7.0"
@@ -33,7 +34,10 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 mime_guess = "2.0.5"
 libc = "0.2.191"
 marathon-apps = { path = "../marathon-apps" }
+marathon-eink = { path = "../marathon-eink" }
+marathon-epd = { path = "../marathon-epd" }
 marathon-i18n = { version = "0.1.0", path = "../marathon-i18n" }
+marathon-keyboard = { path = "../marathon-keyboard" }
 marathon-permissions = { path = "../marathon-permissions" }
 marathon-qt = { path = "../marathon-qt" }
 marathon-rt = { path = "../marathon-rt" }
@@ -44,8 +48,6 @@ resvg = { version = "0.49.0", default-features = false, features = ["text", "sys
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = { version = "0.11.1", default-features = false }
-spellbook = "0.4.2"
-tempfile = "3.27.0"
 tz-rs = "0.7.3"
 url = "2.5.8"
 ureq = "3.5.0"
@@ -54,6 +56,11 @@ zbus = { version = "=6.1.0", default-features = false, features = ["default-rt",
 i18n-embed = { version = "0.16.0", features = ["fluent-system"] }
 i18n-embed-fl = "0.10.1"
 rust-embed = "8.13.0"
+lewton = "0.10.2"
+
+[dev-dependencies]
+marathon-rt = { path = "../marathon-rt", features = ["testing"] }
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

@@ -25,6 +25,8 @@ Rectangle {
     // short of it, and search and the keyboard hide, leaving the whole bar
     // to the pill.
     property bool setupMode: false
+    // Over the lock screen: the bar is there only to close Quick Settings.
+    property bool shadeOnly: false
     // What a tap on the pill does, for screen readers; empty hides the pill from them.
     property string pillAction: ""
     // Touch and hold asks Shipwright Pilot (pilotRequested) while true.
@@ -41,6 +43,7 @@ Rectangle {
         NumberAnimation {
             duration: MMotion.durationFor("hero")
             easing.type: MMotion.easingFor("hero")
+            easing.bezierCurve: MMotion.easingCurveFor("hero")
         }
     }
 
@@ -137,8 +140,9 @@ Rectangle {
 
         property real targetX: parent.width / 2 - width / 2
         property real targetY: parent.height / 2 - height / 2
-        property real dragX: pillX.value * 0.3
-        property real dragY: pillY.value * 0.3
+        // Still on e-paper: a pill following the finger redraws the panel.
+        property real dragX: MMotion.instant ? 0 : pillX.value * 0.3
+        property real dragY: MMotion.instant ? 0 : pillY.value * 0.3
 
         objectName: "navPill"
         width: Silica.Theme.itemSizeExtraLarge
@@ -164,7 +168,7 @@ Rectangle {
 
             interval: 67
             repeat: true
-            running: MMotion.gate(Power.isCharging && Display.screenOn && navBar.visible && indicator.visible && !navBar.pilotLit)
+            running: MMotion.gate(Power.isCharging && Display.screenOn && !Display.nightshade && navBar.visible && indicator.visible && !navBar.pilotLit)
             onRunningChanged: {
                 start = Date.now();
                 if (!running)
@@ -181,7 +185,7 @@ Rectangle {
             width: Silica.Theme.itemSizeHuge * 1.8
             height: Silica.Theme.itemSizeExtraLarge * 1.6
             radius: width / 2
-            visible: navBar.pilotCharge > 0
+            visible: navBar.pilotCharge > 0 && !MColors.eink
             opacity: navBar.pilotCharge
             scale: 0.6 + 0.4 * navBar.pilotCharge
             transformOrigin: Item.Bottom
@@ -218,7 +222,7 @@ Rectangle {
 
                 Behavior on width {
                     NumberAnimation {
-                        duration: MMotion.quick
+                        duration: MMotion.ms(MMotion.quick)
                         easing.type: MMotion.easingFor("tap")
                     }
                 }
@@ -236,7 +240,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(Silica.Theme.itemSizeExtraSmall, Silica.Theme.horizontalPageMargin + Silica.Theme.iconSizeExtraSmall + Silica.Theme.paddingMedium)
         height: parent.height
-        visible: !navBar.pinScreenMode && !navBar.setupMode
+        visible: !navBar.pinScreenMode && !navBar.setupMode && !navBar.shadeOnly
         opacity: navBar.pinScreenMode ? 0 : 1
 
         // On the page margin, in line with the status bar and the dock.
@@ -249,7 +253,7 @@ Rectangle {
 
             Behavior on color {
                 ColorAnimation {
-                    duration: MMotion.quick
+                    duration: MMotion.ms(MMotion.quick)
                     easing.type: MMotion.easingFor("hover")
                 }
             }
@@ -268,7 +272,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: searchButton.width
         height: parent.height
-        visible: !navBar.setupMode
+        visible: !navBar.setupMode && !navBar.shadeOnly
 
         GlyphIcon {
             name: "keyboard"
@@ -280,7 +284,7 @@ Rectangle {
 
             Behavior on color {
                 ColorAnimation {
-                    duration: MMotion.quick
+                    duration: MMotion.ms(MMotion.quick)
                     easing.type: MMotion.easingFor("hover")
                 }
             }
@@ -303,6 +307,10 @@ Rectangle {
         property real prevDiffY: 0
         // The hold asked Pilot: the rest of this touch does nothing.
         property bool pilotAsked: false
+        // A thumb on the trackpad grazes the bar just above it: while the
+        // trackpad is in use a swipe up does nothing for the rest of the touch.
+        property bool upLocked: false
+        property bool suppressed: false
         // Where an interrupted settle was caught, so the press picks it up.
         property real pillBaseX: 0
         property real pillBaseY: 0
@@ -314,10 +322,10 @@ Rectangle {
         property bool draggingQuickSettings: false
         // Under the drag slop: the bar sits at the screen edge, so a pull
         // down from the pill runs off the panel within the bar's height.
-        readonly property real pullSlop: Math.round(Qt.styleHints.startDragDistance * 2 / 3)
+        readonly property real pullSlop: Math.round(Application.styleHints.startDragDistance * 2 / 3)
         // The last millimetre of the panel.
         readonly property real edgeBand: Constants.dpi / 25.4
-        readonly property real directionLockDistance: Qt.styleHints.startDragDistance
+        readonly property real directionLockDistance: Application.styleHints.startDragDistance
         readonly property real verticalIntentRatio: 0.72
 
         anchors.fill: parent
@@ -395,12 +403,14 @@ Rectangle {
             isHorizontalGesture = false;
             pullingQuickSettings = false;
             prevDiffY = 0;
+            upLocked = typeof TrackpadInput !== "undefined" && TrackpadInput.active;
+            suppressed = false;
             stopPilot();
             if (navBar.pilotEnabled && !pressedOn(searchButton) && !pressedOn(keyboardButton))
                 pilotStill.restart();
         }
         onPositionChanged: mouse => {
-            if (pilotAsked)
+            if (pilotAsked || suppressed)
                 return;
             var diffX = mouse.x - navBar.startX;
             var diffY = navBar.startY - mouse.y;
@@ -414,6 +424,12 @@ Rectangle {
             const pullingDown = -diffY > pullSlop && (Math.abs(diffY) >= Math.abs(diffX) || intoEdge);
             if (!isVerticalGesture && !isHorizontalGesture && (pullingDown || Math.max(Math.abs(diffX), Math.abs(diffY)) > directionLockDistance)) {
                 const axis = pullingDown ? 1 : gestureAxis(diffX, diffY);
+                if (axis === 1 && !pullingDown && upLocked) {
+                    suppressed = true;
+                    stopPilot();
+                    resetGesture(false);
+                    return;
+                }
                 if (axis === 1) {
                     isVerticalGesture = true;
                     pillX.settleTo(0);
@@ -440,15 +456,22 @@ Rectangle {
                     // diffY stays cumulative for the release decision.
                     var frameDeltaY = diffY - prevDiffY;
                     prevDiffY = diffY;
-                    var newHeight = UIStore.quickSettingsHeight - frameDeltaY;
-                    UIStore.quickSettingsHeight = Math.max(0, Math.min(UIStore.maxQuickSettingsHeight, newHeight));
+                    // E-paper: the shade closes in one cut past a share of it.
+                    if (MMotion.instant) {
+                        if (diffY > UIStore.maxQuickSettingsHeight * MMotion.swipeShare)
+                            UIStore.closeQuickSettings();
+                    } else {
+                        var newHeight = UIStore.quickSettingsHeight - frameDeltaY;
+                        UIStore.quickSettingsHeight = Math.max(0, Math.min(UIStore.maxQuickSettingsHeight, newHeight));
+                    }
                 } else if (pullingQuickSettings || (diffY < 0 && !navBar.pinScreenMode && !SessionStore.isLocked)) {
                     // The bar sits at the screen edge with only its own
                     // height to travel, so the shade follows at a gain:
                     // fully open at 40 % of the bar.
                     pullingQuickSettings = true;
                     UIStore.quickSettingsDragging = true;
-                    UIStore.quickSettingsHeight = UIStore.maxQuickSettingsHeight * Math.max(0, Math.min(1, -diffY / Math.max(1, navBar.height * 0.4)));
+                    if (!MMotion.instant)
+                        UIStore.quickSettingsHeight = UIStore.maxQuickSettingsHeight * Math.max(0, Math.min(1, -diffY / Math.max(1, navBar.height * 0.4)));
                 } else if (navBar.isAppOpen || navBar.setupMode) {
                     var oldProgress = navBar.gestureProgress;
                     navBar.minimizeThumbX = diffX;
@@ -458,12 +481,13 @@ Rectangle {
                 }
             } else if (navBar.isAppOpen) {
                 backDrag.move(Math.max(0, backBase - diffX));
-                if (backDrag.value > 0)
+                // An app redrawing a predictive back is a run of panel updates.
+                if (backDrag.value > 0 && !MMotion.instant)
                     navBar.backDragged(backDrag.progress, navBar.mapToItem(null, mouse.x, mouse.y));
             }
         }
         onReleased: mouse => {
-            if (pilotAsked) {
+            if (pilotAsked || suppressed) {
                 resetGesture(false);
                 return;
             }
@@ -487,6 +511,10 @@ Rectangle {
                 "isAppOpen": navBar.isAppOpen,
                 "quickSettingsOpen": UIStore.quickSettingsOpen
             });
+            if (navBar.shadeOnly && !isVerticalGesture) {
+                resetGesture(false);
+                return;
+            }
             if (!isVerticalGesture && !isHorizontalGesture) {
                 if (pressedOn(searchButton)) {
                     HapticManager.light();
@@ -529,6 +557,10 @@ Rectangle {
                     "flingUp": isFlingUp,
                     "deliberateUp": isDeliberateSwipeUp
                 });
+                resetGesture(false);
+                return;
+            }
+            if (navBar.shadeOnly) {
                 resetGesture(false);
                 return;
             }
@@ -608,17 +640,16 @@ Rectangle {
                     return;
                 apron.pull = point.position.y - point.pressPosition.y;
                 apron.pullVelocity = point.velocity.y;
-                if (apronDrag.active)
+                if (apronDrag.active && !MMotion.instant)
                     UIStore.quickSettingsHeight = UIStore.maxQuickSettingsHeight * Math.max(0, Math.min(1, apron.pull / Math.max(1, navBar.height * 0.4)));
             }
         }
 
-        DragHandler {
+        MAxisDrag {
             id: apronDrag
 
-            target: null
             acceptedDevices: PointerDevice.TouchScreen
-            xAxis.enabled: false
+            horizontal: false
             grabPermissions: apron.pull > 0 ? PointerHandler.CanTakeOverFromAnything : PointerHandler.ApprovesTakeOverByAnything
             onActiveChanged: {
                 UIStore.quickSettingsDragging = active;
@@ -689,7 +720,7 @@ Rectangle {
             property: "pilotCharge"
             from: 0
             to: 1
-            duration: 250
+            duration: MMotion.ms(250)
             easing.type: Easing.OutCubic
         }
         ScriptAction {

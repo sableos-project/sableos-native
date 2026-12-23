@@ -13,6 +13,11 @@
 //! | Notes | `com.jolla.notes`, `/`, `com.jolla.notes` | `importNoteFile([url])`: a vNote's `file://` URL (a bare path is ignored), added as a new note |
 //! | Settings | `com.jolla.settings`, `/com/jolla/settings/ui`, `com.jolla.settings.ui` | `showPage(path)` |
 //! | Messages | `org.sailfishos.Messages`, `/` | `startSMS(as numbers, s body)`; not D-Bus activatable, so started first by its `sms:` link |
+//!
+//! Marathon's own Notes, Mail, Messages and Settings, where they are on the
+//! phone, take the work instead, through their Keel actions
+//! (`org.shipwright.Keel.Actions.Invoke`): `notes.create`, `mail.compose`,
+//! `messages.compose` and `app.show` with a page.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -68,6 +73,25 @@ pub const SETTINGS_PAGES: &[(&str, &str)] = &[
     ("wifi", "system_settings/connectivity/wlan"),
 ];
 
+/// Marathon Settings' page (its `app.show` page) for a Sailfish Settings
+/// path; pages it does not have are left out.
+const MARATHON_SETTINGS_PAGES: &[(&str, &str)] = &[
+    ("system_settings/info/about_device", "about"),
+    ("system_settings/system/battery", "battery"),
+    ("system_settings/connectivity/bluetooth", "bluetooth"),
+    ("system_settings/system/date_time", "datetime"),
+    ("system_settings/system/developer_mode", "developer"),
+    ("system_settings/security/device_lock", "security"),
+    ("system_settings/look_and_feel/display", "display"),
+    ("system_settings/look_and_feel/lockscreen", "security"),
+    ("system_settings/connectivity/mobile", "cellular"),
+    ("system_settings/look_and_feel/sounds", "sound"),
+    ("system_settings/system/storage", "storage"),
+    ("system_settings/system/text_input", "keyboard"),
+    ("system_settings/system/sailfishos", "updates"),
+    ("system_settings/connectivity/wlan", "wifi"),
+];
+
 /// The Settings path for a page name.
 pub fn settings_path(page: &str) -> Option<&'static str> {
     SETTINGS_PAGES
@@ -109,9 +133,60 @@ pub fn email_account(db: &std::path::Path) -> bool {
     .is_ok_and(|n| n > 0)
 }
 
+/// Whether Marathon Mail has an account (marathon-maild's database, the
+/// person's own file).
+pub fn marathon_mail_account(db: &std::path::Path) -> bool {
+    let Ok(c) =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return false;
+    };
+    c.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0))
+        .is_ok_and(|n| n > 0)
+}
+
 /// The stock apps on the session bus.
 pub struct JollaApps {
     pub session: zbus::Connection,
+}
+
+const MARATHON_NOTES: &str = "org.marathonos.notes";
+const MARATHON_MAIL: &str = "org.marathonos.email";
+const MARATHON_MESSAGES: &str = "org.marathonos.messages";
+const MARATHON_SETTINGS: &str = "org.marathonos.settings";
+
+impl JollaApps {
+    /// The app can be started on the session bus by its name.
+    async fn activatable(&self, name: &str) -> bool {
+        let Ok(proxy) = zbus::fdo::DBusProxy::new(&self.session).await else {
+            return false;
+        };
+        proxy
+            .list_activatable_names()
+            .await
+            .is_ok_and(|names| names.iter().any(|n| n.as_str() == name))
+    }
+
+    /// One of the app's Keel actions, as the person asked for it.
+    async fn keel_invoke(
+        &self,
+        app: &str,
+        action: &str,
+        args: &serde_json::Value,
+    ) -> Result<(), AdapterError> {
+        let mut options = std::collections::HashMap::new();
+        options.insert("userInitiated", zbus::Variant::from(true));
+        self.session
+            .call_method(
+                Some(app),
+                "/org/shipwright/Keel/Actions",
+                Some("org.shipwright.Keel.Actions"),
+                "Invoke",
+                &(action, args.to_string(), options),
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -126,6 +201,17 @@ impl StockApps for JollaApps {
             PathBuf::from(h)
                 .join(".local/share/system/privileged/Accounts/libaccounts-glib/accounts.db")
         });
+        if self.activatable(MARATHON_MAIL).await {
+            self.keel_invoke(
+                MARATHON_MAIL,
+                "mail.compose",
+                &serde_json::json!({"to": to, "subject": subject, "body": body}),
+            )
+            .await?;
+            return Ok(marathon_mail_account(
+                &marathon_rt::dirs::data().join("marathon/mail/mail.db"),
+            ));
+        }
         let ready = accounts.is_some_and(|p| email_account(&p));
         self.session
             .call_method(
@@ -140,6 +226,15 @@ impl StockApps for JollaApps {
     }
 
     async fn new_note(&self, text: &str) -> Result<(), AdapterError> {
+        if self.activatable(MARATHON_NOTES).await {
+            return self
+                .keel_invoke(
+                    MARATHON_NOTES,
+                    "notes.create",
+                    &serde_json::json!({"body": text}),
+                )
+                .await;
+        }
         // Notes is sandboxed with the person's own folders (UserDirs): the
         // note goes through Downloads, and is removed once imported.
         let dir = std::env::var_os("HOME")
@@ -173,6 +268,15 @@ impl StockApps for JollaApps {
     }
 
     async fn compose_sms(&self, number: &str, body: &str) -> Result<(), AdapterError> {
+        if self.activatable(MARATHON_MESSAGES).await {
+            return self
+                .keel_invoke(
+                    MARATHON_MESSAGES,
+                    "messages.compose",
+                    &serde_json::json!({"to": number, "text": body}),
+                )
+                .await;
+        }
         let owned = |s: &zbus::Connection| {
             let s = s.clone();
             async move {
@@ -223,6 +327,20 @@ impl StockApps for JollaApps {
     }
 
     async fn open_settings(&self, path: &str) -> Result<(), AdapterError> {
+        if self.activatable(MARATHON_SETTINGS).await {
+            let page = MARATHON_SETTINGS_PAGES
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map(|(_, page)| *page)
+                .ok_or_else(|| AdapterError::Failed("Settings has no such page".into()))?;
+            return self
+                .keel_invoke(
+                    MARATHON_SETTINGS,
+                    "app.show",
+                    &serde_json::json!({"page": page}),
+                )
+                .await;
+        }
         self.session
             .call_method(
                 Some("com.jolla.settings"),
@@ -240,6 +358,34 @@ impl StockApps for JollaApps {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marathon_settings_pages_are_pilots() {
+        for (path, _) in MARATHON_SETTINGS_PAGES {
+            assert!(SETTINGS_PAGES.iter().any(|(_, p)| p == path), "{path}");
+        }
+    }
+
+    #[test]
+    fn marathon_settings_pages_are_declared_by_settings() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/settings/keel-actions.json"
+        )))
+        .unwrap();
+        let show = manifest["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "org.marathonos.settings/app.show")
+            .unwrap();
+        let pages = show["inputSchema"]["properties"]["page"]["enum"]
+            .as_array()
+            .unwrap();
+        for (_, page) in MARATHON_SETTINGS_PAGES {
+            assert!(pages.iter().any(|p| p == page), "{page}");
+        }
+    }
 
     #[test]
     fn a_note_keeps_its_lines_as_notes_reads_them() {
@@ -267,6 +413,23 @@ mod tests {
             .unwrap();
         assert!(email_account(&db));
         assert!(!email_account(&dir.path().join("missing.db")));
+    }
+
+    #[test]
+    fn marathon_mail_needs_an_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("mail.db");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE accounts (id INTEGER PRIMARY KEY, address TEXT);")
+            .unwrap();
+        assert!(!marathon_mail_account(&db));
+        c.execute(
+            "INSERT INTO accounts (address) VALUES ('a@example.com')",
+            [],
+        )
+        .unwrap();
+        assert!(marathon_mail_account(&db));
+        assert!(!marathon_mail_account(&dir.path().join("missing.db")));
     }
 
     #[test]

@@ -1,11 +1,10 @@
 # Maintainer: Patrick Quinn <patrick.jm.quinn@gmail.com>
 pkgname=keel-silica
 pkgver=0.1.0
-pkgrel=12
-_commit=0df499bf34e02cec7f571853cbf5a4323dc1609e
-_qtver=6.11.1
-pkgdesc="Keel: Sailfish Silica QML components for Qt 6"
-url="https://github.com/patrickjquinn/shipwright-open"
+pkgrel=25
+_qtver=6.12.1
+pkgdesc="Marathon Silica: Sailfish Silica QML components for Qt 6, from Keel"
+url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="aarch64"
 license="MIT AND BSD-3-Clause AND LGPL-2.1-only"
 depends="qt6-qtdeclarative~$_qtver mlite dconf"
@@ -21,13 +20,18 @@ makedepends="
 	qt6-qtbase-private-dev
 	qt6-qtdeclarative-dev
 	qt6-qtdeclarative-private-dev
+	wayland-dev
+	wayland-protocols
 	"
-source="$pkgname-$_commit.tar.gz::https://github.com/patrickjquinn/shipwright-open/archive/$_commit.tar.gz
-	0001-sailfishapp-glibc-only-allocator-tuning.patch
-	"
-# Keel's tests need a session bus and qmltestrunner; they run in Shipwright's CI.
+# Marathon Silica is keel-silica/ in this repo, Marathon's fork of Keel.
+# scripts/qemu/lib/build-keel-silica-apk.sh stages its committed tree into
+# /var/cache/distfiles as keel-silica-$pkgver.tar.gz and re-runs
+# `abuild -F checksum`, so the URL below is never fetched on the normal build
+# path. It tracks a moving branch and exists only for a standalone `abuild`.
+source="$pkgname-$pkgver.tar.gz::https://github.com/patrickjquinn/Marathon-Shell/archive/main.tar.gz"
+# Keel's tests need a session bus and qmltestrunner, which abuild has not.
 options="net !check"
-builddir="$srcdir/shipwright-open-$_commit/keel"
+builddir="$srcdir/Marathon-Shell-main/keel-silica"
 
 prepare() {
 	default_prepare
@@ -40,6 +44,7 @@ build() {
 		-DCMAKE_INSTALL_PREFIX=/usr \
 		-DKEEL_QML_INSTALL_DIR=/usr/lib/qt6/qml \
 		-DKEEL_BUILD_NEMO_COMPAT=ON \
+		-DKEEL_REQUIRE_IDLE_INHIBIT=ON \
 		-DKEEL_REQUIRE_MLITE=ON \
 		-DKEEL_BUILD_SAILFISHAPP=ON \
 		-DKEEL_BUILD_PLATFORM=ON \
@@ -69,6 +74,5 @@ package() {
 }
 
 sha512sums="
-SKIP  keel-silica-$_commit.tar.gz
-6619cb0806da04de1b13c644e191b19286672267d7a19f87f3ccc5d7fe5a6173e5b65ca9540dacfb7fc631b760009d62ec2519d7ef8a3bdac25429995ab4229d  0001-sailfishapp-glibc-only-allocator-tuning.patch
+SKIP  keel-silica-$pkgver.tar.gz
 "

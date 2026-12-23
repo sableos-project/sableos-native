@@ -4,6 +4,7 @@ import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
 import ".."
+import "../Phone.js" as Phone
 
 TestCase {
     id: testCase
@@ -37,6 +38,7 @@ TestCase {
     }
 
     function init() {
+        failOnWarning(/Binding loop/);
         Telephony.reset();
         Contacts.reset();
         CallHistory.reset();
@@ -266,7 +268,7 @@ TestCase {
         compare(Telephony.log.filter(e => e.indexOf("dial") === 0).length, 0);
     }
 
-    function test_numberRowClearsTabBarOnSquareScreen() {
+    function test_squareScreenLinesTheLeftColumnUpWithTheKeys() {
         const app = makeApp({}, squareAppComponent);
         dialer(app);
         type(app, "555");
@@ -279,10 +281,16 @@ TestCase {
             const item = findChild(page, name);
             return item.mapToItem(page, dx ? item.width : 0, 0).x;
         };
-        tryVerify(() => y("numberLabel", true) <= y("keypad"), 2000, "number row over the keypad");
+        const middle = name => (y(name) + y(name, true)) / 2;
+        const row = r => y("keypad") + (r + 0.5) * (y("keypad", true) - y("keypad")) / 4;
+        tryVerify(() => x("numberLabel", true) <= x("keypad"), 2000, "number beside the keypad");
+        verify(x("backspaceButton", true) <= x("keypad"), "backspace beside the keypad");
         verify(x("matchLabel", true) <= x("keypad"), "match beside the keypad");
         verify(x("callButton", true) <= x("keypad"), "Call beside the keypad");
+        fuzzyCompare(middle("numberLabel"), row(0), 1, "number on the top row of keys");
+        fuzzyCompare(middle("callButton"), row(3), 1, "Call on the bottom row of keys");
         verify(findChild(page, "keypad").scale >= 0.6, "keypad not shrunk to fit a column");
+        compare(findChild(page, "keypad").height, findChild(page, "keypad").implicitHeight, "keypad keeps its own height");
         verify(y("numberLabel") >= y("tabBar", true), "number row under the tab bar");
         verify(y("backspaceButton") >= y("tabBar", true));
         verify(y("callButton", true) <= page.height);
@@ -296,5 +304,69 @@ TestCase {
         compare(app.dialedNumber, "57");
         keyClick(Qt.Key_Backspace);
         compare(app.dialedNumber, "5");
+    }
+    function ussdPage(app) {
+        tryVerify(() => app.pageStack.currentPage.objectName === "ussdPage" && !app.pageStack.busy);
+        return app.pageStack.currentPage;
+    }
+
+    // A carrier code goes to the network, not into a call.
+    function test_ussdCodeShowsTheNetworksReply() {
+        const app = makeApp();
+        type(app, "*100#");
+        findChild(app.pageStack.currentPage, "callButton").clicked(null);
+        const page = ussdPage(app);
+        compare(Telephony.log, ["ussd:*100#"]);
+        verify(findChild(page, "ussdBusy").running);
+        Telephony.ussdReply("Your balance is EUR 5.00", false);
+        compare(findChild(page, "ussdReply").text, "Your balance is EUR 5.00");
+        verify(!findChild(page, "ussdAnswer").visible);
+        compare(findChild(page, "ussdClose").text, "Done");
+        findChild(page, "ussdClose").clicked(null);
+        tryVerify(() => app.pageStack.currentPage.objectName !== "ussdPage" && !app.pageStack.busy);
+        compare(Telephony.log, ["ussd:*100#"]);
+        compare(app.callNumber, "");
+    }
+
+    function test_ussdMenuTakesAnAnswerOrIsCancelled() {
+        const app = makeApp();
+        type(app, "*123#");
+        findChild(app.pageStack.currentPage, "callButton").clicked(null);
+        const page = ussdPage(app);
+        Telephony.ussdReply("1. Balance 2. Offers", true);
+        const answer = findChild(page, "ussdAnswer");
+        verify(answer.visible);
+        const send = findChild(page, "ussdSend");
+        verify(!send.enabled);
+        answer.text = "1";
+        send.clicked(null);
+        compare(Telephony.log, ["ussd:*123#", "ussd-respond:1"]);
+        verify(findChild(page, "ussdBusy").running);
+        Telephony.ussdReply("Pick an offer: 1. Data 2. Texts", true);
+        compare(findChild(page, "ussdClose").text, "Cancel");
+        findChild(page, "ussdClose").clicked(null);
+        tryVerify(() => app.pageStack.currentPage.objectName !== "ussdPage" && !app.pageStack.busy);
+        compare(Telephony.log[Telephony.log.length - 1], "ussd-cancel");
+    }
+
+    function test_ussdFailureIsShown() {
+        const app = makeApp();
+        type(app, "*100#");
+        findChild(app.pageStack.currentPage, "callButton").clicked(null);
+        const page = ussdPage(app);
+        Telephony.ussdFailed("No modem");
+        compare(findChild(page, "ussdReply").text, "Couldn't send the code: No modem");
+    }
+
+    function test_onlyCarrierCodesAreUssd() {
+        verify(Phone.isUssd("*100#"));
+        verify(Phone.isUssd("#100#"));
+        verify(!Phone.isUssd("*#06#"));
+        verify(!Phone.isUssd("0871234567"));
+        verify(!Phone.isUssd("*100"));
+        const app = makeApp();
+        type(app, "*#06#");
+        findChild(app.pageStack.currentPage, "callButton").clicked(null);
+        compare(Telephony.log, ["dial:*#06#"]);
     }
 }

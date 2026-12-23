@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Patrick Quinn
+// SPDX-License-Identifier: MIT
+//
+// The types org.nemomobile.ngf 1.0 registers at run time, as its plugin reports them
+// (qmlplugindump, Qt 6.12.1). For QML tooling only. Regenerate with
+// keel/tools/qmltypes.py --write; ctest keel_qmltypes checks it.
+
+import QtQuick.tooling 1.2
+
+
+Module {
+    Component {
+        name: "DeclarativeNgfEvent"
+        prototype: "QObject"
+        exports: ["org.nemomobile.ngf/NonGraphicalFeedback 1.0"]
+        exportMetaObjectRevisions: [256]
+        Enum {
+            name: "EventStatus"
+            values: {
+                "Stopped": 0,
+                "Failed": 1,
+                "Playing": 2,
+                "Paused": 3
+            }
+        }
+        Property { name: "connected"; type: "bool"; isReadonly: true; notify: "connectedChanged"; index: 0 }
+        Property { name: "event"; type: "QString"; notify: "eventChanged"; index: 1 }
+        Property { name: "status"; type: "DeclarativeNgfEvent::EventStatus"; isReadonly: true; notify: "statusChanged"; index: 2 }
+        Property {
+            name: "properties"
+            type: "DeclarativeNgfEventProperty"
+            isList: true
+            isReadonly: true
+            index: 3
+        }
+        Signal { name: "connectedChanged" }
+        Signal { name: "eventChanged" }
+        Signal { name: "statusChanged" }
+        Method { name: "play" }
+        Method { name: "pause" }
+        Method { name: "resume" }
+        Method { name: "stop" }
+        Method {
+            name: "connectionStatusChanged"
+            Parameter { name: "connected"; type: "bool" }
+        }
+        Method {
+            name: "eventFailed"
+            Parameter { name: "id"; type: "quint32" }
+        }
+        Method {
+            name: "eventCompleted"
+            Parameter { name: "id"; type: "quint32" }
+        }
+        Method {
+            name: "eventPlaying"
+            Parameter { name: "id"; type: "quint32" }
+        }
+        Method {
+            name: "eventPaused"
+            Parameter { name: "id"; type: "quint32" }
+        }
+    }
+    Component {
+        name: "DeclarativeNgfEventProperty"
+        prototype: "QObject"
+        exports: ["org.nemomobile.ngf/NgfProperty 1.0"]
+        exportMetaObjectRevisions: [256]
+        Property { name: "name"; type: "QString"; notify: "nameChanged"; index: 0 }
+        Property { name: "value"; type: "QVariant"; notify: "valueChanged"; index: 1 }
+        Signal { name: "nameChanged" }
+        Signal { name: "valueChanged" }
+    }
+}

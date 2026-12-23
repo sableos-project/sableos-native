@@ -509,7 +509,10 @@ impl ToolExecutor for McpTools {
             .client
             .call_tool(&exposed(tool), args, user_meta(tool == PLAN_RUN_CANONICAL))
             .await
-            .map_err(|e| ToolError::Failed(e.to_string()))?;
+            .map_err(|e| match e {
+                McpError::Rpc { .. } => ToolError::Failed(e.to_string()),
+                McpError::Timeout | McpError::Transport(_) => ToolError::Uncertain(e.to_string()),
+            })?;
         output_of(&r)
     }
 }
@@ -597,15 +600,18 @@ fn meta_flag(r: &Value, name: &str) -> bool {
 /// Adds every usable MCP tool to `registry`. `keel__plan.validate` is for
 /// pilotd's own precheck, not for the model.
 pub fn register(registry: &mut Registry, tools: &[Value], exec: &Arc<McpTools>) -> usize {
-    let mut n = 0;
-    for t in tools {
-        if t.get("name").and_then(Value::as_str) == Some(PLAN_VALIDATE) {
-            continue;
-        }
-        if let Some(s) = spec(t) {
-            registry.add(s, true, Arc::<McpTools>::clone(exec));
-            n += 1;
-        }
+    let mut specs: Vec<ToolSpec> = tools
+        .iter()
+        .filter(|t| t.get("name").and_then(Value::as_str) != Some(PLAN_VALIDATE))
+        .filter_map(spec)
+        .collect();
+    // Each app's "show the app" after its actions: listed first, a small
+    // model called it for "play some Radiohead" and "what's 17 times 23"
+    // and stopped there.
+    specs.sort_by_key(|s| s.name.ends_with("/app.show"));
+    let n = specs.len();
+    for s in specs {
+        registry.add(s, true, Arc::<McpTools>::clone(exec));
     }
     n
 }
@@ -738,12 +744,10 @@ mod tests {
         };
         let dir = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../keel/actions/codegen/tests/golden/qml-notes"
+            "/../keel-mcp/tests/fixtures/qml-notes"
         );
         let command = [
             bin.to_string_lossy().into_owned(),
-            "--probe-seconds".into(),
-            "0".into(),
             "--actions-dir".into(),
             dir.into(),
         ];
@@ -780,7 +784,7 @@ mod tests {
         let r = json!({
             "content": [{"type": "text", "text": "{}"}],
             "structuredContent": {"ok": true, "completed": 1,
-                                  "steps": [{"tool": "org.shipwright.pacific__page.read", "ok": true,
+                                  "steps": [{"tool": "org.marathonos.shipwright-pacific__page.read", "ok": true,
                                              "result": {"text": "x"}, "untrusted": true}]}
         });
         assert!(output_of(&r).unwrap().untrusted);

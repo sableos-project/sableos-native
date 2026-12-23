@@ -222,20 +222,52 @@ impl Session {
         Some(s)
     }
 
+    /// Kills `PipeWire` and `WirePlumber` and starts them again, as an
+    /// upgrade or `systemctl --user restart pipewire` does, leaving
+    /// marathon-audiod running; `between` runs while they are down.
+    fn restart_pipewire(&self, between: impl FnOnce()) {
+        // The bus, PipeWire, WirePlumber, marathon-audiod.
+        for mut child in self.children.borrow_mut().drain(1..3) {
+            child.kill().ok();
+            child.wait().ok();
+        }
+        between();
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/session");
+        self.spawn(
+            "pipewire",
+            &["-c", &data.join("pipewire.conf").display().to_string()],
+        );
+        self.spawn("wireplumber", &["-p", "marathon-test"]);
+        let mut children = self.children.borrow_mut();
+        let audiod = children.remove(1);
+        children.push(audiod);
+    }
+
+    fn owner(&self) -> String {
+        let dbus = zbus::block_on(zbus::fdo::DBusProxy::new(&self.bus)).unwrap();
+        zbus::block_on(dbus.get_name_owner("org.marathonos.Audio".try_into().unwrap()))
+            .unwrap()
+            .to_string()
+    }
+
     /// A proxy whose property cache follows `PropertiesChanged`, made once the
-    /// service owns its name.
+    /// service owns its name. The cache is filled here, before the test
+    /// changes anything: zbus drops a change signalled before its `GetAll`
+    /// reply, and the reply can predate the change.
     fn audio(&self) -> Proxy<'_> {
         let dbus = zbus::block_on(zbus::fdo::DBusProxy::new(&self.bus)).unwrap();
         eventually("org.marathonos.Audio", || {
             zbus::block_on(dbus.name_has_owner("org.marathonos.Audio".try_into().unwrap()))
                 .unwrap_or(false)
         });
-        zbus::block_on(Proxy::new(
-            &self.bus,
-            "org.marathonos.Audio",
-            "/org/marathonos/Audio",
-            "org.marathonos.Audio1",
-        ))
+        zbus::block_on(
+            zbus::proxy::Builder::new(&self.bus)
+                .destination("org.marathonos.Audio")
+                .path("/org/marathonos/Audio")
+                .interface("org.marathonos.Audio1")
+                .cache_properties(zbus::proxy::CacheProperties::Yes)
+                .build(),
+        )
         .unwrap()
     }
 
@@ -364,9 +396,13 @@ fn controls_a_private_pipewire_session() {
     eventually("Speakerphone to follow", || {
         property::<bool>(&audio, "Speakerphone")
     });
-    assert!(session
-        .output("wpctl", &["settings", "marathon.call.speakerphone"])
-        .is_some_and(|out| out.contains("Value: true")));
+    // The property follows audiod's own state; WirePlumber stores the
+    // setting a moment later.
+    eventually("WirePlumber's speakerphone setting", || {
+        session
+            .output("wpctl", &["settings", "marathon.call.speakerphone"])
+            .is_some_and(|out| out.contains("Value: true"))
+    });
     let wp_log = fs::read_to_string(session.dir.join("logs/wireplumber.log")).unwrap();
     assert!(wp_log.contains("enabling plugin 'script:marathon/call-routing.lua'"));
 
@@ -400,8 +436,13 @@ fn controls_a_device_route_sink() {
     let Some(session) = Session::start("route") else {
         return;
     };
-    let card = fake_device::start(&session.dir.join("run/pipewire-0"), 0.125);
     let audio = session.audio();
+    let card = fake_device::start(&session.dir.join("run/pipewire-0"), 0.125);
+    // A sink audiod has yet to see is no request at all.
+    eventually("audiod to list the card's node", || {
+        let sinks: Vec<(String, String)> = property(&audio, "Sinks");
+        sinks.iter().any(|(name, _)| name == fake_device::NODE_NAME)
+    });
     zbus::block_on(audio.call_method("SetDefaultSink", &(fake_device::NODE_NAME))).unwrap();
     eventually("the card's node to be the default", || {
         property::<String>(&audio, "DefaultSink") == fake_device::NODE_NAME
@@ -516,4 +557,42 @@ fn media_volume_leaves_alarms_alone() {
     eventually("the alarm on its own role", || {
         session.linked_to("alarm-like").contains(&ALARM.to_owned())
     });
+}
+
+// PipeWire restarting (an upgrade, a crash, `systemctl --user restart
+// pipewire`) is not the end of marathon-audiod: it keeps its name and its
+// last levels, reconnects, and goes on serving the new graph.
+#[test]
+fn reconnects_when_pipewire_restarts() {
+    let Some(session) = Session::start("restart") else {
+        return;
+    };
+    let audio = session.audio();
+    assert_eq!(property::<String>(&audio, "DefaultSink"), "test-sink-a");
+    let owner = session.owner();
+    for round in 0..3 {
+        session.restart_pipewire(|| {
+            sleep(Duration::from_millis(500));
+            assert_eq!(session.owner(), owner, "round {round}: audiod went");
+            assert_eq!(property::<String>(&audio, "DefaultSink"), "test-sink-a");
+            assert!(
+                zbus::block_on(audio.call_method("SetVolume", &(0.5f64))).is_err(),
+                "round {round}: a write with PipeWire gone succeeded"
+            );
+        });
+        eventually("WirePlumber's default sink again", || {
+            session
+                .output("wpctl", &["inspect", "@DEFAULT_AUDIO_SINK@"])
+                .is_some()
+        });
+        let level = 0.25 + f64::from(round) * 0.1;
+        eventually("a write to reach the new graph", || {
+            zbus::block_on(audio.call_method("SetVolume", &(level))).is_ok()
+                && session.wpctl_volume("@DEFAULT_AUDIO_SINK@") == format!("Volume: {level:.2}")
+        });
+        eventually("Volume to follow", || {
+            close_to(property(&audio, "Volume"), level)
+        });
+        assert_eq!(session.owner(), owner);
+    }
 }

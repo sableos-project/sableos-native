@@ -6,6 +6,7 @@
 
 use crate::i18n::fl;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,8 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use async_channel::{Receiver, Sender};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
-use evdev::{EventSummary, KeyCode};
+use evdev::{AttributeSetRef, EventSummary, KeyCode, SwitchCode};
 use futures_lite::{stream, StreamExt};
+use inotify::{Inotify, WatchMask};
 use zbus::fdo::{self, DBusProxy, PropertiesProxy};
 use zbus::message::Header;
 use zbus::names::InterfaceName;
@@ -105,6 +107,10 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "sideKeyReleased"]
         fn side_key_released(self: Pin<&mut Self>, key: &QString);
+        /// A flip cover's magnet over the hall sensor (`SW_LID`).
+        #[qsignal]
+        #[cxx_name = "lidChanged"]
+        fn lid_changed(self: Pin<&mut Self>, closed: bool);
         /// Whether systemd took the wake-up `setWakeTimer` asked for.
         #[qsignal]
         #[cxx_name = "wakeTimerSet"]
@@ -133,7 +139,7 @@ pub mod qobject {
         fn set_power_save_mode(self: Pin<&mut Power>, enabled: bool);
         #[qinvokable]
         #[cxx_name = "setPowerProfile"]
-        fn set_power_profile(self: &Power, profile: &QString);
+        fn set_power_profile(self: Pin<&mut Power>, profile: &QString);
         #[qinvokable]
         #[cxx_name = "acquireWakelock"]
         fn acquire_wakelock(self: Pin<&mut Power>, name: &QString) -> bool;
@@ -168,6 +174,56 @@ use qobject::Power;
 #[path = "battery_measurement.rs"]
 mod measurement;
 
+/// Saver at low battery, performance while full on a charger with the
+/// screen on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Auto {
+    Saver,
+    Performance,
+}
+
+impl Auto {
+    /// The mode the shell chose by itself, kept across its restarts: the
+    /// profile service keeps the profile, and without this a restart would
+    /// take an automatic one for a choice by hand and never undo it.
+    fn file() -> Option<std::path::PathBuf> {
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/state"))
+            })?;
+        Some(state.join("marathon/power-auto"))
+    }
+
+    /// Saver only: performance is a hold, which ends with the shell.
+    fn load() -> Option<Self> {
+        match std::fs::read_to_string(Self::file()?).ok()?.trim() {
+            "saver" => Some(Self::Saver),
+            _ => None,
+        }
+    }
+
+    fn store(auto: Option<Self>) {
+        let Some(file) = Self::file() else { return };
+        let written = match auto {
+            Some(Self::Saver) => marathon_rt::fs::write_atomic(&file, b"saver"),
+            Some(Self::Performance) | None => std::fs::remove_file(&file).or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            }),
+        };
+        if let Err(e) = written {
+            log::warn("power", format_args!("{}: {e}", file.display()));
+        }
+    }
+}
+
+/// The battery level at or under which saver comes on by itself.
+const AUTO_SAVER_AT: i32 = 20;
+
 #[allow(clippy::struct_excessive_bools, reason = "the QML properties")]
 pub struct PowerRust {
     battery_level: i32,
@@ -182,6 +238,12 @@ pub struct PowerRust {
     wake_lock_count: i32,
     critical_action: QString,
     profile_before_saver: Option<String>,
+    /// The profile Marathon chose by itself, undone when the reason ends.
+    auto: Option<Auto>,
+    /// Saver came on at low battery this discharge (or was turned off since).
+    saver_spent: bool,
+    /// Full on the charger: performance's reason, with the screen on.
+    charged: bool,
     has_active_calls: bool,
     /// The level last warned at, 100 for none since charging.
     warned_at: i32,
@@ -205,6 +267,9 @@ impl Default for PowerRust {
             wake_lock_count: 0,
             critical_action: QString::from("PowerOff"),
             profile_before_saver: None,
+            auto: None,
+            saver_spent: false,
+            charged: false,
             has_active_calls: false,
             warned_at: 100,
             shutdown_armed: false,
@@ -220,10 +285,13 @@ enum Command {
     ReleaseInhibitor,
     Act(Action),
     Profile(String),
+    /// Hold performance (or end the hold) while full on the charger with
+    /// the screen on; the hold ends with the shell and is never kept.
+    Boost(bool),
     WakeTimer(String, i64),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Action {
     Suspend,
     Hibernate,
@@ -234,12 +302,14 @@ enum Action {
 
 impl cxx_qt::Initialize for Power {
     fn initialize(mut self: Pin<&mut Self>) {
+        crate::automount::start();
         let (tx, rx) = async_channel::bounded(64);
         let qt = self.qt_thread();
         POWER.set(qt.clone()).ok();
+        self.as_mut().rust_mut().auto = Auto::load();
         ipc::export("Power", Power1 { qt: qt.clone() });
         watch_power_keys(qt.clone());
-        io::spawn(run(qt, rx));
+        io::each_system_bus(move |_| run(qt.clone(), rx.clone()));
         self.as_mut().rust_mut().actor = Some(tx);
     }
 }
@@ -277,9 +347,20 @@ impl Power {
         self.act(Action::Reboot);
     }
 
+    // A choice made by hand stands: the automatic modes leave it alone.
+    fn set_power_save_mode(mut self: Pin<&mut Self>, enabled: bool) {
+        self.as_mut().set_auto(None);
+        self.save_mode(enabled);
+    }
+
+    fn set_power_profile(mut self: Pin<&mut Self>, profile: &QString) {
+        self.as_mut().set_auto(None);
+        self.request_profile(&profile.to_string());
+    }
+
     // Saver is the power-saver profile; leaving it restores the profile from
     // before. It never enables suspend: Doze is the low-power path.
-    fn set_power_save_mode(mut self: Pin<&mut Self>, enabled: bool) {
+    fn save_mode(mut self: Pin<&mut Self>, enabled: bool) {
         if self.is_power_save_mode == enabled {
             return;
         }
@@ -298,10 +379,6 @@ impl Power {
         self.as_mut().rust_mut().is_power_save_mode = enabled;
         self.is_power_save_mode_changed();
         state_changed();
-    }
-
-    fn set_power_profile(&self, profile: &QString) {
-        self.request_profile(&profile.to_string());
     }
 
     fn request_profile(&self, profile: &str) {
@@ -460,10 +537,64 @@ impl Power {
             self.as_mut().rust_mut().estimated_battery_time = minutes;
             self.as_mut().estimated_battery_time_changed();
         }
+        // Low as the warnings have it: UPower's level 3, or 10 % without one.
+        let low = battery.warning >= 3 || (0..=10).contains(&level);
+        crate::status_led::battery(charging, low);
         if state(&self) != before {
             state_changed();
         }
-        self.warn_battery();
+        self.as_mut().warn_battery();
+        let charged = plugged_in && (battery.state == 4 || level >= 100);
+        self.as_mut().rust_mut().charged = charged;
+        self.auto_profile();
+    }
+
+    /// Saver at low battery off the charger, performance while full on it
+    /// with the screen on (performance pins the clocks at their top); each is
+    /// undone when its reason ends, unless a choice by hand came between.
+    fn auto_profile(mut self: Pin<&mut Self>) {
+        if !self.power_profiles_supported || !measurement::known(self.battery_level) {
+            return;
+        }
+        let (level, plugged) = (self.battery_level, self.is_plugged_in);
+        let low = !plugged && level <= AUTO_SAVER_AT;
+        match self.auto {
+            Some(Auto::Saver) if plugged => {
+                self.as_mut().set_auto(None);
+                self.as_mut().save_mode(false);
+            }
+            Some(Auto::Performance) if !self.charged || !display::screen_on() => {
+                self.as_mut().set_auto(None);
+                self.send(Command::Boost(false));
+            }
+            None if low && !self.saver_spent && !self.is_power_save_mode => {
+                self.as_mut().set_auto(Some(Auto::Saver));
+                self.as_mut().save_mode(true);
+                self.as_mut().battery_warning(
+                    &QString::from(&fl!("battery-saver-auto-title")),
+                    &QString::from(&fl!("battery-saver-auto-body", level = level)),
+                    &QString::from("leaf"),
+                    1,
+                );
+            }
+            None if self.charged
+                && display::screen_on()
+                && self.power_profile.to_string() == "balanced" =>
+            {
+                self.as_mut().set_auto(Some(Auto::Performance));
+                self.send(Command::Boost(true));
+            }
+            _ => {}
+        }
+        let spent = low || (self.saver_spent && !plugged);
+        self.as_mut().rust_mut().saver_spent = spent;
+    }
+
+    fn set_auto(mut self: Pin<&mut Self>, auto: Option<Auto>) {
+        if self.auto != auto {
+            self.as_mut().rust_mut().auto = auto;
+            Auto::store(auto);
+        }
     }
 
     fn apply_profile(mut self: Pin<&mut Self>, profile: &str) {
@@ -566,13 +697,30 @@ fn side_key(code: KeyCode) -> Option<&'static str> {
     match code {
         KeyCode::KEY_VOLUMEUP => Some("volumeUp"),
         KeyCode::KEY_VOLUMEDOWN => Some("volumeDown"),
-        KeyCode::KEY_ASSISTANT => Some("assist"),
+        KeyCode::KEY_ASSISTANT | KeyCode::KEY_VOICECOMMAND => Some("assist"),
         _ => None,
     }
 }
 
-/// Reads every input device with a power or side key on a thread of its
-/// own: the power key wakes the screen, so it never waits behind other I/O.
+/// The input devices a `marathon-keys` thread reads, so none is read twice.
+static KEY_DEVICES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Whether a device with `keys` and `switches` has a power or side key, or a
+/// lid or privacy switch.
+fn has_shell_keys(
+    keys: Option<&AttributeSetRef<KeyCode>>,
+    switches: Option<&AttributeSetRef<SwitchCode>>,
+) -> bool {
+    let key = |c| c == KeyCode::KEY_POWER || side_key(c).is_some();
+    let switch = |s| s == SwitchCode::SW_LID || s == SwitchCode::SW_MUTE_DEVICE;
+    keys.is_some_and(|k| k.iter().any(key)) || switches.is_some_and(|s| s.iter().any(switch))
+}
+
+/// Reads every input device with a power or side key, or a lid switch, on a
+/// thread of its own: the power key wakes the screen, so it never waits
+/// behind other I/O. Devices added later are found by inotify on /dev/input;
+/// udev gives a new node its permissions after creating it, so one the shell
+/// cannot open yet is tried again on `IN_ATTRIB`.
 fn watch_power_keys(qt: Qt) {
     let found = std::thread::Builder::new().name("marathon-keys".into()).spawn(move || {
         let trackpad = evdev::enumerate().any(|(_, d)| {
@@ -583,60 +731,138 @@ fn watch_power_keys(qt: Qt) {
             HAS_TRACKPAD.store(true, std::sync::atomic::Ordering::Relaxed);
             state_changed();
         }
-        let keys = evdev::enumerate().filter(|(_, d)| {
-            d.supported_keys().is_some_and(|k| k.iter().any(|c| c == KeyCode::KEY_POWER || side_key(c).is_some()))
+        let added = Inotify::init().and_then(|inotify| {
+            inotify.watches().add("/dev/input", WatchMask::CREATE | WatchMask::ATTRIB)?;
+            Ok(inotify)
         });
-        let mut watched = 0;
-        for (path, mut device) in keys {
-            if device.supported_keys().is_some_and(|k| k.contains(KeyCode::KEY_ASSISTANT)) {
-                HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
-                state_changed();
-            }
-            let name = format!("{} ({})", device.name().unwrap_or("?"), path.display());
-            let qt = qt.clone();
-            let read = move || loop {
-                let events = match device.fetch_events() {
-                    Ok(events) => events,
-                    Err(e) => return log::warn("power", format_args!("{name}: {e}")),
-                };
-                for event in events {
-                    let EventSummary::Key(_, code, value @ 0..=1) = event.destructure() else {
-                        continue;
-                    };
-                    if code == KeyCode::KEY_POWER {
-                        let device = QString::from(name.as_str());
-                        qt.queue(move |obj| {
-                            if value == 1 {
-                                obj.power_key_pressed(&device);
-                            } else {
-                                obj.power_key_released(&device);
-                            }
-                        })
-                        .ok();
-                    } else if let Some(key) = side_key(code) {
-                        qt.queue(move |obj| {
-                            let key = QString::from(key);
-                            if value == 1 {
-                                obj.side_key_pressed(&key);
-                            } else {
-                                obj.side_key_released(&key);
-                            }
-                        })
-                        .ok();
+        let mut watched = false;
+        for (path, device) in evdev::enumerate() {
+            watched |= read_keys(&qt, &path, device);
+        }
+        if !watched {
+            log::warn("power", "no input device has a power or side key the shell can read; the power button will not wake the display");
+        }
+        let mut added = match added {
+            Ok(inotify) => inotify,
+            Err(e) => return log::warn("power", format_args!("cannot watch for new input devices: {e}")),
+        };
+        let mut buffer = [0_u8; 1024];
+        loop {
+            let events = match added.read_events_blocking(&mut buffer) {
+                Ok(events) => events,
+                Err(e) => return log::warn("power", format_args!("cannot watch for new input devices: {e}")),
+            };
+            for name in events.filter_map(|e| e.name) {
+                let path = Path::new("/dev/input").join(name);
+                if name.as_encoded_bytes().starts_with(b"event")
+                    && !KEY_DEVICES.lock().unwrap_or_else(|_| std::process::abort()).contains(&path)
+                {
+                    if let Ok(device) = evdev::Device::open(&path) {
+                        read_keys(&qt, &path, device);
                     }
                 }
-            };
-            match std::thread::Builder::new().name("marathon-keys".into()).spawn(read) {
-                Ok(_) => watched += 1,
-                Err(e) => log::warn("power", format_args!("cannot read the keys of {}: {e}", path.display())),
             }
-        }
-        if watched == 0 {
-            log::warn("power", "no input device has a power or side key the shell can read; the power button will not wake the display");
         }
     });
     if let Err(e) = found {
         log::warn("power", format_args!("cannot look for power keys: {e}"));
+    }
+}
+
+/// Reads `device` at `path` on a thread of its own if it has a key the shell
+/// reads and no thread reads it yet; whether one now does.
+fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
+    if !has_shell_keys(device.supported_keys(), device.supported_switches())
+        || !KEY_DEVICES
+            .lock()
+            .unwrap_or_else(|_| std::process::abort())
+            .insert(path.to_path_buf())
+    {
+        return false;
+    }
+    if device.supported_keys().is_some_and(|k| {
+        k.contains(KeyCode::KEY_ASSISTANT) || k.contains(KeyCode::KEY_VOICECOMMAND)
+    }) {
+        HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
+        state_changed();
+    }
+    if device
+        .supported_switches()
+        .is_some_and(|s| s.contains(SwitchCode::SW_MUTE_DEVICE))
+    {
+        HAS_PRIVACY_SWITCH.store(true, std::sync::atomic::Ordering::Relaxed);
+        state_changed();
+        let on = device
+            .get_switch_state()
+            .is_ok_and(|s| s.contains(SwitchCode::SW_MUTE_DEVICE));
+        crate::privacy::switched(on);
+    }
+    let name = format!("{} ({})", device.name().unwrap_or("?"), path.display());
+    let qt = qt.clone();
+    let node = path.to_path_buf();
+    let read = move || loop {
+        let events = match device.fetch_events() {
+            Ok(events) => events,
+            Err(e) => {
+                KEY_DEVICES
+                    .lock()
+                    .unwrap_or_else(|_| std::process::abort())
+                    .remove(&node);
+                return log::warn("power", format_args!("{name}: {e}"));
+            }
+        };
+        for event in events {
+            let (code, value) = match event.destructure() {
+                EventSummary::Key(_, code, value @ 0..=1) => (code, value),
+                EventSummary::Switch(_, SwitchCode::SW_LID, value @ 0..=1) => {
+                    qt.queue(move |obj| obj.lid_changed(value == 1)).ok();
+                    continue;
+                }
+                EventSummary::Switch(_, SwitchCode::SW_MUTE_DEVICE, value @ 0..=1) => {
+                    crate::privacy::switched(value == 1);
+                    continue;
+                }
+                _ => continue,
+            };
+            if code == KeyCode::KEY_POWER {
+                let device = QString::from(name.as_str());
+                qt.queue(move |obj| {
+                    if value == 1 {
+                        obj.power_key_pressed(&device);
+                    } else {
+                        obj.power_key_released(&device);
+                    }
+                })
+                .ok();
+            } else if let Some(key) = side_key(code) {
+                qt.queue(move |obj| {
+                    let key = QString::from(key);
+                    if value == 1 {
+                        obj.side_key_pressed(&key);
+                    } else {
+                        obj.side_key_released(&key);
+                    }
+                })
+                .ok();
+            }
+        }
+    };
+    match std::thread::Builder::new()
+        .name("marathon-keys".into())
+        .spawn(read)
+    {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn(
+                "power",
+                format_args!("cannot read the keys of {}: {e}", path.display()),
+            );
+            KEY_DEVICES
+                .lock()
+                .unwrap_or_else(|_| std::process::abort())
+                .remove(path);
+            false
+        }
     }
 }
 
@@ -789,6 +1015,8 @@ struct Actor {
     battery: Battery,
     alarm: i64,
     wake_timers: HashMap<String, WakeTimer>,
+    /// The performance hold's cookie.
+    boost: Option<u32>,
 }
 
 async fn run(qt: Qt, commands: Receiver<Command>) {
@@ -812,16 +1040,12 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
         battery: Battery::default(),
         alarm: 0,
         wake_timers: HashMap::new(),
+        boost: None,
     };
     actor.lifelong = actor.inhibit("marathon-shell", "Handle wake events").await;
     actor.read_critical_action(&qt).await;
     actor.read_battery(&qt).await;
-    // tuned-ppd is deliberately delayed until after the interactive boot.
-    // Merely reading its property would D-Bus-activate tuned here and put its
-    // expensive Python startup back on the shell's critical path.
-    if actor.profile_service_running().await {
-        actor.read_profile(&qt).await;
-    }
+    actor.read_profile(&qt).await;
 
     let events = commands
         .map(Event::Command)
@@ -860,16 +1084,6 @@ fn queue_profile(qt: &Qt, profile: String) {
 }
 
 impl Actor {
-    async fn profile_service_running(&self) -> bool {
-        let Ok(dbus) = DBusProxy::new(&self.bus).await else {
-            return false;
-        };
-        let Ok(name) = PROFILES.try_into() else {
-            return false;
-        };
-        dbus.name_has_owner(name).await.unwrap_or(false)
-    }
-
     async fn inhibit(&self, who: &str, why: &str) -> Option<OwnedFd> {
         match self.logind.inhibit("sleep", who, why, "delay").await {
             Ok(fd) => Some(fd),
@@ -894,7 +1108,12 @@ impl Actor {
             Command::Inhibit(who, why) => self.lifelong = self.inhibit(&who, &why).await,
             Command::ReleaseInhibitor => self.lifelong = None,
             Command::Act(action) => self.act(qt, action).await,
-            Command::Profile(name) => self.set_profile(qt, name).await,
+            // A choice by hand ends the daemon's holds.
+            Command::Profile(name) => {
+                self.boost = None;
+                self.set_profile(qt, name).await;
+            }
+            Command::Boost(on) => self.boost(on).await,
             Command::WakeTimer(key, epoch_secs) => {
                 if key == "alarm" {
                     self.alarm = epoch_secs;
@@ -953,6 +1172,7 @@ impl Actor {
     }
 
     async fn act(&self, qt: &Qt, action: Action) {
+        log::warn("power", format_args!("{action:?} requested"));
         let (call, what) = match action {
             Action::Suspend => (self.logind.suspend(true).await, "suspend"),
             Action::Hibernate => (self.logind.hibernate(true).await, "hibernate"),
@@ -1082,6 +1302,44 @@ impl Actor {
         }
     }
 
+    async fn boost(&mut self, on: bool) {
+        let result = match (on, self.boost) {
+            (true, None) => self
+                .bus
+                .call_method(
+                    Some(PROFILES),
+                    PROFILES_PATH,
+                    Some(PROFILES),
+                    "HoldProfile",
+                    &(
+                        "performance",
+                        "Full on the charger with the screen on",
+                        "marathon-shell",
+                    ),
+                )
+                .await
+                .and_then(|reply| reply.body().deserialize::<u32>())
+                .map(|cookie| self.boost = Some(cookie)),
+            (false, Some(cookie)) => {
+                self.boost = None;
+                self.bus
+                    .call_method(
+                        Some(PROFILES),
+                        PROFILES_PATH,
+                        Some(PROFILES),
+                        "ReleaseProfile",
+                        &cookie,
+                    )
+                    .await
+                    .map(drop)
+            }
+            _ => Ok(()),
+        };
+        if let Err(e) = result {
+            log::warn("power", format_args!("performance hold: {e}"));
+        }
+    }
+
     async fn sleep_events(&self) -> stream::Boxed<Event> {
         match self.logind.receive_prepare_for_sleep().await {
             Ok(s) => s
@@ -1187,7 +1445,8 @@ fn write(path: &str, value: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{battery_warning, is_background_wake, measurement, Battery, Value};
+    use super::{battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value};
+    use evdev::{AttributeSet, KeyCode, SwitchCode};
 
     #[test]
     fn each_battery_threshold_warns_once_on_the_way_down() {
@@ -1373,6 +1632,26 @@ mod tests {
     }
 
     #[test]
+    fn only_devices_with_a_key_or_switch_the_shell_reads_are_read() {
+        let reads = |keys: &[KeyCode], switches: &[SwitchCode]| {
+            let keys: AttributeSet<KeyCode> = keys.iter().collect();
+            let switches: AttributeSet<SwitchCode> = switches.iter().collect();
+            has_shell_keys(Some(&keys), Some(&switches))
+        };
+        assert!(reads(&[KeyCode::KEY_POWER], &[]));
+        assert!(reads(&[KeyCode::KEY_A, KeyCode::KEY_VOLUMEDOWN], &[]));
+        assert!(reads(&[KeyCode::KEY_ASSISTANT], &[]));
+        assert!(reads(&[KeyCode::KEY_VOICECOMMAND], &[]));
+        assert!(reads(&[], &[SwitchCode::SW_LID]));
+        assert!(reads(&[], &[SwitchCode::SW_MUTE_DEVICE]));
+        assert!(!reads(
+            &[KeyCode::KEY_A, KeyCode::BTN_TOUCH],
+            &[SwitchCode::SW_HEADPHONE_INSERT]
+        ));
+        assert!(!has_shell_keys(None, None));
+    }
+
+    #[test]
     fn unknown_percentage_never_warns_even_at_upower_critical() {
         for warning in 0..=10 {
             assert!(battery_warning(-1, warning, 100, "PowerOff").is_none());
@@ -1381,8 +1660,11 @@ mod tests {
 }
 
 static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
-// An input device has KEY_ASSISTANT: Settings offers the key's actions.
+// An input device has an assistant key: Settings offers the key's actions.
 static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// An input device has the privacy switch: Settings offers what it does.
+static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 // The keyboard has a trackpad: Settings offers its modes.
 static HAS_TRACKPAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // ScheduleWake calls, answered once systemd has their timer.
@@ -1391,6 +1673,7 @@ static WAKES: LazyLock<Mutex<HashMap<String, Vec<Sender<bool>>>>> = LazyLock::ne
 fn state(power: &Power) -> State {
     State::from([
         ("dozing".to_owned(), value(!display::screen_on())),
+        ("locked".to_owned(), value(crate::session::locked())),
         ("batteryLevel".to_owned(), value(power.battery_level)),
         ("isCharging".to_owned(), value(power.is_charging)),
         ("isPluggedIn".to_owned(), value(power.is_plugged_in)),
@@ -1415,8 +1698,25 @@ fn state(power: &Power) -> State {
             value(HAS_ASSIST_KEY.load(std::sync::atomic::Ordering::Relaxed)),
         ),
         (
+            "hasPrivacySwitch".to_owned(),
+            value(HAS_PRIVACY_SWITCH.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
+        ("hasNfc".to_owned(), value(crate::nfc::available())),
+        (
+            "cameraBlocked".to_owned(),
+            value(crate::privacy::camera_blocked()),
+        ),
+        (
             "hasTrackpad".to_owned(),
             value(HAS_TRACKPAD.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
+        (
+            "hasNavigationKeys".to_owned(),
+            value(crate::device::VALUES.navigation_keys()),
+        ),
+        (
+            "speedKey".to_owned(),
+            value(crate::device::VALUES.speed_key()),
         ),
     ])
 }
@@ -1442,11 +1742,15 @@ pub(crate) fn hold_wakelock(name: &'static str, time: std::time::Duration) {
 /// Power1's state moved: the battery, the profile or the screen.
 pub(crate) fn state_changed() {
     if let Some(qt) = POWER.get() {
-        qt.queue(|obj| ipc::signal("Power", "StateChanged", (state(&obj),)))
-            .ok();
+        qt.queue(|obj| {
+            ipc::signal("Power", "StateChanged", (state(&obj),));
+            obj.auto_profile();
+        })
+        .ok();
     }
 }
 
+#[derive(Clone)]
 struct Power1 {
     qt: cxx_qt::CxxQtThread<Power>,
 }
@@ -1507,7 +1811,11 @@ impl Power1 {
         let display = display::DISPLAY
             .get()
             .ok_or_else(|| fdo::Error::Failed("no display".into()))?;
-        ipc::on_gui(display, display::qobject::Display::turn_screen_on).await?;
+        let reason = format!("{reason} for {caller}");
+        ipc::on_gui(display, move |obj| {
+            obj.turn_screen_on(&QString::from(&reason));
+        })
+        .await?;
         Ok(true)
     }
 

@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: 2026 Patrick Quinn
+// SPDX-License-Identifier: MIT
+//
+// The types org.nemomobile.dbus 2.0 registers at run time, as its plugin reports them
+// (qmlplugindump, Qt 6.12.1). For QML tooling only. Regenerate with
+// keel/tools/qmltypes.py --write; ctest keel_qmltypes checks it.
+
+import QtQuick.tooling 1.2
+
+
+Module {
+    Component {
+        name: "DeclarativeDBus"
+        prototype: "QObject"
+        exports: ["org.nemomobile.dbus/DBus 2.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [512]
+        Enum {
+            name: "BusType"
+            values: {
+                "SystemBus": 0,
+                "SessionBus": 1
+            }
+        }
+    }
+    Component {
+        name: "DeclarativeDBusAdaptor"
+        prototype: "QDBusVirtualObject"
+        exports: ["org.nemomobile.dbus/DBusAdaptor 2.0"]
+        exportMetaObjectRevisions: [512]
+        Property { name: "service"; type: "QString"; notify: "serviceChanged"; index: 0 }
+        Property { name: "path"; type: "QString"; notify: "pathChanged"; index: 1 }
+        Property { name: "iface"; type: "QString"; notify: "interfaceChanged"; index: 2 }
+        Property { name: "xml"; type: "QString"; notify: "xmlChanged"; index: 3 }
+        Property { name: "bus"; type: "DeclarativeDBus::BusType"; notify: "busChanged"; index: 4 }
+        Signal { name: "serviceChanged" }
+        Signal { name: "pathChanged" }
+        Signal { name: "interfaceChanged" }
+        Signal { name: "xmlChanged" }
+        Signal { name: "busChanged" }
+        Method {
+            name: "emitSignal"
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+        }
+        Method {
+            name: "emitSignal"
+            isCloned: true
+            Parameter { name: "name"; type: "QString" }
+        }
+    }
+    Component {
+        name: "DeclarativeDBusInterface"
+        prototype: "QObject"
+        exports: ["org.nemomobile.dbus/DBusInterface 2.0"]
+        exportMetaObjectRevisions: [512]
+        Enum {
+            name: "Status"
+            values: {
+                "Unknown": 0,
+                "Unavailable": 1,
+                "Available": 2
+            }
+        }
+        Property { name: "watchServiceStatus"; type: "bool"; notify: "watchServiceStatusChanged"; index: 0 }
+        Property { name: "status"; type: "DeclarativeDBusInterface::Status"; isReadonly: true; notify: "statusChanged"; index: 1 }
+        Property { name: "service"; type: "QString"; notify: "serviceChanged"; index: 2 }
+        Property { name: "path"; type: "QString"; notify: "pathChanged"; index: 3 }
+        Property { name: "iface"; type: "QString"; notify: "interfaceChanged"; index: 4 }
+        Property { name: "bus"; type: "DeclarativeDBus::BusType"; notify: "busChanged"; index: 5 }
+        Property { name: "signalsEnabled"; type: "bool"; notify: "signalsEnabledChanged"; index: 6 }
+        Property { name: "propertiesEnabled"; type: "bool"; notify: "propertiesEnabledChanged"; index: 7 }
+        Signal { name: "watchServiceStatusChanged" }
+        Signal { name: "statusChanged" }
+        Signal { name: "serviceChanged" }
+        Signal { name: "pathChanged" }
+        Signal { name: "interfaceChanged" }
+        Signal { name: "busChanged" }
+        Signal { name: "signalsEnabledChanged" }
+        Signal { name: "propertiesEnabledChanged" }
+        Signal { name: "propertiesChanged" }
+        Method {
+            name: "pendingCallFinished"
+            Parameter { name: "watcher"; type: "QDBusPendingCallWatcher"; isPointer: true }
+        }
+        Method {
+            name: "signalHandler"
+            Parameter { name: "message"; type: "QDBusMessage" }
+        }
+        Method {
+            name: "introspectionDataReceived"
+            Parameter { name: "introspectionData"; type: "QString" }
+        }
+        Method {
+            name: "notifyPropertyChange"
+            Parameter { name: "message"; type: "QDBusMessage" }
+        }
+        Method {
+            name: "propertyValuesReceived"
+            Parameter { name: "message"; type: "QDBusMessage" }
+        }
+        Method { name: "serviceRegistered" }
+        Method { name: "serviceUnregistered" }
+        Method {
+            name: "call"
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+            Parameter { name: "callback"; type: "QJSValue" }
+            Parameter { name: "errorCallback"; type: "QJSValue" }
+        }
+        Method {
+            name: "call"
+            isCloned: true
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+            Parameter { name: "callback"; type: "QJSValue" }
+        }
+        Method {
+            name: "call"
+            isCloned: true
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+        }
+        Method {
+            name: "call"
+            isCloned: true
+            Parameter { name: "method"; type: "QString" }
+        }
+        Method {
+            name: "typedCall"
+            type: "bool"
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+            Parameter { name: "callback"; type: "QJSValue" }
+            Parameter { name: "errorCallback"; type: "QJSValue" }
+        }
+        Method {
+            name: "typedCall"
+            type: "bool"
+            isCloned: true
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+            Parameter { name: "callback"; type: "QJSValue" }
+        }
+        Method {
+            name: "typedCall"
+            type: "bool"
+            isCloned: true
+            Parameter { name: "method"; type: "QString" }
+            Parameter { name: "arguments"; type: "QJSValue" }
+        }
+        Method {
+            name: "getProperty"
+            type: "QVariant"
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
+            name: "setProperty"
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "newValue"; type: "QVariant" }
+        }
+    }
+    Component { name: "QDBusVirtualObject"; prototype: "QObject" }
+}

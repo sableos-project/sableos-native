@@ -22,24 +22,47 @@ Rectangle {
     property bool autoRepeat: false
     // Hold does something of its own, so release mustn't also click.
     property bool consumesHold: autoRepeat
+    // The keyboard's touch layer drives the key; else its own MouseArea does.
+    property bool routed: false
+    readonly property bool isKeyboardKey: true
+    readonly property bool isLetter: !isSpecial && text.length === 1 && text.toLowerCase() !== text.toUpperCase()
+    property bool longPressTriggered: false
+    // Where the finger is, in the key: the alternates are picked relative to it.
+    property point pointer: Qt.point(width / 2, height / 2)
+    property point holdPoint
+    property bool _sliding: false
 
     signal clicked
     signal pressAndHold
+
+    // Function keys carry an identifier as their text; screen readers get a word.
+    readonly property var _spokenNames: ({
+            "shift": qsTr("Shift"),
+            "backspace": qsTr("Backspace"),
+            "dismiss": qsTr("Hide keyboard"),
+            "emoji": qsTr("Emoji"),
+            "enter": qsTr("Return"),
+            " ": qsTr("Space")
+        })
+    Accessible.role: Accessible.Button
+    Accessible.name: _spokenNames[key.text] || key.displayText || key.text
+    Accessible.onPressAction: key.clicked()
     signal released
     signal alternateSelected(string character)
 
     width: Math.round(60 * Constants.scaleFactor)
     height: Math.round(45 * Constants.scaleFactor)
-    // Letters without boxes, function keys on a faint
-    // rounded backdrop, the ambience highlight under a pressed key.
+    // Every key straight on the keyboard's plane, as BB10's; the ambience
+    // highlight under a pressed key. On e-paper function keys keep a grey
+    // the panel has, which sets them apart without a glyph colour.
     color: "transparent"
 
     Rectangle {
         anchors.fill: parent
         anchors.margins: Math.round(Silica.Theme.paddingSmall / 2)
         radius: Silica.Theme.paddingSmall
-        visible: key.pressed || key.isSpecial
-        color: key.pressed ? Silica.Theme.rgba(Silica.Theme.highlightBackgroundColor, Silica.Theme.highlightBackgroundOpacity) : Silica.Theme.rgba(Silica.Theme.primaryColor, 0.08)
+        visible: key.pressed || (key.isSpecial && MColors.eink)
+        color: key.pressed ? Silica.Theme.rgba(Silica.Theme.highlightBackgroundColor, Silica.Theme.highlightBackgroundOpacity) : MColors.controlFill
     }
 
     Item {
@@ -91,7 +114,7 @@ Rectangle {
         y: -height - Math.round(10 * Constants.scaleFactor)
         z: 1000
         radius: Silica.Theme.paddingMedium
-        color: Qt.rgba(0, 0, 0, 0.9)
+        color: MColors.keyboardPopup
 
         Text {
             text: key.displayText
@@ -105,14 +128,19 @@ Rectangle {
     Loader {
         id: alternatePopup
 
+        objectName: "alternates"
         readonly property real padding: Math.round(Silica.Theme.paddingSmall / 2)
         property real popupWidth: key.alternateChars.length * key.width + 2 * padding
-        property real keyGlobalX: key.mapToItem(null, 0, 0).x
-        property real screenWidth: Constants.screenWidth
+        property real screenWidth: key.Window.width > 0 ? key.Window.width : Constants.screenWidth
 
         active: key.showingAlternates && key.alternateChars.length > 0
         z: 2000
+        // Where the key is now, read each time the popup opens: keys move
+        // when the keyboard turns or parts.
         x: {
+            if (!active)
+                return 0;
+            var keyGlobalX = key.mapToItem(null, 0, 0).x;
             var centerX = (key.width - popupWidth) / 2;
             var leftEdge = keyGlobalX + centerX;
             var rightEdge = leftEdge + popupWidth;
@@ -130,7 +158,7 @@ Rectangle {
             width: alternatePopup.popupWidth
             height: key.height + 2 * alternatePopup.padding
             radius: Silica.Theme.paddingMedium
-            color: Qt.rgba(0, 0, 0, 0.9)
+            color: MColors.keyboardPopup
 
             Row {
                 anchors.centerIn: parent
@@ -164,56 +192,71 @@ Rectangle {
         }
     }
 
+    function pointerPressed(x, y) {
+        key.pointer = x === undefined ? Qt.point(key.width / 2, key.height / 2) : Qt.point(x, y);
+        key.pressed = true;
+        key.longPressTriggered = false;
+        key.selectedAlternate = -1;
+        key._sliding = false;
+        if (SettingsManagerCpp.keyboardHapticStrength !== "off")
+            HapticManager.light();
+        longPressTimer.restart();
+    }
+
+    // A point in the key's own coordinates; it picks among the alternates.
+    function pointerMoved(x, y) {
+        key.pointer = Qt.point(x, y);
+        if (!key.showingAlternates)
+            return;
+        if (!key._sliding && Math.hypot(x - key.holdPoint.x, y - key.holdPoint.y) < Silica.Theme.startDragDistance)
+            return;
+        key._sliding = true;
+        var i = Math.floor((x - alternatePopup.x - alternatePopup.padding) / key.width);
+        key.selectedAlternate = Math.max(0, Math.min(key.alternateChars.length - 1, i));
+    }
+
+    function pointerReleased(commit) {
+        longPressTimer.stop();
+        repeatTimer.stop();
+        key.pressed = false;
+        if (key.showingAlternates) {
+            if (key.selectedAlternate >= 0)
+                key.alternateSelected(key.alternateChars[key.selectedAlternate]);
+            else
+                key.clicked();
+        } else if (!(key.longPressTriggered && key.consumesHold) && commit) {
+            key.clicked();
+        }
+        key.showingAlternates = false;
+        key.selectedAlternate = -1;
+        key.released();
+    }
+
+    function pointerCanceled() {
+        longPressTimer.stop();
+        repeatTimer.stop();
+        key.pressed = false;
+        key.showingAlternates = false;
+        key.selectedAlternate = -1;
+    }
+
     MouseArea {
         id: mouseArea
 
-        property bool longPressTriggered: false
-        property point holdPoint
-
         anchors.fill: parent
+        enabled: !key.routed
         onPressed: function (mouse) {
-            key.pressed = true;
-            longPressTriggered = false;
-            key.selectedAlternate = -1;
-            if (SettingsManagerCpp.keyboardHapticStrength !== "off")
-                HapticManager.light();
-            longPressTimer.restart();
-
+            key.pointerPressed(mouse.x, mouse.y);
             mouse.accepted = true;
         }
-        // This MouseArea keeps the grab, so it drives the popup.
         onPositionChanged: function (mouse) {
-            if (!key.showingAlternates)
-                return;
-            if (key.selectedAlternate < 0 && Math.hypot(mouse.x - holdPoint.x, mouse.y - holdPoint.y) < Silica.Theme.startDragDistance)
-                return;
-            var i = Math.floor((mouse.x - alternatePopup.x - alternatePopup.padding) / key.width);
-            key.selectedAlternate = Math.max(0, Math.min(key.alternateChars.length - 1, i));
+            key.pointerMoved(mouse.x, mouse.y);
         }
         onReleased: function (mouse) {
-            longPressTimer.stop();
-            repeatTimer.stop();
-            key.pressed = false;
-            if (key.showingAlternates) {
-                if (key.selectedAlternate >= 0)
-                    key.alternateSelected(key.alternateChars[key.selectedAlternate]);
-                else
-                    key.clicked();
-            } else if (!(longPressTriggered && key.consumesHold) && containsMouse) {
-                key.clicked();
-            }
-            key.showingAlternates = false;
-            key.selectedAlternate = -1;
-            key.released();
+            key.pointerReleased(containsMouse || key.showingAlternates);
             mouse.accepted = true;
         }
-        onCanceled: {
-            longPressTimer.stop();
-            repeatTimer.stop();
-            key.pressed = false;
-            key.showingAlternates = false;
-            key.selectedAlternate = -1;
-        }
+        onCanceled: key.pointerCanceled()
     }
 
     Timer {
@@ -222,11 +265,13 @@ Rectangle {
         interval: 500
         repeat: false
         onTriggered: {
-            mouseArea.longPressTriggered = true;
+            key.longPressTriggered = true;
             if (key.alternateChars.length > 0) {
                 if (SettingsManagerCpp.keyboardHapticStrength !== "off")
                     HapticManager.medium();
-                mouseArea.holdPoint = Qt.point(mouseArea.mouseX, mouseArea.mouseY);
+                key.holdPoint = key.pointer;
+                // The hint on the key is what a hold types, unless the finger slides.
+                key.selectedAlternate = key.alternateChars.indexOf(key.alternateText);
                 key.showingAlternates = true;
             }
             key.pressAndHold();
@@ -247,14 +292,14 @@ Rectangle {
 
     Behavior on color {
         ColorAnimation {
-            duration: 50
+            duration: MMotion.ms(50)
             easing.type: Easing.Linear
         }
     }
 
     Behavior on scale {
         NumberAnimation {
-            duration: 50
+            duration: MMotion.ms(50)
             easing.type: Easing.OutCubic
         }
     }

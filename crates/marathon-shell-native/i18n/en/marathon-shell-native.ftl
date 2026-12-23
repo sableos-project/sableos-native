@@ -6,6 +6,8 @@ battery-lower-title = Low Battery
 battery-lower-body = { $level }% remaining. Connect charger soon.
 battery-very-low-title = Very Low Battery
 battery-very-low-body = { $level }% remaining. Connect charger immediately.
+battery-saver-auto-title = Battery saver on
+battery-saver-auto-body = Battery at { $level }%. Saver turns off when you charge.
 battery-critical-title = Critical Battery
 # $action is what the device does next: PowerOff, Hibernate or HybridSleep.
 battery-critical-body = { $action ->
@@ -17,6 +19,24 @@ battery-critical-body = { $action ->
 ## Bluetooth, location and the modem
 
 bluetooth-unknown-device = Unknown Device
+bluetooth-app = Bluetooth
+bluetooth-open = Open
+bluetooth-cancel = Cancel
+bluetooth-files = { $count } files
+bluetooth-sending = Sending to { $device }
+bluetooth-sent = Sent to { $device }
+bluetooth-send-failed = Couldn't send to { $device }
+bluetooth-unreachable = The device didn't answer
+bluetooth-declined = The device didn't take it
+bluetooth-accept = Accept file from { $device }?
+bluetooth-not-paired = Not paired
+bluetooth-accept-action = Accept
+bluetooth-decline = Decline
+bluetooth-receiving = Receiving from { $device }
+bluetooth-received = Received { $name }
+# $folder is where it was saved, as Pictures or Downloads.
+bluetooth-received-body = From { $device } · in { $folder }
+bluetooth-receive-failed = Didn't receive { $name }
 location-client-failed = Failed to create location client
 location-start-failed = Failed to start location updates
 modem-none = No modem available
@@ -32,6 +52,15 @@ network-failed-because = Failed: { $message }
 # $name is NetworkManager's error name.
 network-failed-named = Failed ({ $name })
 network-couldnt-connect = Couldn't connect
+network-no-address = The network gave no address
+nfc-app = NFC
+nfc-tag-title = NFC tag
+nfc-tag-empty = The tag holds nothing to show.
+nfc-open = Open
+network-portal-app = Wi-Fi
+network-portal-title = Sign in to { $ssid }
+network-portal-body = This network asks you to sign in before it lets you on the internet.
+network-portal-sign-in = Sign in
 wifi-enable-failed = Failed to enable WiFi
 wifi-disable-failed = Failed to disable WiFi
 wifi-disconnect-failed = Failed to disconnect Wi-Fi
@@ -53,6 +82,8 @@ share-not-taken = The app did not take the share
 security-pin-empty = PIN cannot be empty
 security-password-empty = Password cannot be empty
 security-busy = Authentication already in progress
+security-bug-report-failed = Couldn't create the bug report
+security-bug-report-failed-because = Couldn't create the bug report: { $reason }
 security-account-locked = Account locked. Try again in { $seconds ->
     [one] { $seconds } second
    *[other] { $seconds } seconds
@@ -91,13 +122,20 @@ remote-connection-off-failed = Couldn't turn off remote connection
 
 fingerprint-unavailable = Fingerprint not available
 fingerprint-not-recognised = Fingerprint not recognized
-fingerprint-busy = Fingerprint device busy
+fingerprint-busy = The fingerprint sensor is busy. Try again in a moment.
 fingerprint-start-failed = Fingerprint verification failed to start
-fingerprint-place = Place your finger on the sensor
 fingerprint-retry-scan = Scan quality poor, try again
 fingerprint-too-short = Swipe too short, try again
 fingerprint-centre = Center your finger and try again
 fingerprint-remove = Remove finger and try again
+fingerprint-too-many = Too many attempts. Enter your PIN.
+fingerprint-pin-after-restart = Enter your PIN. It's needed once after a restart.
+fingerprint-needs-pin = Set a quick PIN first: it unlocks the phone when a finger can't
+fingerprint-enroll-failed = Couldn't add the fingerprint. Try again.
+fingerprint-duplicate = That finger is already added
+fingerprint-full = The sensor can't hold more fingerprints
+fingerprint-disconnected = The fingerprint sensor stopped responding
+fingerprint-delete-failed = Couldn't remove the fingerprint
 
 ## Software updates
 
@@ -116,6 +154,10 @@ update-restart-ready = Marathon { $version } is ready.
 update-rolled-back-title = Marathon { $version } didn't start
 # $previous is the version it went back to.
 update-rolled-back-body = The update couldn't start, so Marathon went back to { $previous }.
+update-not-installed-title = Marathon { $version } couldn't be installed
+# $previous is the version the phone stays on.
+update-not-installed-space = There isn't room for its startup files. Marathon stays on { $previous }.
+update-not-installed-body = Marathon stays on { $previous } and tries again when it restarts.
 update-updated-title = Updated to Marathon { $version }
 update-updated-body = Tap to see what's new.
 update-installing = Installing update
@@ -125,3 +167,5 @@ update-progress = Marathon OS { $version } · { $percent }%
 ## Weather
 
 weather-timed-out = Timed out
+security-combo-pin = Incorrect PIN. The trackpad combination was not changed.
+security-combo-store-failed = The trackpad combination could not be saved.

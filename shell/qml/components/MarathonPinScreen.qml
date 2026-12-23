@@ -2,9 +2,9 @@ pragma ComponentBehavior: Bound
 
 import MarathonOS.Shell 1.0
 import QtQuick
-import QtQuick.Effects
 import Sailfish.Silica 1.0 as Silica
 import Marathon.Silica 1.0 as Silica
+import "../core/PinKeys.js" as PinKeys
 
 Item {
     id: pinScreen
@@ -14,8 +14,12 @@ Item {
     property string error: ""
     property real entryProgress: 0
     property bool passwordMode: false
-    property bool biometricInProgress: false
     property bool authenticating: false
+    // The sensor listens on its own while locked (MarathonShell); this says
+    // so, or why the PIN is needed instead, in the error line while it is free.
+    readonly property string fingerprintHint: !Security.fingerprintAvailable || passwordMode ? "" : Security.fingerprintBlocked === "restart" ? qsTr("Your PIN is needed after a restart") : Security.fingerprintBlocked === "attempts" ? qsTr("Too many fingerprint attempts") : qsTr("Or touch the fingerprint sensor")
+    // What the sensor last asked for, for a moment.
+    property string sensorPrompt: ""
 
     // Compact layout for short/square screens (e.g. HyperPixel 4.0 Square
     // 720×720 on the Hackberry CM5). The DS-canvas (390×844) keypad with
@@ -27,7 +31,7 @@ Item {
     // Compact sizes target real screen pixels: the scale factor on these
     // screens varies with how the panel's size is reported.
     readonly property real compactUnit: Constants.screenHeight / 720 / Constants.scaleFactor
-    readonly property real keyButtonSize: compactLayout ? Math.round(64 * compactUnit) : 56
+    readonly property real keyButtonSize: compactLayout ? Math.round(72 * compactUnit) : 64
     readonly property real keyCellPadding: compactLayout ? 6 * compactUnit : 12
     readonly property real keypadRowSpacing: compactLayout ? 6 * compactUnit : 12
     readonly property real keypadColumnSpacing: compactLayout ? 14 * compactUnit : 16
@@ -35,6 +39,27 @@ Item {
 
     signal pinCorrect
     signal cancelled
+
+    // A word to tap, hugging its text, as Silica's text buttons read.
+    component FooterAction: MouseArea {
+        id: action
+
+        property alias text: label.text
+        property color color
+
+        width: label.implicitWidth + 2 * Silica.Theme.paddingLarge
+        height: Silica.Theme.itemSizeSmall
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Accessible.onPressAction: clicked(null)
+
+        Silica.Label {
+            id: label
+
+            anchors.centerIn: parent
+            color: action.pressed ? Silica.Theme.highlightColor : action.color
+        }
+    }
 
     function handleInput(digit) {
         if (pin.length < 6 && !Security.isLockedOut) {
@@ -89,23 +114,6 @@ Item {
         Security.authenticatePassword(password);
     }
 
-    function startBiometric() {
-        if (Security.isLockedOut) {
-            var secs = Security.lockoutSecondsRemaining;
-            error = qsTr("Locked for %1s").arg(secs);
-            HapticManager.heavy();
-            return;
-        }
-        if (!Security.fingerprintAvailable) {
-            error = qsTr("Fingerprint not enrolled");
-            HapticManager.light();
-            return;
-        }
-        biometricInProgress = true;
-        error = qsTr("Place your finger...");
-        Security.authenticateBiometric(0);
-    }
-
     function switchToPasswordMode() {
         passwordMode = true;
         pin = "";
@@ -132,6 +140,7 @@ Item {
         password = "";
         passwordTextInput.text = "";
         error = "";
+        sensorPrompt = "";
         entryProgress = 0;
     }
 
@@ -163,24 +172,37 @@ Item {
             Logger.info("PinScreen", "PIN screen hidden - showing clock in status bar");
         }
     }
+    // The digit a hardware key is holding down on the pad.
+    property string heldDigit: ""
     Keys.onPressed: function (event) {
-        if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9) {
-            var digit = String.fromCharCode(event.key);
+        const digit = PinKeys.digit(event.key);
+        if (digit !== "") {
             handleInput(digit);
+            heldDigit = digit;
             event.accepted = true;
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             submitPin();
             event.accepted = true;
         } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
-            pin = "";
+            pin = pin.slice(0, -1);
             error = "";
             event.accepted = true;
+        } else if (event.key === Qt.Key_Escape) {
+            cancelled();
+            event.accepted = true;
         }
+    }
+    Keys.onReleased: function (event) {
+        if (PinKeys.digit(event.key) === heldDigit)
+            heldDigit = "";
     }
     focus: visible && entryProgress >= 1
 
     Connections {
+        // Not while the lock screen is up: it dissolves away itself.
         function onAuthenticationSuccess() {
+            if (!pinScreen.enabled)
+                return;
             Logger.info("PinScreen", " Authentication successful, hiding spinner");
             pinScreen.authenticating = false;
             HapticManager.medium();
@@ -197,12 +219,16 @@ Item {
             HapticManager.heavy();
             pinScreen.pin = "";
             pinScreen.error = reason;
-            pinScreen.biometricInProgress = false;
             SessionStore.triggerShakeAnimation();
         }
 
         function onBiometricPrompt(message) {
-            Logger.info("PinScreen", "Biometric prompt:", message);
+            pinScreen.sensorPrompt = message;
+            sensorPromptTimer.restart();
+        }
+
+        function onFingerprintMismatch(message) {
+            HapticManager.heavy();
             pinScreen.error = message;
         }
 
@@ -219,71 +245,26 @@ Item {
         target: Security
     }
 
-    Image {
-        id: wallpaperSource
-
+    // The ambience behind the lock code: the same cached, toned image the
+    // apps draw on, not a blur of the wallpaper made for this screen.
+    KeelAmbienceBackground {
         anchors.fill: parent
-        source: SettingsManagerCpp.wallpaperPath
-        sourceSize: Qt.size(width, height)
-        asynchronous: true
-        retainWhileLoading: true
-        fillMode: Image.PreserveAspectCrop
-        cache: true
-        smooth: true
         z: 0
+        wallpaper: AmbienceService.wallpaperUrl
+        light: AmbienceService.light
+        brightest: AmbienceService.brightest
+        darkest: AmbienceService.darkest
     }
 
-    Rectangle {
-        id: glassRect
-
-        anchors.fill: parent
-        color: MColors.background
-        opacity: 0.95
-        z: 1
-
-        ShaderEffectSource {
-            id: wallpaperCapture
-
-            anchors.fill: parent
-            sourceItem: wallpaperSource
-            sourceRect: Qt.rect(0, 0, width, height)
-            visible: false
-            // Wallpaper is a static image — sample once. Skipping per-vsync
-            // sampling cuts render-thread cost on the PIN screen by half on
-            // etnaviv GPUs.
-            live: false
-        }
-
-        MultiEffect {
-            anchors.fill: parent
-            source: wallpaperCapture
-            // The capture is static (live: false); render the blur into a
-            // layer once instead of re-running the full-screen effect
-            // shader on every frame of PIN entry.
-            layer.enabled: true
-            blurEnabled: true
-            blur: 1
-            // 24 instead of 64 — the kernel growing beyond ~24 produces no
-            // perceived blur difference on a 540×1140 panel, just fillrate.
-            blurMax: MBlur.lg
-            blurMultiplier: 1.4
-            saturation: 0.3
-            brightness: -0.2
-        }
-    }
-
-    // The ambience, blurred and dimmed, behind the lock code.
-    Rectangle {
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.45)
-        z: 2
-    }
-
+    // A key low, where the boot PIN pad (MarathonHomeUnlock) puts its own under
+    // the mark, so the hand-over from it holds still.
     Column {
+        id: pad
+
         anchors.centerIn: parent
         // Rises into place as the pad fades in.
         scale: 0.94 + 0.06 * pinScreen.opacity
-        anchors.verticalCenterOffset: pinScreen.compactLayout ? Math.round((Constants.statusBarHeight - Constants.navBarHeight) / 2) : Math.round(-20 * Constants.scaleFactor)
+        anchors.verticalCenterOffset: pinScreen.compactLayout ? Math.round((Constants.statusBarHeight - Constants.safeAreaBottom - footer.height) / 2) : Math.round(pinScreen.keyButtonSize * Constants.scaleFactor)
         spacing: Math.round(pinScreen.columnSpacing * Constants.scaleFactor)
         z: 100
         // layer.enabled removed — see note at the root pinScreen Item.
@@ -304,7 +285,7 @@ Item {
             }
         }
 
-        // The code field: a dot per digit, backspace at its end.
+        // The code field: a dot per digit, backspace at its end, a message below.
         Item {
             anchors.horizontalCenter: parent.horizontalCenter
             // Six dots centred, clear of a key-sized cell either side.
@@ -324,23 +305,11 @@ Item {
                     model: pinScreen.pin.length
 
                     Rectangle {
-                        id: pinDot
-
-                        required property int index
-
                         width: Math.round(14 * Constants.scaleFactor)
                         height: Math.round(14 * Constants.scaleFactor)
                         radius: Math.round(7 * Constants.scaleFactor)
                         color: Silica.Theme.highlightColor
                         antialiasing: true
-                        scale: pinDot.index === pinScreen.pin.length - 1 ? 1.3 : 1
-
-                        Behavior on scale {
-                            NumberAnimation {
-                                duration: 150
-                                easing.type: Easing.OutQuad
-                            }
-                        }
                     }
                 }
             }
@@ -355,7 +324,8 @@ Item {
 
                 Behavior on opacity {
                     NumberAnimation {
-                        duration: 150
+                        duration: MMotion.ms(150)
+                        easing.type: Easing.OutCubic
                     }
                 }
             }
@@ -377,71 +347,83 @@ Item {
                     pinScreen.error = "";
                 }
             }
+
+            // In the gap under the dots, so a message never shifts the keypad.
+            Item {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: parent.height
+                width: pinScreen.width - 2 * Silica.Theme.horizontalPageMargin
+                height: pad.spacing + (messageRoom.visible ? messageRoom.height + pad.spacing : 0)
+                opacity: errorText.text !== "" ? 1 : 0
+
+                FontMetrics {
+                    id: errorMetrics
+
+                    font: errorText.font
+                }
+
+                Text {
+                    id: errorText
+
+                    objectName: "pinMessage"
+                    anchors.centerIn: parent
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: pinScreen.error || pinScreen.sensorPrompt || pinScreen.fingerprintHint
+                    color: pinScreen.error !== "" ? Silica.Theme.errorColor : Silica.Theme.secondaryColor
+                    font.family: Silica.Theme.fontFamily
+                    font.pixelSize: Silica.Theme.fontSizeSmall
+                    renderType: Text.QtRendering
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: MMotion.ms(150)
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                SequentialAnimation on x {
+                    running: pinScreen.error !== "" && !MMotion.reduceMotion
+
+                    NumberAnimation {
+                        to: 8
+                        duration: MMotion.ms(40)
+                    }
+
+                    NumberAnimation {
+                        to: -8
+                        duration: MMotion.ms(40)
+                    }
+
+                    NumberAnimation {
+                        to: 4
+                        duration: MMotion.ms(40)
+                    }
+
+                    NumberAnimation {
+                        to: -4
+                        duration: MMotion.ms(40)
+                    }
+
+                    NumberAnimation {
+                        to: 0
+                        duration: MMotion.ms(40)
+                    }
+                }
+            }
         }
 
-        // Two lines reserved, so an error never shifts the keypad.
+        // The compact pad's spacing is too tight for the message: two lines held.
         Item {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: pinScreen.width - 2 * Silica.Theme.horizontalPageMargin
+            id: messageRoom
+
+            visible: pinScreen.compactLayout
+            width: 1
             height: Math.ceil(errorMetrics.height * 2)
-            opacity: pinScreen.error !== "" ? 1 : 0
-
-            FontMetrics {
-                id: errorMetrics
-
-                font: errorText.font
-            }
-
-            Text {
-                id: errorText
-
-                anchors.centerIn: parent
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: pinScreen.error
-                color: Silica.Theme.errorColor
-                font.family: Silica.Theme.fontFamily
-                font.pixelSize: Silica.Theme.fontSizeSmall
-                renderType: Text.QtRendering
-            }
-
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: 150
-                }
-            }
-
-            SequentialAnimation on x {
-                running: pinScreen.error !== ""
-
-                NumberAnimation {
-                    to: 8
-                    duration: 40
-                }
-
-                NumberAnimation {
-                    to: -8
-                    duration: 40
-                }
-
-                NumberAnimation {
-                    to: 4
-                    duration: 40
-                }
-
-                NumberAnimation {
-                    to: -4
-                    duration: 40
-                }
-
-                NumberAnimation {
-                    to: 0
-                    duration: 40
-                }
-            }
         }
 
         Column {
@@ -483,11 +465,19 @@ Item {
                             anchors.centerIn: parent
                             disabled: Security.isLockedOut
                             text: pinKey.digit
+                            subText: Platform.hasHardwareKeyboard ? PinKeys.letter(pinKey.digit) : ""
+                            held: pinScreen.heldDigit === pinKey.digit
+                            // The whole cell and half the gap, so a near miss still lands.
+                            hitMargin: (pinKey.width - diameter + Math.min(keypad.columnSpacing, keypad.rowSpacing)) / 2
                             iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.compactUnit) : 28
                             buttonSize: pinScreen.keyButtonSize
                             variant: "secondary"
                             textColor: MColors.textPrimary
-                            onClicked: {
+                            // E-paper takes the digit at touch-down: its dot is the
+                            // first and only update, drawn with the press.
+                            pressFeedback: !MColors.eink
+                            takesPress: MColors.eink
+                            onActivated: {
                                 HapticManager.light();
                                 pinScreen.handleInput(pinKey.digit);
                             }
@@ -527,11 +517,14 @@ Item {
                         anchors.centerIn: parent
                         disabled: Security.isLockedOut
                         text: "0"
+                        held: pinScreen.heldDigit === "0"
                         iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.compactUnit) : 28
                         buttonSize: pinScreen.keyButtonSize
                         variant: "secondary"
                         textColor: MColors.textPrimary
-                        onClicked: {
+                        pressFeedback: !MColors.eink
+                        takesPress: MColors.eink
+                        onActivated: {
                             HapticManager.light();
                             pinScreen.handleInput("0");
                         }
@@ -617,6 +610,7 @@ Item {
                         font.family: Silica.Theme.fontFamily
                         inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
                         echoMode: TextInput.Password
+                        passwordMaskDelay: 1000
                         onAccepted: pinScreen.verifyPasswordInput()
                         onTextChanged: {
                             pinScreen.password = text;
@@ -636,7 +630,8 @@ Item {
 
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: 150
+                            duration: MMotion.ms(150)
+                            easing.type: Easing.OutCubic
                         }
                     }
                 }
@@ -663,26 +658,29 @@ Item {
                 }
             }
         }
+    }
 
-        MCircularIconButton {
-            anchors.horizontalCenter: parent.horizontalCenter
-            iconName: "fingerprint"
-            iconSize: 28
-            buttonSize: 64
-            variant: "secondary"
-            visible: Security.fingerprintAvailable && !pinScreen.biometricInProgress && !pinScreen.passwordMode
-            enabled: !Security.isLockedOut
-            onClicked: {
-                HapticManager.light();
-                pinScreen.startBiometric();
-            }
-        }
+    // Apart, at the bottom corners, clear of the keypad.
+    Item {
+        id: footer
 
-        Silica.Button {
-            anchors.horizontalCenter: parent.horizontalCenter
+        objectName: "pinFooter"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Silica.Theme.horizontalPageMargin - Silica.Theme.paddingLarge
+        anchors.rightMargin: Silica.Theme.horizontalPageMargin - Silica.Theme.paddingLarge
+        anchors.bottomMargin: Constants.safeAreaBottom
+        height: cancelButton.height
+        z: 100
+
+        FooterAction {
+            id: cancelButton
+
+            objectName: "pinCancel"
+            anchors.left: parent.left
             //: Button that leaves the PIN screen
             text: qsTr("Cancel")
-            backgroundColor: "transparent"
             color: Silica.Theme.secondaryColor
             onClicked: {
                 HapticManager.light();
@@ -694,11 +692,11 @@ Item {
         // without authentication (FCC E911 / EU Article 109). Launches the
         // phone app in --emergency-only mode; the modem itself enforces
         // which numbers are allowed (3GPP TS 22.101 + SIM EF_ECC).
-        Silica.Button {
-            anchors.horizontalCenter: parent.horizontalCenter
+        FooterAction {
+            objectName: "pinEmergency"
+            anchors.right: parent.right
             text: qsTr("Emergency call")
             visible: typeof Modem === "undefined" || Modem.modemAvailable
-            backgroundColor: "transparent"
             color: Silica.Theme.errorColor
             onClicked: {
                 HapticManager.medium();
@@ -713,6 +711,13 @@ Item {
 
         interval: 100
         onTriggered: pinScreen.verifyPin()
+    }
+
+    Timer {
+        id: sensorPromptTimer
+
+        interval: 2500
+        onTriggered: pinScreen.sensorPrompt = ""
     }
 
     Timer {

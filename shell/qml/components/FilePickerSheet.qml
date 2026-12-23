@@ -32,8 +32,6 @@ Item {
     }
     readonly property bool canAccept: folderPick || (saving ? name.trim() !== "" : selection.length > 0)
     readonly property real gutter: Silica.Theme.paddingSmall
-    // Marathon glass needs a GPU renderer; the software one draws no shaders.
-    readonly property bool glass: GraphicsInfo.api !== GraphicsInfo.Software
     readonly property var placeGlyphs: ({
             "Home": "house",
             "Documents": "file-text",
@@ -145,25 +143,11 @@ Item {
         search: searchField.text
     }
 
-    MGlassBackdrop {
-        id: glassBackdrop
-
-        anchors.fill: parent
-        visible: picker.shown && picker.glass
-    }
-
-    MGlassPlatter {
+    // The ambience, as behind a Keel app's pages.
+    KeelAmbienceBackground {
         objectName: "filePickerPanel"
         anchors.fill: parent
-        visible: picker.glass
-        backdrop: glassBackdrop.texture
-        radius: 0
-    }
-
-    // Without glass, the ambience, as behind a Keel app's pages.
-    KeelAmbienceBackground {
-        anchors.fill: parent
-        visible: picker.shown && !picker.glass
+        visible: picker.shown
         wallpaper: AmbienceService.wallpaperUrl
         light: AmbienceService.light
         brightest: AmbienceService.brightest
@@ -182,11 +166,9 @@ Item {
         topPadding: Constants.statusBarHeight
 
         // A swipe down on the header cancels.
-        DragHandler {
-            target: null
-            yAxis.enabled: true
-            xAxis.enabled: false
-            onActiveChanged: if (!active && centroid.scenePosition.y - centroid.scenePressPosition.y > Silica.Theme.itemSizeLarge)
+        MAxisDrag {
+            horizontal: false
+            onActiveChanged: if (!active && travel() > Silica.Theme.itemSizeLarge)
                 picker.cancel()
         }
 

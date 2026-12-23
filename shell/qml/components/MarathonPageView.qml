@@ -18,16 +18,213 @@ Item {
     property int internalAppGridPage: 0
     property var compositor: null
     property bool initialPageSet: false
+    // The grid has its apps and the view sits on the home page.
+    readonly property bool homeReady: initialPageSet && !forceIndexTimer.running
     property bool hubOverlayOpen: false
+    // What the Hub page frosts, bottom to top.
+    property var hubBackdrops: []
     // App management mode, across every grid page.
     property bool appEditing: false
     // Apps being uninstalled: id → {name, since}.
     property var removingApps: ({})
+    // The trackpad's selection: a cell on the grid page on screen, -1 for none.
+    property int selected: -1
+    // The trackpad moves the selection, rather than scrolling.
+    readonly property bool trackpadNavigates: !appEditing && !hubOverlayOpen
+
+    function _hub() {
+        const loader = pageView.itemAtIndex(0) as Loader;
+        return loader ? loader.item as MarathonHub : null;
+    }
+
+    function _frames() {
+        const loader = pageView.itemAtIndex(1) as Loader;
+        return loader ? loader.item as MarathonTaskSwitcher : null;
+    }
+
+    function _grid() {
+        const loader = pageView.itemAtIndex(pageView.currentIndex) as Loader;
+        return loader ? loader.item as MarathonAppGrid : null;
+    }
+
+    // One step of the trackpad. The first only shows where the selection is;
+    // past a page's side it turns the page, past the first page's left side
+    // it goes to Frames and on to the Hub, as BlackBerry 10 did.
+    function trackpadStep(dx, dy) {
+        selectionTimeout.restart();
+        // The rest of the swipe that turned the page is spent there.
+        if (crossHold.running && (dx !== 0 || dy !== 0)) {
+            crossHold.restart();
+            return;
+        }
+        if (pageView.currentIndex === 0) {
+            const hub = _hub();
+            if ((hub ? hub.trackpadStep(dx, dy) : dx) > 0) {
+                if (hub)
+                    hub.selected = -1;
+                pageView.currentIndex = 1;
+                const frames = _frames();
+                if (frames)
+                    frames.trackpadStep(0, 0, false);
+                holdTrackpad();
+                HapticManager.light();
+            }
+            return;
+        }
+        if (pageView.currentIndex === 1) {
+            const frames = _frames();
+            const past = frames ? frames.trackpadStep(dx, dy, false) : dx;
+            if (past < 0) {
+                if (frames)
+                    frames.selected = -1;
+                pageView.currentIndex = 0;
+                const hub = _hub();
+                if (hub)
+                    hub.trackpadStep(0, 0);
+                holdTrackpad();
+                HapticManager.light();
+            } else if (past > 0) {
+                if (frames)
+                    frames.selected = -1;
+                pageView.currentIndex = 2;
+                selected = 0;
+                holdTrackpad();
+                HapticManager.light();
+            }
+            return;
+        }
+        const grid = _grid();
+        if (grid === null)
+            return;
+        if (grid.pageItemCount === 0) {
+            if (dx < 0)
+                _turnPage(-1, 0);
+            return;
+        }
+        const count = grid.pageItemCount;
+        const cols = grid.columns;
+        if (selected < 0 || selected >= count) {
+            selected = 0;
+            return;
+        }
+        const row = Math.floor(selected / cols);
+        const col = selected % cols;
+        let next = selected;
+        if (dx !== 0) {
+            const c = col + dx;
+            if (c < 0 || (dx > 0 && (c >= cols || selected + 1 >= count))) {
+                _turnPage(dx, row);
+                return;
+            }
+            next = row * cols + c;
+        } else if (dy !== 0) {
+            const r = row + dy;
+            if (r < 0)
+                return;
+            next = Math.min(r * cols + col, count - 1);
+            if (r * cols >= count)
+                return;
+        }
+        if (next !== selected) {
+            selected = next;
+            HapticManager.light();
+        }
+    }
+
+    // To the next or previous page, onto the same row at its near side.
+    function _turnPage(direction, row) {
+        const target = pageView.currentIndex + direction;
+        if (target === 1) {
+            selected = -1;
+            pageView.currentIndex = 1;
+            const frames = _frames();
+            if (frames)
+                frames.trackpadStep(0, 0, true);
+            holdTrackpad();
+            HapticManager.light();
+            return;
+        }
+        if (target < 2 || target >= pageView.count)
+            return;
+        const perPage = pageView._itemsPerPage;
+        const cols = _grid().columns;
+        const count = Math.max(0, Math.min(perPage, sharedAppModel.count - (target - 2) * perPage));
+        if (count === 0)
+            return;
+        pageView.currentIndex = target;
+        selected = Math.min(row * cols + (direction > 0 ? 0 : cols - 1), count - 1);
+        holdTrackpad();
+        HapticManager.light();
+    }
+
+    // The press opens the selected app; with nothing selected it shows the
+    // selection.
+    function trackpadActivate() {
+        if (pageView.currentIndex === 0) {
+            const hub = _hub();
+            if (hub)
+                hub.trackpadActivate();
+            return;
+        }
+        if (pageView.currentIndex === 1) {
+            const frames = _frames();
+            if (frames && frames.selected >= 0)
+                frames.trackpadActivate();
+            else if (frames)
+                frames.trackpadStep(0, 0, false);
+            return;
+        }
+        const grid = _grid();
+        if (grid === null)
+            return;
+        if (selected < 0) {
+            trackpadStep(0, 0);
+            return;
+        }
+        const index = selected;
+        selected = -1;
+        grid.launchAt(index);
+    }
+
+    // After the trackpad turns a page, its steps stop there until it has
+    // been still a moment: a new swipe goes on.
+    function holdTrackpad() {
+        crossHold.restart();
+    }
+
+    Timer {
+        id: crossHold
+
+        interval: 300
+    }
+
+    // The selection fades when the trackpad has been left alone a while.
+    Timer {
+        id: selectionTimeout
+
+        interval: 15000
+        onTriggered: {
+            pageViewContainer.selected = -1;
+            const frames = pageViewContainer._frames();
+            if (frames)
+                frames.selected = -1;
+            const hub = pageViewContainer._hub();
+            if (hub)
+                hub.selected = -1;
+        }
+    }
 
     signal hubVisible(bool visible)
     signal framesVisible(bool visible)
     signal appLaunched(var app)
     signal uninstallFailed(string name)
+    // A part-pulled search, its gesture lost, is put back.
+    signal searchPullReset
+
+    function resetSearchPull() {
+        searchPullProgress = 0;
+        searchPullReset();
+    }
 
     function uninstall(app) {
         if (!AppModel.uninstall(app.id)) {
@@ -148,14 +345,14 @@ Item {
             target: pageView
             property: "contentX"
             to: nudgeAnimation.peakX
-            duration: 110
+            duration: MMotion.ms(110)
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: pageView
             property: "contentX"
             to: nudgeAnimation.fromX
-            duration: 200
+            duration: MMotion.ms(200)
             easing.type: Easing.OutCubic
         }
     }
@@ -196,21 +393,23 @@ Item {
     ListView {
         id: pageView
 
+        objectName: "pageList"
         // currentPage exposes the app-grid page number (0-based).
         // Hub is at index 0 → currentPage -2.
         // Frames (task switcher) at index 1 → currentPage -1.
         // App-grid pages start at index 2 → currentPage 0, 1, 2…
         property int currentPage: currentIndex - 2
         property bool isGestureActive: false
-        property int _itemsPerPage: LauncherGrid.columns(Window.width > 0 ? Window.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.height > 0 ? Window.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+        property int _itemsPerPage: LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
         property int pageCount: LauncherGrid.pageCount(sharedAppModel.count, _itemsPerPage)
 
         anchors.fill: parent
         orientation: ListView.Horizontal
         snapMode: ListView.SnapOneItem
         highlightRangeMode: ListView.StrictlyEnforceRange
-        // The Hub's weather sheet keeps the pages still under it.
-        interactive: !pageViewContainer.hubOverlayOpen
+        // The Hub's weather sheet keeps the pages still under it. On
+        // e-paper the pages never follow the finger: einkSwipe turns them.
+        interactive: !pageViewContainer.hubOverlayOpen && !MMotion.instant
         // pressDelay 200 ate fast horizontal flicks before the Flickable
         // could steal — the user reported swipe Drawer→Hub silently failed.
         // Per-icon MouseAreas already reject tap-on-release when drag > 15 px,
@@ -222,7 +421,7 @@ Item {
         currentIndex: 2
         // Rubber-band at the first/last page instead of a hard stop.
         boundsBehavior: Flickable.DragAndOvershootBounds
-        highlightMoveDuration: 180
+        highlightMoveDuration: MMotion.ms(180)
         // A SnapOneItem flick starts at maximumFlickVelocity and decelerates
         // onto the next page, so at release the cap becomes the finger's
         // speed: the snap carries on from it, as Android's ViewPager does.
@@ -232,10 +431,24 @@ Item {
             Silica.Velocity.add(_motion, contentX, contentY)
         onDraggingChanged: {
             if (dragging) {
+                // A touch on the pages puts the trackpad's selection away.
+                pageViewContainer.selected = -1;
                 _motion = [];
                 maximumFlickVelocity = MMotion.pagerFlickVelocity;
             } else {
                 maximumFlickVelocity = Math.max(400, Math.abs(Silica.Velocity.rate(_motion, 1)));
+            }
+        }
+
+        MEinkSwipe {
+            id: einkSwipe
+
+            extent: pageView.width
+            enabled: MMotion.instant && !pageViewContainer.hubOverlayOpen && !pageViewContainer.appEditing
+            onTurn: step => {
+                const page = Math.max(0, Math.min(pageView.count - 1, pageView.currentIndex + step));
+                pageView.positionViewAtIndex(page, ListView.Beginning);
+                pageView.currentIndex = page;
             }
         }
         preferredHighlightBegin: 0
@@ -278,14 +491,20 @@ Item {
             }
         }
         onCurrentIndexChanged: {
-            if (currentIndex < 2)
+            if (currentIndex < 2) {
                 pageViewContainer.appEditing = false;
+                pageViewContainer.selected = -1;
+            }
             Logger.debug("PageView", "Page changed to index: " + currentIndex + ", page: " + currentPage);
             pageViewContainer.hubVisible(currentIndex === 0);
             pageViewContainer.framesVisible(currentIndex === 1);
             // The pages stay visible off screen, so the Hub can't see that it was left.
-            if (currentIndex !== 0)
+            if (currentIndex !== 0) {
                 pageViewContainer._dismissHubOverlay();
+                const hub = pageViewContainer._hub();
+                if (hub)
+                    hub.selected = -1;
+            }
             if (currentIndex < 2)
                 pageViewContainer.searchPullProgress = 0;
             else
@@ -296,6 +515,8 @@ Item {
             id: hubComponent
 
             MarathonHub {
+                backdrops: pageViewContainer.hubBackdrops
+                frostShown: pageView.contentX < pageView.width
                 onOverlayOpenChanged: pageViewContainer.hubOverlayOpen = overlayOpen
                 onClosed: {
                     // Return to the home (first app-grid page = index 2).
@@ -314,6 +535,8 @@ Item {
             id: framesComponent
 
             MarathonTaskSwitcher {
+                id: frames
+
                 opacity: 1
                 // Index 1 is this page; see the page index map below. A drag
                 // crosses currentIndex only at the snap threshold, so while the
@@ -327,6 +550,14 @@ Item {
                     // Return to home from the task switcher (no app picked).
                     pageView.currentIndex = 2;
                 }
+
+                Connections {
+                    function onSearchPullReset() {
+                        frames.searchPullProgress = 0;
+                    }
+
+                    target: pageViewContainer
+                }
             }
         }
 
@@ -334,6 +565,8 @@ Item {
             id: appGridComponent
 
             MarathonAppGrid {
+                id: grid
+
                 appModel: sharedAppModel
                 // Setup's handover plays the entrance; until then, no icons behind it.
                 entranceHeld: !SettingsManagerCpp.firstRunComplete
@@ -352,6 +585,15 @@ Item {
                 onEditRequested: pageViewContainer.appEditing = true
                 onEditDone: pageViewContainer.appEditing = false
                 onUninstallConfirmed: app => pageViewContainer.uninstall(app)
+
+                Connections {
+                    function onSearchPullReset() {
+                        grid.searchGestureActive = false;
+                        grid.searchPullProgress = 0;
+                    }
+
+                    target: pageViewContainer
+                }
             }
         }
 
@@ -380,6 +622,12 @@ Item {
                 target: pageLoader.item
                 property: "pageIndex"
                 value: pageLoader.pageNumber
+                when: pageLoader.index >= 2
+            }
+            Binding {
+                target: pageLoader.item
+                property: "selectedIndex"
+                value: pageLoader.index === pageView.currentIndex ? pageViewContainer.selected : -1
                 when: pageLoader.index >= 2
             }
         }

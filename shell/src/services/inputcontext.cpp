@@ -1,5 +1,8 @@
 #include "inputcontext.h"
 
+#include "managers/marathoninputcontext.h"
+#include "marathon-shell-native/src/eink.cxxqt.h"
+
 #include <algorithm>
 
 #include <QCoreApplication>
@@ -82,6 +85,30 @@ void InputContext::setKeyboard(QObject *keyboard) {
     emit keyboardChanged();
 }
 
+QRectF InputContext::keyboardRectangle() const {
+    return m_keyboardRectangle;
+}
+
+void InputContext::setKeyboardRectangle(const QRectF &rect) {
+    if (m_keyboardRectangle == rect)
+        return;
+    m_keyboardRectangle = rect;
+    setMarathonKeyboardRect(rect);
+    emit keyboardRectangleChanged();
+}
+
+bool InputContext::appsGetKeyboardRectangle() const {
+    return m_appsGetKeyboardRectangle;
+}
+
+void InputContext::setAppsGetKeyboardRectangle(bool tell) {
+    if (m_appsGetKeyboardRectangle == tell)
+        return;
+    m_appsGetKeyboardRectangle = tell;
+    setMarathonKeyboardRectForClients(tell);
+    emit appsGetKeyboardRectangleChanged();
+}
+
 void InputContext::setInputMode(const QString &mode) {
     setInputModeInternal(mode);
 }
@@ -142,7 +169,7 @@ void InputContext::setPredictionsEnabled(bool enabled) {
 }
 
 bool InputContext::shouldAutoCapitalize() const {
-    if (!m_autoCapitalizeEnabled) {
+    if (!m_autoCapitalizeEnabled || m_prefersLowercase) {
         return false;
     }
     return !(m_inputMode == "email" || m_inputMode == "url" || m_inputMode == "number" ||
@@ -175,11 +202,13 @@ void InputContext::insertText(const QString &text) {
     if (text.isEmpty())
         return;
     sendCommit(text);
+    marathon::eink::key();
     emit textInserted(text);
 }
 
 void InputContext::handleBackspace() {
     sendKey(Qt::Key_Backspace, 14 + 8, 0xff08 /* XKB_KEY_BackSpace */);
+    marathon::eink::key();
     emit backspacePressed();
 }
 
@@ -187,6 +216,7 @@ void InputContext::handleBackspace() {
 // commit of "\r", which GTK inserts instead of activating the field.
 void InputContext::handleEnter() {
     sendKey(Qt::Key_Return, 28 + 8, 0xff0d /* XKB_KEY_Return */);
+    marathon::eink::key();
     emit enterPressed();
 }
 
@@ -217,6 +247,27 @@ bool InputContext::replaceTextBeforeCursor(const QString &before, const QString 
         return false;
     sendCommit(text, -int(before.size()), int(before.size()));
     return true;
+}
+
+QString InputContext::wordsBeforeCursor(int count) const {
+    const QString before = textBeforeCursor();
+    qsizetype     at     = before.size();
+    for (int word = 0; word < count && at > 0; ++word) {
+        while (at > 0 && before.at(at - 1).isSpace())
+            --at;
+        if (at > 0 && !before.at(at - 1).isLetterOrNumber()) {
+            while (at > 0 && !before.at(at - 1).isLetterOrNumber() && !before.at(at - 1).isSpace())
+                --at;
+        } else {
+            while (at > 0 && (before.at(at - 1).isLetterOrNumber() || before.at(at - 1) == u'\''))
+                --at;
+        }
+    }
+    return before.mid(at);
+}
+
+bool InputContext::deleteBeforeCursor(const QString &text) {
+    return replaceTextBeforeCursor(text, QString());
 }
 
 // The current word must also start at a word boundary in the field.
@@ -254,8 +305,9 @@ bool InputContext::atSentenceStart() const {
     QInputMethodQueryEvent query(Qt::ImTextBeforeCursor);
     QGuiApplication::sendEvent(focus, &query);
     const QVariant value = query.value(Qt::ImTextBeforeCursor);
+    // A field that hasn't said: as at its start.
     if (!value.isValid())
-        return false;
+        return true;
     const QString before = value.toString().trimmed();
     return before.isEmpty() || QStringView(u".!?").contains(before.back());
 }
@@ -275,6 +327,10 @@ QString InputContext::getCurrentWord() const {
     return value.toString();
 }
 
+// What a terminal asks for (marathon-app-runner's terminalrenderer.cpp).
+static constexpr Qt::InputMethodHints kTerminalHints =
+    Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase | Qt::ImhPreferLatin;
+
 void InputContext::detectInputMode() {
     if (!m_inputMethod) {
         setInputModeInternal("text");
@@ -283,6 +339,10 @@ void InputContext::detectInputMode() {
 
     const QVariant             hintValue = QInputMethod::queryFocusObject(Qt::ImHints, QVariant());
     const Qt::InputMethodHints hints     = static_cast<Qt::InputMethodHints>(hintValue.toInt());
+    if (hints.testFlag(Qt::ImhPreferLowercase) != m_prefersLowercase) {
+        m_prefersLowercase = !m_prefersLowercase;
+        emit inputModeChanged();
+    }
     if (hints & Qt::ImhEmailCharactersOnly) {
         setInputModeInternal("email");
     } else if (hints & Qt::ImhUrlCharactersOnly) {
@@ -293,6 +353,8 @@ void InputContext::detectInputMode() {
         setInputModeInternal("number");
     } else if (hints & Qt::ImhDialableCharactersOnly) {
         setInputModeInternal("phone");
+    } else if ((hints & kTerminalHints) == kTerminalHints) {
+        setInputModeInternal("terminal");
     } else {
         setInputModeInternal("text");
     }

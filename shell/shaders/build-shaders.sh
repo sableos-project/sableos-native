@@ -9,6 +9,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 qsb=${QSB:-qsb}
 "$qsb" -b --glsl "100 es,120,150" -o "$here/windowcorner.vert.qsb" "$here/windowcorner.vert"
 "$qsb" --glsl "100 es,120,150" -o "$here/windowcorner.frag.qsb" "$here/windowcorner.frag"
-"$qsb" --glsl "100 es,120,150" -o "$here/glassplatter.frag.qsb" "$here/glassplatter.frag"
 "$qsb" -b --glsl "100 es,120,150" -o "$here/nightlight.vert.qsb" "$here/nightlight.vert"
 "$qsb" --glsl "100 es,120,150" -o "$here/nightlight.frag.qsb" "$here/nightlight.frag"
+"$qsb" --glsl "100 es,120,150" -o "$here/eink.frag.qsb" "$here/eink.frag"
+"$qsb" --glsl "100 es,120,150" -o "$here/frostdown.frag.qsb" "$here/frostdown.frag"
+"$qsb" --glsl "100 es,120,150" -o "$here/frostup.frag.qsb" "$here/frostup.frag"
+"$qsb" --glsl "100 es,120,150" -o "$here/frost.vert.qsb" "$here/frost.vert"
+"$qsb" --glsl "100 es,120,150" -o "$here/frost.frag.qsb" "$here/frost.frag"

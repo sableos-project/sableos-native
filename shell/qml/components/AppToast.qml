@@ -38,13 +38,13 @@ Item {
 
         objectName: "appToast"
         anchors.horizontalCenter: parent.horizontalCenter
-        y: (appToast.shown ? parent.height - Constants.navBarHeight - Silica.Theme.paddingLarge - height : parent.height) + appToast.dragOffset
+        y: (appToast.shown ? parent.height - Constants.safeAreaBottom - Silica.Theme.paddingLarge - height : parent.height) + appToast.dragOffset
         width: Math.min(toastRow.implicitWidth + Silica.Theme.paddingLarge * 2, parent.width - Silica.Theme.horizontalPageMargin * 2)
         height: Math.max(Silica.Theme.itemSizeSmall, toastRow.implicitHeight + Silica.Theme.paddingMedium * 2)
         radius: Silica.Theme.paddingMedium
-        color: Silica.Theme.rgba("black", 0.85)
+        color: MColors.badge
         border.width: 1
-        border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.1)
+        border.color: Silica.Theme.rgba(Silica.Theme.primaryColor, MColors.badgeEdgeOpacity)
         visible: appToast.shown || hideTimer.running
 
         Row {
@@ -101,7 +101,7 @@ Item {
             enabled: !swipeArea.pressed
 
             NumberAnimation {
-                duration: MMotion.moderate
+                duration: MMotion.ms(MMotion.moderate)
                 easing.type: Easing.Bezier
                 easing.bezierCurve: MMotion.easingDecelerateCurve
             }

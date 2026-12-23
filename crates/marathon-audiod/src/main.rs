@@ -123,6 +123,24 @@ impl Audio {
         lock(&self.snapshot).speakerphone
     }
 
+    /// `(pid, app)` of every stream recording.
+    #[zbus(property)]
+    fn recording(&self) -> Vec<(u32, String)> {
+        lock(&self.snapshot).recording.clone()
+    }
+
+    /// `(pid, app)` of every stream capturing video from a camera.
+    #[zbus(property)]
+    fn filming(&self) -> Vec<(u32, String)> {
+        lock(&self.snapshot).filming.clone()
+    }
+
+    /// "wired" or "bluetooth" while the default sink is headphones, else "".
+    #[zbus(property)]
+    fn output(&self) -> String {
+        lock(&self.snapshot).output.to_owned()
+    }
+
     async fn set_volume(&self, volume: f64) -> fdo::Result<()> {
         self.request(Op::Volume(Direction::Output, level(volume)?))
             .await
@@ -197,20 +215,56 @@ fn emit(conn: &zbus::Connection, old: &Snapshot, new: &Snapshot) -> zbus::Result
     if old.speakerphone != new.speakerphone {
         zbus::block_on(audio.speakerphone_changed(e))?;
     }
+    if old.output != new.output {
+        zbus::block_on(audio.output_changed(e))?;
+    }
+    if old.recording != new.recording {
+        zbus::block_on(audio.recording_changed(e))?;
+    }
+    if old.filming != new.filming {
+        zbus::block_on(audio.filming_changed(e))?;
+    }
     Ok(())
 }
 
-/// Publishes the latest snapshot of each burst.
-fn publisher(
-    conn: &zbus::Connection,
-    shared: &Mutex<Snapshot>,
-    snapshots: &mpsc::Receiver<Snapshot>,
-) {
+/// Signals the latest snapshot of each burst.
+fn publisher(conn: &zbus::Connection, snapshots: &mpsc::Receiver<Snapshot>) {
+    let mut old = Snapshot::default();
     while let Ok(first) = snapshots.recv() {
         let new = snapshots.try_iter().last().unwrap_or(first);
-        let old = std::mem::replace(&mut *lock(shared), new.clone());
         if let Err(e) = emit(conn, &old, &new) {
             log(&format!("emitting PropertiesChanged: {e}"));
+        }
+        // Headphones gone and the speaker taking over: what played into
+        // them pauses rather than play out loud, as on Android and iOS.
+        if !old.output.is_empty() && new.output.is_empty() {
+            pause_players(conn);
+        }
+        old = new;
+    }
+}
+
+/// Pauses every MPRIS player on the session bus, waiting for none: a
+/// frozen app takes its Pause when it thaws.
+fn pause_players(conn: &zbus::Connection) {
+    let names = zbus::block_on(async { zbus::fdo::DBusProxy::new(conn).await?.list_names().await });
+    let names = match names {
+        Ok(names) => names,
+        Err(e) => return log(&format!("listing media players: {e}")),
+    };
+    for name in names
+        .iter()
+        .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
+    {
+        let paused = zbus::Message::method_call("/org/mpris/MediaPlayer2", "Pause")
+            .destination(name.as_str())
+            .interface("org.mpris.MediaPlayer2.Player")
+            .with_flags(zbus::message::Flags::NO_REPLY_EXPECTED)
+            .build(&())
+            .and_then(|m| zbus::block_on(conn.send(&m)));
+        match paused {
+            Ok(()) => log(&format!("headphones gone: paused {name}")),
+            Err(e) => log(&format!("pausing {name}: {e}")),
         }
     }
 }
@@ -238,14 +292,16 @@ fn main() -> ExitCode {
     let (snapshots, published) = mpsc::channel();
     {
         let conn = conn.clone();
-        thread::spawn(move || publisher(&conn, &snapshot, &published));
+        thread::spawn(move || publisher(&conn, &published));
     }
 
     // The name is taken once the graph is known, so the first GetAll after
-    // activation sees the real levels.
-    let result = pw::run(
+    // activation sees the real levels, stored here rather than by the
+    // publisher thread.
+    let Err(e) = pw::run(
         incoming,
         move |s| {
+            *lock(&snapshot) = s.clone();
             snapshots.send(s).ok();
         },
         move || {
@@ -255,12 +311,6 @@ fn main() -> ExitCode {
             }
         },
     );
-    match result {
-        // The connection to PipeWire went away; systemd restarts us.
-        Ok(()) => ExitCode::FAILURE,
-        Err(e) => {
-            log(&format!("PipeWire: {e}"));
-            ExitCode::FAILURE
-        }
-    }
+    log(&format!("PipeWire: {e}"));
+    ExitCode::FAILURE
 }

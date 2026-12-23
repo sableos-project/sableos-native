@@ -8,30 +8,34 @@
 # scripts/qemu/lib/build-deckard-apk.sh stages a local checkout.
 pkgname=deckard
 pkgver=0.1.0
-pkgrel=37
-_commit=77f55d6c44d70562f328f492ada0099a8e65954f
+pkgrel=71
+_commit=eb2fe99ed2e4dd7e9910bb61f0a2693f0912845e
 pkgdesc="Android notifications, media and system integration for Marathon"
 url="https://github.com/patrickjquinn/Marathon-Deckard"
 arch="aarch64 x86_64"
-license="GPL-3.0-or-later AND GPL-3.0-only"
+# custom: Google's proprietary Widevine APEX (Marathon-Deckard docs/widevine.md).
+license="GPL-3.0-or-later AND GPL-3.0-only AND custom"
 # deckard-containerd runs lxc-*, dnsmasq, iptables, modprobe (kmod) and
 # iproute2's ip (its bridge; busybox ip has no link add);
 # deckard-boot-evidence runs ss and nsenter; deckard-migrate runs
 # marathon-shell-bin --rename-app-ids.
+# deckard-overlay-sync links libxkbcommon (the keyboard's Android keymap).
 # deckard-camera links GStreamer; a camera device's package brings libcamerasrc.
-depends="lxc dnsmasq iptables kmod iproute2 util-linux-misc libgcc gstreamer gst-plugins-base marathon-shell>=1.0.0-r492"
+# From Marathon-Deckard 0e012082, DeckardSystem and DeckardHome are signed with
+# Marathon's platform key: they need the release-key images.
+depends="!deckard-images<23.2.20261101-r2 lxc dnsmasq iptables kmod iproute2 util-linux-misc libgcc libxkbcommon gstreamer gst-plugins-base marathon-shell>=1.0.0-r492"
 # The overlay carries Android ELF files (the patched composer HAL) that link
 # Android's libc++, so the Rust binaries' libgcc_s is listed above instead.
 # Cargo strips the binaries; abuild's strip would rewrite them after package()
 # and break the build manifest's digests.
 options="!tracedeps !strip net"
-makedepends="cargo unzip gstreamer-dev gst-plugins-base-dev"
+makedepends="cargo unzip libxkbcommon-dev gstreamer-dev gst-plugins-base-dev python3 e2fsprogs-extra"
 checkdepends="dbus"
 install="$pkgname.post-install $pkgname.post-upgrade"
 # microG's signed releases, unchanged (Marathon-Deckard docs/microg.md).
-_microg=v0.3.17.252432
-_gms=com.google.android.gms-252432034.apk
-_vending=com.android.vending-84022634.apk
+_microg=v0.3.18.252432
+_gms=com.google.android.gms-252432036.apk
+_vending=com.android.vending-84022636.apk
 # F-Droid, its Privileged Extension and Aurora Store from f-droid.org, unchanged
 # (Marathon-Deckard docs/fdroid.md).
 _fdroid=org.fdroid.fdroid_1023052.apk
@@ -58,7 +62,8 @@ prepare() {
 	[ -f host/deckard-container/Cargo.toml ] &&
 	[ -f host/deckard-host-tools/src/migrate.rs ] &&
 	[ -f host/deckard-bridge/Cargo.toml ] &&
-	[ -f host/deckard-camera/Cargo.toml ] ||
+	[ -f host/deckard-camera/Cargo.toml ] &&
+	[ -f host/deckard-sensors/Cargo.toml ] ||
 		die "pin a Deckard commit containing the native host tools"
 }
 
@@ -68,18 +73,30 @@ build() {
 	cargo build --release --locked -p deckard-host-tools \
 		-p deckard-fonts-sync -p deckard-overlay-sync \
 		-p deckard-runtime -p deckard-launch -p deckard-container \
-		-p deckard-bridge -p deckard-camera
+		-p deckard-bridge -p deckard-camera -p deckard-sensors
 }
 
 check() {
 	export CARGO_TARGET_DIR="$builddir/target"
 	export RUSTFLAGS="-C target-feature=-crt-static"
-	dbus-run-session -- env DECKARD_BRIDGE_PRIVATE_BUS=1 \
-		DECKARD_RUNTIME_PRIVATE_BUS=1 DECKARD_IME_PRIVATE_BUS=1 \
-		cargo test --release --locked -p deckard-host-tools -p deckard-fonts-sync \
+	# The bus tests own names on a private session bus. Where the build
+	# container's D-Bus refuses that (AccessDenied), they skip, as they
+	# do without DECKARD_*_PRIVATE_BUS.
+	set -- dbus-run-session -- env DECKARD_BRIDGE_PRIVATE_BUS=1 \
+		DECKARD_RUNTIME_PRIVATE_BUS=1 DECKARD_IME_PRIVATE_BUS=1
+	if ! dbus-run-session -- dbus-send --session --print-reply \
+		--dest=org.freedesktop.DBus /org/freedesktop/DBus \
+		org.freedesktop.DBus.RequestName string:org.marathonos.DeckardCheck \
+		uint32:4 >/dev/null 2>&1; then
+		warning "no private D-Bus session bus here: Deckard's bus tests are skipped"
+		set --
+		dbus-run-session -- true 2>/dev/null && set -- dbus-run-session --
+	fi
+	"$@" cargo test --release --locked -p deckard-host-tools -p deckard-fonts-sync \
 		-p deckard-overlay-sync -p deckard-runtime -p deckard-launch \
 		-p deckard-container -p deckard-bridge -p deckard-core \
-		-p deckard-mpris -p deckard-packages -p deckard-camera
+		-p deckard-mpris -p deckard-packages -p deckard-camera \
+		-p deckard-sensors
 }
 
 package() {
@@ -93,10 +110,18 @@ package() {
 	install -Dm644 $p/deckard-bridge.service.json \
 		"$pkgdir"/usr/share/marathon-shell/services/deckard-bridge.service.json
 	install -Dm755 target/release/deckard-camera "$pkgdir"/usr/libexec/deckard-camera
+	install -Dm644 $p/deckard-camera.service.json \
+		"$pkgdir"/usr/share/marathon-shell/services/deckard-camera.service.json
 	install -Dm644 $p/deckard-camera.service \
 		"$pkgdir"/usr/lib/systemd/user/deckard-camera.service
 	ln -s ../deckard-camera.service \
 		"$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/deckard-camera.service
+	# Android's sensors: the HAL in the overlay reads them from this.
+	install -Dm755 target/release/deckard-sensors "$pkgdir"/usr/libexec/deckard-sensors
+	install -Dm644 $p/deckard-sensors.service \
+		"$pkgdir"/usr/lib/systemd/user/deckard-sensors.service
+	ln -s ../deckard-sensors.service \
+		"$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/deckard-sensors.service
 	install -Dm755 target/release/deckard-overlay-sync \
 		"$pkgdir"/usr/libexec/deckard-overlay-sync
 	install -Dm755 target/release/deckard-open-apk "$pkgdir"/usr/libexec/deckard-open-apk
@@ -120,6 +145,15 @@ package() {
 		"$pkgdir"/usr/libexec/deckard-containerd
 	install -Dm644 $p/deckard-container.service \
 		"$pkgdir"/usr/lib/systemd/system/deckard-container.service
+	if [ -f $p/deckard-dexopt.timer ]; then
+		install -Dm644 $p/deckard-dexopt.service \
+			"$pkgdir"/usr/lib/systemd/system/deckard-dexopt.service
+		install -Dm644 $p/deckard-dexopt.timer \
+			"$pkgdir"/usr/lib/systemd/system/deckard-dexopt.timer
+		install -d "$pkgdir"/usr/lib/systemd/system/timers.target.wants
+		ln -s ../deckard-dexopt.timer \
+			"$pkgdir"/usr/lib/systemd/system/timers.target.wants/deckard-dexopt.timer
+	fi
 	local bus=org.marathonos.Deckard.Container
 	install -Dm644 $p/$bus.service "$pkgdir"/usr/share/dbus-1/system-services/$bus.service
 	install -Dm644 $p/$bus.conf "$pkgdir"/usr/share/dbus-1/system.d/$bus.conf
@@ -151,7 +185,16 @@ package() {
 	[ ! -x image/fdroid/install.sh ] ||
 		image/fdroid/install.sh "$srcdir/$_fdroid" "$srcdir/$_privext" \
 			"$srcdir/$_aurora" "$pkgdir"/usr/share/deckard/overlay $_abi
+	# Google's Widevine L3 APEX from the Android 16 arm64 emulator image,
+	# cached with the downloads (Marathon-Deckard docs/widevine.md).
+	if [ "$CARCH" = aarch64 ] && [ -x image/widevine/install.sh ]; then
+		python3 -I image/widevine/fetch.py "$SRCDEST/deckard-widevine" "$srcdir/widevine.apex"
+		image/widevine/install.sh "$srcdir/widevine.apex" "$pkgdir"/usr/share/deckard/overlay
+	fi
 	chmod -R u=rwX,go=rX "$pkgdir"/usr/share/deckard/overlay
+	# Marathon's combined SELinux policy, loaded only with selinux = permissive
+	# in deckard.cfg (Marathon-Deckard docs/selinux.md).
+	install -Dm644 image/sepolicy/sepolicy "$pkgdir"/usr/share/deckard/sepolicy
 	[ ! -f image/whiteouts ] ||
 		install -Dm644 image/whiteouts "$pkgdir"/usr/share/deckard/whiteouts
 	[ ! -f image/deckard.prop ] ||
@@ -169,8 +212,8 @@ package() {
 
 sha512sums="
 SKIP  deckard-$_commit.tar.gz
-0b2f77e87aea3f97e0958f8d02b2d0859ad413347181eee3e45949cf1fb23b8eadc3654472ef802030a15707b85245b22af6d74ebb85667a960d707fea223e27  com.google.android.gms-252432034.apk
-8a0297a6e2ee648f456480309c41b84ead67ffb2a28ac907e764077012d28f5826a7994f9a39e4202b1b7382030bd7cd45d6368930faa84773f0b4695f9c7af6  com.android.vending-84022634.apk
+2bf298482faedf77c7310dcc51fea62d152fa706d376b4c9f7405a4231e0e96085cf2da058d3c4bb9ee2bd430344cfe441563b534547cd6a707ee11f87123944  com.google.android.gms-252432036.apk
+2b87c6688725ea8ed2e4d1bf6bac097b3ce1aa5adb843221a02df7b64a3d8b3b0a9fc076629625f053b59136a9c2950b2d7344204ad755459df8659863659978  com.android.vending-84022636.apk
 a57b0952c4a3a1573bd9837998c5941d1a820ae9bae5fe4e0e6f24ff2f95c91e083a08b5b26619329f6099ad796a1e06692fad1d3b73bb534da0f71eafe88792  org.fdroid.fdroid_1023052.apk
 1d57c4927f5e88f9480f51132dc29ca366a06021c805c30e85fb53d7c577e2e4f3ceb507e3dabecf9ed4360eea02d1b9dcd8f83ad199b11aec7d06e0411c4929  org.fdroid.fdroid.privileged_2140.apk
 0511962ae1474c804805c06b78a614d5aa62a977625f178a06aedcb651ff8162e62c2ec4715e70303836be7e6b4dc048d541e9511804f1b4272171b8e5b24b4b  com.aurora.store_76.apk

@@ -5,18 +5,39 @@ QtObject {
     property string timeZone: "Europe/London"
     property string wallpaperPath: "file:///wallpapers/slate-aurora.svg"
     property string timeFormat: "24h"
+    property string units: "auto"
     property string assistKeyPress: "camera"
+    property var speedKeys: ({
+            "c": "camera",
+            "s": "settings"
+        })
+    property var keyRemaps: ({})
+    property bool keyCapture: false
     property string assistKeyHold: "pilot-voice"
+    property bool pilotEnabled: true
+    property string privacySwitch: "microphone,camera,location"
+    property bool nfcEnabled: true
     property string trackpadMode: "gesture"
+    property bool trackpadNaturalScroll: true
+    property int trackpadSpeed: 3
+    property bool trackpadAndroidArrows: false
+    property bool showNavigationBar: true
     property var hiddenApps: []
     property int appGridColumns: 0
     property bool dndEnabled: false
     property bool reduceMotion: false
     property real userScaleFactor: 1
+    property real defaultUserScaleFactor: 1
     property int screenTimeout: 60000
+    property bool nightshadeEnabled: false
+    property int nightshadeFrom: 1320
+    property int nightshadeTo: 420
+    property var nightshadeItems: ["clock", "battery", "weather", "notifications"]
+    property string nightshadeTint: "red"
     property string ringtone: "/sounds/ring_classic.wav"
     property string notificationSound: "/sounds/chime.wav"
     property string alarmSound: "/sounds/alarm_dawn.wav"
+    property string timerSound: "/sounds/timer_hourglass.ogg"
     property real ringtoneVolume: 0.8
     property real notificationVolume: 0.7
     property real alarmVolume: 0.9
@@ -37,24 +58,35 @@ QtObject {
     property var unthemedApps: []
 
     signal dateTimeChangeFailed(string reason)
+    signal keyCaptured(int code)
 
     function setSystemTime(ms) {
         systemTimes = systemTimes.concat([ms]);
     }
 
     function reset() {
+        showNavigationBar = true;
+        pilotEnabled = true;
         timeZone = "Europe/London";
         wallpaperPath = "file:///wallpapers/slate-aurora.svg";
         timeFormat = "24h";
+        units = "auto";
         hiddenApps = [];
         appGridColumns = 0;
         dndEnabled = false;
         reduceMotion = false;
         userScaleFactor = 1;
+        defaultUserScaleFactor = 1;
         screenTimeout = 60000;
+        nightshadeEnabled = false;
+        nightshadeFrom = 1320;
+        nightshadeTo = 420;
+        nightshadeItems = ["clock", "battery", "weather", "notifications"];
+        nightshadeTint = "red";
         ringtone = "/sounds/ring_classic.wav";
         notificationSound = "/sounds/chime.wav";
         alarmSound = "/sounds/alarm_dawn.wav";
+        timerSound = "/sounds/timer_hourglass.ogg";
         ringtoneVolume = 0.8;
         notificationVolume = 0.7;
         alarmVolume = 0.9;
@@ -83,8 +115,11 @@ QtObject {
     function availableAlarmSounds() {
         return ["/sounds/alarm_dawn.wav", "/sounds/alarm_bell.wav"];
     }
+    function availableTimerSounds() {
+        return ["/sounds/timer_hourglass.ogg", "/sounds/timer_finish.ogg"];
+    }
     function formatSoundName(path) {
-        const base = String(path).split("/").pop().replace(/\.[a-z0-9]+$/, "").replace("alarm_", "").replace("ring_", "");
+        const base = String(path).split("/").pop().replace(/\.[a-z0-9]+$/, "").replace("alarm_", "").replace("ring_", "").replace("timer_", "");
         return base.charAt(0).toUpperCase() + base.slice(1);
     }
 }

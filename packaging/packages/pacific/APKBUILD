@@ -1,26 +1,31 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
-# Pacific, Shipwright's Keel web browser (shoal/pacific), as Marathon's
-# browser: the app (Rust + CXX-Qt), its Silica QML and the Qt Quick WPE view
-# (Shipwright.Pacific.WebView), over the wpewebkit aport. Built from a
-# Shipwright commit like keel-silica; scripts/qemu/lib/build-pacific-apk.sh
-# stages a local checkout. Sailfish-only pieces (Sailjail, libhybris, the
-# Atlantic engine) are left out; pacific-env gives the engine its environment.
+# Pacific, Marathon's web browser (apps/pacific), hosted by
+# marathon-app-runner: its Silica QML in /usr/share/marathon-apps, the Rust
+# QML plugin Shipwright.Pacific (CXX-Qt) and the Qt Quick WPE view
+# Shipwright.Pacific.WebView, over the wpewebkit aport. The manifest's
+# environment and webEngine give the engine its settings and sandbox.
+# scripts/qemu/lib/build-pacific-apk.sh stages this repository's tree as the
+# source tarball, so the URL below is fetched only by a standalone abuild,
+# and it follows a branch.
 pkgname=pacific
 pkgver=0.1.0
-pkgrel=9
-_commit=7a6c40a883d1cccdb74f258a0862b08da635c14c
+pkgrel=20
 pkgdesc="Pacific web browser for Marathon"
-url="https://github.com/patrickjquinn/shipwright-open"
+url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="aarch64 x86_64"
-license="LicenseRef-Shipwright-Proprietary AND LGPL-2.1-or-later"
+license="Apache-2.0 AND LGPL-2.1-or-later AND MPL-2.0"
 depends="
+	bubblewrap
 	keel-silica
-	marathon-shell>=1.0.0-r493
+	marathon-shell>=1.0.0-r530
+	$pkgname-webview=$pkgver-r$pkgrel
 	qt6-qtdeclarative
 	qt6-qtpositioning
 	wpewebkit>=2.54.0-r1
+	xdg-dbus-proxy
 	"
 makedepends="
+	bash
 	cargo
 	clang
 	cmake
@@ -39,17 +44,14 @@ makedepends="
 	wayland-dev
 	wpewebkit-dev
 	"
-source="$pkgname-$_commit.tar.gz::https://github.com/patrickjquinn/shipwright-open/archive/$_commit.tar.gz
-	engine-symbols-on-musl.patch
-	pacific-env
-	shipwright-pacific.desktop
-	org.shipwright.pacific.ui.service
-	"
-builddir="$srcdir/shipwright-open-$_commit"
+source="$pkgname-$pkgver.tar.gz::https://github.com/patrickjquinn/Marathon-Shell/archive/main.tar.gz"
+builddir="$srcdir/Marathon-Shell-main"
+subpackages="$pkgname-webview:webview"
 options="!check net"
 
 build() {
-	cmake -S shoal/pacific/webview -B build-webview -G Ninja \
+	local p=apps/pacific
+	cmake -S $p/webview -B build-webview -G Ninja \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_INSTALL_PREFIX=/usr \
 		-DCMAKE_INSTALL_LIBDIR=lib \
@@ -60,49 +62,67 @@ build() {
 
 	export CARGO_TARGET_DIR="$builddir/target"
 	export QMAKE=/usr/lib/qt6/bin/qmake
-	export KEEL_SAILFISHAPP_INCLUDEDIR=/usr/include/keel/sailfishapp
-	export KEEL_SAILFISHAPP_LIBDIR=/usr/lib
-	cargo build --release --locked --manifest-path shoal/pacific/app/Cargo.toml
+	# The web view's types, so more of the UI compiles to C++.
+	export PACIFIC_WEBVIEW_QML_DIR="$builddir/build-webview/qml"
+	cargo build --release --locked --manifest-path $p/app/Cargo.toml
 
 	# Adblock resources and filter lists, pinned in core/data/versions.env:
 	# blocking works offline from the first start.
-	PACIFIC_SKIP_APP=1 bash shoal/pacific/rpm/prebuild.sh
+	bash $p/fetch-data.sh "$builddir/data"
 }
 
 package() {
 	local app=shipwright-pacific
+	local p=apps/pacific
 	local out="$builddir/target/release"
-	local actions="$out/keel-actions/org.shipwright.pacific"
+	local actions="$out/keel-actions/org.marathonos.$app"
+	local appdir="$pkgdir/usr/share/marathon-apps/$app"
+	local module="$pkgdir/usr/lib/qt6/qml/Shipwright/Pacific"
 
 	DESTDIR="$pkgdir" cmake --install build-webview
 
-	install -Dm755 "$out/libshipwright_pacific.so" "$pkgdir/usr/bin/$app"
-	install -Dm755 "$srcdir/pacific-env" "$pkgdir/usr/libexec/pacific/pacific-env"
-	install -d "$pkgdir/usr/share/$app"
-	cp -r shoal/pacific/ui/qml "$pkgdir/usr/share/$app/qml"
+	# The plugin by the name CXX-Qt's qmldir gives it.
+	install -Dm755 "$out/libshipwright_pacific.so" "$module/libShipwright_Pacific.so"
+	install -m644 "$builddir/target/cxxqt/qml_modules/Shipwright/Pacific/qmldir" \
+		"$builddir/target/cxxqt/qml_modules/Shipwright/Pacific/plugin.qmltypes" "$module/"
+
+	install -Dm644 $p/manifest.json "$appdir/manifest.json"
+	install -Dm644 $p/icons/$app.svg "$appdir/icons/$app.svg"
+	install -d "$appdir/ui"
+	cp -r $p/ui/qml "$appdir/ui/qml"
+	install -Dm755 $p/$app "$pkgdir/usr/bin/$app"
+
 	local d
 	for d in autoconsent adblock filter-lists; do
 		install -d "$pkgdir/usr/share/$app/$d"
-		install -m644 shoal/pacific/rpm/data/$d/* "$pkgdir/usr/share/$app/$d/"
+		install -m644 "$builddir"/data/$d/* "$pkgdir/usr/share/$app/$d/"
 	done
 
-	install -Dm644 "$srcdir/$app.desktop" "$pkgdir/usr/share/applications/$app.desktop"
-	install -Dm644 "$srcdir/org.shipwright.pacific.ui.service" \
+	install -Dm644 $p/$app.desktop "$pkgdir/usr/share/applications/$app.desktop"
+	install -Dm644 $p/org.shipwright.pacific.ui.service \
 		"$pkgdir/usr/share/dbus-1/services/org.shipwright.pacific.ui.service"
 	local s
 	for s in 86 108 128 172; do
-		install -Dm644 icons/hicolor/${s}x$s/apps/$app.png \
+		install -Dm644 $p/icons/${s}x$s/$app.png \
 			"$pkgdir/usr/share/icons/hicolor/${s}x$s/apps/$app.png"
 	done
 
-	install -Dm644 "$actions/actions.json" \
-		"$pkgdir/usr/share/keel/actions/org.shipwright.pacific.json"
-	install -Dm644 "$actions/org.shipwright.pacific.actions.xml" \
-		"$pkgdir/usr/share/dbus-1/interfaces/org.shipwright.pacific.actions.xml"
-	sed -e '/^#/d' -e "s|^Exec=.*|Exec=/usr/libexec/marathon-activate $app org.shipwright.pacific|" \
-		"$actions/org.shipwright.pacific.service" > "$pkgdir/usr/share/dbus-1/services/org.shipwright.pacific.service"
+	local keel=org.marathonos.$app
+	install -Dm644 "$actions/actions.json" "$pkgdir/usr/share/keel/actions/$keel.json"
+	install -Dm644 "$actions/$keel.actions.xml" \
+		"$pkgdir/usr/share/dbus-1/interfaces/$keel.actions.xml"
+	install -d "$pkgdir/usr/share/dbus-1/services"
+	sed -e "s|@KEEL_APP@|$app|g" -e "s|@MARATHON_ACTIVATE@|/usr/libexec/marathon-activate|" \
+		apps/keel-actions.service.in > "$pkgdir/usr/share/dbus-1/services/$keel.service"
+}
+
+# The WPE view alone, for Marathon's Mail and Maps.
+webview() {
+	pkgdesc="Pacific's WPE WebKit view for Qt Quick (Shipwright.Pacific.WebView)"
+	depends="qt6-qtdeclarative qt6-qtpositioning wpewebkit>=2.54.0-r1"
+	amove usr/lib/qt6/qml/Shipwright/Pacific/WebView usr/lib/shipwright-pacific-webview
 }
 
 sha512sums="
-SKIP  pacific-$_commit.tar.gz
+SKIP  pacific-0.1.0.tar.gz
 "

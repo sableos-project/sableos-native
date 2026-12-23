@@ -7,6 +7,7 @@
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import Shipwright.Reef 1.0
 import "pages"
 import "actions"
@@ -24,6 +25,14 @@ ApplicationWindow {
     }
     cover: Qt.resolvedUrl("cover/CoverPage.qml")
     allowedOrientations: defaultAllowedOrientations
+
+    // The system back gesture reaches a Keel-hosted app as Escape. On the
+    // first page nothing changes, and the shell leaves Reef.
+    Shortcut {
+        sequence: "Escape"
+        enabled: app.pageStack.depth > 1
+        onActivated: app.pageStack.pop()
+    }
 
     // Keel Actions for Pilot and other MCP clients (actions/ReefActions.qml).
     ReefActions {

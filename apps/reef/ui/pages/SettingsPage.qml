@@ -6,6 +6,7 @@
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
 import Shipwright.Reef 1.0
 import "../components/Texts.js" as Texts
 
@@ -133,7 +134,7 @@ Page {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
                 wrapMode: Text.Wrap
-                color: Theme.secondaryHighlightColor
+                color: Theme.secondaryColor
                 font.pixelSize: Theme.fontSizeExtraSmall
                 text: qsTr("Used only to renew subscriptions and check for refunds. One-off licences work offline.")
             }
@@ -152,7 +153,10 @@ Page {
         automaticCheck: false
         text: modelData.text
         description: modelData.description
-        checked: (Reef.revision, Reef.handlerSetting(modelData.key))
+        checked: {
+            void Reef.revision;
+            return Reef.handlerSetting(modelData.key);
+        }
         onClicked: Reef.setHandlerSetting(modelData.key, !checked)
     }
 }

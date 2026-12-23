@@ -3,6 +3,9 @@
 How Marathon supports many devices from one shell binary and one image
 pipeline, and the exact checklist for adding a new one.
 
+The layers every device takes from the base, its class and its
+capabilities are in [PORTING.md](PORTING.md).
+
 ## The principle
 
 **Device-specific hardware knowledge lives in per-device manifests and
@@ -39,8 +42,7 @@ tools/devices/devices.py              checker and generator
 pipeline keys on and `DEVICE_ID` in its profile. The overlay is
 `device-<id>-marathon`. A manifest records the device's status (`primary`,
 `working`, `bring-up`, `dormant`), build target, wrapper and flash scripts,
-mkosi bootloader, boot method and loader offset, kernel (and any binary apks
-pinned by SHA-512), display (resolution, DPI, panel depth, quirks), input,
+mkosi bootloader, boot method and loader offset, kernel, display (resolution, DPI, panel depth, quirks), input,
 modem/GPS/sensors, firmware packages, and the `[profile]`
 keys its `device-profile.conf` ships. Comments in the TOML carry the reasons.
 
@@ -52,15 +54,13 @@ are left out of the conf and keep the shell's built-in default.
 ```
 python3 tools/devices/devices.py check                         # validate (Devices_Check ctest)
 python3 tools/devices/devices.py profile device-<id>-marathon  # print the generated conf
-python3 tools/devices/devices.py pins <target>                 # binary pins for a build target
 ```
 
 `scripts/qemu/lib/build-device-marathon-apk.sh` writes the generated
 `device-profile.conf` into the aport before `abuild` runs. The APKBUILD lists
 it in `source=` and keeps its sha512; the checker fails when that sum is stale,
 which is the reminder to bump the overlay's `pkgrel` (`build-image.sh` reuses a
-cached apk whose pkgver-pkgrel matches). `scripts/build-image.sh` downloads the
-target's `kernel.pins` and refuses any that fail their SHA-512.
+cached apk whose pkgver-pkgrel matches).
 
 Besides the schemas, `devices.py check` enforces:
 
@@ -110,6 +110,7 @@ location (for host testing).
 | `SURFACE_ALPHA` | `MARATHON_SURFACE_ALPHA` | `0` | 1 if the CRTC framebuffer has an alpha channel (ARGB); 0 for XRGB (i.MX8 LCDIF) |
 | `GPU_MSAA` | `MARATHON_LAYER_SAMPLES` | `0` | Max HW FBO sample count (0 = none) |
 | `GPU_RGBA16F` | `MARATHON_GPU_HDR` | `0` | HDR/RGBA16F capable |
+| `LIVE_BLUR` | `MARATHON_LIVE_BLUR` | `0` | Quick Settings and the Hub blur what is behind them live (`FrostedBackdrop`); `0` lays them on the precomputed ambience, for GPUs without the fill rate (etnaviv, lima) |
 | `PANEL_DITHER` | `MARATHON_PANEL_DITHER` | `1` | Overlay dither noise on the wallpaper; needed on 18 bpp panels, 0 on 24 bpp panels saves a full-screen blended layer |
 | `RENDER_NODE` | `MARATHON_RENDER_NODE` | `/dev/dri/renderD128` | DRM render node for dmabuf |
 | `CPU_GOVERNOR` | `MARATHON_CPU_GOVERNOR` | `ondemand` | Balanced-mode governor |
@@ -120,12 +121,21 @@ location (for host testing).
 | `NATIVE_SCALE` | `MARATHON_NATIVE_SCALE` | `0` | Wayland scale for native (GTK/Qt/Flatpak) apps at the default interface size; 0 = DPI/160. See `docs/NATIVE_APP_SCALE.md` |
 | `DOZE_DPMS` | `MARATHON_DOZE_DPMS` | `1` | Doze powers the display pipeline down (CRTC `ACTIVE=0`); `0` blanks the backlight only, for panels that don't recover from a stopped pixel stream (HyperPixel on RP1 DPI) |
 | `WIFI_POWERSAVE` | `MARATHON_WIFI_POWERSAVE` | `1` | Doze turns on Wi-Fi power save (`iw ... power_save on`); `0` leaves it off |
-| `SCREEN_TIMEOUT_MS` | `MARATHON_SCREEN_TIMEOUT_MS` | `300000` | Default idle screen-off timeout until the user picks one; `0` = never (devices whose power key is out of reach, like the HackberryPi) |
+| `WIFI_COUNTRY_FROM_TIMEZONE` | — | `0` | `1` = `marathon-wifi-country` sets the Wi-Fi regulatory country from the time zone (`zone.tab`) when a wiphy appears and when the zone changes. Only for a Wi-Fi driver known to take a country change: some vendor drivers hang the kernel on `iw reg set` |
+| `SCREEN_TIMEOUT_MS` | `MARATHON_SCREEN_TIMEOUT_MS` | `30000` | Default idle screen-off timeout until the user picks one; `0` = never (devices whose power key is out of reach, like the HackberryPi) |
+| `UI_SCALE` | `MARATHON_UI_SCALE` | `1` | The interface size a fresh install starts at, until the user picks one in setup or Settings (`userScaleFactor`); it multiplies the DPI's scale. Settings1 publishes it as `defaultUserScaleFactor`, which setup and Settings label "Default" |
+| `HAPTICS_STRENGTH` | `MARATHON_HAPTICS_STRENGTH` | `100` | The vibrator's strength, percent of full magnitude; `0` = off, and the shell reports no vibrator |
+| `EINK_IDLE_CLEAR_MS` | `MARATHON_EINK_IDLE_CLEAR_MS` | `4000` | E-paper: after a touch, a scroll or typing that drew something, the screen clears its ghosts once nothing has been touched or drawn for this long; `0` = never |
+| `HAPTICS_MAX_MS` | `MARATHON_HAPTICS_MAX_MS` | `0` | The longest a touch-feedback pulse (light, medium, heavy, tick) plays, in ms; `0` = no limit. Calls, alarms and patterns keep their lengths |
 | `WAKE_ON_KEY` | `MARATHON_WAKE_ON_KEY` | `0` | `1` = any key on a physical keyboard wakes a blanked screen (not delivered to apps, doesn't unlock); for keyboard handhelds whose power key is hard to reach |
-| `RUNNER_POOL` | `MARATHON_RUNNER_POOL` | `1` | Warm spare app runners (~150–220 MB RSS each). `1` keeps one, in the sandbox (with or without the media folders) most recent launches needed; `2` keeps one of each, so every Marathon app but the WebEngine ones starts warm; `0` none |
+| `RUNNER_POOL` | `MARATHON_RUNNER_POOL` | `1` | Warm spare app runners (~150–220 MB RSS each). `1` keeps one, in the sandbox (with or without the media folders) most recent launches needed; `2` keeps one of each, so every Marathon app but the WebKit ones starts warm; `0` none |
 | `PANEL_DEPTH` | `MARATHON_PANEL_DEPTH` | `8` | Bits per colour channel the panel shows; below 8 the shell dithers the whole frame (the HackberryPi's RP1 DPI is wired BGR666 and doesn't dither) |
 | `TOUCH_FILTER` | `MARATHON_TOUCH_FILTER` | `0` | The shell reads touchscreens with Qt's evdevtouch on its own thread (libinput ignores them, `71-marathon-touch.rules`) and applies each report as it comes, without Qt Quick's touch compression. `1` smooths them with evdevtouch's Kalman filter, one point a frame: even steps, about 60 ms more lag |
 | `TOUCH_PARAMS` | `MARATHON_TOUCH_PARAMS` | empty | Extra evdevtouch parameters for a panel whose touch axes don't match the display, colon-separated: `rotate=90\|180\|270`, `invertx`, `inverty`, `prediction=<ms>` |
+| `DISPLAY_TECHNOLOGY` | `MARATHON_DISPLAY_TECHNOLOGY` | `lcd` | `lcd` \| `oled` \| `epaper`; on `epaper` the shell always reduces motion |
+| `PANEL_ORIENTATION` | `MARATHON_PANEL_ORIENTATION` | `none` | `kms` = the compositor reads the DRM connector's `panel orientation` (which the panel driver sets from the DT `rotation`), turns the scene upright and advertises the matching `wl_output` transform; touch must report in the scanout's frame (DT `touchscreen-swapped-x-y` / `-inverted-*`). `none` ignores it |
+| `DISPLAY_CUTOUT` | `MARATHON_DISPLAY_CUTOUT` | unset | The camera cutout at the top of the panel, `x,y,width,height` in pixels of the upright screen (the Jolla Phone (2026): `310,0,414,66`). The status bar moves the clock left and the indicators right of it, and is at least as deep as it |
+| `FRONTLIGHT_WARM` | `MARATHON_FRONTLIGHT_WARM` | unset | A front light's warm LEDs, e.g. `/sys/class/leds/amber:frontlight`: the night light crossfades the white string (the backlight) into them by its warmth instead of tinting the frame. Needs group `video` write on the LED's `brightness` (`udev/70-marathon-shell.rules`, for LEDs named `*:frontlight`) |
 | `FORCE_DPI` | `MARATHON_FORCE_DPI` | unset | Read by marathon-shell-session; pins the shell's DPI and so its scale factor (= DPI/160) |
 
 A manifest's `[profile]` writes each key in lower case with TOML types
@@ -218,7 +228,14 @@ validated in isolation.
    RS9116 out-of-tree patch).
 4. **Partition/boot**: add a `mkosi.repart.<device>/` if the layout differs,
    and a `mkosi.finalize` branch + `build-image.py` disk-surgery branch if the
-   device needs raw-kernel boot composition.
+   device needs raw-kernel boot composition. An Android phone whose stock
+   bootloader chain-loads U-Boot (the Q25, the MP01) needs none of these: give
+   the manifest a `[boot.carrier]` (`name`, the board `dtb`) and
+   `bootloader = "none"`. The image is then the root alone, with its own
+   initramfs and the shared hook from `packaging/carrier/`, and
+   `scripts/carrier/carrier-userdata-image.sh` makes the `userdata` image: an
+   ESP from the root's `/boot` and the root as a file on a carrier partition,
+   booted by `<name>.rootfs_file=` (pipeline patch 0060).
 5. **Register selection**: ensure `mkosi-configure.py` recognises the device
    (bootloader type, kernel pin) and that its overlay `.apk` lands in
    `mkosi.packages/`.

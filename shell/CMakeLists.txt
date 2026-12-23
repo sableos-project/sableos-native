@@ -3,20 +3,28 @@ set(SOURCES
     src/diag/fpsmonitor.h
     src/diag/fpsmonitor.cpp
     src/components/svgimageprovider.h
+    src/components/wallpaperimageprovider.h
+    src/components/wallpaperimageprovider.cpp
     src/services/screenshotservicecpp.h
     src/services/screenshotservicecpp.cpp
     src/managers/marathoninputmethodengine.h
     src/managers/marathoninputmethodengine.cpp
+    src/managers/marathoninputcontext.h
     src/managers/marathoninputcontext.cpp
     src/services/inputboost.h
+    src/services/einkinput.h
     src/services/touchresampler.h
     src/services/touchresampler.cpp
     src/services/wakeonkeyfilter.h
     src/services/wakeonkeyfilter.cpp
     src/services/waketouchfilter.h
     src/services/waketouchfilter.cpp
+    src/services/sceneturn.h
+    src/services/sceneturn.cpp
     src/services/inputcontext.h
     src/services/inputcontext.cpp
+    src/services/homeunlock.h
+    src/services/homeunlock.cpp
     src/services/remotetextinput.h
     src/services/remotetextinput.cpp
     src/services/translations.h
@@ -38,8 +46,17 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/waylandcompositor.cpp
         src/wayland/securitycontextv1.h
         src/wayland/securitycontextv1.cpp
+        src/wayland/sharedclipboard.h
+        src/wayland/sharedclipboard.cpp
+        src/wayland/keyboardmodifiers.h
+        src/wayland/keyremap.h
+        src/wayland/keyboardmodifiers.cpp
+        src/wayland/symcontrol.h
+        src/wayland/symcontrol.cpp
         src/wayland/fifov1.h
         src/wayland/fifov1.cpp
+        src/wayland/framewatchdog.h
+        src/wayland/framewatchdog.cpp
         src/wayland/committimingv1.h
         src/wayland/committimingv1.cpp
         src/wayland/linuxdmabufv1.h
@@ -49,6 +66,8 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/nativeclientscale.h
         src/wayland/nativeclientscale.cpp
         src/wayland/popupplacement.h
+        src/wayland/idleinhibit.h
+        src/wayland/eventtimetouch.h
         src/wayland/nativesurfaceitem.h
         src/wayland/nativesurfaceitem.cpp
         src/wayland/xdgactivationv1.h
@@ -100,14 +119,17 @@ endif()
 
 set(QML_FILES
     qml/Main.qml
+    qml/HomeUnlock.qml
     qml/MarathonShell.qml
-    qml/components/AppBackdropBlur.qml
     qml/components/MarathonLockScreen.qml
+    qml/components/MarathonNightshade.qml
     qml/components/MarathonAppGrid.qml
     qml/components/MarathonTaskSwitcher.qml
     qml/components/MarathonNavBar.qml
     qml/components/PilotEdgeGlow.qml
     qml/components/MarathonStatusBar.qml
+    qml/components/BatteryGlyph.qml
+    qml/components/BatteryNotices.qml
     qml/components/MarathonBottomBar.qml
     qml/components/MarathonQuickSettings.qml
     qml/components/TaskCard.qml
@@ -119,9 +141,14 @@ set(QML_FILES
     qml/components/WeatherSheet.qml
     qml/components/WeatherTile.qml
     qml/components/MarathonPinScreen.qml
+    qml/components/FingerprintKeyGuard.qml
+    qml/components/MarathonHomeUnlock.qml
+    qml/components/MarathonBootSplash.qml
     qml/components/MarathonAppWindow.qml
     qml/components/KeelAmbienceBackground.qml
+    qml/components/FrostedBackdrop.qml
     qml/components/WallpaperTone.qml
+    qml/components/LockClock.qml
     qml/components/KeelCoverView.qml
     qml/components/KeelDialogLayer.qml
     qml/components/MarathonPageView.qml
@@ -131,11 +158,13 @@ set(QML_FILES
     qml/components/NotificationToast.qml
     qml/components/SystemHUD.qml
     qml/components/ScreenshotPreview.qml
+    qml/components/ChargingOverlay.qml
     qml/components/ClipboardManager.qml
     qml/components/ConnectionToast.qml
     qml/components/AppToast.qml
     qml/components/ShareSheet.qml
     qml/components/FilePickerSheet.qml
+    qml/components/SceneTurn.qml
     qml/components/ShellInitialization.qml
     qml/components/MarathonAlarmOverlay.qml
     qml/components/MarathonCellBroadcastOverlay.qml
@@ -143,6 +172,7 @@ set(QML_FILES
     qml/components/MarathonOOBE.qml
     qml/components/oobe/OobeOnline.qml
     qml/components/oobe/OobePasscode.qml
+    qml/components/oobe/OobeFingerprint.qml
     qml/components/FirstUseHints.qml
     qml/components/oobe/OobeHub.qml
     qml/components/oobe/PracticeCoach.qml
@@ -161,9 +191,11 @@ set(QML_FILES
     qml/components/IncomingCallOverlay.qml
     qml/components/VirtualKeyboard.qml
     qml/components/PermissionDialog.qml
+    qml/components/AccessDialog.qml
     qml/keyboard/Core/MarathonKeyboard.qml
     qml/keyboard/UI/Key.qml
     qml/keyboard/UI/PredictionBar.qml
+    qml/keyboard/UI/KeyboardTouch.qml
     qml/keyboard/UI/LanguageSelector.qml
     qml/keyboard/Layouts/QwertyLayout.qml
     qml/keyboard/Layouts/DynamicLayout.qml
@@ -192,20 +224,22 @@ set(QML_FILES
     qml/theme/MRadius.qml
     qml/theme/MElevation.qml
     qml/theme/MMotion.qml
-    qml/theme/MBlur.qml
     qml/ui/GlyphIcon.qml
     qml/ui/MApp.qml
     qml/ui/MAppIcon.qml
+    qml/ui/MAxisDrag.qml
     qml/ui/MCircularIconButton.qml
+    qml/ui/MEinkScroll.qml
+    qml/ui/MEinkSwipe.qml
     qml/ui/MEntrance.qml
-    qml/ui/MGlass.qml
-    qml/ui/MGlassBackdrop.qml
-    qml/ui/MGlassPlatter.qml
+    qml/ui/MGlowLine.qml
+    qml/ui/MPressHighlight.qml
     qml/ui/MHaptics.qml
     qml/ui/MHubRow.qml
-    qml/ui/MMarathonMark.qml
-    qml/ui/MNowBar.qml
+    qml/ui/MMediaGlyph.qml
     qml/ui/MPhoneNumber.qml
+    qml/ui/MQSCard.qml
+    qml/ui/MQSNowPlaying.qml
     qml/ui/MQSSlider.qml
     qml/ui/MQSTile.qml
     qml/ui/MRipple.qml
@@ -213,13 +247,17 @@ set(QML_FILES
     qml/ui/MTopHairline.qml
     qml/ui/NotificationActions.qml
     qml/ui/NotificationIcon.qml
+    qml/ui/NotificationPreview.qml
     qml/ui/PhosphorGlyphs.js
     qml/core/Agenda.js
     qml/core/BatteryWarning.js
     qml/core/Weather.js
     qml/core/Clock.js
     qml/core/Scales.js
+    qml/core/PinKeys.js
     qml/core/LauncherGrid.js
+    qml/core/OverviewGrid.js
+    qml/core/KeyBanks.js
 )
 
 set(JSON_FILES
@@ -278,7 +316,6 @@ set(SINGLETON_FILES
     qml/theme/MRadius.qml
     qml/theme/MElevation.qml
     qml/theme/MMotion.qml
-    qml/theme/MBlur.qml
     qml/ui/MHaptics.qml
     qml/ui/MPhoneNumber.qml
 )
@@ -290,7 +327,8 @@ foreach(singleton_file ${SINGLETON_FILES})
 endforeach()
 # Imported by path; a qmldir entry makes the module ambiguous.
 set_source_files_properties(qml/ui/PhosphorGlyphs.js qml/core/Agenda.js qml/core/LauncherGrid.js
-    qml/core/BatteryWarning.js qml/core/Weather.js qml/core/Clock.js qml/core/Scales.js PROPERTIES
+    qml/core/BatteryWarning.js qml/core/Weather.js qml/core/Clock.js qml/core/Scales.js qml/core/PinKeys.js qml/core/OverviewGrid.js
+    qml/core/KeyBanks.js PROPERTIES
     QT_QML_SKIP_QMLDIR_ENTRY TRUE
 )
 
@@ -338,9 +376,13 @@ qt_add_resources(marathon-shell "shell_shaders"
     FILES
         shaders/windowcorner.vert.qsb
         shaders/windowcorner.frag.qsb
-        shaders/glassplatter.frag.qsb
         shaders/nightlight.vert.qsb
         shaders/nightlight.frag.qsb
+        shaders/eink.frag.qsb
+        shaders/frostdown.frag.qsb
+        shaders/frostup.frag.qsb
+        shaders/frost.vert.qsb
+        shaders/frost.frag.qsb
 )
 qt_add_resources(marathon-shell "shell_wallpapers"
     PREFIX "/wallpapers"
@@ -379,10 +421,16 @@ target_sources(marathon-shell PRIVATE ${SHELL_FONTS})
 # every time a QML file changes.
 qt_add_resources(SHELL_SOUNDS resources.qrc)
 
+# NativeSurfaceItem's base type
+if(TARGET Qt6::WaylandCompositor)
+    set(_shell_qml_dependencies DEPENDENCIES QtWayland.Compositor)
+endif()
+
 # Qt6 QML module configuration
 qt6_add_qml_module(marathon-shell
     URI MarathonOS.Shell
     VERSION 1.0
+    ${_shell_qml_dependencies}
     QML_FILES ${QML_FILES}
     SOURCES
         src/services/gesturetracker.cpp
@@ -396,9 +444,18 @@ qt6_add_qml_module(marathon-shell
         src/components/windowtextureitem.h
         src/services/inputcontext.cpp
         src/services/inputcontext.h
+        src/shellsingletons.h
     RESOURCES ${JSON_FILES} ${UI_RESOURCES}
     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/shell/qml/MarathonOS/Shell
 )
+
+# The Rust QObjects' metatypes, for shellsingletons.h's QML_FOREIGN types. Only
+# moc'd here: marathon_shell_native already links their own moc code.
+qt_add_library(marathon-shell-native-types STATIC ${MARATHON_SHELL_NATIVE_HEADERS})
+target_link_libraries(marathon-shell-native-types PRIVATE Qt6::Qml marathon_shell_native)
+qt6_extract_metatypes(marathon-shell-native-types OUTPUT_FILES _shell_native_metatypes)
+target_sources(marathon-shell PRIVATE ${_shell_native_metatypes})
+add_dependencies(marathon-shell marathon-shell-native-types)
 
 qt_add_translations(marathon-shell
     SOURCE_TARGETS marathon-shell
@@ -452,13 +509,15 @@ target_include_directories(marathon-shell PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/managers
     ${CMAKE_CURRENT_SOURCE_DIR}/src/models
     ${CMAKE_CURRENT_SOURCE_DIR}/src/controllers
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/wayland
 )
 
 find_package(Qt6 REQUIRED COMPONENTS Gui)
 
 # GuiPrivate is Qt-internal; only link it when enabled and available.
 if(TARGET Qt6::GuiPrivate)
-    target_sources(marathon-shell PRIVATE src/services/trackpadinput.h src/services/trackpadinput.cpp)
+    target_sources(marathon-shell PRIVATE src/services/trackpadinput.h src/services/trackpadinput.cpp
+        src/services/trackpadgesture.h src/services/trackpadgesture.cpp)
     target_link_libraries(marathon-shell PRIVATE Qt6::GuiPrivate)
     target_compile_definitions(marathon-shell PRIVATE MARATHON_HAVE_QT_GUI_PRIVATE=1)
 else()
@@ -466,7 +525,8 @@ else()
 endif()
 
 if(TARGET Qt6::InputSupportPrivate AND TARGET Qt6::GuiPrivate)
-    target_sources(marathon-shell PRIVATE src/services/touchdevices.h src/services/touchdevices.cpp)
+    target_sources(marathon-shell PRIVATE src/services/touchdevices.h src/services/touchdevices.cpp
+        src/services/touchretire.h src/services/touchretire.cpp)
     target_link_libraries(marathon-shell PRIVATE Qt6::InputSupportPrivate)
     target_compile_definitions(marathon-shell PRIVATE MARATHON_HAVE_INPUT_SUPPORT)
     message(STATUS "Qt6::InputSupportPrivate found - touch readers de-duplicated by device node")
@@ -510,12 +570,6 @@ endif()
 # Link QtDBus and QtSql for telephony and media services
 target_link_libraries(marathon-shell PRIVATE Qt6::DBus Qt6::Sql)
 target_link_libraries(marathon-shell PRIVATE marathon_shell_native)
-
-# NOTE: Qt WebEngine intentionally NOT linked into the shell.
-# Maps / Browser / Email each import QtWebEngine in their own QML; they
-# run out-of-process under marathon-app-runner, which is the binary that
-# owns the Chromium runtime cost (gated on manifest requiresQtModules).
-# See tools/marathon-app-runner/CMakeLists.txt + main.cpp.
 
 # Enable QML Debugging/Profiling — Debug builds only. QT_QML_DEBUG opens a
 # TCP debug port (off by default but the macro pulls in the QML profiler
