@@ -1643,13 +1643,6 @@ Item {
                     onPageNavigationRequested: page => pageView.navigateToPage(page)
                     onProfilesRequested: soundProfiles.show()
                 }
-                SableProfiles {
-                    id: soundProfiles
-
-                    anchors.fill: parent
-                    atHome: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen
-                    onClosed: shell.forceActiveFocus()
-                }
 
                 // Management's way out, where the thumb already is.
                 Rectangle {
@@ -1702,6 +1695,15 @@ Item {
                     Accessible.ignored: !visible
                     Accessible.onPressAction: pageView.appEditing = false
                 }
+            }
+            // Over the page and the dock, so beside bottomSection, not in it.
+            SableProfiles {
+                id: soundProfiles
+
+                anchors.fill: parent
+                z: Constants.zIndexBottomSection + 1
+                atHome: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen
+                onClosed: shell.forceActiveFocus()
             }
         }
 
