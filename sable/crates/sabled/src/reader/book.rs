@@ -96,7 +96,7 @@ fn named<'a, 'i>(node: Node<'a, 'i>, name: &'a str) -> impl Iterator<Item = Node
 fn said(node: Node<'_, '_>) -> String {
     let all: String = node
         .descendants()
-        .filter(|n| n.is_text())
+        .filter(roxmltree::Node::is_text)
         .filter_map(|n| n.text())
         .collect();
     all.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -261,7 +261,7 @@ impl Book {
         }
         let pdf = Pdf::new(std::fs::read(path)?).map_err(|e| match e {
             hayro::hayro_syntax::LoadPdfError::Decryption(_) => "this PDF has a password",
-            _ => "this PDF is damaged",
+            hayro::hayro_syntax::LoadPdfError::Invalid => "this PDF is damaged",
         })?;
         if pdf.pages().is_empty() {
             return Err("this PDF has no pages".into());
@@ -305,6 +305,10 @@ impl Book {
         })
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a book is read in one go, in the order its files point"
+    )]
     fn epub(path: &Path) -> Result<Self, Fault> {
         let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
         let container = text::decode(&read(&mut zip, "META-INF/container.xml", TEXT_LIMIT)?);

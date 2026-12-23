@@ -437,6 +437,9 @@ pub async fn serve() -> Result<(), Fault> {
 mod tests {
     use super::*;
 
+    /// The data folder is one for the whole process: one test at a time.
+    static DATA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn shelf(dir: &Path) -> Shelf {
         // `save` writes there.
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
@@ -451,6 +454,9 @@ mod tests {
 
     #[test]
     fn books_are_found_read_and_kept() {
+        let _one = DATA
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let path = dir.path().join("Books/deep/x.epub");
@@ -491,6 +497,9 @@ mod tests {
 
     #[test]
     fn only_books_in_the_folders_open() {
+        let _one = DATA
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let outside = dir.path().join("secret.txt");

@@ -22,7 +22,7 @@ if(BUILD_TESTING)
         add_test(NAME Sable_ShellQml COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/shell/tests/run.sh)
         set_tests_properties(Sable_ShellQml PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         # SableOS's own apps.
-        foreach(_app compass contacts printtogo reader tasks weather)
+        foreach(_app compass contacts printtogo reader spaces tasks vault weather)
             add_test(NAME Sable_App_${_app} COMMAND sh ${CMAKE_SOURCE_DIR}/apps/${_app}/tests/run.sh)
             set_tests_properties(Sable_App_${_app} PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         endforeach()

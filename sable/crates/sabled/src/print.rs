@@ -26,7 +26,7 @@ use server::Server;
 
 /// Over 1024, so it needs no rights; computers learn it with the name.
 const PORT: u16 = 8631;
-const IDLE: Duration = Duration::from_secs(10 * 60);
+const IDLE: Duration = Duration::from_mins(10);
 const FILE: &str = "print.json";
 /// The longest document, and prints the list shows.
 const LONGEST: u64 = 512 << 20;

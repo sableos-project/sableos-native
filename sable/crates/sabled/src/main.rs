@@ -16,6 +16,7 @@ mod service;
 mod tasks;
 mod tools;
 mod weather;
+mod work;
 
 use std::process::ExitCode;
 
@@ -30,7 +31,9 @@ async fn run(job: &str) -> Result<(), Fault> {
         "remind" => tasks::remind().await,
         "morning" => weather::morning().await,
         "rain" => weather::rain().await,
+        "work" => work::serve().await,
         "arm" => {
+            work::refresh().await?;
             weather::arm().await?;
             tasks::remind().await
         }

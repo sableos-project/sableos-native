@@ -218,18 +218,15 @@ fn attributes(mut rest: &str) -> Vec<(String, String)> {
         };
         rest = after.trim_start();
         let value;
-        match rest.chars().next() {
-            Some(q @ ('"' | '\'')) => {
-                let body = &rest[1..];
-                let end = body.find(q).unwrap_or(body.len());
-                value = &body[..end];
-                rest = body.get(end + 1..).unwrap_or("");
-            }
-            _ => {
-                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-                value = &rest[..end];
-                rest = &rest[end..];
-            }
+        if let Some(q @ ('"' | '\'')) = rest.chars().next() {
+            let body = &rest[1..];
+            let end = body.find(q).unwrap_or(body.len());
+            value = &body[..end];
+            rest = body.get(end + 1..).unwrap_or("");
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            value = &rest[..end];
+            rest = &rest[end..];
         }
         found.push((name, decode(value)));
     }

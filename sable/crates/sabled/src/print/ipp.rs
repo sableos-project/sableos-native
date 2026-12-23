@@ -577,6 +577,7 @@ impl Printer {
     }
 
     /// What the printer is and can do.
+    #[allow(clippy::too_many_lines, reason = "one list of what the printer can do")]
     fn says(&self, up: i32) -> Vec<Attribute> {
         let word = |name, value: &str| texts(tag::KEYWORD, name, &[value]);
         let page = self.uri.replacen("ipp://", "http://", 1);

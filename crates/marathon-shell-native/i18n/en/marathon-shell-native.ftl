@@ -169,3 +169,7 @@ update-progress = Marathon OS { $version } · { $percent }%
 weather-timed-out = Timed out
 security-combo-pin = Incorrect PIN. The trackpad combination was not changed.
 security-combo-store-failed = The trackpad combination could not be saved.
+
+# SableOS: a notification of an app that is private in Vault
+notification-private = Private app
+notification-private-body = Something new. Open Vault to see it.

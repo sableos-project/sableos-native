@@ -71,8 +71,8 @@ apkbuild() {
 }
 
 # $1 is the Rust profile: dev-fast, or release for an image, which takes
-# longer to build, is smaller and faster, and has Media, its radio service
-# and Settings too, installed into $work/system.
+# longer to build, is smaller and faster, and has the apps, sabled and the
+# packages of image/extras.txt too, installed into $work/system.
 build() {
     local profile=$1
     mkdir -p "$work/build" "$work/cargo"
@@ -86,7 +86,7 @@ build() {
 
     local context
     context=$(mktemp -d)
-    cp "$here/shell/"* "$work/src/scripts/ci/build-and-test.sh" \
+    cp "$here/shell/"* "$here/image/extras.txt" "$work/src/scripts/ci/build-and-test.sh" \
         "$work/src/packaging/packages/marathon-shell/APKBUILD" "$context/"
     echo "== Container image $image (the first time downloads the packages)"
     "$engine" build -t "$image" -f "$context/Containerfile" "$context"
@@ -98,6 +98,7 @@ build() {
     version=$(apkbuild pkgver)-r$(apkbuild pkgrel)
     "$engine" run --rm "${as_user[@]}" -e HOME=/work -e CARGO_HOME=/work/cargo \
         -v "$work/src:/src" -v "$work:/work" -v "$here/shell/toolchain.cmake:/toolchain.cmake:ro" \
+        -v "$here/image:/image:ro" -v "$root:/sable:ro" \
         "$image" sh -euc '
             # The phone package'"'"'s flags.
             o="-O3 -DNDEBUG -ftree-vectorize -ffp-contract=fast"
@@ -116,15 +117,21 @@ build() {
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
-                cmake --build /work/build-apps --target \
-                    music musicplugin settings settingsplugin phone phoneplugin contacts contactsplugin
+                apps="music settings phone contacts notes terminal
+                    compass weather tasks reader printtogo vault spaces"
+                cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
                 rm -rf /work/system
-                for app in music settings phone contacts; do
+                for app in $apps; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
                 install -D -m 755 /work/build/crates/cargo/release/marathon-radiod \
                     /work/system/usr/bin/marathon-radiod
+                (cd /sable/sable/crates && CARGO_TARGET_DIR=/work/build-sabled \
+                    /usr/local/bin/cargo-aarch64 build --release --locked -p sabled)
+                install -D -m 755 /work/build-sabled/release/sabled /work/system/usr/bin/sabled
+                sh /sable/sable/crates/sabled/data/install.sh /work/system
+                sh /image/extras.sh /extras /work/system
             fi
             sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version" "$profile"
     echo "== Built in $(($(date +%s) - start)) s: $bin"

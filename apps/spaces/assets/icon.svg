@@ -1,0 +1,7 @@
+<!-- Spaces: a briefcase, over a tile. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="86" height="86" viewBox="0 0 86 86">
+  <rect width="86" height="86" fill="#2E9BD6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 32h50v32H18zM34 32v-8h18v8M18 46h50M43 43v6"/>
+  </g>
+</svg>

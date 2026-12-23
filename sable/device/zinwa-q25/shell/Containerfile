@@ -25,3 +25,9 @@ RUN printf '#!/bin/sh\nexec clang --target=aarch64-alpine-linux-musl --sysroot=/
  && printf '[Paths]\nPrefix=/usr\nHostPrefix=/usr\nHostBinaries=lib/qt6/bin\nHostLibraryExecutables=lib/qt6/libexec\nHeaders=include/qt6\nLibraries=lib\nArchData=lib/qt6\nData=share/qt6\nSysroot=/sysroot\nSysrootifyPrefix=true\n' >/usr/local/share/qt-aarch64.conf \
  && printf '#!/bin/sh\nexec /usr/lib/qt6/bin/qmake -qtconf /usr/local/share/qt-aarch64.conf "$@"\n' >/usr/local/bin/qmake-aarch64 \
  && chmod +x /usr/local/bin/*
+
+# What SableOS adds to the phone's packages, to be copied into its image.
+COPY extras.txt /tmp/lists/
+RUN mkdir -p /extras/etc/apk \
+ && cp -r /sysroot/etc/apk/repositories /sysroot/etc/apk/keys /extras/etc/apk/ \
+ && apk --root /extras --arch aarch64 --initdb --no-scripts --no-cache add $(grep -v '^#' /tmp/lists/extras.txt)

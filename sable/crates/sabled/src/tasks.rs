@@ -82,7 +82,7 @@ struct List {
 impl List {
     /// Adds a task, or replaces the one of its id. Its id.
     fn put(&mut self, mut task: Task) -> Result<u64, &'static str> {
-        task.title = task.title.trim().to_owned();
+        task.title = task.title.trim().into();
         if task.title.is_empty() {
             return Err("a task needs a title");
         }
@@ -355,7 +355,7 @@ mod tests {
         let zone = TimeZone::UTC;
         assert_eq!(list.next_reminder(noon - 60, &zone), noon);
         assert_eq!(list.due(noon - 60, noon, &zone)[0].id, id);
-        assert!(list.due(noon, noon + 60, &zone).is_empty());
+        assert_eq!(list.due(noon, noon + 60, &zone).len(), 0);
         assert_eq!(list.next_reminder(noon, &zone), 0);
     }
 }

@@ -145,7 +145,9 @@ impl<'a, R: BufRead> Body<'a, R> {
         let left = match length {
             _ if chunks => 0,
             "" => 0,
-            n => n.parse().map_err(|_| bad("a length that is no number"))?,
+            n => n
+                .parse()
+                .map_err(|_not_one| bad("a length that is no number"))?,
         };
         Ok(Self {
             input,
@@ -160,7 +162,8 @@ impl<R: BufRead> Read for Body<'_, R> {
         if self.left == 0 && self.chunks && !buffer.is_empty() {
             let size = line(self.input)?;
             let size = size.split(';').next().unwrap_or_default().trim();
-            self.left = u64::from_str_radix(size, 16).map_err(|_| bad("a chunk of no size"))?;
+            self.left =
+                u64::from_str_radix(size, 16).map_err(|_not_one| bad("a chunk of no size"))?;
             if self.left == 0 {
                 self.chunks = false;
                 while !line(self.input)?.is_empty() {}

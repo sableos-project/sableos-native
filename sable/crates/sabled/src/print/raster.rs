@@ -188,15 +188,15 @@ pub fn to_pdf(input: &mut impl BufRead, out: &mut (impl Write + Seek)) -> io::Re
     places[0] = out.stream_position()? - start;
     out.write_all(b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n")?;
     places[1] = out.stream_position()? - start;
-    let kids: String = (1..=pages).map(|p| format!("{} 0 R ", 3 * p)).collect();
-    write!(
-        out,
-        "2 0 obj\n<</Type/Pages/Count {pages}/Kids[{kids}]>>\nendobj\n"
-    )?;
+    write!(out, "2 0 obj\n<</Type/Pages/Count {pages}/Kids[")?;
+    for page in 1..=pages {
+        write!(out, "{} 0 R ", 3 * page)?;
+    }
+    out.write_all(b"]>>\nendobj\n")?;
     let table = out.stream_position()? - start;
     write!(out, "xref\n0 {}\n0000000000 65535 f \n", places.len() + 1)?;
     for place in &places {
-        write!(out, "{place:010} 00000 n \n")?;
+        writeln!(out, "{place:010} 00000 n ")?;
     }
     write!(
         out,

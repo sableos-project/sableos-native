@@ -212,7 +212,13 @@ impl Navigation1 {
             .await?;
             return Ok(());
         }
-        ipc::admit(&h, "Navigation", &["storage"]).await?;
+        let caller = ipc::admit(&h, "Navigation", &["storage"]).await?;
+        if crate::app_rules::work_original(&caller).is_some() {
+            // The same path outside the Work space is another file.
+            return Err(fdo::Error::NotSupported(
+                "Files in Work do not open in other apps".into(),
+            ));
+        }
         let path = url::Url::parse(&uri)
             .ok()
             .filter(|u| u.scheme() == "file")

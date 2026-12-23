@@ -77,7 +77,7 @@ pub fn failed(error: impl std::fmt::Display) -> fdo::Error {
 }
 
 /// Runs `sabled <job>` at `at`, in seconds since the epoch, waking the phone
-/// for it (`marathon-wake-*`, docs/BACKGROUND_WORK.md); 0 for never.
+/// for it (`marathon-wake-*`, `docs/BACKGROUND_WORK.md`); 0 for never.
 pub async fn wake_for(job: &str, at: i64) -> Result<(), Fault> {
     let stem = format!("marathon-wake-sable-{job}-");
     let timers = async_command(&[
@@ -122,9 +122,9 @@ pub async fn wake_for(job: &str, at: i64) -> Result<(), Fault> {
 /// What a command prints, once it has succeeded.
 pub async fn async_command(argv: &[&str]) -> Result<String, Fault> {
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
-    let (program, args) = argv.split_first().ok_or("no command")?;
+    let (program, rest) = argv.split_first().ok_or("no command")?;
     let mut command = std::process::Command::new(program);
-    command.args(args).stdin(std::process::Stdio::null());
+    command.args(rest).stdin(std::process::Stdio::null());
     let out = blocking::unblock(move || command.output()).await?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())

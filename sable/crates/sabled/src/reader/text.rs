@@ -167,7 +167,7 @@ mod tests {
     fn a_text_without_chapters_is_cut_into_parts() {
         let found = chapters(&"A line of its own that is a paragraph.\n".repeat(900));
         assert_eq!(found.len(), 3);
-        assert!(chapters("").is_empty());
+        assert_eq!(chapters("").len(), 0);
         // "Part of" names nothing.
         assert_eq!(chapters("Part of it\n\nBook lovers\n\nx").len(), 1);
     }

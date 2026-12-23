@@ -47,7 +47,7 @@ echo "== Putting SableOS into it"
 llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
-# Media, the radio service, Settings, Phone and Contacts, file by file.
+# The apps, their services and the added packages, file by file.
 [ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
 (cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do
 	debugfs -R "stat ${dir#.}" "$root" 2>/dev/null | grep -q 'Type: directory' ||
@@ -57,14 +57,27 @@ done
 while read -r file; do
 	mode=644 from=$system/${file#./}
 	case $file in
-	*/bin/* | *.so)
+	*/bin/* | *.so | */libexec/* | */lib/ssh/*)
 		mode=755
-		llvm-strip -o "$tmp/stripped" "$from"
-		from=$tmp/stripped
+		# Scripts among them stay as they are.
+		if [ "$(head -c 4 "$from" | tail -c 3)" = ELF ]; then
+			llvm-strip -o "$tmp/stripped" "$from"
+			from=$tmp/stripped
+		fi
 		;;
 	esac
 	put "$from" "${file#.}" "$mode"
 done <"$tmp/files"
+(cd "$system" && find . -type l | sort) >"$tmp/links"
+while read -r link; do
+	target=$(readlink "$system/$link")
+	debugfs -w -f - "$root" >/dev/null 2>&1 <<-EOF
+		rm ${link#.}
+		symlink ${link#.} $target
+	EOF
+	debugfs -R "stat ${link#.}" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "${link#.} did not go into the image"
+	echo "   ${link#.} -> $target"
+done <"$tmp/links"
 
 # The screen's DPI, for the shell and native apps.
 for file in q25-shell-session.gpu q25-shell-session.software; do

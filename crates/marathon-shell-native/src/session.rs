@@ -172,6 +172,9 @@ impl Session {
         LOCKED.store(locked, Ordering::Relaxed);
         power::state_changed();
         crate::status_led::locked(locked);
+        if locked {
+            crate::app_rules::locked();
+        }
     }
 
     fn set_lock_delay(mut self: Pin<&mut Self>, seconds: i32) {
