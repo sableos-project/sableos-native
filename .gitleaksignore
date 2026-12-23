@@ -1,0 +1,3 @@
+# Checked false positives, by gitleaks fingerprint (commit:file:rule:line).
+# Marathon's keel-silica: an example value in a documentation comment.
+dc6b485e732468224ebd17c3954437db68bafdbb:platform/sailfish-accounts/lib/signinparameters.cpp:generic-api-key:316

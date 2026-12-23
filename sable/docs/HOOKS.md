@@ -1,7 +1,7 @@
 # Hooks: SableOS Native changes to Marathon's own files
 
 Every change to a file outside `sable/` (and outside the SableOS-only files
-`NOTICE`, `BRANDING.md`, `.github/README.md`, `.github/dependabot.yml`
+`NOTICE`, `BRANDING.md`, `.gitleaksignore`, `.github/README.md`, `.github/dependabot.yml`
 and `.github/workflows/sable-*.yml`) is listed here. Keep each one small: a
 signal, a setting, or a loader for SableOS QML. If a hook conflicts on two
 syncs in a row, propose it upstream (`SYNC.md`).
