@@ -5,9 +5,13 @@ import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import MarathonOS.Files 1.0
 import "pages"
+import "sable"
 
 ApplicationWindow {
     id: root
+
+    // SableOS's pages (sable/); Marathon's own without.
+    property bool sable: true
 
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
@@ -28,19 +32,30 @@ ApplicationWindow {
         const first = pageStack.find(p => !pageStack.previousPage(p));
         if (pageStack.currentPage !== first)
             pageStack.pop(first, PageStackAction.Immediate);
-        pageStack.push(Qt.resolvedUrl("pages/FolderPage.qml"), {
+        pageStack.push(Qt.resolvedUrl(sable ? "sable/FolderPage.qml" : "pages/FolderPage.qml"), {
             folder: path,
             shelf: shelfStore
         }, PageStackAction.Immediate);
     }
 
     appId: "files"
-    initialPage: Component {
+    initialPage: sable ? sableFiles : marathonPlaces
+    Component.onCompleted: openRoute(route, routeParams)
+
+    Component {
+        id: sableFiles
+
+        HomePage {
+            shelf: shelfStore
+        }
+    }
+    Component {
+        id: marathonPlaces
+
         PlacesPage {
             shelf: shelfStore
         }
     }
-    Component.onCompleted: openRoute(route, routeParams)
 
     FolderModel {
         id: placeList

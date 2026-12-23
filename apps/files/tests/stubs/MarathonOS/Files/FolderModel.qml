@@ -21,10 +21,19 @@ ListModel {
             }
         ];
     }
+    // What was done, and what a search finds (SableOS's pages).
+    property var done: []
+    property var findable: []
+
+    function find(folder, query) {
+        return findable.filter(e => e.path.startsWith(folder) && e.name.toLowerCase().includes(query.toLowerCase()));
+    }
     function rename(path, name) {
+        done = done.concat([["rename", path, name]]);
         return "";
     }
     function remove(paths) {
+        done = done.concat([["remove", paths]]);
         return "";
     }
     // The last name createFolder was asked for.
