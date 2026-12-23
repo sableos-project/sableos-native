@@ -20,6 +20,7 @@ format = "[@$hostname ](fg:#FFFFFF bg:#4D4D4D)"
 [directory]
 format = "[ $path$read_only ](bold fg:#000000 bg:#2E9BD6)"
 truncation_length = 3
+home_symbol = "Home"
 truncation_symbol = "…/"
 read_only = " ro"
 
