@@ -66,7 +66,8 @@ apkbuild() {
 }
 
 # $1 is the Rust profile: dev-fast, or release for an image, which takes
-# longer to build and is smaller and faster.
+# longer to build, is smaller and faster, and has Media and its radio service
+# too, installed into $work/system.
 build() {
     local profile=$1
     mkdir -p "$work/build" "$work/cargo"
@@ -103,6 +104,20 @@ build() {
                 -DQT_QML_GENERATE_QMLLS_INI=OFF -DBUILD_TESTING=OFF \
                 -DMARATHON_CARGO_PROFILE="$2" -DMARATHON_VERSION="$1"
             cmake --build /work/build --target marathon-shell-bin
+            if [ "$2" = release ]; then
+                cmake --build /work/build --target marathon-radiod_cargo
+                cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
+                    -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \
+                    -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
+                    -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
+                    -DQT_QML_GENERATE_QMLLS_INI=OFF
+                cmake --build /work/build-apps --target music musicplugin
+                rm -rf /work/system
+                DESTDIR=/work/system cmake --install /work/build-apps/music >/dev/null
+                install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
+                install -D -m 755 /work/build/crates/cargo/release/marathon-radiod \
+                    /work/system/usr/bin/marathon-radiod
+            fi
             sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version" "$profile"
     echo "== Built in $(($(date +%s) - start)) s: $bin"
     ls -l "$bin"
@@ -182,7 +197,7 @@ make_image() {
     done
     start=$(date +%s)
     "$engine" run --rm "${as_user[@]}" -e HOME=/tmp -v "$here/image:/image:ro" -v "$work:/work" "$image" \
-        sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin \
+        sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin /work/system \
         "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
     # Only the newest is ever installed.
     find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete

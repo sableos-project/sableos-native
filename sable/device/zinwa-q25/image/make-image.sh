@@ -2,11 +2,12 @@
 # Makes the SableOS root image for the Q25 out of a Marathon release's: the
 # same system, with the SableOS shell and settings in it. Runs in the build
 # container, from q25-shell.sh; needs no root, as debugfs edits the image file.
+# SYSTEM is a folder of files that go into the image as they lie in it.
 #
-#   make-image.sh BASE.ext4.zst SHELL QT_VERSION VERSION DPI COMMIT OUT_DIR
+#   make-image.sh BASE.ext4.zst SHELL SYSTEM QT_VERSION VERSION DPI COMMIT OUT_DIR
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-base=$1 shell=$2 qt=$3 version=$4 dpi=$5 commit=$6 out=$7
+base=$1 shell=$2 system=$3 qt=$4 version=$5 dpi=$6 commit=$7 out=$8
 name=zinwa-q25_marathon_edge_$version
 root=$out/$name.ext4
 tmp=$(mktemp -d)
@@ -46,6 +47,25 @@ echo "== Putting SableOS into it"
 llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
+# Media and the radio service: Marathon's, replaced file by file.
+[ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
+(cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do
+	debugfs -R "stat ${dir#.}" "$root" 2>/dev/null | grep -q 'Type: directory' ||
+		debugfs -w -R "mkdir ${dir#.}" "$root" >/dev/null 2>&1
+done
+(cd "$system" && find . -type f | sort) >"$tmp/files"
+while read -r file; do
+	mode=644 from=$system/${file#./}
+	case $file in
+	*/bin/* | *.so)
+		mode=755
+		llvm-strip -o "$tmp/stripped" "$from"
+		from=$tmp/stripped
+		;;
+	esac
+	put "$from" "${file#.}" "$mode"
+done <"$tmp/files"
+
 # The screen's DPI, for the shell and native apps.
 for file in q25-shell-session.gpu q25-shell-session.software; do
 	get "/usr/libexec/marathon/$file"
@@ -70,7 +90,7 @@ for app in client pipewire-pulse; do
 done
 put "$here/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.conf.d/64-sable-bluetooth.conf 644
 
-# The panel's supplies as this phone needs them (image/README.md). The base's
+# The panel's supplies as this phone needs them (README.md). The base's
 # file must be the one the change was made to.
 dtb=/boot/dtbs/mediatek/mt8781-zinwa-q25.dtb
 get $dtb

@@ -108,4 +108,6 @@ uninstall)
 	;;
 *) die "usage: install.sh install IMAGE ZST_SHA256 EXT4_SHA256 | uninstall" ;;
 esac
-[ -n "${SABLE_NO_RESTART:-}" ] || systemctl reboot
+[ -z "${SABLE_NO_RESTART:-}" ] || exit 0
+# In a moment, so that the PC sees this end well before its connection goes.
+systemd-run --quiet --on-active=3 systemctl reboot || systemctl reboot
