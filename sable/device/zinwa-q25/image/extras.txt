@@ -19,3 +19,10 @@ git-init-template
 
 # Spaces: the encrypted folder
 gocryptfs
+
+# Sound: FFmpeg's decoders and the rest of GStreamer's for the Browser and
+# whatever else plays through it, and PipeWire for programs that only know ALSA
+gst-libav
+gst-plugins-ugly
+a52dec
+pipewire-alsa
