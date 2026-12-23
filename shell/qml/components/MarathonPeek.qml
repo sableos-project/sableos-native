@@ -329,7 +329,7 @@ Item {
         anchors.topMargin: UIStore.appWindowOpen ? Constants.statusBarHeight + Silica.Theme.itemSizeLarge : 0
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
-        enabled: !peekComponent.isFullyOpen
+        enabled: !peekComponent.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
         onPressed: mouse => {
             startX = mouse.x;
             peekComponent.startPeekGesture(mouse.x);

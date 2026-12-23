@@ -1,0 +1,76 @@
+pragma Singleton
+import QtQuick
+import MarathonOS.Shell
+
+// SableOS Native's look and navigation switches for Marathon's shell. Every
+// hook in Marathon's QML (sable/docs/HOOKS.md) asks this object first, so
+// with `on` false the shell is Marathon's own. Marathon's UI tests run with a
+// stub that has it off.
+QtObject {
+    id: look
+
+    readonly property bool on: true
+
+    // The approved palette.
+    readonly property color black: "#000000"
+    readonly property color raised: "#141414"
+    readonly property color line: "#262626"
+    readonly property color muted: "#A6A6A6"
+    readonly property color ink: "#FFFFFF"
+    readonly property color accent: "#2E9BD6"
+
+    property FontLoader _light: FontLoader {
+        source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")
+    }
+    readonly property string iconFont: _light.name
+
+    // Pages of Marathon's pager.
+    readonly property int framesPage: 1
+    readonly property int appsPage: 2
+
+    // Frames is home. With nothing open it would be an empty page, so the
+    // apps are home then.
+    function homePage(openApps) {
+        return openApps > 0 ? framesPage : appsPage;
+    }
+
+    // One design unit in px: the design is drawn for 412 units across.
+    function dp(value) {
+        return Math.round(value * Constants.scaleFactor);
+    }
+
+    readonly property real hairline: Math.max(1, Math.round(Constants.scaleFactor * 0.75))
+
+    // The app grid: six across on the square Q25, four on a tall phone.
+    readonly property int gridColumns: Constants.isSquareScreen ? 6 : 4
+    readonly property int gridRows: Math.max(3, Math.floor((Constants.screenHeight - Constants.statusBarHeight - Constants.navBarHeight - Constants.bottomBarHeight) / dp(84)))
+    readonly property real launcherIconSize: dp(34)
+    readonly property real labelSize: dp(13)
+
+    // Marathon's own apps draw as plain line icons, without a tile.
+    readonly property var _glyphs: ({
+            "phone": "phone",
+            "messages": "chat-circle-text",
+            "email": "envelope",
+            "calendar": "calendar-dots",
+            "notes": "note-pencil",
+            "clock": "clock",
+            "shipwright-pacific": "globe",
+            "camera": "camera",
+            "gallery": "image",
+            "music": "music-notes",
+            "radio": "radio",
+            "maps": "map-trifold",
+            "files": "folder",
+            "calculator": "calculator",
+            "shoal-pilot": "sparkle",
+            "shipwright-reef": "bag",
+            "settings": "gear-six",
+            "terminal": "terminal-window"
+        })
+
+    // The app's glyph name, or "" for an app that keeps its own icon.
+    function glyph(appId) {
+        return _glyphs[appId] || "";
+    }
+}

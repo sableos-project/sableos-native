@@ -1,0 +1,20 @@
+# SableOS Native's QML for Marathon's shell. Included by shell/CMakeLists.txt
+# just after its QML_FILES list (sable/docs/HOOKS.md): the files join the
+# MarathonOS.Shell module, as if they lay in shell/qml/sable/.
+
+set(_sable_shell_dir ${CMAKE_CURRENT_LIST_DIR})
+
+foreach(_file SableLook SableDock SableHomeHeader SableSplat)
+    set(_path ${_sable_shell_dir}/qml/${_file}.qml)
+    set_source_files_properties(${_path} PROPERTIES
+        QT_RESOURCE_ALIAS qml/sable/${_file}.qml)
+    list(APPEND QML_FILES ${_path})
+endforeach()
+set_source_files_properties(${_sable_shell_dir}/qml/SableLook.qml PROPERTIES
+    QT_QML_SINGLETON_TYPE TRUE)
+
+# The design's icon weight; Marathon ships Thin and Bold.
+set(_sable_font ${_sable_shell_dir}/fonts/Phosphor-Light.ttf)
+set_source_files_properties(${_sable_font} PROPERTIES
+    QT_RESOURCE_ALIAS qml/fonts/Phosphor-Light.ttf)
+set(SABLE_UI_RESOURCES ${_sable_font})

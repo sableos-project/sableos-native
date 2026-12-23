@@ -201,7 +201,7 @@ Item {
             appWindow.hide();
             UIStore.minimizeApp();
         }
-        pageView.currentIndex = 1;
+        pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 1;
     }
 
     // The BlackBerry key: the menu of the app in front, else home.
@@ -392,6 +392,10 @@ Item {
 
     // Back lands on home when the foreground app has no page to pop.
     function revealHomeUnderApp() {
+        if (SableLook.on) {
+            pageView.jumpToIndex(SableLook.framesPage);
+            return;
+        }
         if (pageView.currentIndex < 2) {
             pageView.jumpToIndex(2);
         }
@@ -1578,7 +1582,7 @@ Item {
             UIStore.closeClipboardManager();
             virtualKeyboard.active = false;
             shell.handleHomeKey();
-            if (!switcher) {
+            if (!switcher && !SableLook.on) {
                 pageView.currentIndex = 2;
             }
         }
@@ -1660,7 +1664,7 @@ Item {
             id: wallpaperImage
             width: shell.width
             height: shell.height
-            source: MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
+            source: SableLook.on ? "" : MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
             // Decoded off the GUI thread at the screen's size; a new one
             // replaces the old once ready.
             sourceSize: Qt.size(width, height)
@@ -1754,6 +1758,7 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
+                    visible: !SableLook.on
                     opacity: pageView.appEditing ? 0 : 1
                     enabled: !pageView.appEditing
 
@@ -1773,6 +1778,15 @@ Item {
                         Logger.info("BottomBar", "Navigation requested to page: " + page);
                         pageView.navigateToPage(page);
                     }
+                }
+
+                SableDock {
+                    anchors.fill: parent
+                    visible: SableLook.on && !pageView.appEditing
+                    currentPage: shell.currentPage
+                    totalPages: shell.totalPages
+                    onAppLaunched: app => Tasks.launchApp(app.id)
+                    onPageNavigationRequested: page => pageView.navigateToPage(page)
                 }
 
                 // Management's way out, where the thumb already is.
@@ -1985,6 +1999,10 @@ Item {
                 return;
             if (UIStore.appWindowOpen || UIStore.settingsOpen)
                 return;
+            if (SableLook.on) {
+                pageView.currentIndex = SableLook.homePage(Tasks.taskCount);
+                return;
+            }
 
             if (pageView.currentIndex < pageView.count - 1) {
                 pageView.incrementCurrentIndex();
@@ -2009,6 +2027,15 @@ Item {
                 pageView.nudgeAtBoundary(-1);
             }
         }
+        // Not over the Hub itself, nor a dialog, whose swipe right is Accept.
+        peekEnabled: SableLook.on && !shell.promptActive && !SessionStore.isLocked && !peekFlow.isFullyOpen && keelDialogs.count === 0 && !UIStore.searchOpen && !UIStore.quickSettingsOpen && (UIStore.appWindowOpen || pageView.currentIndex !== 0)
+        onPeekStarted: {
+            virtualKeyboard.active = false;
+            peekFlow.startPeekGesture(0);
+        }
+        // The pull starts mid-screen, so the Hub runs ahead of the finger.
+        onPeekMoved: distance => peekFlow.updatePeekGesture(distance * 1.6)
+        onPeekEnded: peekFlow.endPeekGesture()
         onBackDragged: (progress, position) => {
             const dialog = keelDialogs.front();
             if (shell.compositor)
@@ -2054,11 +2081,14 @@ Item {
             Logger.gesture("NavBar", "shortSwipeUp", {
                 "target": "home"
             });
-            if (UIStore.appWindowOpen || UIStore.settingsOpen)
+            if (SableLook.on && UIStore.appWindowOpen)
+                // Up is Frames, however short the swipe.
+                navBar.longSwipeUp();
+            else if (UIStore.appWindowOpen || UIStore.settingsOpen)
                 shell.backOutOfApp();
             else
                 // Hub=0, Frames=1, AppGrid pages start at index 2 (home).
-                pageView.currentIndex = 2;
+                pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
         }
         onLongSwipeUp: {
             shell.dismissPermissionPrompt();
@@ -2146,7 +2176,7 @@ Item {
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
         z: Constants.zIndexPeekGesture
-        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen
+        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
         onPressed: mouse => {
             startX = mouse.x;
             lastX = mouse.x;

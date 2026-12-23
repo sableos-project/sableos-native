@@ -13,8 +13,9 @@ Item {
     property int pageIndex: 0
     // The window's size, which is the screen's on a phone; LauncherGrid's
     // pager uses the same.
-    property int columns: LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns)
-    property int rows: LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+    property int columns: SableLook.on ? SableLook.gridColumns : LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns)
+    property int rows: SableLook.on ? SableLook.gridRows : LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+    readonly property real iconSize: SableLook.on ? SableLook.launcherIconSize : Silica.Theme.iconSizeLauncher
     property int itemsPerPage: columns * rows
     property real searchPullProgress: 0
     property bool searchGestureActive: false
@@ -290,14 +291,14 @@ Item {
                 id: iconBox
 
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Silica.Theme.iconSizeLauncher
-                height: Silica.Theme.iconSizeLauncher
+                width: appGrid.iconSize
+                height: appGrid.iconSize
 
                 // Pressed: the icon itself dims.
                 MAppIcon {
                     id: appIcon
 
-                    source: iconCell.appData ? iconCell.appData.icon : ""
+                    source: iconCell.appData ? SableLook.glyph(iconCell.appData.id) || iconCell.appData.icon : ""
                     size: parent.width
                     anchors.centerIn: parent
                     opacity: iconMouseArea.pressShown ? Silica.Theme.opacityHigh : 1
@@ -316,7 +317,7 @@ Item {
                 style: Text.Outline
                 styleColor: tone.halo
                 font.family: Silica.Theme.fontFamily
-                font.pixelSize: Silica.Theme.fontSizeTiny
+                font.pixelSize: SableLook.on ? SableLook.labelSize : Silica.Theme.fontSizeTiny
                 // Names longer than the column wrap to a second line at word
                 // boundaries; one long word elides rather than splitting.
                 wrapMode: Text.WordWrap
@@ -463,8 +464,8 @@ Item {
                 id: iconArea
 
                 x: overlay.cell ? overlay.cell.iconBox.x : 0
-                width: Silica.Theme.iconSizeLauncher
-                height: Silica.Theme.iconSizeLauncher
+                width: appGrid.iconSize
+                height: appGrid.iconSize
             }
         }
     }
@@ -511,7 +512,14 @@ Item {
 
                 cellIndex: modelData.index
 
+                SableSplat {
+                    anchors.horizontalCenter: parent.right
+                    anchors.verticalCenter: parent.top
+                    visible: SableLook.on
+                }
+
                 Rectangle {
+                    visible: !SableLook.on
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.topMargin: -4

@@ -208,7 +208,7 @@ Rectangle {
     }
 
     // The screen it peeks over, frosted live, or the ambience.
-    color: "transparent"
+    color: SableLook.on ? SableLook.black : "transparent"
 
     // Over the whole scene, sampled where the Hub lies, so it stays put
     // while the peek slides and widens the Hub.
@@ -216,7 +216,7 @@ Rectangle {
         id: frost
 
         anchors.fill: parent
-        visible: supported && hub.backdrops.length > 0 && hub.frostShown
+        visible: !SableLook.on && supported && hub.backdrops.length > 0 && hub.frostShown
         sources: hub.backdrops
         region: Qt.rect(0, 0, ambience.width, ambience.height)
         light: AmbienceService.light
@@ -228,7 +228,7 @@ Rectangle {
     KeelAmbienceBackground {
         id: ambience
 
-        visible: !frost.visible
+        visible: !SableLook.on && !frost.visible
         width: hub.Window.contentItem ? hub.Window.contentItem.width : 0
         height: hub.Window.contentItem ? hub.Window.contentItem.height : 0
         wallpaper: AmbienceService.wallpaperUrl

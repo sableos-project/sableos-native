@@ -400,7 +400,7 @@ Item {
         // App-grid pages start at index 2 → currentPage 0, 1, 2…
         property int currentPage: currentIndex - 2
         property bool isGestureActive: false
-        property int _itemsPerPage: LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+        property int _itemsPerPage: SableLook.on ? SableLook.gridColumns * SableLook.gridRows : LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
         property int pageCount: LauncherGrid.pageCount(sharedAppModel.count, _itemsPerPage)
 
         anchors.fill: parent
@@ -520,7 +520,7 @@ Item {
                 onOverlayOpenChanged: pageViewContainer.hubOverlayOpen = overlayOpen
                 onClosed: {
                     // Return to the home (first app-grid page = index 2).
-                    pageView.currentIndex = 2;
+                    pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
                 }
             }
         }
@@ -548,7 +548,7 @@ Item {
                 }
                 onClosed: {
                     // Return to home from the task switcher (no app picked).
-                    pageView.currentIndex = 2;
+                    pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
                 }
 
                 Connections {

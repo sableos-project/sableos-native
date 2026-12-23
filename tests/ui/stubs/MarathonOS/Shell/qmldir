@@ -88,3 +88,6 @@ singleton Dictionary 1.0 Dictionary.qml
 singleton WaylandCompositorManager 1.0 WaylandCompositorManager.qml
 singleton KeyboardModifiers 1.0 KeyboardModifiers.qml
 singleton CalendarEventsClient 1.0 CalendarEventsClient.qml
+singleton SableLook 1.0 SableLook.qml
+SableHomeHeader 1.0 ../../../../../sable/shell/qml/SableHomeHeader.qml
+SableSplat 1.0 ../../../../../sable/shell/qml/SableSplat.qml

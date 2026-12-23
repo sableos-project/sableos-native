@@ -265,7 +265,7 @@ Item {
 
             anchors.fill: parent
             visible: !MColors.eink
-            source: MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
+            source: SableLook.on ? "" : MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
             // The home screen's size too, so both share one decoded image.
             sourceSize: Qt.size(width, height)
             fillMode: Image.PreserveAspectCrop

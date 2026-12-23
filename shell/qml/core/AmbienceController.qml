@@ -79,6 +79,11 @@ QtObject {
             "/desktop/jolla/theme/color_scheme": service.light ? "darkonlight" : "lightondark",
             "/desktop/jolla/theme/wallpaper": service.wallpaperUrl
         };
+        if (SableLook.on && !MColors.eink) {
+            map["/desktop/jolla/theme/color/highlight"] = SableLook.accent.toString();
+            map["/desktop/jolla/theme/color_scheme"] = "lightondark";
+            map["/desktop/jolla/theme/wallpaper"] = "";
+        }
         if (service.pixelRatio > 0)
             map["/desktop/sailfish/silica/theme_pixel_ratio"] = service.pixelRatio;
         // Keel's transitions are cuts in every app, as the shell's are.
@@ -88,7 +93,7 @@ QtObject {
 
     function apply() {
         // E-paper's palette needs no wallpaper seed.
-        if (!service || (!MColors.eink && !service.baseColor.valid))
+        if (!service || (!MColors.eink && !SableLook.on && !service.baseColor.valid))
             return;
         const map = buildMap();
         Ambience.applyForwarded(Object.keys(map).map(k => k + "=" + map[k]).join("\n"));

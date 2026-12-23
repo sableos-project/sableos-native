@@ -9,6 +9,22 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | File | Change | Why | Upstreamable? | Added |
 |---|---|---|---|---|
 | `CMakeLists.txt` | `add_subdirectory(sable)` after `add_subdirectory(crates)` | Registers SableOS tests (`sable/CMakeLists.txt`) with CTest, so Marathon's CI runs them and `Lint_TestReachability` passes | No (SableOS only) | 2026-11-15 |
+| `shell/CMakeLists.txt` | `include(sable/shell/SableShell.cmake)` after `QML_FILES`; `${SABLE_UI_RESOURCES}` in the module's `RESOURCES` | Adds SableOS's QML and the Phosphor Light font to the `MarathonOS.Shell` module | No (SableOS only) | 2026-12-23 |
+| `shell/qml/MarathonShell.qml` | Swipe up or Home goes to Frames, or to the apps with nothing open; swipe right drives the Hub peek; no left-edge peek inside apps; `SableDock` in place of `MarathonBottomBar`; no wallpaper | The approved navigation and look | The navigation, as a setting | 2026-12-23 |
+| `shell/qml/components/MarathonNavBar.qml` | `peekEnabled` with `peekStarted`, `peekMoved`, `peekEnded`; `pillOnly` | Hub peek from the bottom bar: right, or up then right | Yes: off by default | 2026-12-23 |
+| `shell/qml/components/MarathonPeek.qml` | No left-edge peek inside apps | The left edge belongs to the app | The navigation, as a setting | 2026-12-23 |
+| `shell/qml/components/MarathonPageView.qml` | Grid page size; closing the Hub goes to the home page | Six apps across on the Q25; Frames as home | No | 2026-12-23 |
+| `shell/qml/components/MarathonAppGrid.qml` | Columns, rows, icon size, line icons, star badge | The approved launcher | No | 2026-12-23 |
+| `shell/qml/components/MarathonTaskSwitcher.qml` | Date and weather over the cards; square cards with a banner | Frames as home | No | 2026-12-23 |
+| `shell/qml/components/TaskCard.qml` | Square card, edge line, banner without the icon | Frames as home | No | 2026-12-23 |
+| `shell/qml/components/MarathonHub.qml` | Black background, no frosted wallpaper | The approved look | No | 2026-12-23 |
+| `shell/qml/components/MarathonLockScreen.qml` | No wallpaper | The approved look | No | 2026-12-23 |
+| `shell/qml/core/AmbienceController.qml` | Fixed accent, dark scheme, no wallpaper | The shell's and every app's colours follow it | No | 2026-12-23 |
+| `shell/qml/ui/GlyphIcon.qml` | Phosphor Light in place of Thin | The approved icon weight | No | 2026-12-23 |
+| `tests/ui/stubs/MarathonOS/Shell/` | `SableLook` stub with the look off, two SableOS types, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
+
+The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
+with its `on` false the shell is Marathon's own.
 
 ## Reported upstream, no SableOS change
 

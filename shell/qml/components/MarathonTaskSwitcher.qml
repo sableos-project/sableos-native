@@ -11,7 +11,7 @@ Item {
 
     readonly property bool haveWayland: HAVE_WAYLAND
     // TaskCard's cover corners.
-    readonly property real coverRadius: Silica.Theme.paddingMedium
+    readonly property real coverRadius: SableLook.on ? 0 : Silica.Theme.paddingMedium
     // Whether this page is the one on screen. `visible` cannot answer that:
     // a MarathonPageView delegate is translated off screen rather than
     // hidden, so it stays true from creation to destruction. Defaults true
@@ -117,6 +117,15 @@ Item {
         }
     }
 
+    SableHomeHeader {
+        id: sableHeader
+
+        x: SableLook.dp(14)
+        y: SableLook.dp(4)
+        width: parent.width - 2 * x
+        visible: SableLook.on && Tasks.taskCount > 0
+    }
+
     // No open apps: the lock screen's clock, in the same place.
     LockClock {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -183,7 +192,7 @@ Item {
         // vertically. The gap between cards and at the edges is
         // paddingMedium.
         readonly property real gap: Silica.Theme.paddingMedium
-        readonly property real bannerHeight: Silica.Theme.iconSizeSmall + 2 * Silica.Theme.paddingSmall
+        readonly property real bannerHeight: SableLook.on ? SableLook.dp(30) : Silica.Theme.iconSizeSmall + 2 * Silica.Theme.paddingSmall
         readonly property int columns: OverviewGrid.columns(width, Silica.Theme.pixelRatio, Silica.Screen.sizeCategory >= Silica.Screen.Large)
         readonly property int pageRows: OverviewGrid.rows(width, height, columns)
         readonly property int perPage: columns * pageRows
@@ -223,6 +232,7 @@ Item {
 
         anchors.fill: parent
         anchors.margins: gap / 2
+        anchors.topMargin: sableHeader.visible ? sableHeader.y + sableHeader.height : gap / 2
         anchors.bottomMargin: Constants.bottomBarHeight + gap / 2
         cellWidth: Math.floor(width / columns)
         cellHeight: Math.floor(height / pageRows)
