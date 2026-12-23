@@ -423,7 +423,7 @@ Item {
         currentIndex: 2
         // Rubber-band at the first/last page instead of a hard stop.
         boundsBehavior: Flickable.DragAndOvershootBounds
-        highlightMoveDuration: MMotion.ms(180)
+        highlightMoveDuration: MMotion.ms(SableLook.on ? 250 : 180)
         // A SnapOneItem flick starts at maximumFlickVelocity and decelerates
         // onto the next page, so at release the cap becomes the finger's
         // speed: the snap carries on from it, as Android's ViewPager does.

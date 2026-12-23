@@ -52,7 +52,7 @@ TestCase {
     readonly property MarathonHub page: scene.item?.page ?? null
     readonly property MarathonPeek peek: scene.item?.peek ?? null
     property Item list
-    readonly property Item hub: list?.parent ?? null
+    property Item hub
 
     SignalSpy {
         id: framesAsked
@@ -76,6 +76,7 @@ TestCase {
     function initTestCase() {
         add("messages", "Alex", "Dinner at 6?", 2);
         scene.active = true;
+        hub = findChild(page, "sableHub");
         list = findChild(page, "sableHubList");
         win.requestActivate();
         tryVerify(() => win.active);
@@ -84,6 +85,7 @@ TestCase {
     function init() {
         hub.reset();
         hub.show("", "");
+        settled();
         SableLook.prioritySenders = [];
         SettingsManagerCpp.store = ({});
         NotificationService.clear();
@@ -124,7 +126,14 @@ TestCase {
         return out;
     }
 
+    // Once the list has slid to where it goes.
+    function settled() {
+        const sheet = findChild(hub, "hubSheet");
+        tryVerify(() => sheet.contentX === sheet.target);
+    }
+
     function tap(name) {
+        settled();
         const item = findChild(hub, name);
         verify(item, name);
         mouseClick(item);
@@ -132,6 +141,7 @@ TestCase {
 
     // The panel row on screen with this label.
     function tapRow(panelName, label) {
+        settled();
         const found = [];
         const look = item => {
             if (item.label === label && item.iconName !== undefined)
@@ -182,9 +192,83 @@ TestCase {
     function test_besideAPanelATapClosesIt() {
         tap("hubAccounts");
         verify(hub.accountsOpen);
-        mouseClick(findChild(hub, "hubShade"), 700, 300);
+        // The list lies aside, over the edge.
+        tryCompare(findChild(hub, "hubSheet"), "contentX", 0);
+        mouseClick(hub, 700, 300);
         verify(!hub.accountsOpen);
         compare(NotificationService.clicked, []);
+    }
+
+    function drag(from, to) {
+        mousePress(hub, from, 300);
+        for (let i = 1; i <= 10; ++i)
+            mouseMove(hub, from + (to - from) * i / 10, 300, 16);
+        // Held still: where it is let go counts, not the speed.
+        wait(150);
+        mouseRelease(hub, to, 300);
+    }
+
+    // A drag right slides the list off the accounts, with the finger.
+    function test_aDragRightShowsTheAccounts() {
+        const sheet = findChild(hub, "hubSheet");
+        const panel = findChild(hub, "hubAccountsPanel");
+        verify(!panel.visible);
+        mousePress(hub, 200, 300);
+        for (let x = 210; x <= 400; x += 10)
+            mouseMove(hub, x, 300, 16);
+        verify(sheet.contentX < sheet.shut - 100, "follows the finger");
+        verify(panel.visible);
+        compare(panel.mapToItem(hub, 0, 0).x, 0);
+        wait(150);
+        mouseRelease(hub, 400, 300);
+        verify(hub.accountsOpen);
+        tryCompare(sheet, "contentX", 0);
+        compare(NotificationService.clicked, []);
+        drag(600, 300);
+        verify(!hub.accountsOpen);
+        tryCompare(sheet, "contentX", sheet.shut);
+        verify(!panel.visible);
+    }
+
+    function test_aShortDragSlidesBack() {
+        const sheet = findChild(hub, "hubSheet");
+        drag(200, 270);
+        verify(!hub.accountsOpen);
+        tryCompare(sheet, "contentX", sheet.shut);
+    }
+
+    // Shut, a drag left is not the Hub's: the pages take it.
+    function test_aDragLeftIsLeftToThePages() {
+        const sheet = findChild(hub, "hubSheet");
+        drag(500, 200);
+        compare(sheet.contentX, sheet.shut);
+        verify(!hub.menuOpen);
+    }
+
+    function test_theMenuSlidesInAndADragPutsItAway() {
+        const sheet = findChild(hub, "hubSheet");
+        tap("hubMore");
+        verify(hub.menuOpen);
+        tryCompare(sheet, "contentX", sheet.shut + hub.menuWidth);
+        compare(findChild(hub, "hubMenu").mapToItem(hub, 0, 0).x, 720 - hub.menuWidth);
+        drag(100, 300);
+        verify(!hub.menuOpen);
+        verify(!hub.accountsOpen);
+        tryCompare(sheet, "contentX", sheet.shut);
+    }
+
+    function test_theTrackpadPicksAnAccount() {
+        compare(hub.trackpadStep(-1, 0), 0);
+        verify(hub.accountsOpen);
+        compare(hub.pointedAccount, 0);
+        for (let i = 0; i < 4; ++i)
+            hub.trackpadStep(0, 1);
+        hub.trackpadActivate();
+        compare(page.filterApp, "phone");
+        verify(!hub.accountsOpen);
+        hub.trackpadStep(-1, 0);
+        hub.trackpadStep(1, 0);
+        verify(!hub.accountsOpen);
     }
 
     function test_tapOpensAndMarksRead() {
@@ -295,7 +379,9 @@ TestCase {
         compare(peekHub.mapToItem(peek, 0, 0).x, 0);
         compare(peekHub.width, 720);
         verify(!findChild(peek, "peekIcons").visible);
+        // Held, not flung.
         wait(200);
+        peek.updatePeekGesture(151);
         peek.endPeekGesture();
         tryCompare(peek, "peekProgress", 0);
         verify(!peek.iconsShown);

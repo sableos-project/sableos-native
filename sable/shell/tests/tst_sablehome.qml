@@ -233,7 +233,7 @@ TestCase {
     }
 
     function test_theDockSwitchesPages() {
-        for (const [name, page] of [["dockHub", -2], ["dockFrames", -1], ["dockApps", 0]]) {
+        for (const [name, page] of [["dockHub", -2], ["dockFrames", -1], ["dockApps0", 0]]) {
             pageAsked.clear();
             mouseClick(findChild(dock, name));
             compare(pageAsked.count, 1, name);
@@ -241,14 +241,18 @@ TestCase {
         }
         mouseClick(findChild(dock, "dockCamera"));
         compare(launched.signalArguments[0][0].id, "camera");
+        UIStore.searchOpen = false;
+        mouseClick(findChild(dock, "dockSearch"));
+        verify(UIStore.searchOpen);
+        UIStore.searchOpen = false;
     }
 
-    function test_theDockUnderlinesThePageOnScreen() {
-        for (const [page, name] of [[-2, "dockHub"], [-1, "dockFrames"], [0, "dockApps"]]) {
+    function test_theDockLightsThePageOnScreen() {
+        for (const [page, name] of [[-2, "dockHub"], [-1, "dockFrames"], [0, "dockApps0"]]) {
             pages.navigateToPage(page);
             tryCompare(pages, "currentPage", page);
-            for (const other of ["dockHub", "dockFrames", "dockApps", "dockCamera"])
-                compare(findChild(findChild(dock, other), "underline").visible, other === name, other);
+            for (const other of ["dockHub", "dockFrames", "dockApps0"])
+                compare(findChild(dock, other).selected, other === name, other);
         }
     }
 

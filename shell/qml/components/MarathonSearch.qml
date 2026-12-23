@@ -416,7 +416,7 @@ Item {
                     Silica.SectionHeader {
                         id: pilotLabel
 
-                        text: qsTr("Pilot")
+                        text: SableLook.on ? qsTr("Assistant") : qsTr("Pilot")
                     }
                 }
 

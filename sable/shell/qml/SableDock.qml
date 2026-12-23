@@ -3,8 +3,9 @@ pragma ComponentBehavior: Bound
 import MarathonOS.Shell
 import QtQuick
 
-// Home's bottom row: the Hub, Frames and the apps, and the camera. Takes the
-// place of MarathonBottomBar and keeps its interface.
+// The bottom of home, as BlackBerry 10's: a mark for each page over the sound
+// profile, search and the camera. Takes the place of MarathonBottomBar and keeps its
+// interface.
 Item {
     id: dock
 
@@ -20,17 +21,16 @@ Item {
 
     height: Constants.bottomBarHeight
 
+    // One of the row under the marks.
     component DockButton: MouseArea {
         id: button
 
         property string iconName
         property string name
-        property bool selected: false
-        // The page shown now is lit; the other pages are muted.
-        property bool page: true
 
+        anchors.bottom: parent.bottom
         width: SableLook.dp(64)
-        height: dock.height
+        height: dock.height - marks.height
         Accessible.role: Accessible.Button
         Accessible.name: name
         Accessible.onPressAction: button.clicked(null)
@@ -38,18 +38,44 @@ Item {
         GlyphIcon {
             anchors.centerIn: parent
             name: button.iconName
-            size: SableLook.dp(29)
-            color: button.pressed ? SableLook.accent : button.selected || !button.page ? SableLook.ink : SableLook.muted
+            size: SableLook.dp(27)
+            color: button.pressed ? SableLook.accent : SableLook.ink
         }
+    }
 
+    // One page: the page on screen is lit, the others are muted.
+    component Mark: MouseArea {
+        id: mark
+
+        property int page
+        property string name
+        property string iconName
+        readonly property bool selected: dock.currentPage === page
+        readonly property color tint: pressed ? SableLook.accent : selected ? SableLook.ink : SableLook.muted
+
+        width: SableLook.dp(24)
+        height: marks.height
+        Accessible.role: Accessible.PageTab
+        Accessible.name: name
+        Accessible.selected: selected
+        Accessible.onPressAction: mark.clicked(null)
+        onClicked: dock.pageNavigationRequested(page)
+
+        GlyphIcon {
+            anchors.centerIn: parent
+            visible: mark.iconName !== ""
+            name: mark.iconName
+            size: SableLook.dp(14)
+            weight: "bold"
+            color: mark.tint
+        }
         Rectangle {
-            objectName: "underline"
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            width: SableLook.dp(30)
-            height: SableLook.dp(2)
-            color: SableLook.accent
-            visible: button.selected
+            anchors.centerIn: parent
+            visible: mark.iconName === ""
+            width: SableLook.dp(mark.selected ? 7 : 5)
+            height: width
+            radius: width / 2
+            color: mark.tint
         }
     }
 
@@ -59,70 +85,43 @@ Item {
         color: SableLook.black
     }
 
-    Rectangle {
-        anchors.top: parent.top
-        width: parent.width
-        height: SableLook.hairline
-        color: SableLook.line
-    }
+    // The Hub, home and a dot for each page of apps.
+    Row {
+        id: marks
 
-    DockButton {
-        id: hub
+        objectName: "dockMarks"
+        anchors.horizontalCenter: parent.horizontalCenter
+        height: SableLook.dp(18)
 
-        objectName: "dockHub"
-        x: SableLook.dp(4)
-        iconName: "tray"
-        name: dock.unread ? qsTr("Hub, new notifications") : qsTr("Hub")
-        selected: dock.currentPage === -2
-        onClicked: dock.pageNavigationRequested(-2)
+        Mark {
+            objectName: "dockHub"
+            page: -2
+            iconName: "list"
+            name: dock.unread ? qsTr("Hub, new notifications") : qsTr("Hub")
 
-        SableSplat {
-            objectName: "hubSplat"
-            x: parent.width / 2 + SableLook.dp(10)
-            y: parent.height / 2 - SableLook.dp(20)
-            visible: dock.unread
+            SableSplat {
+                objectName: "hubSplat"
+                x: parent.width / 2 + SableLook.dp(3)
+                y: -SableLook.dp(1)
+                size: SableLook.dp(9)
+                visible: dock.unread
+            }
         }
-    }
+        Mark {
+            objectName: "dockFrames"
+            page: -1
+            iconName: "house-simple"
+            name: qsTr("Home")
+        }
+        Repeater {
+            model: Math.max(1, dock.totalPages)
 
-    DockButton {
-        objectName: "dockFrames"
-        x: Math.round(dock.width / 2) - width
-        iconName: "squares-four"
-        name: qsTr("Frames")
-        selected: dock.currentPage === -1
-        onClicked: dock.pageNavigationRequested(-1)
-    }
+            Mark {
+                required property int index
 
-    DockButton {
-        objectName: "dockApps"
-        x: Math.round(dock.width / 2)
-        iconName: "dots-nine"
-        name: qsTr("Apps")
-        selected: dock.currentPage >= 0
-        // From a later page of apps, back to the first.
-        onClicked: dock.pageNavigationRequested(0)
-
-        // Which page of apps, when there is more than one.
-        Row {
-            objectName: "appPages"
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: SableLook.dp(5)
-            spacing: SableLook.dp(4)
-            visible: dock.currentPage >= 0 && dock.totalPages > 1
-
-            Repeater {
-                model: dock.totalPages
-
-                Rectangle {
-                    required property int index
-
-                    width: SableLook.dp(3)
-                    height: width
-                    radius: width / 2
-                    color: index === dock.currentPage ? SableLook.ink : SableLook.muted
-                    opacity: index === dock.currentPage ? 1 : 0.5
-                }
+                objectName: "dockApps" + index
+                page: index
+                name: qsTr("Apps, page %1").arg(index + 1)
             }
         }
     }
@@ -130,18 +129,23 @@ Item {
     // The sound profile in use; a press shows them all.
     DockButton {
         objectName: "dockProfile"
-        // Between the pages' buttons and the camera.
-        x: Math.round((dock.width / 2 + SableLook.dp(64) + dock.width - SableLook.dp(68)) / 2 - width / 2)
-        page: false
+        x: SableLook.dp(4)
         iconName: SableLook.soundProfile.glyph
         name: qsTr("Sound profile, %1").arg(SableLook.soundProfile.name)
         onClicked: dock.profilesRequested()
     }
 
     DockButton {
+        objectName: "dockSearch"
+        anchors.horizontalCenter: parent.horizontalCenter
+        iconName: "magnifying-glass"
+        name: qsTr("Search")
+        onClicked: UIStore.openSearch()
+    }
+
+    DockButton {
         objectName: "dockCamera"
         x: dock.width - width - SableLook.dp(4)
-        page: false
         iconName: "camera"
         name: qsTr("Camera")
         onClicked: dock.appLaunched({

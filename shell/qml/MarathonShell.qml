@@ -4,6 +4,7 @@ import Nemo.Configuration 1.0
 import QtQuick
 import QtQuick.Window
 import Sailfish.Silica 1.0 as Silica
+import "core/PinKeys.js" as PinKeys
 
 Item {
     id: shell
@@ -57,6 +58,8 @@ Item {
     // the wallpaper show through. The wallpaper is clipped to that strip
     // then, instead of being shaded full-screen under every app frame.
     readonly property bool appCoversWallpaper: state === "app" && !isTransitioningToActiveFrames && navBar.gestureProgress === 0 && appWindowContainer.dock === 0 && appWindowContainer.opacity === 1 && !appWindow.zooming && appWindow.scale === 1 && appWindow.opacity === 1
+    // Sable's Hub, pulled in, pushes home or the app along with the finger.
+    readonly property real pushedAside: SableLook.on ? width * peekFlow.peekProgress : 0
     property int currentPage: 0
     property int totalPages: 1
     property var pendingNotification: null
@@ -817,6 +820,13 @@ Item {
             screenshotFlash.trigger();
             ScreenshotService.captureScreen(shell);
             HapticManager.medium();
+            event.accepted = true;
+        } else if (SableLook.on && shell.state === "locked" && Display.screenOn && (PinKeys.digit(event.key) !== "" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+            // The PIN typed on the lock screen, its first digit included.
+            lockScreen.engaged();
+            lockScreen.unlockRequested();
+            if (shell.state === "pinEntry" && PinKeys.digit(event.key) !== "")
+                pinScreen.handleInput(PinKeys.digit(event.key));
             event.accepted = true;
         } else if ((event.key === Qt.Key_V) && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
             Logger.debug("Shell", "Cmd+Shift+V pressed - Opening Clipboard Manager");
@@ -1704,6 +1714,9 @@ Item {
 
         anchors.fill: parent
         z: Constants.zIndexMainContent
+        transform: Translate {
+            x: shell.pushedAside
+        }
 
         Item {
             width: parent.width
@@ -2285,6 +2298,9 @@ Item {
             Translate {
                 x: (appWindowContainer.dockCard.x - (appWindowContainer.width - appWindowContainer.dockWidth) / 2 * appWindowContainer.dockScale) * appWindowContainer.dock
                 y: (appWindowContainer.dockCard.y - Constants.safeAreaTop * appWindowContainer.dockScale) * appWindowContainer.dock
+            },
+            Translate {
+                x: shell.pushedAside
             }
         ]
         // Single entry point for bringing UIStore's current app on screen,
