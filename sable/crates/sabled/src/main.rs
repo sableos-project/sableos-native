@@ -3,20 +3,23 @@
 //! One program, started for one job at a time, so that a job's fault or
 //! memory is its own:
 //!
-//! - `tasks`, `tools`, `reader`, `print`, `work`, `contacts`: a service on the
-//!   session bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
+//! - `tasks`, `tools`, `reader`, `print`, `work`, `contacts`, `sound`,
+//!   `podcasts`: a service on the session bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
 //!   nothing has called it for a while.
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
 
 mod contacts;
 mod notify;
+mod podcasts;
 mod print;
 mod reader;
 mod service;
+mod sound;
 mod tasks;
 mod tools;
 mod weather;
+mod web;
 mod work;
 
 use std::process::ExitCode;
@@ -27,14 +30,19 @@ async fn run(job: &str) -> Result<(), Fault> {
     match job {
         "contacts" => contacts::serve().await,
         "tasks" => tasks::serve().await,
+        "podcasts" => podcasts::serve().await,
         "print" => print::serve().await,
         "reader" => reader::serve().await,
         "tools" => tools::serve().await,
+        "sound" => sound::serve().await,
         "remind" => tasks::remind().await,
         "morning" => weather::morning().await,
         "rain" => weather::rain().await,
         "work" => work::serve().await,
         "arm" => {
+            if let Err(e) = sound::arm().await {
+                marathon_rt::log::warn("sabled", format_args!("equalizer: {e}"));
+            }
             work::refresh().await?;
             weather::arm().await?;
             tasks::remind().await

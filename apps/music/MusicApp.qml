@@ -198,7 +198,7 @@ ApplicationWindow {
     property bool sable: true
     property var radio: sable ? radioComponent.createObject(app) : null
     readonly property MediaCenter center: sable ? centerComponent.createObject(app) : null
-    readonly property bool mediaPageActive: pageStack.currentPage !== null && pageStack.currentPage.objectName === "mediaPage"
+    readonly property bool mediaPageActive: pageStack.currentPage !== null && (pageStack.currentPage.objectName === "mediaPage" || pageStack.currentPage.keyed !== undefined)
 
     Component {
         id: radioComponent

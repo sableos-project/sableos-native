@@ -19,7 +19,10 @@ QtObject {
     readonly property real position: media.position
     readonly property real duration: media.duration > 0 ? media.duration : (currentTrack ? currentTrack.duration * 1000 : 0)
 
-    readonly property url artUrl: currentTrack ? Artwork.art(currentTrack.path) : ""
+    readonly property url artUrl: currentTrack ? currentTrack.art || Artwork.art(currentTrack.path) : ""
+    // How fast it plays; 1 but for podcasts.
+    property real rate: 1
+    onRateChanged: media.playbackRate = rate
 
     property real _resumeAt: 0
     // Consecutive tracks that failed to play, so a queue of broken files stops.
@@ -73,6 +76,14 @@ QtObject {
 
     function seek(ms) {
         media.position = ms;
+    }
+
+    // Where the track just begun starts, once it is loaded.
+    function resumeAt(ms) {
+        if (media.mediaStatus === MediaPlayer.LoadedMedia || media.mediaStatus === MediaPlayer.BufferedMedia)
+            media.position = ms;
+        else
+            _resumeAt = ms;
     }
 
     function cycleRepeat() {

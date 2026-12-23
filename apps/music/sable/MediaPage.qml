@@ -7,6 +7,7 @@ import "../Library.js" as Library
 import "../Playlists.js" as Playlists
 import "Look.js" as Look
 import "Media.js" as Media
+import "ui"
 
 // Media: songs, FM and online radio in one app, each on a page of its own.
 // The square screen shows a header, the pages' names, the page, what is
@@ -26,7 +27,7 @@ Page {
     property string query
 
     readonly property bool dialShown: tab === "fm" && !stationsShown
-    readonly property bool searchable: tab === "songs" || tab === "radio"
+    readonly property bool searchable: tab === "songs" || tab === "radio" || tab === "podcasts"
 
     readonly property var tabs: [
         {
@@ -55,6 +56,10 @@ Page {
             name: qsTr("Online radio")
         },
         {
+            id: "podcasts",
+            name: qsTr("Podcasts")
+        },
+        {
             id: "recordings",
             name: qsTr("Recordings"),
             needsTuner: true
@@ -74,8 +79,11 @@ Page {
     onTabChanged: {
         query = "";
         search.focus = false;
+        _found = [];
         if (tab === "starred")
             center.reloadStars();
+        else if (tab === "podcasts")
+            center.podcasts.refresh(false);
     }
 
     function _wrap(kind, items) {
@@ -87,6 +95,7 @@ Page {
 
     property var _found: []
     property bool _finding: false
+    property string _problem
     readonly property var rows: {
         switch (tab) {
         case "songs":
@@ -101,10 +110,23 @@ Page {
             return _wrap("station", !stationsShown ? [] : stationFilter === "starred" ? center.fmStations.filter(s => center.isStarred("station", s)) : stationFilter === "presets" ? _presetStations() : center.fmStations);
         case "radio":
             return _wrap("station", query.trim().length > 1 ? _found : Media.unique(center.recents.concat(center.nearby)));
+        case "podcasts":
+            return _wrap("show", query.trim().length > 1 ? _found : _shows());
         case "recordings":
             return _wrap("recording", music.recordings);
         }
         return [];
+    }
+
+    function _shows() {
+        const podcasts = center.podcasts;
+        return podcasts.fresh === 0 ? podcasts.shows : [
+            {
+                feed: "",
+                name: qsTr("New episodes"),
+                new: podcasts.fresh
+            }
+        ].concat(podcasts.shows);
     }
 
     function _presetStations() {
@@ -122,7 +144,7 @@ Page {
         return out;
     }
 
-    onQueryChanged: if (tab === "radio") {
+    onQueryChanged: if (tab === "radio" || tab === "podcasts") {
         _finding = query.trim().length > 1;
         findLater.restart();
     }
@@ -132,6 +154,16 @@ Page {
         interval: 350
         onTriggered: {
             const asked = page.query;
+            if (page.tab === "podcasts" && asked.trim().length > 1)
+                return page.center.podcasts.search(asked, (list, problem) => {
+                    if (asked !== page.query)
+                        return;
+                    page._found = list.map(s => page.center.podcasts.shows.find(f => f.feed === s.feed) || Object.assign({
+                            follow: true
+                        }, s));
+                    page._finding = false;
+                    page._problem = problem;
+                });
             if (page.tab !== "radio" || asked.trim().length < 2)
                 return;
             page.radio.search(asked, list => {
@@ -160,6 +192,12 @@ Page {
             else
                 center.playOnline(item, rows.filter(r => r.kind === "station" && !Media.isFm(r.item)).map(r => r.item));
             return;
+        case "show":
+            if (item.follow)
+                center.podcasts.follow(item.feed, () => _openShow(item));
+            else
+                _openShow(item);
+            return;
         case "album":
             pageStack.push(Qt.resolvedUrl("../pages/SongsPage.qml"), {
                 music: music,
@@ -180,9 +218,27 @@ Page {
         }
     }
 
+    function _openShow(show) {
+        pageStack.push(Qt.resolvedUrl("ShowPage.qml"), {
+            podcasts: center.podcasts,
+            feed: show.feed,
+            name: show.name
+        });
+    }
+
+    function openSound() {
+        center.sound.reload();
+        pageStack.push(Qt.resolvedUrl("SoundPage.qml"), {
+            sound: center.sound
+        });
+    }
+
     function openNow() {
         if (center.source === "song")
-            music.openPlayer();
+            pageStack.push(Qt.resolvedUrl("PlayingPage.qml"), {
+                music: music,
+                center: center
+            });
         else if (stationsShown)
             pageStack.pop();
         else
@@ -203,11 +259,12 @@ Page {
         const fm = tab === "fm";
         const on = fm ? radio.onFm : center.playing;
         const idle = !fm && center.now.kind === "";
+        const skips = !fm && center.now.kind === "podcast";
         const list = [
             {
                 id: "previous",
                 icon: "previous",
-                name: qsTr("Previous"),
+                name: skips ? qsTr("Back 15") : qsTr("Previous"),
                 off: idle
             },
             {
@@ -220,7 +277,7 @@ Page {
             {
                 id: "next",
                 icon: "next",
-                name: qsTr("Next"),
+                name: skips ? qsTr("On 30") : qsTr("Next"),
                 off: idle
             }
         ];
@@ -282,6 +339,16 @@ Page {
             ]);
         case "radio":
             return list.concat([search, starred]);
+        case "podcasts":
+            return list.concat([search,
+                {
+                    id: "look",
+                    icon: "scan",
+                    name: center.podcasts.busy ? qsTr("Looking") : qsTr("Look again"),
+                    on: center.podcasts.busy,
+                    off: center.podcasts.shows.length === 0
+                }
+            ]);
         case "recordings":
             return list.concat([
                 {
@@ -337,6 +404,8 @@ Page {
             return pageStack.pop();
         case "scan":
             return scan();
+        case "look":
+            return center.podcasts.refresh(true);
         case "record":
             return center.toggleRecording();
         }
@@ -379,6 +448,9 @@ Page {
             return true;
         case Qt.Key_Space:
             act("toggle");
+            return true;
+        case Qt.Key_Menu:
+            openSound();
             return true;
         }
         if (searchable) {
@@ -446,6 +518,8 @@ Page {
             return qsTr("Type to search · Enter play · Space pause");
         case "radio":
             return qsTr("Type to search · Enter play · Space pause");
+        case "podcasts":
+            return qsTr("Type to find a show · Enter open · Space pause");
         case "lists":
             return qsTr("Enter open · N new list · F star · D delete");
         case "starred":
@@ -503,10 +577,29 @@ Page {
             font.pixelSize: 20 * page.u
             font.weight: Font.Bold
         }
+        MouseArea {
+            id: soundButton
+
+            objectName: "soundButton"
+            anchors.right: parent.right
+            width: 46 * page.u
+            height: parent.height
+            onClicked: page.openSound()
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Sound")
+            Accessible.onPressAction: clicked(null)
+
+            SableIcon {
+                anchors.centerIn: parent
+                name: page.center.sound.kind
+                size: 22 * page.u
+                color: soundButton.pressed || page.center.sound.on ? Look.accent : Look.ink
+            }
+        }
         Row {
             anchors {
-                right: parent.right
-                rightMargin: 14 * page.u
+                right: soundButton.left
+                rightMargin: 4 * page.u
                 verticalCenter: parent.verticalCenter
             }
             spacing: 5 * page.u
@@ -641,7 +734,7 @@ Page {
 
             anchors.verticalCenter: parent.verticalCenter
             visible: search.text === ""
-            text: page.tab === "radio" ? qsTr("Station, genre or place") : qsTr("Song, artist or album")
+            text: page.tab === "radio" ? qsTr("Station, genre or place") : page.tab === "podcasts" ? qsTr("Show, person or subject") : qsTr("Song, artist or album")
             color: Look.muted
             font: search.font
         }
@@ -762,6 +855,12 @@ Page {
                     if (page.stationFilter === "starred")
                         return [qsTr("No favourite stations yet"), qsTr("Press F on a station.")];
                     return page.radio.scanning ? [qsTr("Looking for stations…"), qsTr("This takes about half a minute.")] : [qsTr("No stations yet"), qsTr("Press S, or Scan below, with headphones plugged in.")];
+                case "podcasts":
+                    if (page._finding)
+                        return [qsTr("Searching…"), ""];
+                    if (page.query.trim().length > 1)
+                        return [qsTr("Nothing found"), page._problem !== "" ? page._problem : qsTr("Try a show's name, or put its feed's address here.")];
+                    return page.center.podcasts.loaded ? [qsTr("No podcasts yet"), qsTr("Type a show's name to find it.")] : ["", ""];
                 case "radio":
                     if (page._finding)
                         return [qsTr("Searching…"), ""];

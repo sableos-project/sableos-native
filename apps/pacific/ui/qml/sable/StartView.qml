@@ -84,7 +84,7 @@ FocusScope {
         onIconClicked: view.pushPage("HistoryPage.qml")
         onIcon2Clicked: view.pushPage("BookmarksPage.qml")
     }
-    SilicaFlickable {
+    Flickable {
         id: flick
 
         anchors {

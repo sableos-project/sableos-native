@@ -3,7 +3,7 @@
 //! none of the owner's files: pictures it shows are put in its cache.
 
 mod book;
-mod markup;
+pub mod markup;
 pub mod text;
 
 use std::collections::BTreeMap;

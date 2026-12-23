@@ -1,6 +1,6 @@
 [package]
 name = "sabled"
-description = "What SableOS Native's own apps do outside their sandboxes: tasks and reminders, weather alerts, books, printing to the phone and the Work space"
+description = "What SableOS Native's own apps do outside their sandboxes: tasks and reminders, weather alerts, books, podcasts, the equalizer, printing to the phone and the Work space"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,6 +24,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 world_magnetic_model = "1.2025.0"
 zbus = { version = "=6.1.0", default-features = false, features = ["default-rt", "service"] }
+ureq = "3.5.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]

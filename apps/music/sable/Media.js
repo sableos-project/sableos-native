@@ -55,6 +55,9 @@ function split(tracks) {
     const recordings = [];
     for (const t of tracks) {
         const r = recording(t);
+        // Saved podcasts have a page of their own.
+        if (/\/Music\/Podcasts\//.test(t.path))
+            continue;
         if (r)
             recordings.push({ track: t, info: r });
         else
@@ -90,6 +93,11 @@ function duration(seconds) {
     const h = Math.floor(s / 3600);
     const m = Math.floor(s % 3600 / 60);
     return h > 0 ? h + ":" + pad(m) + ":" + pad(s % 60) : m + ":" + pad(s % 60);
+}
+
+// How much is left of an episode, or how long it is, in whole minutes.
+function minutes(seconds) {
+    return Math.max(1, Math.round(seconds / 60));
 }
 
 function joined(parts) {

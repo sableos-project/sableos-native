@@ -8,6 +8,7 @@ QtObject {
     property real duration: 0
     property url source
     property int plays: 0
+    property real playbackRate: 1
 
     signal errorOccurred(int error, string errorString)
 
