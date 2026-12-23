@@ -7,9 +7,13 @@ import Marathon.Platform 1.0
 import "CalendarLogic.js" as Logic
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: root
+
+    // SableOS's pages (sable/); Marathon's own without.
+    property bool sable: true
 
     readonly property var events: Calendar.events || []
 
@@ -81,15 +85,27 @@ ApplicationWindow {
     }
 
     function openEvent(event) {
-        return pageStack.push(Qt.resolvedUrl("pages/EventPage.qml"), {
+        return pageStack.push(Qt.resolvedUrl(sable ? "sable/EventSheet.qml" : "pages/EventPage.qml"), {
             app: root,
             eventId: event.id
+        });
+    }
+
+    // SableOS's form, on that hour of the day.
+    function newEventAt(date, hour) {
+        return pageStack.push(Qt.resolvedUrl("sable/EventForm.qml"), {
+            app: root,
+            depthHere: pageStack.depth + 1,
+            date: date,
+            start: hour * 60
         });
     }
 
     function newEvent(date) {
         const start = new Date();
         start.setHours(start.getHours() + 1, 0, 0, 0);
+        if (sable)
+            return newEventAt(date || new Date(), start.getHours());
         const onToday = !date || Logic.dateKey(date) === Logic.dateKey(new Date());
         return pageStack.push(Qt.resolvedUrl("pages/EventEditorDialog.qml"), {
             app: root,
@@ -100,6 +116,12 @@ ApplicationWindow {
     }
 
     function editEvent(event) {
+        if (sable)
+            return pageStack.push(Qt.resolvedUrl("sable/EventForm.qml"), {
+                app: root,
+                depthHere: pageStack.depth + 1,
+                original: event
+            });
         const t = Logic.parseTime(event.time);
         return pageStack.push(Qt.resolvedUrl("pages/EventEditorDialog.qml"), {
             app: root,
@@ -130,7 +152,18 @@ ApplicationWindow {
             }
         }
     }
-    initialPage: Component {
+    initialPage: sable ? sableCalendar : marathonMonth
+
+    Component {
+        id: sableCalendar
+
+        CalendarPage {
+            app: root
+        }
+    }
+    Component {
+        id: marathonMonth
+
         MonthPage {
             app: root
         }

@@ -18,6 +18,7 @@ TestCase {
     Component {
         id: appComponent
         CalendarApp {
+            sable: false
             width: 540
             height: 1140
         }
