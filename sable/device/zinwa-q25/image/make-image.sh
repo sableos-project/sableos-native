@@ -112,7 +112,8 @@ for file in "$tmp/early$theme"/*; do
 done
 get /boot/initramfs
 zstd -q -dc "$tmp/initramfs" >"$tmp/initramfs.cpio"
-(cd "$tmp/early" && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 2>/dev/null) >>"$tmp/initramfs.cpio"
+chmod 644 "$tmp/early$theme"/*
+(cd "$tmp/early" && find . -type f | sort | cpio -o -H newc -R 0:0 2>/dev/null) >>"$tmp/initramfs.cpio"
 zstd -q -19 -T0 -f "$tmp/initramfs.cpio" -o "$tmp/initramfs.new"
 put "$tmp/initramfs.new" /boot/initramfs 644
 
