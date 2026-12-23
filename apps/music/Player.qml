@@ -31,6 +31,8 @@ QtObject {
     property bool _autoplay: false
 
     signal failed(var track)
+    // An episode is over; what follows it is not the queue's to say.
+    signal ended(var track)
 
     function playTracks(tracks, start) {
         _failures = 0;
@@ -132,6 +134,11 @@ QtObject {
     }
 
     function _finished() {
+        if (currentTrack.podcast) {
+            media.stop();
+            ended(currentTrack);
+            return;
+        }
         if (repeatMode === "one") {
             _play(index);
             return;

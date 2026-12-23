@@ -55,8 +55,8 @@ function split(tracks) {
     const recordings = [];
     for (const t of tracks) {
         const r = recording(t);
-        // Saved podcasts have a page of their own.
-        if (/\/Music\/Podcasts\//.test(t.path))
+        // Saved podcasts and audiobooks have pages of their own.
+        if (/\/Music\/(Podcasts|Audiobooks)\//.test(t.path))
             continue;
         if (r)
             recordings.push({ track: t, info: r });

@@ -8,7 +8,11 @@ Item {
     id: podcasts
 
     property var player
-    property var shows: []
+    property var all: []
+    readonly property var shows: all.filter(s => !s.book)
+    // Audiobooks are shows too, with their chapters in order.
+    readonly property var books: all.filter(s => s.book)
+    property var _chapters: [] // of the book that plays
     property bool loaded: false
     property bool busy: false
     readonly property int fresh: shows.reduce((n, s) => n + s.new, 0)
@@ -40,7 +44,7 @@ Item {
 
     function reload() {
         service.ask("Shows", "", [], json => {
-            shows = _json(json);
+            all = _json(json);
             loaded = true;
             changed();
         }, () => loaded = true);
@@ -63,11 +67,15 @@ Item {
         service.ask("Search", "s", [words], json => done(_json(json), ""), (name, words) => done([], reason(words)));
     }
 
+    function searchBooks(words, done) {
+        service.ask("SearchBooks", "s", [words], json => done(_json(json), ""), (name, words) => done([], reason(words)));
+    }
+
     function follow(feed, done) {
         service.ask("Follow", "s", [feed], () => {
             reload();
             done();
-        }, (name, words) => notice(qsTr("Not followed: %1").arg(reason(words))));
+        }, (name, words) => notice(qsTr("Not added: %1").arg(reason(words))));
     }
 
     function leave(feed) {
@@ -95,28 +103,41 @@ Item {
         return words ? String(words) : qsTr("there is no connection");
     }
 
-    function play(episode) {
+    // `chapters`: a book's, which follow one another.
+    function play(episode, chapters) {
         if (track && track.podcast.id === episode.id && track.podcast.feed === episode.feed)
             return player.toggle();
         _put();
+        _chapters = chapters || [];
         player.playTracks([
             {
                 id: -2,
                 path: episode.file !== "" ? "file://" + episode.file.split("/").map(encodeURIComponent).join("/") : episode.url,
                 title: episode.title,
                 artist: episode.show,
-                album: qsTr("Podcast"),
+                album: chapters ? qsTr("Audiobook") : qsTr("Podcast"),
                 duration: episode.length,
                 art: episode.art,
                 podcast: {
                     feed: episode.feed,
-                    id: episode.id
+                    id: episode.id,
+                    book: chapters !== undefined
                 }
             }
         ], 0);
         player.resumeAt(episode.place * 1000);
         _at = episode.place;
         _length = episode.length;
+    }
+
+    // The chapter after the one that plays, or before it.
+    function chapter(by) {
+        const at = _chapters.findIndex(e => track && e.id === track.podcast.id);
+        const to = at < 0 ? null : _chapters[at + by];
+        if (to)
+            play(Object.assign({}, to, {
+                place: 0
+            }), _chapters);
     }
 
     function skip(seconds) {
@@ -156,6 +177,13 @@ Item {
         }
     }
 
+    Connections {
+        target: podcasts.player
+
+        function onEnded() {
+            podcasts.chapter(1);
+        }
+    }
     Timer {
         property int rounds: 0
 

@@ -45,6 +45,42 @@ SablePage {
         });
     }
 
+    function openPage(name) {
+        pageStack.push(Qt.resolvedUrl(name), {
+            app: app
+        });
+    }
+
+    function pick(id) {
+        switch (id) {
+        case "catalogs":
+            return openPage("CatalogPage.qml");
+        case "listen":
+            return app.listen();
+        }
+        show(id);
+    }
+
+    function openMenu() {
+        menu.show(qsTr("Reader"), [
+            {
+                icon: "world",
+                name: qsTr("Get books from a catalog"),
+                act: () => pick("catalogs")
+            },
+            {
+                icon: "headphones",
+                name: qsTr("Audiobooks, in Media"),
+                act: () => pick("listen")
+            },
+            {
+                icon: "dictionary",
+                name: qsTr("Dictionary"),
+                act: () => openPage("LookupPage.qml")
+            }
+        ]);
+    }
+
     function focusList() {
         if (list.count === 0)
             return false;
@@ -59,6 +95,9 @@ SablePage {
         case Qt.Key_Left:
         case Qt.Key_Right:
             show(shown === "all" ? "reading" : "all");
+            return true;
+        case Qt.Key_Menu:
+            openMenu();
             return true;
         case Qt.Key_Down:
             return !list.activeFocus && focusList();
@@ -81,6 +120,9 @@ SablePage {
         width: parent.width
         u: page.u
         title: search.text !== "" ? qsTr("Books") : page.shown === "all" ? qsTr("All books") : qsTr("Reading")
+        icon: "menu"
+        iconName: qsTr("Menu")
+        onIconClicked: page.openMenu()
         note: page.app.problem !== "" ? page.app.problem : page.books.length > 0 ? page.books.length : ""
     }
     SearchBar {
@@ -150,7 +192,7 @@ SablePage {
             u: page.u
             visible: page.app.loaded && list.count === 0
             title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
-            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card.") : qsTr("The book you are in shows here.")
+            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Get books for free ones.") : qsTr("The book you are in shows here.")
         }
     }
     ActionBar {
@@ -172,8 +214,18 @@ SablePage {
                 icon: "books",
                 name: qsTr("All books"),
                 on: page.shown === "all"
+            },
+            {
+                id: "catalogs",
+                icon: "world",
+                name: qsTr("Get books")
+            },
+            {
+                id: "listen",
+                icon: "headphones",
+                name: qsTr("Listen")
             }
         ]
-        onPicked: id => page.show(id)
+        onPicked: id => page.pick(id)
     }
 }

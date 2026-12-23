@@ -102,3 +102,49 @@ function begun(book) {
         return "";
     return book.progress >= 0.995 ? qsTr("Read") : percent(book.progress);
 }
+
+// Words that hold no markup, to be shown among some that do.
+function plain(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// And the words of a block, without its markup.
+function bare(text) {
+    return text.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+// The words in `blocks` one may want to look up: once each, the longest,
+// which are the rarest, first.
+function wordsOf(blocks) {
+    const seen = {};
+    const words = [];
+    for (const block of blocks) {
+        for (const word of bare(block.text || "").split(/[^A-Za-z'\u2019-]+/)) {
+            const bare = word.replace(/^['\u2019-]+|['\u2019-]+$/g, "");
+            const key = bare.toLowerCase();
+            if (bare.length > 3 && !Object.prototype.hasOwnProperty.call(seen, key)) {
+                seen[key] = true;
+                words.push(bare);
+            }
+        }
+    }
+    return words.map((word, i) => ({
+                word: word,
+                at: i
+            })).sort((a, b) => b.word.length - a.word.length || a.at - b.at).map(w => w.word);
+}
+
+const GUTENBERG = {
+    title: qsTr("Project Gutenberg"),
+    url: "https://m.gutenberg.org/ebooks.opds/"
+};
+
+// The catalogs the owner added: [{ title, url }].
+function catalogs(json) {
+    try {
+        const kept = JSON.parse(json);
+        return Array.isArray(kept) ? kept.filter(c => c && c.url) : [];
+    } catch (e) {
+        return [];
+    }
+}

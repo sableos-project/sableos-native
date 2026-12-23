@@ -29,7 +29,7 @@ Rectangle {
         id: picture
 
         anchors.fill: parent
-        source: cover.book.cover ? "file://" + cover.book.cover : ""
+        source: /^https?:/.test(cover.book.cover || "") ? cover.book.cover : cover.book.cover ? "file://" + cover.book.cover : ""
         sourceSize.width: Math.ceil(width)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true

@@ -14,6 +14,7 @@ SablePage {
     readonly property var player: music.player
     readonly property var track: player.currentTrack
     readonly property bool podcast: track !== null && track.podcast !== undefined
+    readonly property bool book: podcast && track.podcast.book
 
     objectName: "playingPage"
     onStatusChanged: if (status === PageStatus.Active)
@@ -58,11 +59,11 @@ SablePage {
             return true;
         case Qt.Key_N:
         case Qt.Key_K:
-            act("next");
+            book ? center.podcasts.chapter(1) : act("next");
             return true;
         case Qt.Key_P:
         case Qt.Key_J:
-            act("previous");
+            book ? center.podcasts.chapter(-1) : act("previous");
             return true;
         case Qt.Key_S:
             act(podcast ? "speed" : "shuffle");
@@ -110,7 +111,7 @@ SablePage {
 
             SableIcon {
                 anchors.centerIn: parent
-                name: page.podcast ? "podcast" : "music"
+                name: page.book ? "books" : page.podcast ? "podcast" : "music"
                 size: 64 * page.u
                 color: Look.accent
                 visible: art.status !== Image.Ready
@@ -233,7 +234,7 @@ SablePage {
         }
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
-        text: page.podcast ? qsTr("Space pause · Left/Right 10 s · S speed · E sound") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
+        text: page.book ? qsTr("Space pause · N/P chapter · Left/Right 10 s · S speed · E sound") : page.podcast ? qsTr("Space pause · Left/Right 10 s · S speed · E sound") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * page.u

@@ -12,8 +12,12 @@
       "org.sableos.Reader"
     ]
   },
-  "permissions": [],
-  "permissionReasons": {},
+  "permissions": [
+    "network"
+  ],
+  "permissionReasons": {
+    "network": "Shows the covers of books in online catalogs"
+  },
   "minShellVersion": "1.0.0",
   "protected": true,
   "categories": [
@@ -29,7 +33,10 @@
     "ebook",
     "comics",
     "cbz",
-    "read"
+    "read",
+    "dictionary",
+    "gutenberg",
+    "opds"
   ],
   "deepLinks": {},
   "testedOn": {

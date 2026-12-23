@@ -120,6 +120,7 @@ ApplicationWindow {
     appId: "music"
 
     Component.onCompleted: {
+        openRoute(typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : "");
         if (!library)
             return;
         reload();
@@ -210,6 +211,26 @@ ApplicationWindow {
             music: app
             radio: app.radio
             onNotice: text => Notices.show(text)
+        }
+    }
+
+    // Another app opens a page of it: the Reader its audiobooks.
+    function openRoute(route) {
+        const top = pageStack.find(p => p.objectName === "mediaPage" && !p.stationsShown);
+        if (!sable || !top || !/^\/[a-z]+$/.test(route))
+            return;
+        pageStack.pop(top, PageStackAction.Immediate);
+        top.show(route.slice(1));
+    }
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route) {
+            if (appId !== app.appId)
+                return;
+            app.activate();
+            app.openRoute(route);
         }
     }
 
