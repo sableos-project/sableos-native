@@ -1,0 +1,95 @@
+#!/bin/sh
+# Makes the SableOS root image for the Q25 out of a Marathon release's: the
+# same system, with the SableOS shell and settings in it. Runs in the build
+# container, from q25-shell.sh; needs no root, as debugfs edits the image file.
+#
+#   make-image.sh BASE.ext4.zst SHELL QT_VERSION VERSION DPI COMMIT OUT_DIR
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+base=$1 shell=$2 qt=$3 version=$4 dpi=$5 commit=$6 out=$7
+name=zinwa-q25_marathon_edge_$version
+root=$out/$name.ext4
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export DEBUGFS_PAGER=cat
+
+die() { echo "make-image: $*" >&2; exit 1; }
+
+# $1 out of the image, to $tmp/<its name>.
+get() {
+	debugfs -R "dump $1 $tmp/${1##*/}" "$root" 2>/dev/null
+	[ -s "$tmp/${1##*/}" ] || die "the base image has no $1"
+}
+
+# File $1 into the image as $2 with mode $3, owned by root, and read back.
+put() {
+	debugfs -w -f - "$root" >/dev/null 2>"$tmp/err" <<-EOF
+		rm $2
+		write $1 $2
+		set_inode_field $2 uid 0
+		set_inode_field $2 gid 0
+		set_inode_field $2 mode 0100$3
+	EOF
+	debugfs -R "dump $2 $tmp/check" "$root" 2>/dev/null
+	cmp -s "$1" "$tmp/check" || { cat "$tmp/err" >&2; die "$2 did not go into the image"; }
+	rm -f "$tmp/check"
+	echo "   $2"
+}
+
+echo "== Unpacking the Marathon image"
+zstd -q -d -f --sparse "$base" -o "$root"
+
+debugfs -R 'ls -p /usr/lib' "$root" 2>/dev/null | grep -qF "/libQt6Qml.so.$qt/" ||
+	die "the shell was built for Qt $qt, which the image does not have, so it would not start"
+
+echo "== Putting SableOS into it"
+llvm-strip -o "$tmp/shell" "$shell"
+put "$tmp/shell" /usr/bin/marathon-shell-bin 755
+
+# The screen's DPI, for the shell and native apps.
+for file in q25-shell-session.gpu q25-shell-session.software; do
+	get "/usr/libexec/marathon/$file"
+	sed -i "s/^export MARATHON_FORCE_DPI=.*/export MARATHON_FORCE_DPI=$dpi/" "$tmp/$file"
+	grep -qx "export MARATHON_FORCE_DPI=$dpi" "$tmp/$file" || die "$file sets no DPI"
+	put "$tmp/$file" "/usr/libexec/marathon/$file" 755
+done
+
+# Android: the same scale (its density is 120 units at scale 1, the shell's DPI
+# 160), and its screen measured from the shell rather than pinned at 240 DPI.
+get /usr/share/marathon/deckard.cfg
+sed -i -E -e "s/^(ro\.sf\.lcd_density *= *).*/\1$((dpi * 3 / 4))/" \
+	-e '/^persist\.deckard\.(width|height) *=/d' -e '/^# Android.s display is/d' "$tmp/deckard.cfg"
+grep -q "^ro.sf.lcd_density = $((dpi * 3 / 4))\$" "$tmp/deckard.cfg" || die "deckard.cfg sets no density"
+put "$tmp/deckard.cfg" /usr/share/marathon/deckard.cfg 644
+
+# The panel's supplies as this phone needs them (image/README.md). The base's
+# file must be the one the change was made to.
+dtb=/boot/dtbs/mediatek/mt8781-zinwa-q25.dtb
+get $dtb
+[ "$(sha256sum <"$tmp/${dtb##*/}" | cut -d' ' -f1)" = b42fbc9a7cbea2e03a90f5c6bad0258eb5661eacb32b1f004c2a52ab399a0ff3 ] ||
+	die "the base image's device tree is not 26121101's; make the screen change again for it"
+put "$here/${dtb##*/}" $dtb 644
+
+# Updates come from SableOS, so a newer Marathon does not replace it.
+transfer=/usr/lib/sysupdate.d/marathon-10-q25-root.transfer
+get $transfer
+sed -i 's|https://github.com/patrickjquinn/marathon-updates/releases/|https://github.com/sableos-project/sableos-native/releases/|' "$tmp/${transfer##*/}"
+! grep -q patrickjquinn "$tmp/${transfer##*/}" || die "the update feed is not as expected"
+put "$tmp/${transfer##*/}" $transfer 644
+
+get /usr/lib/os-release
+sed -i -e 's/^PRETTY_NAME=.*/PRETTY_NAME="SableOS Native"/' -e 's/^NAME=.*/NAME="SableOS Native"/' \
+	-e "s/^IMAGE_VERSION=.*/IMAGE_VERSION=\"$version\"/" \
+	-e "s/^\(CONFEXT_LEVEL\|SYSEXT_LEVEL\)=.*/\1=$version/" "$tmp/os-release"
+printf 'SABLE_COMMIT=%s\n' "$commit" >>"$tmp/os-release"
+grep -qx "IMAGE_VERSION=\"$version\"" "$tmp/os-release" || die "os-release has no version"
+put "$tmp/os-release" /usr/lib/os-release 644
+
+echo "== Checking the file system"
+e2fsck -fn "$root" >"$tmp/fsck" 2>&1 || { cat "$tmp/fsck" >&2; die "the image is damaged"; }
+
+echo "== Packing"
+sha256sum <"$root" | cut -d' ' -f1 >"$out/$name.ext4.sha256"
+zstd -q -T0 -10 -f "$root" -o "$root.zst"
+rm -f "$root"
+sha256sum <"$root.zst" | cut -d' ' -f1 >"$root.zst.sha256"

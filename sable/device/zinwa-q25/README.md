@@ -27,3 +27,22 @@ packages Marathon's CI installs and the phone's arm64 libraries
 (`shell/Containerfile`). It builds the branch `q25/26121101-first-slice`:
 SableOS on the Marathon release the phone runs. `q25-shell.sh check` runs CI's
 whole build and test locally.
+
+## The whole system, as an image
+
+`q25-shell.sh image` makes a root image out of the Marathon release the phone
+runs, with the SableOS shell and settings in it; `image/make-image.sh` lists
+the changes. `q25-shell.sh install <phone address>` copies it over ssh and
+installs it the way a Marathon update installs: next to the system on the phone,
+with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
+over. After three starts that fail the phone goes back to the system before.
+`q25-shell.sh uninstall <phone address>` goes back to Marathon.
+
+`image/mt8781-zinwa-q25.dtb` is Marathon 26121101's device tree with one
+change, without which the screen of our phone stays black: the OCP2131 screen
+power chip (I2C 0x3e) is taken out, and the panel's two supplies are fixed 5.4 V
+regulators on the same pin (GPIO 84). The brightness slider does nothing with
+it. `make-image.sh` refuses a base image with another device tree.
+
+Not in the image yet: a SableOS update feed (Settings > Software updates finds
+nothing) and the SableOS start screen.

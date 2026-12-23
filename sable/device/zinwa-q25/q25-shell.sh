@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# The SableOS shell for the Zinwa Q25, without a whole image: build it on this
-# PC and run it on the phone until the next restart. Nothing is flashed.
+# SableOS for the Zinwa Q25: build it on this PC and put it on the phone, as
+# the shell alone until the next restart, or as a whole image that stays.
+# Nothing is flashed.
 #
 #   q25-shell.sh check              what CI runs: Marathon's build and all tests
 #   q25-shell.sh build              the shell for the phone (arm64, cross-compiled)
 #   q25-shell.sh deploy <phone>     copy it over ssh and switch to it
 #   q25-shell.sh revert <phone>     back to the installed shell
+#
+#   q25-shell.sh image              the whole system: Marathon's release, which
+#                                   it downloads, with SableOS in it
+#   q25-shell.sh install <phone>    install the newest image next to the system
+#                                   on the phone and restart into it. Files and
+#                                   settings stay. The phone goes back by
+#                                   itself if the image fails to start 3 times
+#   q25-shell.sh uninstall <phone>  back to Marathon
 #
 # <phone> is its address, such as 192.168.1.20, with Remote connection on.
 # ssh and sudo ask for the phone's password; it is not stored.
@@ -30,6 +39,12 @@ image=sable-q25-shell
 dpi=${SABLE_DPI:-280}
 [[ $dpi =~ ^[1-9][0-9]{2}$ ]] || { echo "SABLE_DPI is a number such as 280" >&2; exit 2; }
 bin=$work/build/shell/marathon-shell-bin
+images=$work/images
+# The Marathon release SableOS is on: its root image, and the checksum in its
+# signed feed.
+base=zinwa-q25_marathon_edge_26121101.ext4.zst
+base_url=https://github.com/patrickjquinn/marathon-updates/releases/download/stable/zinwa-q25_marathon_edge/$base
+base_sum=7c148a2e833c17fbd172bd69c000aac0b8c35c7fa6ecffff1b560cfabf1ae846
 
 if command -v podman >/dev/null; then
     engine=podman
@@ -43,14 +58,17 @@ else
 fi
 
 usage() {
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set -Eeuo/p' "$0" | sed '$d; s/^# \{0,1\}//'
 }
 
 apkbuild() {
     sed -n "s/^$1=//p" "$work/src/packaging/packages/marathon-shell/APKBUILD"
 }
 
+# $1 is the Rust profile: dev-fast, or release for an image, which takes
+# longer to build and is smaller and faster.
 build() {
+    local profile=$1
     mkdir -p "$work/build" "$work/cargo"
     if [ -e "$work/src/.git" ]; then
         git -C "$work/src" checkout -q --detach "$(git -C "$root" rev-parse "$ref^{commit}")"
@@ -83,9 +101,9 @@ build() {
                 -DCMAKE_SKIP_BUILD_RPATH=TRUE -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE \
                 -DCMAKE_INSTALL_RPATH="\$ORIGIN" -DMARATHON_REQUIRE_INPUT_SUPPORT=ON \
                 -DQT_QML_GENERATE_QMLLS_INI=OFF -DBUILD_TESTING=OFF \
-                -DMARATHON_CARGO_PROFILE=dev-fast -DMARATHON_VERSION="$1"
+                -DMARATHON_CARGO_PROFILE="$2" -DMARATHON_VERSION="$1"
             cmake --build /work/build --target marathon-shell-bin
-            sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version"
+            sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version" "$profile"
     echo "== Built in $(($(date +%s) - start)) s: $bin"
     ls -l "$bin"
 }
@@ -100,6 +118,7 @@ connect() {
 }
 
 on_phone() {
+    # shellcheck disable=SC2029 # callers quote what the phone is to expand
     ssh "${ssh_opts[@]}" "user@$phone" "$@"
 }
 
@@ -132,17 +151,79 @@ deploy() {
     root_on_phone deploy "$dpi"
 }
 
+sum_of() {
+    sha256sum "$1" | cut -d' ' -f1
+}
+
+make_image() {
+    local avail version n=1 start
+    mkdir -p "$images"
+    avail=$(df -Pk "$images" | awk 'END { print $4 }')
+    if [ "$avail" -lt 12000000 ]; then
+        echo "The image needs 12 GB free in $images, which has $((avail / 1000000)) GB." >&2
+        exit 1
+    fi
+    if [ ! -f "$images/$base" ]; then
+        echo "== Downloading the Marathon release (1.7 GB, once)"
+        curl -fL --retry 5 -C - -o "$images/$base.part" "$base_url"
+        if [ "$(sum_of "$images/$base.part")" != "$base_sum" ]; then
+            rm -f "$images/$base.part"
+            echo "The download is damaged and was removed. Run this again." >&2
+            exit 1
+        fi
+        mv "$images/$base.part" "$images/$base"
+    fi
+    build release
+
+    # Newer than Marathon's, and than the images made today.
+    while version=$(date +%y%m%d)$(printf %02d "$n") &&
+        [ -e "$images/zinwa-q25_marathon_edge_$version.ext4.zst.sha256" ]; do
+        n=$((n + 1))
+    done
+    start=$(date +%s)
+    "$engine" run --rm "${as_user[@]}" -e HOME=/tmp -v "$here/image:/image:ro" -v "$work:/work" "$image" \
+        sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin \
+        "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
+    # Only the newest is ever installed.
+    find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete
+    echo "== SableOS $version for the Q25, made in $(($(date +%s) - start)) s:"
+    ls -lh "$images/zinwa-q25_marathon_edge_$version.ext4.zst"
+}
+
+install_image() {
+    local file name
+    file=$(find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" 2>/dev/null | sort -V | tail -n 1)
+    [ -n "$file" ] && [ -f "$file.sha256" ] || { echo "There is no image yet: run $0 image" >&2; exit 1; }
+    name=$(basename "$file")
+    connect "$1"
+    echo "== Copying $name to the phone ($(du -h "$file" | cut -f1); keep it awake)"
+    on_phone "mkdir -p ~/.cache/sable && cat >~/.cache/sable/$name" <"$file"
+    on_phone 'cat >/tmp/sable-install.sh' <"$here/image/install.sh"
+    ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh /tmp/sable-install.sh install \
+        \$HOME/.cache/sable/$name $(cat "$file.sha256") $(cat "${file%.zst}.sha256")"
+}
+
+uninstall_image() {
+    connect "$1"
+    on_phone 'cat >/tmp/sable-install.sh' <"$here/image/install.sh"
+    ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh /tmp/sable-install.sh uninstall"
+}
+
 case "${1:-}" in
-build) build ;;
+build) build dev-fast ;;
+image) make_image ;;
 check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;;
-deploy | revert)
+deploy | revert | install | uninstall)
     [ $# -eq 2 ] || { usage; exit 2; }
-    if [ "$1" = deploy ]; then
-        deploy "$2"
-    else
+    case $1 in
+    deploy) deploy "$2" ;;
+    install) install_image "$2" ;;
+    uninstall) uninstall_image "$2" ;;
+    revert)
         connect "$2"
         root_on_phone revert
-    fi
+        ;;
+    esac
     ;;
 *)
     usage
