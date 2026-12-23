@@ -59,7 +59,7 @@ pub struct BusNames {
     pub own: Vec<String>,
 }
 
-/// What SableOS calls the apps whose own names don't say what they do.
+/// What `SableOS` calls the apps whose own names don't say what they do.
 fn plain_name(id: &str) -> Option<&'static str> {
     match id {
         "shipwright-pacific" => Some("Browser"),
