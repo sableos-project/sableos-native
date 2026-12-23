@@ -99,7 +99,7 @@ QtObject {
             id: "loud",
             glyph: "speaker-high",
             name: qsTr("Loud"),
-            detail: qsTr("Rings and alerts at full volume")
+            detail: qsTr("Rings and alerts louder than in the others")
         },
         {
             id: "vibrate",
