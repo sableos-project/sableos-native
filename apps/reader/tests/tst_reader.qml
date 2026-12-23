@@ -383,9 +383,10 @@ TestCase {
         compare(app.pageStack.depth, 2);
     }
 
+    // Draws pages of real books for a look at them; checks nothing without.
     function test_pictures() {
         if (!real)
-            skip("only for pictures");
+            return;
         const app = makeApp(realApp);
         const shelf = app.pageStack.currentPage;
         shelf.show("all");
