@@ -1,0 +1,47 @@
+#!/bin/sh
+# The PWM backlight's switch, kept beside the system images so that it
+# outlives them: absent is off, "try" is one start, "keep" is every start.
+#
+#   sable-q25-backlight start | try | keep | off
+set -eu
+switch=${SABLE_BACKLIGHT:-/.q25-carrier/root/var/lib/marathon/sable-backlight}
+module=/usr/lib/modules/$(uname -r)/extra/sable-q25-backlight.ko
+levels=/sys/class/backlight/14013000.dsi.0/max_brightness
+
+active() { [ "$(cat "$levels" 2>/dev/null)" = 2047 ]; }
+
+case ${1:-} in
+start)
+	# Gone before it is tried, so that a restart undoes a screen that stays dark.
+	if [ "$(cat "$switch")" = try ]; then
+		rm -f "$switch"
+		sync
+	fi
+	modprobe panel-zinwa-q20-hd720 || true
+	insmod "$module"
+	# The shell reads the number of levels as it starts.
+	n=0
+	until active || [ "$n" -ge 100 ]; do
+		sleep 0.1
+		n=$((n + 1))
+	done
+	active || echo "the panel's backlight did not appear; brightness is as before" >&2
+	;;
+try | keep)
+	[ -f "$module" ] || { echo "This system has no PWM backlight." >&2; exit 1; }
+	if [ "$1" = keep ] && ! active; then
+		echo "The PWM backlight is not on, so there is nothing to keep. Try it first." >&2
+		exit 1
+	fi
+	echo "$1" >"$switch"
+	sync
+	;;
+off)
+	rm -f "$switch"
+	sync
+	;;
+*)
+	echo "usage: sable-q25-backlight start | try | keep | off" >&2
+	exit 2
+	;;
+esac

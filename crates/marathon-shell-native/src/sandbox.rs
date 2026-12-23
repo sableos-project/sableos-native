@@ -152,11 +152,14 @@ fn manifest(app_id: &str) -> Manifest {
     cache
         .entry(app_id.to_owned())
         .or_insert_with(|| {
-            let json: serde_json::Value =
-                fs::read(system_apps().join(app_id).join("manifest.json"))
-                    .ok()
-                    .and_then(|b| serde_json::from_slice(&b).ok())
-                    .unwrap_or_default();
+            let json: serde_json::Value = fs::read(
+                system_apps()
+                    .join(crate::app_rules::work_original(app_id).unwrap_or(app_id))
+                    .join("manifest.json"),
+            )
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
             Manifest {
                 webkit: json["webEngine"] == "webkit",
                 environment: serde_json::from_value::<marathon_apps::apps::App>(json)
@@ -376,6 +379,37 @@ fn media_folders() -> Vec<PathBuf> {
         .collect()
 }
 
+/// A Work app's Documents and the rest: the Work space's own, and the
+/// owner's Downloads to read when Spaces says so.
+fn work_folders(args: &mut Args) -> Vec<PathBuf> {
+    let files = crate::app_rules::work_dir().join("files");
+    let mut folders = media_folders();
+    folders.retain(|dir| {
+        let Some(name) = dir.file_name() else {
+            return false;
+        };
+        let kept = files.join(name);
+        fs::create_dir_all(&kept).ok();
+        args.flags(&["--bind", &kept.to_string_lossy(), &dir.to_string_lossy()]);
+        // `sabled work` makes this folder while the owner allows it.
+        if name == "Downloads" && kept.join(PERSONAL).is_dir() {
+            args.flags(&[
+                "--ro-bind-try",
+                &dir.to_string_lossy(),
+                &dir.join(PERSONAL).to_string_lossy(),
+            ]);
+        }
+        true
+    });
+    folders
+}
+
+/// The runner's organization and name, below the data home.
+const DATABASES: &str = "Marathon OS/marathon-app-runner";
+
+/// Where a Work app sees the owner's Downloads.
+const PERSONAL: &str = "Personal";
+
 /// The session bus as an app sees it: its proxy's socket.
 pub(crate) fn session_bus_address() -> String {
     format!(
@@ -424,6 +458,7 @@ fn sandbox(runner: &Runner, app: Option<&App>) -> Vec<String> {
         )
     };
     let (data, cache, config) = (own(&data_home), own(&cache_home), own(&config_home));
+    let work = app.and_then(|a| crate::app_rules::work_original(&a.id));
     // Spares only ever become Marathon's own apps, so they share one cache.
     let cache_env = if app.is_some() {
         cache.clone()
@@ -515,8 +550,30 @@ fn sandbox(runner: &Runner, app: Option<&App>) -> Vec<String> {
     }
     args.bind("--ro-bind", "/usr/share/marathon-apps");
     args.bind("--ro-bind-try", &config.to_string_lossy());
-    args.bind("--bind", &data.to_string_lossy());
-    args.bind("--bind", &cache.to_string_lossy());
+    if let Some(original) = work {
+        // The same folders, kept in the Work space; under the original's name
+        // too, which some apps have built in.
+        let kept = crate::app_rules::work_dir().join("apps").join(original);
+        for (home, own, name) in [(&data_home, &data, "data"), (&cache_home, &cache, "cache")] {
+            let kept = kept.join(name);
+            fs::create_dir_all(&kept).ok();
+            let kept = kept.to_string_lossy();
+            args.flags(&["--bind", &kept, &own.to_string_lossy()]);
+            let named = home.join("marathon-apps").join(original);
+            args.flags(&["--bind", &kept, &named.to_string_lossy()]);
+        }
+        // Where QML's LocalStorage puts a runner's databases.
+        let databases = kept.join("databases");
+        fs::create_dir_all(&databases).ok();
+        args.flags(&[
+            "--bind",
+            &databases.to_string_lossy(),
+            &data_home.join(DATABASES).to_string_lossy(),
+        ]);
+    } else {
+        args.bind("--bind", &data.to_string_lossy());
+        args.bind("--bind", &cache.to_string_lossy());
+    }
     args.flags(&["--perms", "0700", "--tmpfs", &runtime]);
     for socket in ["pipewire-0", "pulse/native"] {
         args.bind("--ro-bind-try", &format!("{runtime}/{socket}"));
@@ -582,7 +639,15 @@ fn sandbox(runner: &Runner, app: Option<&App>) -> Vec<String> {
     // The home is the sandbox's own (a tmpfs, or a terminal's kept one).
     let mut writable = vec![home.clone(), data, cache, PathBuf::from(&runtime)];
     writable.extend(["/tmp", "/dev/shm"].map(PathBuf::from));
-    if app.map_or(runner.storage_spare, |a| a.has("storage")) {
+    if let (Some(original), Some(app)) = (work, app) {
+        for home in [&data_home, &cache_home] {
+            writable.push(home.join("marathon-apps").join(original));
+        }
+        writable.push(data_home.join(DATABASES));
+        if app.has("storage") {
+            writable.extend(work_folders(&mut args));
+        }
+    } else if app.map_or(runner.storage_spare, |a| a.has("storage")) {
         for dir in media_folders() {
             if dir == home.join("DCIM") {
                 args.bind("--bind-try", &dir.to_string_lossy());

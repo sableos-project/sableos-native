@@ -11,8 +11,15 @@ Page {
     readonly property var currentView: views.count > app.currentIndex ? views.itemAt(app.currentIndex) : null
 
     function focusTerminal() {
-        if (currentView)
+        // A page over this one keeps the keys.
+        if (currentView && status === PageStatus.Active)
             currentView.forceFocus();
+    }
+
+    function openHosts() {
+        pageStack.push(Qt.resolvedUrl("../sable/HostsPage.qml"), {
+            app: app
+        });
     }
 
     function setFontSize(size) {
@@ -72,6 +79,11 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), {
                     app: page.app
                 })
+            }
+            MenuItem {
+                objectName: "hostsItem"
+                text: qsTr("Saved hosts")
+                onClicked: page.openHosts()
             }
             MenuItem {
                 objectName: "sessionsItem"

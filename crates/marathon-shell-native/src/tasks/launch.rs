@@ -606,6 +606,16 @@ impl Tasks {
     }
 
     pub(crate) fn launch(mut self: Pin<&mut Self>, app_id: &str) -> bool {
+        if let Some(refusal) = crate::app_rules::refusal(app_id) {
+            log::warn("tasks", format_args!("not starting {app_id}: {refusal:?}"));
+            if self.starting_in_background {
+                return false;
+            }
+            // Vault or Spaces opens instead, and says why.
+            let params = serde_json::json!({ "app": app_id }).to_string();
+            self.as_mut().rust_mut().pending_route = Some(("/app".to_owned(), params));
+            return self.launch(refusal.opens());
+        }
         let Some(mut app) = self.resolve(app_id) else {
             log::warn("tasks", format_args!("no app {app_id} to launch"));
             self.as_mut()
@@ -614,6 +624,11 @@ impl Tasks {
         };
         if app.kind.is_empty() {
             "marathon".clone_into(&mut app.kind);
+        }
+        // Offline in Vault: started as an app that never asked for the network,
+        // and not in a spare, which has it.
+        if crate::app_rules::offline(&app.id) {
+            app.permissions.retain(|p| p != "network");
         }
         let held = self.task(&app.id).filter(|t| t.surface_id >= 0).cloned();
         // Still starting in the background: show it as it maps. One whose
@@ -950,8 +965,10 @@ impl Tasks {
         // A spare can write every app's data: it takes only Marathon's own,
         // and not a web engine app's, the camera's or a terminal's, whose
         // confinement, environment or home is per app.
+        // Nor one offline in Vault: spares have the network.
         let terminal = app.permissions.iter().any(|p| p == "terminal");
-        if !sandbox::is_user_installed(&app.id) && !webkit && !camera && !terminal {
+        let own = webkit || camera || terminal || crate::app_rules::offline(&app.id);
+        if !own && !sandbox::is_user_installed(&app.id) {
             let storage = app.permissions.iter().any(|p| p == "storage");
             let launch = Launch {
                 app_id: app.id.clone(),

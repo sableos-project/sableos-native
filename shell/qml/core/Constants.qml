@@ -105,12 +105,12 @@ QtObject {
     // qmllint disable missing-property
     readonly property rect displayCutout: typeof DeviceProfile !== "undefined" && DeviceProfile.cutout ? DeviceProfile.cutout : Qt.rect(0, 0, 0, 0)
     // qmllint enable missing-property
-    readonly property real statusBarHeight: Math.max(Math.round(28 * scaleFactor), displayCutout.width > 0 ? displayCutout.y + displayCutout.height : 0)
+    readonly property real statusBarHeight: Math.max(Math.round(36 * scaleFactor), displayCutout.width > 0 ? displayCutout.y + displayCutout.height : 0)
     // At least 44 px, so OOBE on small screens stays tappable.
     readonly property real navBarHeight: Math.max(44, Math.round(30 * scaleFactor))
-    // Same DPI math as navBarHeight — 56 design-px × 1.8 scale = 100 actual.
-    // 44 lands ≈ 80 actual, restoring iOS-like dock proportions on the L5.
-    readonly property real bottomBarHeight: Math.round((isSquareScreen || screenHeight < 800 ? 44 : 44) * scaleFactor)
+    // SableOS: 36 for the status bar and 56 here, over Marathon's 28 and 44.
+    // Plain numbers, as marathon-app-runner has this file without SableLook.
+    readonly property real bottomBarHeight: Math.round(56 * scaleFactor)
     readonly property real safeAreaTop: statusBarHeight
     // Off at home and in apps where the phone's keys go back, home and to the
     // switcher and Settings hides it (DeviceProfile.navigationKeys).

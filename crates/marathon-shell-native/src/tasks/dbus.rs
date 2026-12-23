@@ -212,7 +212,13 @@ impl Navigation1 {
             .await?;
             return Ok(());
         }
-        ipc::admit(&h, "Navigation", &["storage"]).await?;
+        let caller = ipc::admit(&h, "Navigation", &["storage"]).await?;
+        if crate::app_rules::work_original(&caller).is_some() {
+            // The same path outside the Work space is another file.
+            return Err(fdo::Error::NotSupported(
+                "Files in Work do not open in other apps".into(),
+            ));
+        }
         let path = url::Url::parse(&uri)
             .ok()
             .filter(|u| u.scheme() == "file")
@@ -234,6 +240,20 @@ impl Navigation1 {
             })
             .await?;
             launched("gallery", "gallery", ok);
+            return Ok(());
+        }
+        // SableOS: a book or a PDF, to Reader.
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ["epub", "pdf", "cbz"].contains(&e.to_ascii_lowercase().as_str()))
+        {
+            let params = serde_json::json!({ "path": path }).to_string();
+            let ok = ipc::on_gui(&self.qt, move |obj| {
+                obj.launch_app_with_route(&q("reader"), &q("/book"), &q(&params))
+            })
+            .await?;
+            launched("reader", "reader", ok);
             return Ok(());
         }
         let file = std::fs::File::open(&path).map_err(|e| fdo::Error::Failed(e.to_string()))?;

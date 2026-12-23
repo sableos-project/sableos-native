@@ -20,6 +20,7 @@ Item {
     property real gestureBase: 0
 
     signal closed
+    signal framesRequested
     signal fullyOpened
 
     function startPeekGesture(x) {
@@ -50,7 +51,7 @@ Item {
         const v = peekDrag.velocity, x = peekDrag.value;
         if (v >= peekDrag.flingVelocity || (v > -peekDrag.flingVelocity && x >= peekThreshold * peekDrag.to))
             openPeek();
-        else if (v > -peekDrag.flingVelocity && x >= iconsStop / 2)
+        else if (!SableLook.on && v > -peekDrag.flingVelocity && x >= iconsStop / 2)
             showIcons();
         else
             closePeek();
@@ -105,7 +106,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: peekComponent.peekProgress * 0.6
+        // Sable's Hub pushes what is under it aside instead.
+        opacity: SableLook.on ? 0 : peekComponent.peekProgress * 0.6
         visible: peekComponent.peekProgress > 0
 
         MouseArea {
@@ -122,9 +124,12 @@ Item {
         // remains visible on the right). Ramp to parent.width over the
         // last 15 % of progress so a fully-opened Hub covers the
         // screen edge-to-edge.
-        width: parent.width * (0.85 + 0.15 * Math.max(0, Math.min(1, (peekComponent.peekProgress - 0.85) / 0.15)))
+        width: SableLook.on ? parent.width * peekComponent.peekProgress : parent.width * (0.85 + 0.15 * Math.max(0, Math.min(1, (peekComponent.peekProgress - 0.85) / 0.15)))
         height: parent.height
         x: {
+            // The Hub lies still and is uncovered.
+            if (SableLook.on)
+                return 0;
             if (peekComponent.peekProgress === 0)
                 return -width;
             else
@@ -155,7 +160,7 @@ Item {
             anchors.right: parent.right
             width: peekComponent.iconsStop
             height: parent.height
-            visible: peekComponent.peekProgress < 0.35
+            visible: !SableLook.on && peekComponent.peekProgress < 0.35
             opacity: Math.max(0, Math.min(1, (0.35 - peekComponent.peekProgress) / 0.05))
             z: 10
 
@@ -272,14 +277,16 @@ Item {
             id: hubPanel
 
             objectName: "peekHub"
-            anchors.fill: parent
+            width: SableLook.on ? peekComponent.width : parent.width
+            height: parent.height
             isInPeekMode: true
             backdrops: peekComponent.backdrops
-            visible: peekComponent.peekProgress >= 0.3
-            opacity: peekComponent.peekProgress < 0.3 ? 0 : Math.min(1, (peekComponent.peekProgress - 0.3) / 0.05)
+            visible: peekComponent.peekProgress >= (SableLook.on ? 0.001 : 0.3)
+            opacity: SableLook.on ? 1 : peekComponent.peekProgress < 0.3 ? 0 : Math.min(1, (peekComponent.peekProgress - 0.3) / 0.05)
             onClosed: {
                 peekComponent.closePeek();
             }
+            onFramesRequested: peekComponent.framesRequested()
             Component.onCompleted: {
                 Logger.info("Hub", "Initialized in peek panel, width: " + hubPanelContainer.width);
             }
@@ -294,7 +301,7 @@ Item {
             }
 
             MAxisDrag {
-                enabled: peekComponent.isFullyOpen
+                enabled: peekComponent.isFullyOpen && !hubPanel.overlayOpen
                 onActiveChanged: {
                     if (active) {
                         peekComponent.startPeekGesture(along(centroid.scenePosition));
@@ -329,7 +336,7 @@ Item {
         anchors.topMargin: UIStore.appWindowOpen ? Constants.statusBarHeight + Silica.Theme.itemSizeLarge : 0
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
-        enabled: !peekComponent.isFullyOpen
+        enabled: !peekComponent.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
         onPressed: mouse => {
             startX = mouse.x;
             peekComponent.startPeekGesture(mouse.x);

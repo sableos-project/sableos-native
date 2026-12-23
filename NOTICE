@@ -17,6 +17,8 @@ Components that keep their own licences:
   release that ships them.
 - Keel / Sailfish Silica for Qt 6 (MIT, BSD-3-Clause, LGPL-2.1-only): the
   LGPL parts stay replaceable by the user.
+- Phosphor Icons, Light (MIT), Copyright Phosphor Icons:
+  sable/shell/fonts/Phosphor-LICENSE.
 - Third-party components listed by Marathon in its own notices.
 
 Proprietary device firmware (for example the Zinwa Q25 Wi-Fi and Bluetooth

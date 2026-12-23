@@ -1,0 +1,47 @@
+{
+  "manifestVersion": 1,
+  "id": "weather",
+  "name": "Weather",
+  "description": "The forecast for where you are and the places you keep",
+  "version": "1.0.0",
+  "entryPoint": "WeatherApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.marathonos.Weather",
+      "org.sableos.Tools"
+    ]
+  },
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Utility"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "weather",
+    "forecast",
+    "rain",
+    "temperature",
+    "wind",
+    "snow"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}

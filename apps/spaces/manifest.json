@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 1,
+  "id": "spaces",
+  "name": "Spaces",
+  "description": "A Work space with its own apps, files and PIN",
+  "version": "1.0.0",
+  "entryPoint": "SpacesApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Work"
+    ]
+  },
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Utility"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "work",
+    "space",
+    "profile",
+    "business",
+    "encrypted"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}

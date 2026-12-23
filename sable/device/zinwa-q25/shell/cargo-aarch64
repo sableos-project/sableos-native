@@ -1,0 +1,28 @@
+#!/bin/sh
+# cargo for the phone: builds for arm64 and puts the results where Marathon's
+# CMake looks for a native build's.
+set -eu
+target=aarch64-alpine-linux-musl
+export CARGO_BUILD_TARGET=$target
+export CARGO_TARGET_AARCH64_ALPINE_LINUX_MUSL_LINKER=clang-aarch64
+export CC_aarch64_alpine_linux_musl=clang-aarch64
+export CXX_aarch64_alpine_linux_musl=clang++-aarch64
+export AR_aarch64_alpine_linux_musl=llvm-ar
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_alpine_linux_musl="--target=$target --sysroot=/sysroot"
+export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=/sysroot
+export PKG_CONFIG_LIBDIR=/sysroot/usr/lib/pkgconfig:/sysroot/usr/share/pkgconfig
+# CXX-Qt asks qmake where Qt is.
+export QMAKE=/usr/local/bin/qmake-aarch64
+cargo "$@"
+
+profile=debug
+while [ $# -gt 0 ]; do
+	case $1 in
+	--profile) profile=$2; shift ;;
+	--release) profile=release ;;
+	esac
+	shift
+done
+mkdir -p "$CARGO_TARGET_DIR/$profile"
+find "$CARGO_TARGET_DIR/$target/$profile" -maxdepth 1 -type f ! -name '.*' ! -name '*.d' \
+	-exec cp -pu {} "$CARGO_TARGET_DIR/$profile/" \;

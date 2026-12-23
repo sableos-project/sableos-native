@@ -1,0 +1,652 @@
+//! One book file: EPUB, comic archive (CBZ), PDF or plain text.
+
+use std::borrow::Cow;
+use std::fs::File;
+use std::io::{BufReader, Read as _};
+use std::path::Path;
+
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::Pdf;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use roxmltree::{Document, Node, ParsingOptions};
+use serde::{Deserialize, Serialize};
+use zip::ZipArchive;
+
+use super::markup::{self, Block, Kind};
+use super::text;
+use crate::Fault;
+
+/// The most of one file in a book that is read: a book is a download, and an
+/// archive can claim to hold far more than it is long.
+const TEXT_LIMIT: u64 = 32 << 20;
+const IMAGE_LIMIT: u64 = 64 << 20;
+const PDF_LIMIT: u64 = 256 << 20;
+/// A PDF's page is drawn this wide, two and a half screens, so that it can be
+/// made larger; its cover as wide as the shelf shows it.
+const PAGE: f32 = 1800.0;
+const COVER: f32 = 240.0;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Entry {
+    pub title: String,
+    pub chapter: usize,
+    /// The id in the chapter it points at, "" for its start.
+    pub id: String,
+    pub depth: usize,
+}
+
+enum Body {
+    /// Its chapters' files.
+    Epub(ZipArchive<BufReader<File>>, Vec<String>),
+    /// Its pages' files.
+    Comic(ZipArchive<BufReader<File>>, Vec<String>),
+    Text(Vec<(String, Vec<Block>)>),
+    Pdf(Box<Pdf>),
+}
+
+pub struct Book {
+    pub title: String,
+    pub author: String,
+    pub contents: Vec<Entry>,
+    /// How long each chapter is, to tell how far along a place is.
+    pub sizes: Vec<u64>,
+    cover: Option<String>,
+    body: Body,
+}
+
+fn names(zip: &ZipArchive<BufReader<File>>) -> impl Iterator<Item = String> + '_ {
+    zip.file_names().flatten().map(Cow::into_owned)
+}
+
+fn read(zip: &mut ZipArchive<BufReader<File>>, name: &str, limit: u64) -> Result<Vec<u8>, Fault> {
+    let index = zip
+        .index_for_name(name)
+        // Some books name their files in another case than they hold them.
+        .or_else(|| {
+            let found = names(zip).find(|n| n.eq_ignore_ascii_case(name))?;
+            zip.index_for_name(&found)
+        })
+        .ok_or_else(|| format!("{name} is missing"))?;
+    let mut bytes = Vec::new();
+    zip.by_index(index)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{name} is too large").into());
+    }
+    Ok(bytes)
+}
+
+fn xml(text: &str) -> Result<Document<'_>, Fault> {
+    let options = ParsingOptions {
+        allow_dtd: true,
+        nodes_limit: 500_000,
+        ..ParsingOptions::default()
+    };
+    Ok(Document::parse_with_options(text, options)?)
+}
+
+fn named<'a, 'i>(node: Node<'a, 'i>, name: &'a str) -> impl Iterator<Item = Node<'a, 'i>> {
+    node.descendants()
+        .filter(move |n| n.tag_name().name() == name)
+}
+
+fn said(node: Node<'_, '_>) -> String {
+    let all: String = node
+        .descendants()
+        .filter(roxmltree::Node::is_text)
+        .filter_map(|n| n.text())
+        .collect();
+    all.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `href` as `base` means it: a path in the archive, and the id after #.
+pub fn resolve(base: &str, href: &str) -> (String, String) {
+    let (path, id) = href.split_once('#').unwrap_or((href, ""));
+    let path = percent(path);
+    if path.is_empty() {
+        return (base.to_owned(), percent(id));
+    }
+    let mut parts: Vec<&str> = if path.starts_with('/') {
+        Vec::new()
+    } else {
+        base.split('/')
+            .rev()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    };
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    (parts.join("/"), percent(id))
+}
+
+fn percent(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, after @ ..] = rest {
+        let value = match (first, after) {
+            (b'%', [a, b, ..]) => std::str::from_utf8(&[*a, *b])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok()),
+            _ => None,
+        };
+        out.push(value.unwrap_or(*first));
+        rest = &after[if value.is_some() { 2 } else { 0 }..];
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Page `n` as a PNG, `wide` pixels wide.
+fn draw(pdf: &Pdf, n: usize, wide: f32) -> Result<Vec<u8>, Fault> {
+    let page = pdf.pages().get(n).ok_or("no such page")?;
+    let (width, height) = page.render_dimensions();
+    // A banner as long as a street would not fit in memory.
+    let scale = (wide / width).min(3.0 * wide / height);
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("this page has no size".into());
+    }
+    let picture = hayro::render(
+        page,
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    Ok(picture.into_png()?)
+}
+
+fn is_image(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let hidden =
+        name.starts_with("__macosx") || name.rsplit('/').next().is_some_and(|n| n.starts_with('.'));
+    !hidden
+        && [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]
+            .iter()
+            .any(|e| name.ends_with(e))
+}
+
+/// "page 10" after "page 9".
+fn natural(name: &str) -> Vec<(String, u64)> {
+    let mut parts = Vec::new();
+    let (mut word, mut number) = (String::new(), String::new());
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_digit() {
+            number.push(c);
+        } else {
+            if !number.is_empty() {
+                parts.push((
+                    std::mem::take(&mut word),
+                    number.parse().unwrap_or(u64::MAX),
+                ));
+                number.clear();
+            }
+            word.push(c);
+        }
+    }
+    parts.push((word, number.parse().unwrap_or(0)));
+    parts
+}
+
+impl Book {
+    pub fn open(path: &Path) -> Result<Self, Fault> {
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let extension = path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        let mut book = match extension.as_str() {
+            "epub" => Self::epub(path)?,
+            "cbz" => Self::comic(path)?,
+            "pdf" => Self::pdf(path)?,
+            _ => Self::text(path)?,
+        };
+        if book.title.is_empty() {
+            book.title = name.replace('_', " ");
+        }
+        Ok(book)
+    }
+
+    fn text(path: &Path) -> Result<Self, Fault> {
+        if path.metadata()?.len() > TEXT_LIMIT {
+            return Err("this text is too large".into());
+        }
+        let chapters = text::chapters(&text::decode(&std::fs::read(path)?));
+        let contents = chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, (name, _))| !name.is_empty())
+            .map(|(chapter, (name, _))| Entry {
+                title: name.clone(),
+                chapter,
+                ..Entry::default()
+            })
+            .collect();
+        Ok(Self {
+            title: String::new(),
+            author: String::new(),
+            contents,
+            sizes: chapters
+                .iter()
+                .map(|(_, blocks)| blocks.iter().map(|b| b.text.len() as u64).sum())
+                .collect(),
+            cover: None,
+            body: Body::Text(chapters),
+        })
+    }
+
+    fn pdf(path: &Path) -> Result<Self, Fault> {
+        if path.metadata()?.len() > PDF_LIMIT {
+            return Err("this PDF is too large".into());
+        }
+        let pdf = Pdf::new(std::fs::read(path)?).map_err(|e| match e {
+            hayro::hayro_syntax::LoadPdfError::Decryption(_) => "this PDF has a password",
+            hayro::hayro_syntax::LoadPdfError::Invalid => "this PDF is damaged",
+        })?;
+        if pdf.pages().is_empty() {
+            return Err("this PDF has no pages".into());
+        }
+        let of = |field: &Option<Box<[u8]>>| {
+            let text = field.as_deref().map_or_default(text::decode);
+            let text = text.trim_matches(|c: char| c.is_control() || c.is_whitespace());
+            // What a program put there for want of a name.
+            let real =
+                !text.is_empty() && !text.starts_with("Microsoft Word") && text != "untitled";
+            if real {
+                text.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        Ok(Self {
+            title: of(&pdf.metadata().title),
+            author: of(&pdf.metadata().author),
+            contents: Vec::new(),
+            sizes: vec![1; pdf.pages().len()],
+            cover: Some("cover.png".into()),
+            body: Body::Pdf(Box::new(pdf)),
+        })
+    }
+
+    fn comic(path: &Path) -> Result<Self, Fault> {
+        let zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+        let mut pages: Vec<String> = names(&zip).filter(|n| is_image(n)).collect();
+        pages.sort_by_cached_key(|n| natural(n));
+        if pages.is_empty() {
+            return Err("this archive has no pictures".into());
+        }
+        Ok(Self {
+            title: String::new(),
+            author: String::new(),
+            contents: Vec::new(),
+            sizes: vec![1; pages.len()],
+            cover: pages.first().cloned(),
+            body: Body::Comic(zip, pages),
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a book is read in one go, in the order its files point"
+    )]
+    fn epub(path: &Path) -> Result<Self, Fault> {
+        let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
+        let container = text::decode(&read(&mut zip, "META-INF/container.xml", TEXT_LIMIT)?);
+        let package = named(xml(&container)?.root(), "rootfile")
+            .find_map(|n| n.attribute("full-path").map(str::to_owned))
+            .ok_or("the book names no package")?;
+        let opf = text::decode(&read(&mut zip, &package, TEXT_LIMIT)?);
+        let opf = xml(&opf)?;
+        let root = opf.root();
+
+        let first = |name| {
+            named(root, name)
+                .map(said)
+                .find(|t| !t.is_empty())
+                .unwrap_or_default()
+        };
+        let author = named(root, "creator")
+            .map(said)
+            .collect::<Vec<_>>()
+            .join(", ");
+        // id, file, type, properties
+        let items: Vec<[String; 4]> = named(root, "item")
+            .filter_map(|n| {
+                let a = |k| n.attribute(k).unwrap_or_default().to_owned();
+                Some([
+                    n.attribute("id")?.to_owned(),
+                    resolve(&package, n.attribute("href")?).0,
+                    a("media-type"),
+                    a("properties"),
+                ])
+            })
+            .collect();
+        let by_id = |id: &str| items.iter().find(|i| i[0] == id);
+        let chapters: Vec<String> = named(root, "itemref")
+            .filter_map(|n| by_id(n.attribute("idref")?))
+            .map(|i| i[1].clone())
+            .filter(|file| zip.index_for_name(file).is_some())
+            .collect();
+        if chapters.is_empty() {
+            return Err("the book has no chapters".into());
+        }
+        if let Ok(locks) = read(&mut zip, "META-INF/encryption.xml", TEXT_LIMIT) {
+            let locks = text::decode(&locks);
+            let locked = xml(&locks).is_ok_and(|d| {
+                named(d.root(), "CipherReference")
+                    .filter_map(|n| n.attribute("URI"))
+                    // Hidden fonts are common, and not a lock on the text.
+                    .any(|uri| chapters.contains(&resolve("", uri).0))
+            });
+            if locked {
+                return Err("this book is locked to the shop's own reader".into());
+            }
+        }
+        let cover = items
+            .iter()
+            .find(|i| i[3].split(' ').any(|p| p == "cover-image"))
+            .or_else(|| {
+                let id = named(root, "meta")
+                    .find(|n| n.attribute("name") == Some("cover"))?
+                    .attribute("content")?;
+                by_id(id)
+            })
+            .or_else(|| {
+                items
+                    .iter()
+                    .find(|i| i[2].starts_with("image/") && i[0].to_lowercase().contains("cover"))
+            })
+            .filter(|i| i[2].starts_with("image/"))
+            .map(|i| i[1].clone());
+
+        let nav = items
+            .iter()
+            .find(|i| i[3].split(' ').any(|p| p == "nav"))
+            .map(|i| i[1].clone());
+        let ncx = named(root, "spine")
+            .find_map(|n| by_id(n.attribute("toc")?))
+            .or_else(|| items.iter().find(|i| i[2] == "application/x-dtbncx+xml"))
+            .map(|i| i[1].clone());
+        let title = first("title");
+        let mut contents = Vec::new();
+        for (file, of) in [(nav, from_nav as fn(&Document<'_>) -> _), (ncx, from_ncx)] {
+            let Some(file) = file.filter(|_| contents.is_empty()) else {
+                continue;
+            };
+            // A book without contents still reads.
+            let Ok(source) = read(&mut zip, &file, TEXT_LIMIT) else {
+                continue;
+            };
+            let source = text::decode(&source);
+            let Ok(document) = xml(&source) else { continue };
+            contents = of(&document)
+                .into_iter()
+                .filter_map(|(title, href, depth)| {
+                    let (path, id) = resolve(&file, &href);
+                    Some(Entry {
+                        chapter: chapters.iter().position(|c| *c == path)?,
+                        title,
+                        id,
+                        depth,
+                    })
+                })
+                .collect();
+        }
+        let sizes = chapters
+            .iter()
+            .map(|file| zip.by_name(file).map_or(0, |f| f.size()))
+            .collect();
+        Ok(Self {
+            title,
+            author,
+            contents,
+            sizes,
+            cover,
+            body: Body::Epub(zip, chapters),
+        })
+    }
+
+    /// Its chapters are pages, each a picture.
+    pub fn paged(&self) -> bool {
+        matches!(self.body, Body::Comic(..) | Body::Pdf(_))
+    }
+
+    /// The blocks of chapter `n`; a comic's is its page. Pictures have their
+    /// place in the archive as their address.
+    pub fn chapter(&mut self, n: usize) -> Result<Vec<Block>, Fault> {
+        match &mut self.body {
+            Body::Text(chapters) => Ok(chapters.get(n).ok_or("no such chapter")?.1.clone()),
+            Body::Comic(_, pages) => Ok(vec![Block {
+                kind: Kind::Image,
+                image: pages.get(n).ok_or("no such page")?.clone(),
+                ..Block::default()
+            }]),
+            Body::Pdf(pdf) if n < pdf.pages().len() => Ok(vec![Block {
+                kind: Kind::Image,
+                image: format!("{n}.png"),
+                ..Block::default()
+            }]),
+            Body::Pdf(_) => Err("no such page".into()),
+            Body::Epub(zip, chapters) => {
+                let file = chapters.get(n).ok_or("no such chapter")?;
+                let html = text::decode(&read(zip, file, TEXT_LIMIT)?);
+                let mut blocks = markup::blocks(&html);
+                for block in blocks.iter_mut().filter(|b| b.kind == Kind::Image) {
+                    block.image = resolve(file, &block.image).0;
+                }
+                Ok(blocks)
+            }
+        }
+    }
+
+    pub fn cover(&mut self) -> Option<(String, Vec<u8>)> {
+        let name = self.cover.clone()?;
+        Some((name.clone(), self.image(&name).ok()?))
+    }
+
+    pub fn image(&mut self, name: &str) -> Result<Vec<u8>, Fault> {
+        match &mut self.body {
+            Body::Text(_) => Err("a text has no pictures".into()),
+            Body::Pdf(pdf) => {
+                let (n, wide) = match name.trim_end_matches(".png") {
+                    "cover" => (0, COVER),
+                    n => (n.parse()?, PAGE),
+                };
+                draw(pdf, n, wide)
+            }
+            Body::Comic(zip, _) | Body::Epub(zip, _) => read(zip, name, IMAGE_LIMIT),
+        }
+    }
+}
+
+type Named = Vec<(String, String, usize)>;
+
+/// EPUB 3's contents: nested lists of links.
+fn from_nav(document: &Document<'_>) -> Named {
+    let is_toc = |n: &Node<'_, '_>| {
+        n.attributes()
+            .any(|a| a.name() == "type" && a.value() == "toc")
+    };
+    let Some(nav) = named(document.root(), "nav")
+        .find(is_toc)
+        .or_else(|| named(document.root(), "nav").next())
+    else {
+        return Vec::new();
+    };
+    named(nav, "a")
+        .filter_map(|a| {
+            let depth = a
+                .ancestors()
+                .filter(|n| n.tag_name().name() == "ol")
+                .count();
+            Some((
+                said(a),
+                a.attribute("href")?.to_owned(),
+                depth.saturating_sub(1),
+            ))
+        })
+        .collect()
+}
+
+/// EPUB 2's: nested points.
+fn from_ncx(document: &Document<'_>) -> Named {
+    named(document.root(), "navPoint")
+        .filter_map(|point| {
+            let child = |name| point.children().find(|n| n.tag_name().name() == name);
+            let depth = point
+                .ancestors()
+                .filter(|n| n.tag_name().name() == "navPoint")
+                .count();
+            Some((
+                said(child("navLabel")?),
+                child("content")?.attribute("src")?.to_owned(),
+                depth.saturating_sub(1),
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+pub mod tests {
+    use super::*;
+    use std::io::Write as _;
+    use zip::write::SimpleFileOptions;
+
+    pub fn archive(path: &Path, files: &[(&str, &str)]) {
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        for (name, body) in files {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    const CONTAINER: &str = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
+    const OPF: &str = r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>A
+        Tale</dc:title><dc:creator>Ann Author</dc:creator><meta name="cover" content="pic"/></metadata>
+        <manifest><item id="pic" href="img/c.jpg" media-type="image/jpeg"/><item id="a" href="text/one.xhtml" media-type="application/xhtml+xml"/>
+        <item id="b" href="text/two%20b.xhtml" media-type="application/xhtml+xml"/><item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
+        <spine toc="n"><itemref idref="a"/><itemref idref="b"/><itemref idref="gone"/></spine></package>"#;
+    const NCX: &str = r#"<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd"><ncx><navMap><navPoint><navLabel><text>One</text></navLabel><content src="text/one.xhtml"/>
+        <navPoint><navLabel><text>Inside</text></navLabel><content src="text/two%20b.xhtml#mid"/></navPoint></navPoint></navMap></ncx>"#;
+
+    pub fn epub(path: &Path, more: &[(&str, &str)]) {
+        let mut files = vec![
+            ("META-INF/container.xml", CONTAINER),
+            ("OPS/book.opf", OPF),
+            ("OPS/toc.ncx", NCX),
+            ("OPS/img/c.jpg", "jpeg"),
+            (
+                "OPS/text/one.xhtml",
+                "<body><h1>One</h1><p>The first <b>whale</b>.</p><img src='../img/c.jpg'/></body>",
+            ),
+            (
+                "OPS/text/two b.xhtml",
+                "<body><p>Two</p><p id='mid'>A second whale.</p></body>",
+            ),
+        ];
+        files.extend(more);
+        archive(path, &files);
+    }
+
+    #[test]
+    fn an_epub_has_its_names_chapters_contents_and_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.epub");
+        epub(&path, &[]);
+        let mut book = Book::open(&path).unwrap();
+        assert_eq!(
+            (book.title.as_str(), book.author.as_str()),
+            ("A Tale", "Ann Author")
+        );
+        assert_eq!(book.sizes.len(), 2);
+        assert_eq!(
+            book.contents[1],
+            Entry {
+                title: "Inside".into(),
+                chapter: 1,
+                id: "mid".into(),
+                depth: 1
+            }
+        );
+        assert_eq!(book.cover().unwrap().1, b"jpeg");
+        let one = book.chapter(0).unwrap();
+        assert_eq!(one[2].image, "OPS/img/c.jpg");
+        assert_eq!(book.chapter(1).unwrap()[1].ids, ["mid"]);
+        assert!(book.chapter(2).is_err());
+    }
+
+    #[test]
+    fn a_locked_book_says_so_and_hidden_fonts_do_not_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.epub");
+        let lock = |uri: &str| {
+            format!("<encryption><EncryptedData><CipherData><CipherReference URI=\"{uri}\"/></CipherData></EncryptedData></encryption>")
+        };
+        epub(&path, &[("META-INF/encryption.xml", &lock("OPS/font.otf"))]);
+        assert!(Book::open(&path).is_ok());
+        epub(
+            &path,
+            &[("META-INF/encryption.xml", &lock("OPS/text/one.xhtml"))],
+        );
+        assert!(Book::open(&path)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("locked"));
+    }
+
+    #[test]
+    fn comic_pages_are_in_reading_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("My_comic.cbz");
+        archive(
+            &path,
+            &[
+                ("p10.jpg", "x"),
+                ("p9.jpg", "x"),
+                ("p1.PNG", "x"),
+                ("__MACOSX/p1.png", ""),
+                ("info.xml", ""),
+            ],
+        );
+        let mut book = Book::open(&path).unwrap();
+        assert_eq!(book.title, "My comic");
+        let pages: Vec<_> = (0..3)
+            .map(|n| book.chapter(n).unwrap()[0].image.clone())
+            .collect();
+        assert_eq!(pages, ["p1.PNG", "p9.jpg", "p10.jpg"]);
+    }
+
+    #[test]
+    fn addresses_stay_in_the_archive() {
+        assert_eq!(
+            resolve("a/b/c.x", "../i/1%20x.png#top"),
+            ("a/i/1 x.png".into(), "top".into())
+        );
+        assert_eq!(resolve("c.x", "../../../etc/passwd").0, "etc/passwd");
+        assert_eq!(resolve("a/c.x", "#here"), ("a/c.x".into(), "here".into()));
+        assert_eq!(percent("100%"), "100%");
+    }
+}

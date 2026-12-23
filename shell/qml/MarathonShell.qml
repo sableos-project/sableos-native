@@ -4,6 +4,7 @@ import Nemo.Configuration 1.0
 import QtQuick
 import QtQuick.Window
 import Sailfish.Silica 1.0 as Silica
+import "core/PinKeys.js" as PinKeys
 
 Item {
     id: shell
@@ -57,6 +58,8 @@ Item {
     // the wallpaper show through. The wallpaper is clipped to that strip
     // then, instead of being shaded full-screen under every app frame.
     readonly property bool appCoversWallpaper: state === "app" && !isTransitioningToActiveFrames && navBar.gestureProgress === 0 && appWindowContainer.dock === 0 && appWindowContainer.opacity === 1 && !appWindow.zooming && appWindow.scale === 1 && appWindow.opacity === 1
+    // Sable's Hub, pulled in, pushes home or the app along with the finger.
+    readonly property real pushedAside: SableLook.on ? width * peekFlow.peekProgress : 0
     property int currentPage: 0
     property int totalPages: 1
     property var pendingNotification: null
@@ -201,7 +204,7 @@ Item {
             appWindow.hide();
             UIStore.minimizeApp();
         }
-        pageView.currentIndex = 1;
+        pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 1;
     }
 
     // The BlackBerry key: the menu of the app in front, else home.
@@ -392,6 +395,10 @@ Item {
 
     // Back lands on home when the foreground app has no page to pop.
     function revealHomeUnderApp() {
+        if (SableLook.on) {
+            pageView.jumpToIndex(SableLook.framesPage);
+            return;
+        }
         if (pageView.currentIndex < 2) {
             pageView.jumpToIndex(2);
         }
@@ -814,6 +821,13 @@ Item {
             ScreenshotService.captureScreen(shell);
             HapticManager.medium();
             event.accepted = true;
+        } else if (SableLook.on && shell.state === "locked" && Display.screenOn && (PinKeys.digit(event.key) !== "" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+            // The PIN typed on the lock screen, its first digit included.
+            lockScreen.engaged();
+            lockScreen.unlockRequested();
+            if (shell.state === "pinEntry" && PinKeys.digit(event.key) !== "")
+                pinScreen.handleInput(PinKeys.digit(event.key));
+            event.accepted = true;
         } else if ((event.key === Qt.Key_V) && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
             Logger.debug("Shell", "Cmd+Shift+V pressed - Opening Clipboard Manager");
             UIStore.openClipboardManager();
@@ -855,6 +869,9 @@ Item {
 
         function app(key) {
             const id = String((SettingsManagerCpp.speedKeys || {})[key.toLowerCase()] || "");
+            // As on a BlackBerry, Q held is for the ringer, unless an app has it.
+            if (SableLook.on && id === "" && key.toLowerCase() === "q")
+                return "sable:profiles";
             return id !== "" && AppModel.findById && AppModel.findById(id) ? id : "";
         }
 
@@ -870,6 +887,11 @@ Item {
         onTriggered: {
             const id = app(letter);
             letter = "";
+            if (id === "sable:profiles") {
+                HapticManager.medium();
+                soundProfiles.show();
+                return;
+            }
             const entry = AppModel.findById(id);
             HapticManager.medium();
             UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
@@ -1578,7 +1600,7 @@ Item {
             UIStore.closeClipboardManager();
             virtualKeyboard.active = false;
             shell.handleHomeKey();
-            if (!switcher) {
+            if (!switcher && !SableLook.on) {
                 pageView.currentIndex = 2;
             }
         }
@@ -1660,7 +1682,7 @@ Item {
             id: wallpaperImage
             width: shell.width
             height: shell.height
-            source: MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
+            source: SableLook.on ? "" : MColors.wallpaper(SettingsManagerCpp.wallpaperPath)
             // Decoded off the GUI thread at the screen's size; a new one
             // replaces the old once ready.
             sourceSize: Qt.size(width, height)
@@ -1692,6 +1714,9 @@ Item {
 
         anchors.fill: parent
         z: Constants.zIndexMainContent
+        transform: Translate {
+            x: shell.pushedAside
+        }
 
         Item {
             width: parent.width
@@ -1754,6 +1779,7 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
+                    visible: !SableLook.on
                     opacity: pageView.appEditing ? 0 : 1
                     enabled: !pageView.appEditing
 
@@ -1773,6 +1799,18 @@ Item {
                         Logger.info("BottomBar", "Navigation requested to page: " + page);
                         pageView.navigateToPage(page);
                     }
+                }
+
+                SableDock {
+                    // The Hub has a bar of its own, and pushes this one out.
+                    x: pageView.hubShown * width
+                    width: parent.width
+                    visible: SableLook.on && !pageView.appEditing && pageView.hubShown < 1
+                    currentPage: shell.currentPage
+                    totalPages: shell.totalPages
+                    onAppLaunched: app => Tasks.launchApp(app.id)
+                    onPageNavigationRequested: page => pageView.navigateToPage(page)
+                    onProfilesRequested: soundProfiles.show()
                 }
 
                 // Management's way out, where the thumb already is.
@@ -1826,6 +1864,15 @@ Item {
                     Accessible.ignored: !visible
                     Accessible.onPressAction: pageView.appEditing = false
                 }
+            }
+            // Over the page and the dock, so beside bottomSection, not in it.
+            SableProfiles {
+                id: soundProfiles
+
+                anchors.fill: parent
+                z: Constants.zIndexBottomSection + 1
+                atHome: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen
+                onClosed: shell.forceActiveFocus()
             }
         }
 
@@ -1985,6 +2032,10 @@ Item {
                 return;
             if (UIStore.appWindowOpen || UIStore.settingsOpen)
                 return;
+            if (SableLook.on) {
+                pageView.currentIndex = SableLook.homePage(Tasks.taskCount);
+                return;
+            }
 
             if (pageView.currentIndex < pageView.count - 1) {
                 pageView.incrementCurrentIndex();
@@ -2009,6 +2060,15 @@ Item {
                 pageView.nudgeAtBoundary(-1);
             }
         }
+        // Not over the Hub itself, nor a dialog, whose swipe right is Accept.
+        peekEnabled: SableLook.on && !shell.promptActive && !SessionStore.isLocked && !peekFlow.isFullyOpen && keelDialogs.count === 0 && !UIStore.searchOpen && !UIStore.quickSettingsOpen && (UIStore.appWindowOpen || pageView.currentIndex !== 0)
+        onPeekStarted: {
+            virtualKeyboard.active = false;
+            peekFlow.startPeekGesture(0);
+        }
+        // The pull starts mid-screen, so the Hub runs ahead of the finger.
+        onPeekMoved: distance => peekFlow.updatePeekGesture(distance * 1.6)
+        onPeekEnded: peekFlow.endPeekGesture()
         onBackDragged: (progress, position) => {
             const dialog = keelDialogs.front();
             if (shell.compositor)
@@ -2054,11 +2114,14 @@ Item {
             Logger.gesture("NavBar", "shortSwipeUp", {
                 "target": "home"
             });
-            if (UIStore.appWindowOpen || UIStore.settingsOpen)
+            if (SableLook.on && UIStore.appWindowOpen)
+                // Up is Frames, however short the swipe.
+                navBar.longSwipeUp();
+            else if (UIStore.appWindowOpen || UIStore.settingsOpen)
                 shell.backOutOfApp();
             else
                 // Hub=0, Frames=1, AppGrid pages start at index 2 (home).
-                pageView.currentIndex = 2;
+                pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
         }
         onLongSwipeUp: {
             shell.dismissPermissionPrompt();
@@ -2106,6 +2169,7 @@ Item {
         id: peekFlow
 
         anchors.fill: parent
+        onFramesRequested: navBar.longSwipeUp()
         visible: !SessionStore.isLocked
         z: Constants.zIndexPeek
         backdrops: UIStore.appWindowOpen ? [appWindowContainer] : [wallpaperImage, mainContent]
@@ -2146,7 +2210,7 @@ Item {
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
         z: Constants.zIndexPeekGesture
-        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen
+        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
         onPressed: mouse => {
             startX = mouse.x;
             lastX = mouse.x;
@@ -2234,6 +2298,9 @@ Item {
             Translate {
                 x: (appWindowContainer.dockCard.x - (appWindowContainer.width - appWindowContainer.dockWidth) / 2 * appWindowContainer.dockScale) * appWindowContainer.dock
                 y: (appWindowContainer.dockCard.y - Constants.safeAreaTop * appWindowContainer.dockScale) * appWindowContainer.dock
+            },
+            Translate {
+                x: shell.pushedAside
             }
         ]
         // Single entry point for bringing UIStore's current app on screen,
@@ -3900,9 +3967,12 @@ Item {
 
         function onIncomingCall(number) {
             ringing = number;
-            Display.turnScreenOn("incoming call");
-            AudioManagerCpp.playRingtone();
-            HapticManager.vibratePattern([1000, 500]);
+            if (!Modem.isQuietCaller(number)) {
+                Display.turnScreenOn("incoming call");
+                AudioManagerCpp.playRingtone();
+                if (AudioManagerCpp.buzzes(true))
+                    HapticManager.vibratePattern([1000, 500]);
+            }
             if (shell.incomingCallOverlay)
                 shell.incomingCallOverlay.show(number, contactName(number));
             else
@@ -3972,10 +4042,19 @@ Item {
                 "tag": tag,
                 "count": count
             });
-            HapticManager.heavy();
+            if (AudioManagerCpp.buzzes(false))
+                HapticManager.heavy();
         }
 
         target: Modem
+    }
+
+    // Phone's blocked numbers and rules for hidden and unknown callers.
+    ConfigurationValue {
+        key: "/apps/phone/callRules"
+        defaultValue: ""
+        onValueChanged: Modem.setCallRules(value)
+        Component.onCompleted: Modem.setCallRules(value)
     }
 
     // Phone's call log seen clears the missed-call notifications, as Android's does.
@@ -4006,6 +4085,8 @@ Item {
 
     Connections {
         function onMessageReceived(sender, text, timestamp, thread) {
+            if (Modem.isBlockedSender(sender))
+                return;
             // Silent shows no banner: the screen would wake to nothing.
             if (!NotificationService.isDndEnabled)
                 lockScreen.wakeFor("text message");
@@ -4027,7 +4108,8 @@ Item {
                 "conversation": thread,
                 "tag": "sms:" + thread
             });
-            HapticManager.medium();
+            if (AudioManagerCpp.buzzes(false))
+                HapticManager.medium();
             AudioManagerCpp.playNotificationSound();
         }
 

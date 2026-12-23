@@ -110,6 +110,8 @@ impl cxx_qt::Initialize for Contacts {
                 loop {
                     match read(&bus).await {
                         Ok(known) => {
+                            let numbers = known.iter().flat_map(|c| c.phones.clone());
+                            crate::call_rules::set_contacts(numbers.collect());
                             qt.queue(move |mut obj| obj.as_mut().rust_mut().known = known)
                                 .ok();
                         }

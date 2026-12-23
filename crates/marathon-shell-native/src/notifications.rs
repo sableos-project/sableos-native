@@ -23,9 +23,10 @@ use zbus::message::Header;
 use zbus::wire::StructureBuilder;
 use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
+use crate::i18n::fl;
 use crate::{
-    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, status_led, tasks,
-    telephonyd, usb, variant,
+    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, sound_profiles,
+    status_led, tasks, telephonyd, usb, variant,
 };
 
 pub use proxy::NotificationsProxy;
@@ -732,6 +733,21 @@ struct Incoming {
     keep: bool,
 }
 
+impl Incoming {
+    /// From an app that is private in Vault: that there is something, not
+    /// what, nor which app it is.
+    fn keep_private(&mut self) {
+        "vault".clone_into(&mut self.app_id);
+        self.summary = fl!("notification-private");
+        self.body = fl!("notification-private-body");
+        self.icon.clear();
+        self.actions.clear();
+        self.hints.retain(|k, _| {
+            ["urgency", "transient", "x-marathon-toast", "suppress-sound"].contains(&k.as_str())
+        });
+    }
+}
+
 impl Notifications {
     fn row_count(&self, parent: &QModelIndex) -> i32 {
         if parent.is_valid() {
@@ -1002,6 +1018,9 @@ impl Notifications {
         reason = "notification normalization and replacement must remain one atomic state update"
     )]
     fn receive(mut self: Pin<&mut Self>, mut n: Incoming) -> u32 {
+        if crate::app_rules::private(&n.app_id) {
+            n.keep_private();
+        }
         retain_source_name(&n.app_id, &mut n.hints, &self.rows);
         let actions = Json::Array(
             n.actions
@@ -1132,14 +1151,15 @@ impl Notifications {
         let quiet = row.hint("suppress-sound").as_bool().unwrap_or(false);
         let mut shown = row.to_json();
         // Sounds, so it may light the screen.
-        shown["alerts"] = json!(!self.is_dnd_enabled && priority > 0 && !quiet);
+        let alerts = !self.is_dnd_enabled && priority > 0 && !quiet;
+        shown["alerts"] = json!(alerts && sound_profiles::current().alerts_light);
         self.as_mut().notification_received(&variant::map(&shown));
         if !self.is_dnd_enabled && priority > 0 {
             if !quiet {
                 audio::notification_sound();
             }
             settings::with(|s| {
-                if *s.vibration_enabled() {
+                if *s.vibration_enabled() && sound_profiles::current().alerts_buzz {
                     haptics::vibrate(&[50, 100, 50].map(OwnedValue::from));
                 }
             });

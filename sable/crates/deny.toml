@@ -9,7 +9,11 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # basic-toml, unmaintained: world_magnetic_model reads its own templates'
+    # settings with it while it builds. None of it is in what we ship.
+    "RUSTSEC-2026-0374",
+]
 
 # Every dependency's licence must be compatible with shipping Apache-2.0
 # binaries that are linked statically. Copyleft licences (GPL, LGPL, MPL, AGPL)
@@ -34,6 +38,8 @@ unused-allowed-license = "allow"
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Marathon's own crates, by path.
+allow-wildcard-paths = true
 
 # Only crates.io; no git or other registries without review.
 [sources]

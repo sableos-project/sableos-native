@@ -1,0 +1,171 @@
+#!/bin/sh
+# Makes the SableOS root image for the Q25 out of a Marathon release's: the
+# same system, with the SableOS shell and settings in it. Runs in the build
+# container, from q25-shell.sh; needs no root, as debugfs edits the image file.
+# SYSTEM is a folder of files that go into the image as they lie in it.
+#
+#   make-image.sh BASE.ext4.zst SHELL SYSTEM QT_VERSION VERSION DPI COMMIT OUT_DIR
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+base=$1 shell=$2 system=$3 qt=$4 version=$5 dpi=$6 commit=$7 out=$8
+name=zinwa-q25_marathon_edge_$version
+root=$out/$name.ext4
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export DEBUGFS_PAGER=cat
+
+die() { echo "make-image: $*" >&2; exit 1; }
+
+# $1 out of the image, to $tmp/<its name>.
+get() {
+	debugfs -R "dump $1 $tmp/${1##*/}" "$root" 2>/dev/null
+	[ -s "$tmp/${1##*/}" ] || die "the base image has no $1"
+}
+
+# File $1 into the image as $2 with mode $3, owned by root, and read back.
+put() {
+	debugfs -w -f - "$root" >/dev/null 2>"$tmp/err" <<-EOF
+		rm $2
+		write $1 $2
+		set_inode_field $2 uid 0
+		set_inode_field $2 gid 0
+		set_inode_field $2 mode 0100$3
+	EOF
+	debugfs -R "dump $2 $tmp/check" "$root" 2>/dev/null
+	cmp -s "$1" "$tmp/check" || { cat "$tmp/err" >&2; die "$2 did not go into the image"; }
+	rm -f "$tmp/check"
+	echo "   $2"
+}
+
+echo "== Unpacking the Marathon image"
+zstd -q -d -f --sparse "$base" -o "$root"
+
+debugfs -R 'ls -p /usr/lib' "$root" 2>/dev/null | grep -qF "/libQt6Qml.so.$qt/" ||
+	die "the shell was built for Qt $qt, which the image does not have, so it would not start"
+
+echo "== Putting SableOS into it"
+llvm-strip -o "$tmp/shell" "$shell"
+put "$tmp/shell" /usr/bin/marathon-shell-bin 755
+
+# The apps, their services and the added packages, file by file.
+[ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
+(cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do
+	debugfs -R "stat ${dir#.}" "$root" 2>/dev/null | grep -q 'Type: directory' ||
+		debugfs -w -R "mkdir ${dir#.}" "$root" >/dev/null 2>&1
+done
+(cd "$system" && find . -type f | sort) >"$tmp/files"
+while read -r file; do
+	mode=644 from=$system/${file#./}
+	case $file in
+	*/bin/* | *.so | */libexec/* | */lib/ssh/*)
+		mode=755
+		# Scripts among them stay as they are.
+		if [ "$(head -c 4 "$from" | tail -c 3)" = ELF ]; then
+			llvm-strip -o "$tmp/stripped" "$from"
+			from=$tmp/stripped
+		fi
+		;;
+	esac
+	put "$from" "${file#.}" "$mode"
+done <"$tmp/files"
+(cd "$system" && find . -type l | sort) >"$tmp/links"
+while read -r link; do
+	target=$(readlink "$system/$link")
+	debugfs -w -f - "$root" >/dev/null 2>&1 <<-EOF
+		rm ${link#.}
+		symlink ${link#.} $target
+	EOF
+	debugfs -R "stat ${link#.}" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "${link#.} did not go into the image"
+	echo "   ${link#.} -> $target"
+done <"$tmp/links"
+
+# The screen's DPI, for the shell and native apps.
+for file in q25-shell-session.gpu q25-shell-session.software; do
+	get "/usr/libexec/marathon/$file"
+	sed -i "s/^export MARATHON_FORCE_DPI=.*/export MARATHON_FORCE_DPI=$dpi/" "$tmp/$file"
+	grep -qx "export MARATHON_FORCE_DPI=$dpi" "$tmp/$file" || die "$file sets no DPI"
+	put "$tmp/$file" "/usr/libexec/marathon/$file" 755
+done
+
+# Android: the same scale (its density is 120 units at scale 1, the shell's DPI
+# 160), and its screen measured from the shell rather than pinned at 240 DPI.
+get /usr/share/marathon/deckard.cfg
+sed -i -E -e "s/^(ro\.sf\.lcd_density *= *).*/\1$((dpi * 3 / 4))/" \
+	-e '/^persist\.deckard\.(width|height) *=/d' -e '/^# Android.s display is/d' "$tmp/deckard.cfg"
+grep -q "^ro.sf.lcd_density = $((dpi * 3 / 4))\$" "$tmp/deckard.cfg" || die "deckard.cfg sets no density"
+put "$tmp/deckard.cfg" /usr/share/marathon/deckard.cfg 644
+
+# Sound: music at its own sample rate, and the best Bluetooth codec.
+put "$here/50-sable-rates.conf" /usr/share/pipewire/pipewire.conf.d/50-sable-rates.conf 644
+for app in client pipewire-pulse; do
+	debugfs -w -R "mkdir /usr/share/pipewire/$app.conf.d" "$root" >/dev/null 2>&1
+	put "$here/50-sable-resample.conf" "/usr/share/pipewire/$app.conf.d/50-sable-resample.conf" 644
+done
+put "$here/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.conf.d/64-sable-bluetooth.conf 644
+
+# The panel's supplies as this phone needs them (README.md). The base's
+# file must be the one the change was made to.
+dtb=/boot/dtbs/mediatek/mt8781-zinwa-q25.dtb
+get $dtb
+[ "$(sha256sum <"$tmp/${dtb##*/}" | cut -d' ' -f1)" = b42fbc9a7cbea2e03a90f5c6bad0258eb5661eacb32b1f004c2a52ab399a0ff3 ] ||
+	die "the base image's device tree is not 26121101's; make the screen change again for it"
+put "$here/${dtb##*/}" $dtb 644
+
+# The startup screen: the SableOS shield in place of Marathon's mark. Plymouth
+# starts in the initramfs, so its copy changes too: a second archive behind the
+# first, whose files the kernel writes over the first's.
+theme=/usr/share/plymouth/themes/marathon
+get $theme/marathon.script
+sed -i 's/Image\.Text("M A R A T H O N", \(.*\), "Sans 14")/Image.Text("SableOS", \1, "Sans 20")/' "$tmp/marathon.script"
+grep -q '"SableOS".*"Sans 20"' "$tmp/marathon.script" || die "the startup screen is not as expected"
+mkdir -p "$tmp/early$theme"
+cp "$here"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
+for file in "$tmp/early$theme"/*; do
+	put "$file" "$theme/${file##*/}" 644
+done
+get /boot/initramfs
+zstd -q -dc "$tmp/initramfs" >"$tmp/initramfs.cpio"
+chmod 644 "$tmp/early$theme"/*
+(cd "$tmp/early" && find . -type f | sort | cpio -o -H newc -R 0:0 2>/dev/null) >>"$tmp/initramfs.cpio"
+zstd -q -19 -T0 -f "$tmp/initramfs.cpio" -o "$tmp/initramfs.new"
+put "$tmp/initramfs.new" /boot/initramfs 644
+
+# The screen's PWM backlight (backlight/), off until the owner tries it.
+kernel=/usr/lib/modules/7.0.0-q25
+debugfs -R "stat $kernel/extra" "$root" 2>/dev/null | grep -q 'Type: directory' ||
+	die "the base image's kernel is not 7.0.0-q25; build the backlight module for it"
+put "$here/backlight/sable-q25-backlight.ko" $kernel/extra/sable-q25-backlight.ko 644
+put "$here/backlight/sable-q25-backlight" /usr/libexec/marathon/sable-q25-backlight 755
+put "$here/backlight/sable-q25-backlight.service" /usr/lib/systemd/system/sable-q25-backlight.service 644
+wants=/usr/lib/systemd/system/sysinit.target.wants/sable-q25-backlight.service
+debugfs -w -R "symlink $wants ../sable-q25-backlight.service" "$root" >/dev/null 2>&1
+debugfs -R "stat $wants" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "the backlight service is not enabled"
+# The shell keeps the brightness itself. systemd would restore a level saved on
+# another scale: 20 of 20 is full, 20 of 2047 is black.
+mask="/usr/lib/systemd/system/systemd-backlight@backlight:14013000.dsi.0.service"
+debugfs -w -R "symlink $mask /dev/null" "$root" >/dev/null 2>&1
+debugfs -R "stat $mask" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "systemd still restores the brightness"
+
+# Updates come from SableOS, so a newer Marathon does not replace it.
+transfer=/usr/lib/sysupdate.d/marathon-10-q25-root.transfer
+get $transfer
+sed -i 's|https://github.com/patrickjquinn/marathon-updates/releases/|https://github.com/sableos-project/sableos-native/releases/|' "$tmp/${transfer##*/}"
+! grep -q patrickjquinn "$tmp/${transfer##*/}" || die "the update feed is not as expected"
+put "$tmp/${transfer##*/}" $transfer 644
+
+get /usr/lib/os-release
+sed -i -e 's/^PRETTY_NAME=.*/PRETTY_NAME="SableOS Native"/' -e 's/^NAME=.*/NAME="SableOS Native"/' \
+	-e "s/^IMAGE_VERSION=.*/IMAGE_VERSION=\"$version\"/" \
+	-e "s/^\(CONFEXT_LEVEL\|SYSEXT_LEVEL\)=.*/\1=$version/" "$tmp/os-release"
+printf 'SABLE_COMMIT=%s\n' "$commit" >>"$tmp/os-release"
+grep -qx "IMAGE_VERSION=\"$version\"" "$tmp/os-release" || die "os-release has no version"
+put "$tmp/os-release" /usr/lib/os-release 644
+
+echo "== Checking the file system"
+e2fsck -fn "$root" >"$tmp/fsck" 2>&1 || { cat "$tmp/fsck" >&2; die "the image is damaged"; }
+
+echo "== Packing"
+sha256sum <"$root" | cut -d' ' -f1 >"$out/$name.ext4.sha256"
+zstd -q -T0 -10 -f "$root" -o "$root.zst"
+rm -f "$root"
+sha256sum <"$root.zst" | cut -d' ' -f1 >"$root.zst.sha256"

@@ -1,0 +1,179 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
+import "Reading.js" as Reading
+import "sable/ui"
+import "sable/ui/Look.js" as Look
+
+// The books: those being read, and all of them. Typing looks for one.
+SablePage {
+    id: page
+
+    property var app
+    property string view: ""
+    readonly property bool reading: app.books.some(b => b.opened > 0 && b.progress < 0.995)
+    // Until chosen: what is being read, if anything is.
+    readonly property string shown: view !== "" ? view : reading ? "reading" : "all"
+    readonly property var books: Reading.shelf(app.books, shown, search.text)
+
+    objectName: "shelfPage"
+    onStatusChanged: if (status === PageStatus.Active)
+        app.refresh()
+
+    function show(id) {
+        view = id;
+        list.currentIndex = -1;
+        page.forceActiveFocus();
+    }
+
+    function open(book) {
+        if (book.fault) {
+            menu.show(qsTr("This file cannot be read"), [
+                {
+                    icon: "close",
+                    name: qsTr("Close"),
+                    act: () => {}
+                }
+            ]);
+            return;
+        }
+        pageStack.push(Qt.resolvedUrl("BookPage.qml"), {
+            app: app,
+            path: book.path
+        });
+    }
+
+    function focusList() {
+        if (list.count === 0)
+            return false;
+        list.currentIndex = Math.max(0, list.currentIndex);
+        list.forceActiveFocus();
+        list.currentItem.forceActiveFocus();
+        return true;
+    }
+
+    keyed: event => {
+        switch (event.key) {
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            show(shown === "all" ? "reading" : "all");
+            return true;
+        case Qt.Key_Down:
+            return !list.activeFocus && focusList();
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            if (!list.activeFocus && list.count > 0)
+                open(books[0]);
+            return true;
+        }
+        if (!event.isAutoRepeat && !(event.modifiers & Qt.ControlModifier) && /^[^\s\x00-\x1f\x7f]$/.test(event.text)) {
+            search.start(event.text);
+            return true;
+        }
+        return false;
+    }
+
+    TitleBar {
+        id: title
+
+        width: parent.width
+        u: page.u
+        title: search.text !== "" ? qsTr("Books") : page.shown === "all" ? qsTr("All books") : qsTr("Reading")
+        note: page.app.problem !== "" ? page.app.problem : page.books.length > 0 ? page.books.length : ""
+    }
+    SearchBar {
+        id: search
+
+        objectName: "searchBar"
+        anchors.top: title.bottom
+        width: parent.width
+        u: page.u
+        prompt: qsTr("Title or author")
+        onTextChanged: list.currentIndex = -1
+        onEntered: page.focusList()
+        onClosed: page.forceActiveFocus()
+    }
+    Item {
+        anchors {
+            top: search.bottom
+            bottom: bar.top
+        }
+        width: parent.width
+        clip: true
+
+        SilicaListView {
+            id: list
+
+            objectName: "books"
+            anchors.fill: parent
+            model: page.books
+            currentIndex: -1
+            delegate: ListRow {
+                id: row
+
+                required property var modelData
+                required property int index
+
+                objectName: "bookRow"
+                width: list.width
+                contentHeight: 84 * page.u
+                u: page.u
+                lead: 72
+                title: modelData.title
+                detail: modelData.author
+                trailing: Reading.begun(modelData)
+                trailingColor: modelData.fault ? Look.alert : Look.accent
+                onClicked: page.open(modelData)
+
+                BookCover {
+                    x: 12 * page.u
+                    y: 6 * page.u
+                    width: 48 * page.u
+                    height: row.contentHeight - 2 * y
+                    u: page.u
+                    book: row.modelData
+                }
+                Rectangle {
+                    objectName: "progress"
+                    x: row.lead * page.u
+                    y: row.contentHeight - 8 * page.u
+                    width: (row.width - x - 16 * page.u) * row.modelData.progress
+                    height: 2 * page.u
+                    color: Look.accent
+                    visible: row.modelData.opened > 0
+                }
+            }
+        }
+        EmptyNote {
+            u: page.u
+            visible: page.app.loaded && list.count === 0
+            title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
+            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card.") : qsTr("The book you are in shows here.")
+        }
+    }
+    ActionBar {
+        id: bar
+
+        objectName: "bar"
+        anchors.bottom: parent.bottom
+        width: parent.width
+        u: page.u
+        actions: [
+            {
+                id: "reading",
+                icon: "open-book",
+                name: qsTr("Reading"),
+                on: page.shown === "reading"
+            },
+            {
+                id: "all",
+                icon: "books",
+                name: qsTr("All books"),
+                on: page.shown === "all"
+            }
+        ]
+        onPicked: id => page.show(id)
+    }
+}

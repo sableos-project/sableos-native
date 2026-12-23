@@ -4,7 +4,7 @@
 # table (Shipwright's set) so code moves between the two without churn.
 [workspace]
 resolver = "2"
-members = ["sable-settings"]
+members = ["sable-settings", "sabled"]
 
 [workspace.package]
 version = "0.1.0"

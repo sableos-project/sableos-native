@@ -1,0 +1,49 @@
+{
+  "manifestVersion": 1,
+  "id": "compass",
+  "name": "Compass",
+  "description": "Which way you face, on a dial that stays level",
+  "version": "1.0.0",
+  "entryPoint": "CompassApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Tools"
+    ]
+  },
+  "permissions": [
+    "sensors"
+  ],
+  "permissionReasons": {
+    "sensors": "Reads the phone's magnetic field and which way is up"
+  },
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Utility"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "compass",
+    "north",
+    "direction",
+    "heading",
+    "bearing"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}

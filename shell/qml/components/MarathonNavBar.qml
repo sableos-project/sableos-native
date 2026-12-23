@@ -29,6 +29,11 @@ Rectangle {
     property bool shadeOnly: false
     // What a tap on the pill does, for screen readers; empty hides the pill from them.
     property string pillAction: ""
+    // The pill alone, without the search and keyboard buttons.
+    property bool pillOnly: SableLook.on
+    // A swipe right, or up and then right, pulls the Hub in (peekStarted,
+    // peekMoved, peekEnded) instead of sending swipeRight.
+    property bool peekEnabled: false
     // Touch and hold asks Shipwright Pilot (pilotRequested) while true.
     property bool pilotEnabled: false
     // Held still: lit, and the charge rises until Pilot is asked.
@@ -65,6 +70,10 @@ Rectangle {
     signal swipeLeft
     signal swipeRight
     signal swipeBack
+    // The finger's travel since the peek began, px, right positive.
+    signal peekStarted
+    signal peekMoved(real distance)
+    signal peekEnded
     // The back drag moved (progress 0..1, finger in scene coordinates), and
     // a horizontal drag ended, after any swipeBack it sent.
     signal backDragged(real progress, point position)
@@ -240,7 +249,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(Silica.Theme.itemSizeExtraSmall, Silica.Theme.horizontalPageMargin + Silica.Theme.iconSizeExtraSmall + Silica.Theme.paddingMedium)
         height: parent.height
-        visible: !navBar.pinScreenMode && !navBar.setupMode && !navBar.shadeOnly
+        visible: !navBar.pillOnly && !navBar.pinScreenMode && !navBar.setupMode && !navBar.shadeOnly
         opacity: navBar.pinScreenMode ? 0 : 1
 
         // On the page margin, in line with the status bar and the dock.
@@ -272,7 +281,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: searchButton.width
         height: parent.height
-        visible: !navBar.setupMode && !navBar.shadeOnly
+        visible: !navBar.pillOnly && !navBar.setupMode && !navBar.shadeOnly
 
         GlyphIcon {
             name: "keyboard"
@@ -320,6 +329,12 @@ Rectangle {
         property bool pullingQuickSettings: false
         // This touch is dragging the open shade closed.
         property bool draggingQuickSettings: false
+        // This touch is pulling the Hub in, from peekX.
+        property bool peeking: false
+        property real peekX: 0
+        // The last point the finger was still going up: right of it, level,
+        // is the turn of an up-then-right.
+        property point turn
         // Under the drag slop: the bar sits at the screen edge, so a pull
         // down from the pill runs off the panel within the bar's height.
         readonly property real pullSlop: Math.round(Application.styleHints.startDragDistance * 2 / 3)
@@ -338,6 +353,10 @@ Rectangle {
             minimizeDrag.settleTo(0);
             if (!keepBack)
                 backDrag.settleTo(0);
+            if (peeking) {
+                peeking = false;
+                navBar.peekEnded();
+            }
             if (isHorizontalGesture)
                 navBar.backGestureEnded();
             if (pullingQuickSettings) {
@@ -356,6 +375,31 @@ Rectangle {
             isHorizontalGesture = false;
             prevDiffY = 0;
             stopPilot();
+        }
+
+        // Starts the peek once the finger goes right along the bar, or turns
+        // right on its way up. True while it has the touch.
+        function followPeek(x, y) {
+            if (peeking) {
+                navBar.peekMoved(x - peekX);
+                return true;
+            }
+            if (!navBar.peekEnabled || pullingQuickSettings || draggingQuickSettings)
+                return false;
+            const right = x - turn.x;
+            const up = turn.y - y;
+            if (isVerticalGesture && (right < 0 || up > right / 2)) {
+                turn = Qt.point(x, y);
+                return false;
+            }
+            if (!(isHorizontalGesture && x > navBar.startX && backDrag.value <= 0) && !(isVerticalGesture && y < navBar.startY && right > Constants.gestureSwipeShort / 2))
+                return false;
+            peeking = true;
+            peekX = x;
+            pillY.settleTo(0);
+            minimizeDrag.settleTo(0);
+            navBar.peekStarted();
+            return true;
         }
 
         function stopPilot() {
@@ -403,6 +447,8 @@ Rectangle {
             isHorizontalGesture = false;
             pullingQuickSettings = false;
             prevDiffY = 0;
+            peeking = false;
+            turn = Qt.point(mouse.x, mouse.y);
             upLocked = typeof TrackpadInput !== "undefined" && TrackpadInput.active;
             suppressed = false;
             stopPilot();
@@ -442,6 +488,8 @@ Rectangle {
                 if (axis !== 0)
                     stopPilot();
             }
+            if (followPeek(mouse.x, mouse.y))
+                return;
             if (!isHorizontalGesture)
                 pillY.move(pillBaseY + diffY);
             if (!isVerticalGesture)
@@ -488,6 +536,10 @@ Rectangle {
         }
         onReleased: mouse => {
             if (pilotAsked || suppressed) {
+                resetGesture(false);
+                return;
+            }
+            if (peeking) {
                 resetGesture(false);
                 return;
             }

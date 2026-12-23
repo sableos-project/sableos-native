@@ -1,0 +1,34 @@
+.pragma library
+
+// The approved palette (sable/shell/qml/SableLook.qml has the shell's).
+const black = "#000000";
+const raised = "#141414";
+const line = "#262626";
+const muted = "#A6A6A6";
+const ink = "#FFFFFF";
+const accent = "#2E9BD6";
+const alert = "#FF5C52";
+
+// Phosphor's glyphs, in fonts/MediaIcons.ttf.
+const glyphs = {
+    "dial": "\uE77E",
+    "favourite": "\uE46A",
+    "headphones": "\uE2A6",
+    "new": "\uE3D4",
+    "next": "\uE5A6",
+    "pause": "\uE39E",
+    "play": "\uE3D0",
+    "playlist": "\uE6AA",
+    "previous": "\uE5A4",
+    "record": "\uE3EE",
+    "scan": "\uEBB6",
+    "search": "\uE30C",
+    "shuffle": "\uE422",
+    "song": "\uE340",
+    "stations": "\uE2F0",
+    "stop": "\uE46C",
+    "online": "\uE288",
+    "delete": "\uE4A6"
+};
+// Of them, those the filled font has too.
+const filled = ["favourite", "record", "stop"];

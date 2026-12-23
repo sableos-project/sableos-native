@@ -12,6 +12,8 @@ import "Library.js" as Library
 import "Playlists.js" as Playlists
 import "pages"
 import "cover"
+import "sable"
+import "sable/Media.js" as Media
 
 ApplicationWindow {
     id: app
@@ -19,6 +21,8 @@ ApplicationWindow {
     // MusicLibraryManager is registered only for apps granted storage.
     property var library: typeof MusicLibraryManager !== "undefined" ? MusicLibraryManager : null
     property var tracks: []
+    // FM recordings, which the library finds with the songs.
+    property var recordings: []
     property bool loaded: library === null
     readonly property bool scanning: library !== null && library.isScanning
     readonly property int artistCount: Library.artists(tracks).length
@@ -146,7 +150,9 @@ ApplicationWindow {
     Connections {
         target: app.library
         function onTracksLoaded(list) {
-            app.tracks = list;
+            const media = Media.split(list);
+            app.tracks = media.songs;
+            app.recordings = media.recordings;
             if (!app.loaded && !app.player.currentTrack)
                 app.player.restore(app._savedSession(), list);
             app.loaded = true;
@@ -184,7 +190,27 @@ ApplicationWindow {
     Binding {
         target: panel
         property: "open"
-        value: app.player.currentTrack !== null && !app.playerPageActive
+        value: app.player.currentTrack !== null && !app.playerPageActive && !app.mediaPageActive
+    }
+
+    // Sable Media (sable/): songs, FM and online radio in one app. Off, this
+    // is Marathon's Music.
+    property bool sable: true
+    property var radio: sable ? radioComponent.createObject(app) : null
+    readonly property MediaCenter center: sable ? centerComponent.createObject(app) : null
+    readonly property bool mediaPageActive: pageStack.currentPage !== null && pageStack.currentPage.objectName === "mediaPage"
+
+    Component {
+        id: radioComponent
+        MediaRadio {}
+    }
+    Component {
+        id: centerComponent
+        MediaCenter {
+            music: app
+            radio: app.radio
+            onNotice: text => Notices.show(text)
+        }
     }
 
     cover: Component {
@@ -198,7 +224,17 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? mediaPage : musicPage
+
+    Component {
+        id: mediaPage
+        MediaPage {
+            music: app
+            center: app.center
+        }
+    }
+    Component {
+        id: musicPage
         MainPage {
             music: app
         }

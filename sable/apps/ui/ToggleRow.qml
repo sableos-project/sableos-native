@@ -1,0 +1,47 @@
+import QtQuick
+import "Look.js" as Look
+
+// A row that is on or off; Enter or a tap turns it.
+ListRow {
+    id: row
+
+    property bool on: false
+
+    signal toggled(bool on)
+
+    tail: 68
+    onClicked: toggled(!on)
+    Accessible.role: Accessible.CheckBox
+    Accessible.checkable: true
+    Accessible.checked: on
+
+    Rectangle {
+        objectName: "switch"
+        anchors {
+            right: parent.right
+            rightMargin: 16 * row.u
+        }
+        y: (row.contentHeight - height) / 2
+        width: 44 * row.u
+        height: 24 * row.u
+        radius: height / 2
+        color: row.on ? Look.accent : Look.black
+        border.width: row.on ? 0 : Math.max(1, 1.5 * row.u)
+        border.color: Look.muted
+
+        Rectangle {
+            x: row.on ? parent.width - width - 4 * row.u : 4 * row.u
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16 * row.u
+            height: width
+            radius: width / 2
+            color: row.on ? Look.black : Look.muted
+
+            Behavior on x {
+                NumberAnimation {
+                    duration: 120
+                }
+            }
+        }
+    }
+}

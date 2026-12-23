@@ -1,0 +1,7 @@
+<!-- Vault: a safe, over a tile. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="86" height="86" viewBox="0 0 86 86">
+  <rect width="86" height="86" fill="#2E9BD6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 22h46v38H20zM26 60v5M60 60v5M56 41h4"/><circle cx="41" cy="41" r="9"/><path d="M41 32v18M32 41h18"/>
+  </g>
+</svg>

@@ -21,6 +21,8 @@ Item {
     // The grid has its apps and the view sits on the home page.
     readonly property bool homeReady: initialPageSet && !forceIndexTimer.running
     property bool hubOverlayOpen: false
+    // How much of the Hub page is on screen, 0 to 1.
+    readonly property real hubShown: pageView.width > 0 ? Math.max(0, Math.min(1, 1 - (pageView.contentX - pageView.originX) / pageView.width)) : 0
     // What the Hub page frosts, bottom to top.
     property var hubBackdrops: []
     // App management mode, across every grid page.
@@ -400,7 +402,7 @@ Item {
         // App-grid pages start at index 2 → currentPage 0, 1, 2…
         property int currentPage: currentIndex - 2
         property bool isGestureActive: false
-        property int _itemsPerPage: LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
+        property int _itemsPerPage: SableLook.on ? SableLook.gridColumns * SableLook.gridRows : LauncherGrid.columns(Window.contentItem && Window.contentItem.width > 0 ? Window.contentItem.width : Constants.screenWidth, Silica.Theme.pixelRatio, SettingsManagerCpp.appGridColumns) * LauncherGrid.rows(Window.contentItem && Window.contentItem.height > 0 ? Window.contentItem.height : Constants.screenHeight, Silica.Theme.iconSizeLauncher)
         property int pageCount: LauncherGrid.pageCount(sharedAppModel.count, _itemsPerPage)
 
         anchors.fill: parent
@@ -421,7 +423,7 @@ Item {
         currentIndex: 2
         // Rubber-band at the first/last page instead of a hard stop.
         boundsBehavior: Flickable.DragAndOvershootBounds
-        highlightMoveDuration: MMotion.ms(180)
+        highlightMoveDuration: MMotion.ms(SableLook.on ? 250 : 180)
         // A SnapOneItem flick starts at maximumFlickVelocity and decelerates
         // onto the next page, so at release the cap becomes the finger's
         // speed: the snap carries on from it, as Android's ViewPager does.
@@ -518,9 +520,10 @@ Item {
                 backdrops: pageViewContainer.hubBackdrops
                 frostShown: pageView.contentX < pageView.width
                 onOverlayOpenChanged: pageViewContainer.hubOverlayOpen = overlayOpen
+                onFramesRequested: pageView.currentIndex = SableLook.framesPage
                 onClosed: {
                     // Return to the home (first app-grid page = index 2).
-                    pageView.currentIndex = 2;
+                    pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
                 }
             }
         }
@@ -548,7 +551,7 @@ Item {
                 }
                 onClosed: {
                     // Return to home from the task switcher (no app picked).
-                    pageView.currentIndex = 2;
+                    pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;
                 }
 
                 Connections {

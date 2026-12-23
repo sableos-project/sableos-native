@@ -250,8 +250,8 @@ Item {
             anchors.left: parent.left
             width: Math.floor(taskCard.coverSize.width)
             height: Math.floor(taskCard.coverSize.height)
-            color: cardRoot.pressed ? Theme.rgba(Theme.highlightBackgroundColor, Theme.highlightBackgroundOpacity) : MColors.controlFill
-            radius: Theme.paddingMedium
+            color: cardRoot.pressed ? Theme.rgba(Theme.highlightBackgroundColor, Theme.highlightBackgroundOpacity) : SableLook.on ? SableLook.raised : MColors.controlFill
+            radius: SableLook.on ? 0 : Theme.paddingMedium
             antialiasing: true
             visible: !taskCard.docking
         }
@@ -753,7 +753,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             height: taskCard.bannerHeight
-            color: "transparent"
+            color: SableLook.on ? SableLook.line : "transparent"
 
             MouseArea {
                 id: handleTapArea
@@ -802,10 +802,13 @@ Item {
 
             Row {
                 anchors.fill: parent
+                anchors.leftMargin: SableLook.on ? SableLook.dp(8) : 0
+                anchors.rightMargin: SableLook.on ? SableLook.dp(4) : 0
                 spacing: Theme.paddingSmall
 
                 MAppIcon {
                     id: bannerIcon
+                    visible: !SableLook.on
                     anchors.verticalCenter: parent.verticalCenter
                     source: taskCard.icon
                     size: Theme.iconSizeSmall
@@ -813,7 +816,7 @@ Item {
 
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - bannerIcon.width - closeButtonContainer.width - parent.spacing * 2
+                    width: parent.width - (bannerIcon.visible ? bannerIcon.width + parent.spacing : 0) - closeButtonContainer.width - parent.spacing
 
                     Label {
                         objectName: "bannerTitle"
@@ -884,6 +887,15 @@ Item {
                     }
                 }
             }
+        }
+
+        Rectangle {
+            objectName: "cardEdge"
+            anchors.fill: parent
+            visible: SableLook.on && !taskCard.docking
+            color: "transparent"
+            border.width: SableLook.hairline
+            border.color: SableLook.line
         }
 
         Behavior on scale {

@@ -1,0 +1,42 @@
+{
+  "manifestVersion": 1,
+  "id": "vault",
+  "name": "Vault",
+  "description": "Private apps, apps kept offline and apps put away",
+  "version": "1.0.0",
+  "entryPoint": "VaultApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Utility"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "private",
+    "hide",
+    "lock",
+    "freeze",
+    "offline",
+    "network",
+    "vault"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}

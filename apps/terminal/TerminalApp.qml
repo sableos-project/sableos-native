@@ -25,18 +25,26 @@ ApplicationWindow {
     // "ambience", "dark" or "light"
     property QtObject colorScheme: ConfigurationValue {
         key: "/apps/terminal/colorScheme"
-        defaultValue: "ambience"
+        defaultValue: "dark"
+    }
+    // Saved SSH hosts (sable/Hosts.js), as JSON.
+    property QtObject hosts: ConfigurationValue {
+        key: "/apps/terminal/hosts"
+        defaultValue: "[]"
     }
     property QtObject extraKeys: ConfigurationValue {
         key: "/apps/terminal/extraKeys"
         defaultValue: true
     }
 
-    function newSession() {
+    // With a `command`, it is typed into the new session.
+    function newSession(command) {
         const session = engineComponent.createObject(app) as TerminalEngine;
         sessions = sessions.concat([session]);
         currentIndex = sessions.length - 1;
         session.start();
+        if (command)
+            session.sendInput(command + "\r");
     }
 
     function closeSession(index) {

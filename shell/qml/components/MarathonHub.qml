@@ -58,15 +58,16 @@ Rectangle {
         //: Qt date format pattern: keep the letters d, M, y; reorder or add separators only. Day and month for notification group headings, e.g. 26 October
         return Qt.formatDate(date, qsTr("d MMMM"));
     }
-    readonly property bool overlayOpen: weatherSheet.open
+    readonly property bool overlayOpen: weatherSheet.open || !!sableHub.item?.overlayOpen
 
     // Back: true when it closed the weather.
     function closeOverlay() {
-        return weatherSheet.back();
+        return !!sableHub.item?.back() || weatherSheet.back();
     }
 
     function dismissOverlay() {
         weatherSheet.open = false;
+        sableHub.item?.reset();
     }
 
     function refreshAgenda() {
@@ -172,13 +173,21 @@ Rectangle {
     }
 
     signal closed
+    signal framesRequested
 
     // The trackpad's selection: a row, -1 for none.
     property int selected: -1
+    onSelectedChanged: if (sableHub.item)
+        sableHub.item.pointed = selected
 
     // One step of the trackpad down the rows. The first only shows the
     // selection; a step right returns 1 for the page view to move on, else 0.
     function trackpadStep(dx, dy) {
+        if (sableHub.item) {
+            const past = sableHub.item.trackpadStep(dx, dy);
+            selected = sableHub.item.pointed;
+            return past;
+        }
         if (dx > 0)
             return dx;
         if (list.count === 0)
@@ -198,6 +207,10 @@ Rectangle {
     }
 
     function trackpadActivate() {
+        if (sableHub.item) {
+            sableHub.item.trackpadActivate();
+            return;
+        }
         const row = list.itemAtIndex(selected) as MHubRow;
         if (row === null) {
             trackpadStep(0, 0);
@@ -208,7 +221,7 @@ Rectangle {
     }
 
     // The screen it peeks over, frosted live, or the ambience.
-    color: "transparent"
+    color: SableLook.on ? SableLook.black : "transparent"
 
     // Over the whole scene, sampled where the Hub lies, so it stays put
     // while the peek slides and widens the Hub.
@@ -216,7 +229,7 @@ Rectangle {
         id: frost
 
         anchors.fill: parent
-        visible: supported && hub.backdrops.length > 0 && hub.frostShown
+        visible: !SableLook.on && supported && hub.backdrops.length > 0 && hub.frostShown
         sources: hub.backdrops
         region: Qt.rect(0, 0, ambience.width, ambience.height)
         light: AmbienceService.light
@@ -228,7 +241,7 @@ Rectangle {
     KeelAmbienceBackground {
         id: ambience
 
-        visible: !frost.visible
+        visible: !SableLook.on && !frost.visible
         width: hub.Window.contentItem ? hub.Window.contentItem.width : 0
         height: hub.Window.contentItem ? hub.Window.contentItem.height : 0
         wallpaper: AmbienceService.wallpaperUrl
@@ -334,7 +347,8 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: rail.width
         clip: true
-        model: shownNotifications
+        visible: !SableLook.on
+        model: SableLook.on ? null : shownNotifications
         spacing: 0
         // cacheBuffer must be non-negative — the height transition
         // through 0 during peek expand briefly produces an
@@ -641,6 +655,18 @@ Rectangle {
             list.atTop = true;
             list.positionViewAtBeginning();
             list.contentY = list.originY;
+        }
+    }
+
+    // SableOS's Hub, over all of the above.
+    Loader {
+        id: sableHub
+
+        anchors.fill: parent
+        active: SableLook.on
+        sourceComponent: SableHub {
+            hub: hub
+            onFramesRequested: hub.framesRequested()
         }
     }
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=PWM brightness for the Q25's screen
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=sysinit.target greetd.service shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/.q25-carrier/root/var/lib/marathon/sable-backlight
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/marathon/sable-q25-backlight start
+TimeoutStartSec=20

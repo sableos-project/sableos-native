@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 const SWITCHES: &[&str] = &["UL2_CH1 CONNSYS_I2S_CH1", "UL2_CH2 CONNSYS_I2S_CH2"];
 /// The tuner's PipeWire source; the PCM opens only while `SWITCHES` are on.
-const NODE: &str = "radio_fm_tuner";
+pub const NODE: &str = "radio_fm_tuner";
 
 pub struct Route {
     /// pw-cli holding the tuner's source: it goes when pw-cli does.

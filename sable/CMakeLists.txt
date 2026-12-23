@@ -12,3 +12,19 @@ if(BUILD_TESTING)
                 "${MARATHON_CARGO}" test --workspace ${_sable_cargo_flags}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/crates")
 endif()
+
+# The shell's look and navigation. Needs Keel's Silica, as Marathon's QML
+# suites do (tests/CMakeLists.txt, configured after this file).
+if(BUILD_TESTING)
+    find_path(SABLE_SILICA_QMLDIR Sailfish/Silica/qmldir
+        PATHS ${KEEL_QML} $ENV{KEEL_QML} /usr/lib/qt6/qml /usr/lib64/qt6/qml NO_DEFAULT_PATH)
+    if(SABLE_SILICA_QMLDIR)
+        add_test(NAME Sable_ShellQml COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/shell/tests/run.sh)
+        set_tests_properties(Sable_ShellQml PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
+        # SableOS's own apps.
+        foreach(_app compass contacts printtogo reader spaces tasks vault weather)
+            add_test(NAME Sable_App_${_app} COMMAND sh ${CMAKE_SOURCE_DIR}/apps/${_app}/tests/run.sh)
+            set_tests_properties(Sable_App_${_app} PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
+        endforeach()
+    endif()
+endif()

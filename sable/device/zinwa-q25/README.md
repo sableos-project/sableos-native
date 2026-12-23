@@ -10,3 +10,53 @@ ModemManager package), audio and OTA come from Marathon unchanged.
 | `keys.toml` | `sable-settings::KeysConfig` | Press and hold meanings of the phone keys |
 
 Install path on the phone: `/etc/sableos/`.
+
+## The shell on the phone, without an image
+
+`q25-shell.sh` builds the shell on an x86_64 Linux PC with Docker or Podman and
+runs it on the phone over ssh until the next restart. Nothing is flashed.
+
+```sh
+sable/device/zinwa-q25/q25-shell.sh build
+sable/device/zinwa-q25/q25-shell.sh deploy <phone address>
+sable/device/zinwa-q25/q25-shell.sh revert <phone address>
+```
+
+The build cross-compiles (`shell/toolchain.cmake`) in a container that has the
+packages Marathon's CI installs and the phone's arm64 libraries
+(`shell/Containerfile`). It builds the branch `q25/26121101-first-slice`:
+SableOS on the Marathon release the phone runs. `q25-shell.sh check` runs CI's
+whole build and test locally.
+
+## The whole system, as an image
+
+`q25-shell.sh image` makes a root image out of the Marathon release the phone
+runs, with the SableOS shell, Media, Phone, Contacts, Settings and configuration
+in it; `image/make-image.sh` lists
+the changes. `q25-shell.sh install <phone address>` copies it over ssh and
+installs it the way a Marathon update installs: next to the system on the phone,
+with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
+over. After three starts that fail the phone goes back to the system before.
+`q25-shell.sh uninstall <phone address>` goes back to Marathon.
+
+`image/mt8781-zinwa-q25.dtb` is Marathon 26121101's device tree with one
+change, without which the screen of our phone stays black: the OCP2131 screen
+power chip (I2C 0x3e) is taken out, and the panel's two supplies are fixed 5.4 V
+regulators on the same pin (GPIO 84). The brightness slider does nothing with
+it: on this phone GPIO 84 is the backlight, always at its brightest, so black
+glows. `make-image.sh` refuses a base image with another device tree.
+
+`backlight/` is the cure: a kernel module that dims GPIO 84 with the display PWM,
+as SableOS 2.0 for Android does. It is in the image but off, because a wrong
+backlight leaves the screen dark. `q25-shell.sh backlight <phone address> try`
+starts the phone with it once, `keep` makes it stay, and `off` ends it.
+`backlight/build.sh` builds the module that `image/backlight` keeps.
+
+The startup screen shows the SableOS shield (`image/splash/`).
+
+Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the
+phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
+before AAC, unless another codec was chosen for the headphones.
+
+Not in the image yet: a SableOS update feed (Settings > Software updates finds
+nothing).
