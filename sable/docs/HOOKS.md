@@ -17,7 +17,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonAppGrid.qml` | Columns, rows, icon size, line icons, star badge | The approved launcher | No | 2026-12-23 |
 | `shell/qml/components/MarathonTaskSwitcher.qml` | Date and weather over the cards; square cards with a banner | Frames as home | No | 2026-12-23 |
 | `shell/qml/components/TaskCard.qml` | Square card, edge line, banner without the icon | Frames as home | No | 2026-12-23 |
-| `shell/qml/components/MarathonHub.qml` | Black background, no frosted wallpaper; a loader for `SableHub` over Marathon's list; `framesRequested` | The approved Hub | No | 2026-12-23 |
+| `shell/qml/components/MarathonHub.qml` | Black background, no frosted wallpaper; a loader for `SableHub` over Marathon's list, which takes the trackpad; `framesRequested` | The approved Hub | No | 2026-12-23 |
 | `shell/qml/components/MarathonLockScreen.qml` | No wallpaper | The approved look | No | 2026-12-23 |
 | `shell/qml/components/MarathonStatusBar.qml` | Larger icons, texts and clock | Readable on the Q25 | No | 2026-12-23 |
 | `shell/qml/core/Constants.qml` | Status bar 36 and dock 56 units high, from 28 and 44 | Readable on the Q25 | No | 2026-12-23 |

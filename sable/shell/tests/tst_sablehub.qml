@@ -273,6 +273,18 @@ TestCase {
         verify(UIStore.searchOpen);
     }
 
+    function test_trackpadWalksTheRows() {
+        compare(hub.trackpadStep(0, 0), 0);
+        compare(hub.pointed, 0);
+        hub.trackpadStep(0, 1);
+        compare(hub.pointed, 1);
+        const id = list.itemAtIndex(1).notifId;
+        compare(hub.trackpadStep(1, 0), 1);
+        hub.trackpadActivate();
+        compare(NotificationService.clicked, [id]);
+        hub.pointed = -1;
+    }
+
     // The peek uncovers a Hub that lies still, and never rests half way.
     function test_peekUncoversTheHub() {
         peek.visible = true;

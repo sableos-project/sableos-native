@@ -28,6 +28,9 @@ Rectangle {
     // The notification being answered.
     property var replyTo: null
 
+    // The trackpad's row, -1 for none.
+    property int pointed: -1
+
     // While one is open the pages stay put.
     readonly property bool overlayOpen: accountsOpen || menuOpen
 
@@ -551,13 +554,13 @@ Rectangle {
             color: SableLook.accent
             visible: row.ongoing && row.model.progress >= 0
         }
-        // Where the keyboard is.
+        // Where the trackpad or the keyboard is.
         Rectangle {
             anchors.fill: parent
             color: "transparent"
             border.width: SableLook.dp(2)
             border.color: SableLook.accent
-            visible: row.ListView.isCurrentItem && row.ListView.view.activeFocus
+            visible: row.index === root.pointed || (row.ListView.isCurrentItem && row.ListView.view.activeFocus)
         }
     }
 
@@ -661,6 +664,7 @@ Rectangle {
         activeFocusOnTab: true
         keyNavigationEnabled: true
         boundsBehavior: Flickable.DragAndOvershootBounds
+        onMovementStarted: root.pointed = -1
         Accessible.role: Accessible.List
 
         Keys.onPressed: event => {
@@ -714,6 +718,38 @@ Rectangle {
             width: 1
             height: SableLook.dp(20)
         }
+    }
+
+    // One step of the trackpad down the rows, as MarathonHub's: the first only
+    // shows where it is, and a step right returns 1 for the pages to move on.
+    function trackpadStep(dx, dy) {
+        if (overlayOpen)
+            return 0;
+        if (dx > 0)
+            return dx;
+        if (list.count === 0)
+            return 0;
+        if (pointed < 0 || pointed >= list.count) {
+            pointed = Math.max(0, list.indexAt(list.width / 2, list.contentY + SableLook.dp(20)));
+            return 0;
+        }
+        const next = Math.max(0, Math.min(list.count - 1, pointed + dy));
+        if (next !== pointed) {
+            pointed = next;
+            list.positionViewAtIndex(next, ListView.Contain);
+            HapticManager.light();
+        }
+        return 0;
+    }
+
+    function trackpadActivate() {
+        const row = list.itemAtIndex(pointed) as HubRow;
+        if (overlayOpen)
+            return;
+        if (row)
+            row.clicked(null);
+        else
+            trackpadStep(0, 0);
     }
 
     function canReply(row) {
