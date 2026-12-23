@@ -1060,7 +1060,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: root.peeking ? Constants.navBarHeight : 0
                 width: parent.width
-                height: Constants.isSquareScreen ? Constants.bottomBarHeight : SableLook.dp(66)
+                height: SableLook.dp(Constants.isSquareScreen ? 56 : 66)
                 color: SableLook.raised
 
                 // Keeps taps between the buttons off the list.

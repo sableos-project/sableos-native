@@ -15,7 +15,9 @@ Item {
     // Kept through a reload at a new size: the lock screen sizes the icon by it.
     readonly property bool hasImage: _loaded
     property bool _loaded: false
-    readonly property bool isGlyph: !!Phosphor.Glyphs[source]
+    readonly property bool isGlyph: !!Phosphor.Glyphs[shown]
+    // SableOS's look has a line icon for the updater and the system's apps.
+    readonly property string shown: !SableLook.on ? source : source === "marathon-mark" ? "device-mobile" : SableLook.glyphAt(source) || source
     readonly property var categoryGlyphs: ({
             "call": "phone",
             "device": "device-mobile",
@@ -25,7 +27,7 @@ Item {
             "presence": "user",
             "transfer": "download"
         })
-    readonly property string glyph: isGlyph ? source : categoryGlyphs[category.split(".")[0]] || fallback
+    readonly property string glyph: isGlyph ? shown : categoryGlyphs[category.split(".")[0]] || fallback
 
     implicitWidth: size
     implicitHeight: size
@@ -34,7 +36,7 @@ Item {
         id: image
 
         anchors.fill: parent
-        source: root.source === "" || root.isGlyph ? "" : root.source.startsWith("/") ? "file://" + root.source : root.source.indexOf(":") > 0 ? root.source : "image://theme/" + root.source
+        source: root.shown === "" || root.isGlyph ? "" : root.shown.startsWith("/") ? "file://" + root.shown : root.shown.indexOf(":") > 0 ? root.shown : "image://theme/" + root.shown
         sourceSize.width: width
         sourceSize.height: height
         fillMode: Image.PreserveAspectFit

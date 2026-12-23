@@ -6,10 +6,12 @@ Item {
 
     property bool loadAsync: true
     property string source: ""
+    // With SableOS's look, its line icon for an app of the system's.
+    readonly property string shown: SableLook.on && SableLook.glyphAt(source) || source
     property int size: 24
     property color color: MColors.textPrimary
 
-    readonly property bool isImage: source.indexOf("/") >= 0 || source.indexOf("file:") >= 0 || source.indexOf("qrc:") >= 0
+    readonly property bool isImage: shown.indexOf("/") >= 0 || shown.indexOf("file:") >= 0 || shown.indexOf("qrc:") >= 0
 
     readonly property bool isSvg: source.endsWith(".svg")
     readonly property int status: imageItem.status
@@ -63,7 +65,7 @@ Item {
 
     GlyphIcon {
         anchors.centerIn: parent
-        name: !root.isImage ? root.source : ""
+        name: !root.isImage ? root.shown : ""
         size: root.size
         visible: !root.isImage
         color: root.color
