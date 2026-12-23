@@ -62,6 +62,39 @@ Page {
             }
 
             SectionHeader {
+                text: qsTr("Sound profile")
+            }
+            // SableOS's profiles: each has its own of the tones and levels
+            // below, so choose one here and set them.
+            ComboBox {
+                id: profile
+
+                readonly property var ids: ["normal", "loud", "vibrate", "calls", "silent", "bedside"]
+                readonly property bool sounds: ["normal", "loud", "calls"].indexOf(Settings.audioProfile) >= 0
+
+                objectName: "profileBox"
+                width: parent.width
+                label: qsTr("Profile in use")
+                description: sounds ? qsTr("The ringtone, notification sound and their volumes below are this profile's own") : qsTr("This profile makes no sound. Choose Normal, Loud or Phone calls only to set how they sound")
+                Binding on currentIndex {
+                    value: Math.max(0, profile.ids.indexOf(Settings.audioProfile))
+                }
+                menu: ContextMenu {
+                    Repeater {
+                        model: [qsTr("Normal"), qsTr("Loud"), qsTr("Vibrate only"), qsTr("Phone calls only"), qsTr("All alerts off"), qsTr("Bedside")]
+
+                        MenuItem {
+                            required property string modelData
+                            required property int index
+
+                            text: modelData
+                            onClicked: Settings.audioProfile = profile.ids[index]
+                        }
+                    }
+                }
+            }
+
+            SectionHeader {
                 text: qsTr("Tones")
             }
             ValueButton {

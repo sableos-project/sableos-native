@@ -26,6 +26,7 @@ use zbus::OwnedVariant as OwnedValue;
 
 use crate::ipc::{self, State};
 use crate::qsettings::{Ini, Value};
+use crate::sound_profiles::{Kept, Sounds};
 use crate::{app_ids, gate, io, log, permissions};
 
 #[cxx_qt::bridge(namespace = "marathon")]
@@ -1141,6 +1142,7 @@ impl Settings {
             crate::audio::push_state();
         }
         if name == "audioProfile" {
+            self.as_mut().take_profile_sounds();
             crate::audio::profile_changed(&self.audio_profile().to_string());
         }
         if matches!(name, "units" | "timeZone") {
@@ -1156,6 +1158,34 @@ impl Settings {
             set_unthemed(&self.unthemed_apps);
         }
         self.save_soon();
+    }
+
+    /// Each sound profile has its own tones and levels (`sound_profiles.rs`).
+    fn take_profile_sounds(mut self: Pin<&mut Self>) {
+        let mut kept = match self.ini.0.get(Kept::KEY) {
+            Some(Value::Text(json)) => Kept::read(json),
+            _ => Kept::default(),
+        };
+        let now = Sounds {
+            ringtone: self.ringtone().to_string(),
+            ringtone_volume: *self.ringtone_volume(),
+            alert: self.notification_sound().to_string(),
+            alert_volume: *self.notification_volume(),
+        };
+        let new = kept.switch(&self.audio_profile().to_string(), now);
+        let (Some(new), Ok(json)) = (new, serde_json::to_string(&kept)) else {
+            return;
+        };
+        self.as_mut()
+            .rust_mut()
+            .ini
+            .0
+            .insert(Kept::KEY.into(), Value::Text(json));
+        self.as_mut().set_ringtone(&QString::from(&new.ringtone));
+        self.as_mut().set_ringtone_volume(new.ringtone_volume);
+        self.as_mut()
+            .set_notification_sound(&QString::from(&new.alert));
+        self.set_notification_volume(new.alert_volume);
     }
 
     fn resolve_units(mut self: Pin<&mut Self>) {
