@@ -60,7 +60,7 @@ ApplicationWindow {
         CoverBackground {
             CoverPlaceholder {
                 text: root.dueNow === 0 ? qsTr("Nothing due today") : root.dueNow === 1 ? qsTr("1 task today") : qsTr("%1 tasks today").arg(root.dueNow)
-                icon.source: "image://theme/icon-l-check"
+                icon.source: "image://theme/icon-l-checkmark"
             }
         }
     }

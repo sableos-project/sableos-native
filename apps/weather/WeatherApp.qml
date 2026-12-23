@@ -127,7 +127,7 @@ ApplicationWindow {
         CoverBackground {
             CoverPlaceholder {
                 text: root.forecast ? root.degrees(root.forecast.current.temperature) + "\n" + root.forecast.location.name : qsTr("Weather")
-                icon.source: "image://theme/icon-l-weather-d000-dark"
+                icon.source: "image://theme/icon-l-weather"
             }
         }
     }
