@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/sable/silica">
+        <file>PageStackGlassIndicator.qml</file>
+        <file>ProgressBar.qml</file>
+        <file>SableToggle.qml</file>
+        <file>Slider.qml</file>
+        <file>Switch.qml</file>
+        <file>TextSwitch.qml</file>
+    </qresource>
+</RCC>

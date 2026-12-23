@@ -33,6 +33,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 
+#include "../sable/silica/sablesilica.h"
 #include "marathon-shell-native/src/app_ids.cxxqt.h"
 #include "marathon-shell-native/src/rt.cxxqt.h"
 #include <cstdio>
@@ -477,6 +478,7 @@ static int runHomeUnlock(const QStringList &command) {
     QQuickWindow::setTextRenderType(QQuickWindow::QtTextRendering);
 
     QQmlApplicationEngine engine;
+    new SableSilica(&engine);
     QQmlContext          *ctx = engine.rootContext();
     ctx->setContextProperty(QStringLiteral("DeviceProfile"), deviceProfileMap(device));
     ctx->setContextProperty(QStringLiteral("MARATHON_LAYER_SAMPLES"), device.hw_msaa_samples);
@@ -890,6 +892,7 @@ int main(int argc, char *argv[]) {
     QQuickWindow::setTextRenderType(QQuickWindow::QtTextRendering);
 
     QQmlApplicationEngine engine;
+    new SableSilica(&engine);
 
     qmlRegisterType<InputContext>("MarathonOS.Shell", 1, 0, "InputContext");
     qmlRegisterType<GestureTracker>("MarathonOS.Shell", 1, 0, "GestureTracker");

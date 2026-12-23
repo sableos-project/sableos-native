@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.21)
+project(sable-silica-tests CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Quick Test)
+enable_testing()
+qt_add_executable(tst_sablesilica main.cpp ../silica.qrc)
+set_target_properties(tst_sablesilica PROPERTIES AUTORCC ON)
+target_link_libraries(tst_sablesilica PRIVATE Qt6::Quick Qt6::Test)
+add_test(NAME sable_silica COMMAND tst_sablesilica)
+set_tests_properties(sable_silica PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_IMPORT_PATH=$ENV{KEEL_QML}")

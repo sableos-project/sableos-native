@@ -33,7 +33,7 @@ set_target_properties(marathon-app-runner PROPERTIES AUTOMOC ON)
 # QML files (and a synthetic sub-qmldir) at the exact rcc paths the prefer
 # line points to so the lookup lands. See the .qrc for the historical
 # context this replaces.
-qt_add_resources(SHELL_SINGLETONS_RCC marathon-shell-singletons.qrc)
+qt_add_resources(SHELL_SINGLETONS_RCC marathon-shell-singletons.qrc ../../sable/silica/silica.qrc)
 target_sources(marathon-app-runner PRIVATE ${SHELL_SINGLETONS_RCC})
 
 target_include_directories(marathon-app-runner PRIVATE
