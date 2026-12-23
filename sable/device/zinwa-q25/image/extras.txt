@@ -1,0 +1,21 @@
+# Alpine packages (arm64) that SableOS adds to Marathon's image, their files
+# only: what they need is in the base image (extras.sh checks).
+
+# Terminal: the prompt, suggestions, colours and completion as one types,
+# history search, jumping to folders, SSH and git
+starship
+fzf
+fzf-zsh-plugin
+zoxide
+zsh-autosuggestions
+zsh-completions
+zsh-history-substring-search
+zsh-syntax-highlighting
+git-zsh-completion
+openssh-client-common
+openssh-client-default
+git
+git-init-template
+
+# Spaces: the encrypted folder
+gocryptfs

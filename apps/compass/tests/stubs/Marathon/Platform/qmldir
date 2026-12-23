@@ -1,0 +1,2 @@
+module Marathon.Platform
+singleton Permissions 1.0 Permissions.qml

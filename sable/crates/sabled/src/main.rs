@@ -1,0 +1,46 @@
+//! What SableOS Native's own apps do outside their sandboxes.
+//!
+//! One program, started for one job at a time, so that a job's fault or
+//! memory is its own:
+//!
+//! - `tasks`, `tools`, `reader`, `print`, `work`: a service on the session
+//!   bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
+//!   nothing has called it for a while.
+//! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
+//!   the owner signs in.
+
+mod notify;
+mod service;
+mod tasks;
+mod tools;
+mod weather;
+
+use std::process::ExitCode;
+
+type Fault = Box<dyn std::error::Error + Send + Sync>;
+
+async fn run(job: &str) -> Result<(), Fault> {
+    match job {
+        "tasks" => tasks::serve().await,
+        "tools" => tools::serve().await,
+        "remind" => tasks::remind().await,
+        "morning" => weather::morning().await,
+        "rain" => weather::rain().await,
+        "arm" => {
+            weather::arm().await?;
+            tasks::remind().await
+        }
+        _ => Err(format!("unknown job {job:?}").into()),
+    }
+}
+
+fn main() -> ExitCode {
+    let job = std::env::args().nth(1).unwrap_or_default();
+    match async_io::block_on(run(&job)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            marathon_rt::log::warn("sabled", format_args!("{job}: {e}"));
+            ExitCode::FAILURE
+        }
+    }
+}

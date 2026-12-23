@@ -2076,7 +2076,8 @@ impl Sensor1 {
 
     /// Until `StopCompass` or the caller leaves the bus, `HeadingChanged`
     /// carries the heading: degrees from magnetic north, -1 while unknown,
-    /// and whether the compass is calibrated.
+    /// and whether the compass is calibrated. `UpChanged` carries which way
+    /// is up: x to the screen's right, y to its top, z out of it.
     async fn start_compass(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
         ipc::admit(&h, "Sensor", &["sensors", "system"]).await?;
         crate::compass::ask(crate::compass::Ask::Hold(sender(&h)?)).await;

@@ -7,17 +7,18 @@
   "entryPoint": "TerminalApp.qml",
   "icon": "assets/icon.svg",
   "author": "Marathon OS",
-  "permissions": ["storage", "terminal"],
+  "permissions": ["storage", "terminal", "network"],
   "permissionReasons": {
     "storage": "Lets the commands you run read and write your files",
-    "terminal": "Runs a shell with your user's access to the system"
+    "terminal": "Runs a shell with your user's access to the system",
+    "network": "Lets the commands you run, such as ssh and git, use the network"
   },
   "minShellVersion": "1.0.0",
   "protected": true,
   "categories": ["System"],
   "handlesUriSchemes": [],
   "defaultFor": [],
-  "searchKeywords": ["terminal", "shell", "command", "bash", "zsh", "console", "cli"],
+  "searchKeywords": ["terminal", "shell", "command", "bash", "zsh", "console", "cli", "ssh"],
   "deepLinks": {
     "new-tab": {
       "title": "New Terminal Tab",
@@ -25,6 +26,6 @@
       "keywords": ["new", "tab", "session"]
     }
   },
-  "testedOn": { "widths": [540], "inputModes": ["touch", "keyboard"] },
+  "testedOn": { "widths": [540, 720], "inputModes": ["touch", "keyboard"] },
   "dataLifecycle": { "appData": "remove", "cache": "remove", "userFiles": "preserve" }
 }
