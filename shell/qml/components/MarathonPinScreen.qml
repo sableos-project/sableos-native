@@ -31,7 +31,11 @@ Item {
     // Compact sizes target real screen pixels: the scale factor on these
     // screens varies with how the panel's size is reported.
     readonly property real compactUnit: Constants.screenHeight / 720 / Constants.scaleFactor
-    readonly property real keyButtonSize: compactLayout ? Math.round(72 * compactUnit) : 64
+    // SableOS: on a square screen one line holds the title, the message and the
+    // dots in turn, and the keys take the room.
+    readonly property bool oneLine: SableLook.on && compactLayout && !passwordMode
+    readonly property real keyGrowth: SableLook.on && compactLayout ? 98 / 72 : 1
+    readonly property real keyButtonSize: compactLayout ? Math.round(72 * keyGrowth * compactUnit) : 64
     readonly property real keyCellPadding: compactLayout ? 6 * compactUnit : 12
     readonly property real keypadRowSpacing: compactLayout ? 6 * compactUnit : 12
     readonly property real keypadColumnSpacing: compactLayout ? 14 * compactUnit : 16
@@ -245,10 +249,17 @@ Item {
         target: Security
     }
 
+    Rectangle {
+        anchors.fill: parent
+        color: SableLook.black
+        visible: SableLook.on
+    }
+
     // The ambience behind the lock code: the same cached, toned image the
     // apps draw on, not a blur of the wallpaper made for this screen.
     KeelAmbienceBackground {
         anchors.fill: parent
+        visible: !SableLook.on
         z: 0
         wallpaper: AmbienceService.wallpaperUrl
         light: AmbienceService.light
@@ -269,6 +280,7 @@ Item {
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Math.round(16 * Constants.scaleFactor)
+            visible: !pinScreen.oneLine
 
             Text {
                 objectName: "pinTitle"
@@ -286,10 +298,24 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             // Six dots centred, clear of a key-sized cell either side.
             width: Math.max(keypad.width, Math.round((6 * 14 + 5 * 16 + 2 * (pinScreen.keyButtonSize + pinScreen.keyCellPadding)) * Constants.scaleFactor))
-            height: Math.round(pinScreen.keyButtonSize * (pinScreen.compactLayout ? 0.7 : 1) * Constants.scaleFactor)
+            height: Math.round(pinScreen.keyButtonSize * (pinScreen.oneLine ? 0.55 : pinScreen.compactLayout ? 0.7 : 1) * Constants.scaleFactor)
+
+            Text {
+                objectName: "pinLine"
+                anchors.centerIn: parent
+                width: pinScreen.width - 2 * Silica.Theme.horizontalPageMargin
+                visible: pinScreen.oneLine && (pinScreen.pin.length === 0 || pinScreen.error !== "") && !pinScreen.authenticating
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: pinScreen.error || pinScreen.sensorPrompt || pinScreen.fingerprintHint || qsTr("Enter PIN")
+                color: pinScreen.error !== "" ? Silica.Theme.errorColor : SableLook.ink
+                font.family: Silica.Theme.fontFamily
+                font.pixelSize: Silica.Theme.fontSizeMedium
+            }
 
             Row {
                 id: pinCircles
+                visible: pinScreen.error === "" || !pinScreen.oneLine
 
                 anchors.centerIn: parent
                 spacing: Math.round(16 * Constants.scaleFactor)
@@ -330,8 +356,8 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: "backspace"
-                iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.compactUnit) : 24
-                buttonSize: pinScreen.keyButtonSize
+                iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.keyGrowth * pinScreen.compactUnit) : 24
+                buttonSize: pinScreen.oneLine ? pinScreen.keyButtonSize * 0.6 : pinScreen.keyButtonSize
                 variant: "secondary"
                 iconColor: MColors.textSecondary
                 //: Accessible name of the PIN pad delete key
@@ -350,6 +376,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: pinScreen.width - 2 * Silica.Theme.horizontalPageMargin
             height: Math.ceil(errorMetrics.height * 2)
+            visible: !pinScreen.oneLine
             opacity: errorText.text !== "" ? 1 : 0
 
             FontMetrics {
@@ -455,7 +482,7 @@ Item {
                             held: pinScreen.heldDigit === pinKey.digit
                             // The whole cell and half the gap, so a near miss still lands.
                             hitMargin: (pinKey.width - diameter + Math.min(keypad.columnSpacing, keypad.rowSpacing)) / 2
-                            iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.compactUnit) : 28
+                            iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.keyGrowth * pinScreen.compactUnit) : 28
                             buttonSize: pinScreen.keyButtonSize
                             variant: "secondary"
                             textColor: MColors.textPrimary
@@ -479,7 +506,7 @@ Item {
                     MCircularIconButton {
                         anchors.centerIn: parent
                         iconName: "keyboard"
-                        iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.compactUnit) : 24
+                        iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.keyGrowth * pinScreen.compactUnit) : 24
                         buttonSize: pinScreen.keyButtonSize
                         variant: "secondary"
                         visible: !pinScreen.passwordMode
@@ -500,7 +527,7 @@ Item {
                         disabled: Security.isLockedOut
                         text: "0"
                         held: pinScreen.heldDigit === "0"
-                        iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.compactUnit) : 28
+                        iconSize: pinScreen.compactLayout ? Math.round(28 * pinScreen.keyGrowth * pinScreen.compactUnit) : 28
                         buttonSize: pinScreen.keyButtonSize
                         variant: "secondary"
                         textColor: MColors.textPrimary
@@ -519,7 +546,7 @@ Item {
                         objectName: "acceptKey"
                         anchors.centerIn: parent
                         iconName: "check"
-                        iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.compactUnit) : 24
+                        iconSize: pinScreen.compactLayout ? Math.round(24 * pinScreen.keyGrowth * pinScreen.compactUnit) : 24
                         buttonSize: pinScreen.keyButtonSize
                         variant: disabled ? "secondary" : "primary"
                         disabled: pinScreen.pin.length < 4 || pinScreen.authenticating || Security.isLockedOut
