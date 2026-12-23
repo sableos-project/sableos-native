@@ -3787,6 +3787,7 @@ dependencies = [
  "blocking",
  "futures-lite",
  "libc",
+ "tempfile",
  "zbus 6.1.0",
 ]
 

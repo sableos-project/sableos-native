@@ -251,7 +251,7 @@ impl Reading {
         if length < f64::EPSILON {
             return;
         }
-        let old = self.up.unwrap_or(up.map(|v| v / length));
+        let old = self.up.unwrap_or_else(|| up.map(|v| v / length));
         let new = [0, 1, 2].map(|i| old[i] + SMOOTHING * (up[i] / length - old[i]));
         self.up = Some(new);
         #[allow(clippy::cast_possible_truncation, reason = "at most 100")]

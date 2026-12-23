@@ -17,6 +17,7 @@ pub mod ambience;
 mod apn;
 pub mod app_chooser;
 pub mod app_ids;
+mod app_rules;
 pub mod apps;
 pub mod audio;
 mod audit;

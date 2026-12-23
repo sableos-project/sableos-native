@@ -86,6 +86,7 @@ const glyphs = {
     "server": "\uE2A0",
     "settings": "\uE270",
     "share": "\uE408",
+    "show": "\uE220",
     "speed": "\uE2DE",
     "stop": "\uE46C",
     "sun": "\uE472",

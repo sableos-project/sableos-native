@@ -431,7 +431,7 @@ use qobject::Tasks;
 
 use crate::app_ids;
 
-type Qt = cxx_qt::CxxQtThread<Tasks>;
+pub(crate) type Qt = cxx_qt::CxxQtThread<Tasks>;
 type Map = QMap<QMapPair_QString_QVariant>;
 
 static QT: OnceLock<Qt> = OnceLock::new();
@@ -550,6 +550,7 @@ impl cxx_qt::Initialize for Tasks {
         QT.set(self.qt_thread()).ok();
         crate::bus_proxy::remove_all();
         dbus::export(self.qt_thread());
+        crate::app_rules::export(self.qt_thread());
         keel::export(self.qt_thread());
         self.refill_later(std::time::Duration::from_secs(8));
     }

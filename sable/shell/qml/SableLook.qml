@@ -149,11 +149,19 @@ QtObject {
             "shoal-pilot": "sparkle",
             "shipwright-reef": "bag",
             "settings": "gear-six",
-            "terminal": "terminal-window"
+            "terminal": "terminal-window",
+            "compass": "compass",
+            "weather": "cloud-sun",
+            "tasks": "check-square",
+            "reader": "book-open",
+            "printtogo": "printer",
+            "vault": "vault",
+            "spaces": "briefcase"
         })
 
-    // The app's glyph name, or "" for an app that keeps its own icon.
+    // The app's glyph name, or "" for an app that keeps its own icon. A copy
+    // in the Work space has the first app's.
     function glyph(appId) {
-        return _glyphs[appId] || "";
+        return _glyphs[(appId || "").replace(/^work-/, "")] || "";
     }
 }

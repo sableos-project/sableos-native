@@ -12,9 +12,15 @@ import "cover"
 ApplicationWindow {
     id: app
 
-    property var store: ConfigurationValue {
+    // SableOS: the copy in the Work space keeps its own.
+    readonly property bool inWork: typeof MARATHON_APP_PATH !== "undefined" && MARATHON_APP_PATH.includes("/work-notes/")
+    property var store: inWork ? workStore.createObject(app) : settingsStore
+    property var settingsStore: ConfigurationValue {
         key: "/apps/notes/data"
         defaultValue: "[]"
+    }
+    property Component workStore: Component {
+        WorkStore {}
     }
     property var imported: ConfigurationValue {
         key: "/apps/notes/legacyImported"
@@ -33,7 +39,7 @@ ApplicationWindow {
     // Asking without the storage grant would prompt for it, and without it
     // the old app could not have saved anything.
     function importLegacy() {
-        if (imported.value || !legacySettings || !permissions || !permissions.hasPermission(appId, "storage"))
+        if (inWork || imported.value || !legacySettings || !permissions || !permissions.hasPermission(appId, "storage"))
             return;
         const old = Store.parse(legacySettings.get("notes/data", "[]"));
         if (old.length > 0)

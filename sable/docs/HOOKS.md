@@ -44,6 +44,13 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `tests/ui/stubs/MarathonOS/Shell/` | What the hooks above call, on the `Modem`, `Display`, `AudioManagerCpp` and `SettingsManagerCpp` stubs; `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
 | `shell/qml/components/MarathonSearch.qml` | Pilot is called Assistant | Plain names | No | 2026-12-23 |
 | `crates/marathon-apps/src/apps.rs` | Pacific, Reef and Pilot are Browser, Store and Assistant; search still finds them by their own names | Plain names | No | 2026-12-23 |
+| `apps/CMakeLists.txt` | Compass, Weather, Tasks, Reader, Print To Go, Spaces and Vault | SableOS's own apps | No | 2026-12-23 |
+| `crates/marathon-shell-native/src/compass.rs`, `display.rs` | `UpChanged`: which way up the phone is held, with the heading | The Compass card leans with the phone | Yes | 2026-12-23 |
+| `apps/terminal/TerminalApp.qml`, `pages/TerminalPage.qml`, `manifest.json`, `CMakeLists.txt` | Saved hosts (`apps/terminal/sable/`), a session that runs a command, the dark colours first; may use the network | Saved SSH hosts | No | 2026-12-23 |
+| `crates/marathon-shell-native/src/tasks/dbus.rs` | A book or a PDF opens in Reader; files in Work open in no other app | Reader, Spaces | No | 2026-12-23 |
+| `crates/marathon-shell-native/src/tasks/launch.rs`, `apps.rs`, `notifications.rs`, `session.rs`, `security.rs`, `tasks.rs`, `tasks/lifecycle.rs`, `lib.rs`, `i18n/en/` | Ask `app_rules.rs`: private and frozen apps are on no list and do not start, offline ones start without the network, a private app's notification does not say what it is; `security::check` for Vault's PIN | Vault | No | 2026-12-23 |
+| `crates/marathon-shell-native/src/sandbox.rs` | `work-<id>`, an app's copy, gets its data and folders from the Work space | Spaces | No | 2026-12-23 |
+| `apps/notes/NotesApp.qml` | Its copy in Work keeps its notes in `WorkStore.qml`, not in the settings all apps share | Spaces | No | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

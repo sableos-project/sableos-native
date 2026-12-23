@@ -197,6 +197,33 @@ pub mod qobject {
 
 use qobject::Security;
 
+static QT: std::sync::OnceLock<cxx_qt::CxxQtThread<Security>> = std::sync::OnceLock::new();
+
+/// Whether a quick PIN is set, or only the password.
+pub fn has_pin() -> bool {
+    !stored_pin().is_empty()
+}
+
+/// "" when `secret` is the owner's PIN, or password while no PIN is set, else
+/// why not. A wrong one counts towards the lock screen's lockout.
+pub async fn check(secret: String) -> fdo::Result<String> {
+    let stopping = || fdo::Error::Failed("the shell is stopping".into());
+    let (tx, rx) = async_channel::bounded(1);
+    QT.get()
+        .ok_or_else(stopping)?
+        .queue(move |obj| {
+            if obj.checking {
+                tx.try_send(fl!("security-wrong-pin")).ok();
+                return;
+            }
+            obj.check_owner(secret, move |_, refusal| {
+                tx.try_send(refusal).ok();
+            });
+        })
+        .map_err(|_stopping| stopping())?;
+    rx.recv().await.map_err(|_stopping| stopping())
+}
+
 const MAX_ATTEMPTS: i32 = 5;
 /// Misses before a finger can't unlock until the PIN is used.
 const MAX_FINGERPRINT_MISSES: i32 = 5;
@@ -314,6 +341,7 @@ impl cxx_qt::Initialize for Security {
             })
             .release();
         let qt = self.qt_thread();
+        QT.set(qt.clone()).ok();
         ipc::export("Security", Security1 { qt: qt.clone() });
         io::spawn(refresh_remote_connection(qt.clone()));
         io::spawn(refresh_fingerprints(qt.clone(), user));

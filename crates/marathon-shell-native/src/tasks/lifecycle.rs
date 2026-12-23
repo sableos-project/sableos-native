@@ -461,7 +461,7 @@ impl Tasks {
         });
     }
 
-    pub(super) fn close_app(mut self: Pin<&mut Self>, app_id: &QString, skip_native_close: bool) {
+    pub(crate) fn close_app(mut self: Pin<&mut Self>, app_id: &QString, skip_native_close: bool) {
         let id = app_id.to_string();
         if id.is_empty() {
             return;

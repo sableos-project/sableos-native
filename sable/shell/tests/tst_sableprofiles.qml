@@ -132,7 +132,9 @@ TestCase {
             icon.name = p.glyph;
             verify(icon.text !== "", p.id);
         }
-        icon.name = SableLook.glyph("contacts");
-        verify(icon.text !== "");
+        for (const app of ["contacts", "compass", "weather", "tasks", "reader", "printtogo", "vault", "spaces", "work-notes"]) {
+            icon.name = SableLook.glyph(app);
+            verify(icon.text !== "", app);
+        }
     }
 }

@@ -137,7 +137,9 @@ const USER_ROLE: i32 = 0x0100;
 #[derive(Default)]
 pub struct AppsRust {
     count: i32,
+    /// As listed: `every` without what Vault hides.
     apps: Vec<App>,
+    every: Vec<App>,
 }
 
 static CATALOGUE: LazyLock<RwLock<HashMap<String, App>>> = LazyLock::new(RwLock::default);
@@ -242,7 +244,17 @@ pub fn get(id: &str) -> Option<App> {
         .cloned()
 }
 
-/// Every app, in the grid's order.
+/// Every app, those Vault hides too.
+pub fn every() -> Vec<App> {
+    CATALOGUE
+        .read()
+        .unwrap_or_else(|_| std::process::abort())
+        .values()
+        .cloned()
+        .collect()
+}
+
+/// The apps the grid lists, in its order.
 pub fn all() -> Vec<App> {
     APPS_ORDER
         .read()
@@ -425,12 +437,15 @@ impl Apps {
 
     fn find_by_id(&self, app_id: &QString) -> QMap<QMapPair_QString_QVariant> {
         let id = app_id.to_string();
-        self.apps.iter().find(|a| a.id == id).map_or_default(to_map)
+        self.every
+            .iter()
+            .find(|a| a.id == id)
+            .map_or_default(to_map)
     }
 
     fn find_entry(&self, app_id: &QString) -> QMap<QMapPair_QString_QVariant> {
         let id = app_id.to_string();
-        if let Some(app) = self.apps.iter().find(|a| a.id == id) {
+        if let Some(app) = self.every.iter().find(|a| a.id == id) {
             return to_map(app);
         }
         crate::desktop::find(&id)
@@ -459,7 +474,7 @@ impl Apps {
     }
 
     fn add_apps(self: Pin<&mut Self>, apps: &QList<QVariant>) {
-        let mut next = self.apps.clone();
+        let mut next = self.every.clone();
         for app in apps
             .iter()
             .filter_map(map_of)
@@ -476,8 +491,8 @@ impl Apps {
 
     fn remove_app(self: Pin<&mut Self>, app_id: &QString) {
         let id = app_id.to_string();
-        let next: Vec<App> = self.apps.iter().filter(|a| a.id != id).cloned().collect();
-        if next.len() != self.apps.len() {
+        let next: Vec<App> = self.every.iter().filter(|a| a.id != id).cloned().collect();
+        if next.len() != self.every.len() {
             self.replace(next);
         }
     }
@@ -525,7 +540,7 @@ impl Apps {
         grid.sort_by(|a, b| a.id.cmp(&b.id));
         *REGISTRY.write().unwrap_or_else(|_| std::process::abort()) = found;
         let mut next: Vec<App> = self
-            .apps
+            .every
             .iter()
             .filter(|a| a.kind != "marathon" && !grid.iter().any(|r| r.id == a.id))
             .cloned()
@@ -563,7 +578,7 @@ impl Apps {
                 .then(|| format!("android:{package}"));
         }
         let app = self
-            .apps
+            .every
             .iter()
             .find(|a| a.id == id && a.kind == "flatpak")?;
         let installed = marathon_rt::dirs::home()
@@ -620,11 +635,27 @@ impl Apps {
     /// A reset rather than row edits: the lists are a few dozen apps, and
     /// the grid rebuilds from `count` either way.
     fn replace(mut self: Pin<&mut Self>, apps: Vec<App>) {
+        *CATALOGUE.write().unwrap_or_else(|_| std::process::abort()) =
+            apps.iter().map(|a| (a.id.clone(), a.clone())).collect();
+        let shown: Vec<App> = apps
+            .iter()
+            .filter(|a| !crate::app_rules::hidden(&a.id))
+            .cloned()
+            .collect();
+        self.as_mut().rust_mut().every = apps;
+        self.show(shown);
+    }
+
+    /// Vault hid an app or showed one again.
+    pub(crate) fn rules_changed(self: Pin<&mut Self>) {
+        let every = self.every.clone();
+        self.replace(every);
+    }
+
+    fn show(mut self: Pin<&mut Self>, apps: Vec<App>) {
         if apps == self.apps {
             return;
         }
-        *CATALOGUE.write().unwrap_or_else(|_| std::process::abort()) =
-            apps.iter().map(|a| (a.id.clone(), a.clone())).collect();
         APPS_ORDER
             .write()
             .unwrap_or_else(|_| std::process::abort())
