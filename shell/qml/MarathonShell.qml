@@ -1625,8 +1625,10 @@ Item {
                 }
 
                 SableDock {
-                    anchors.fill: parent
-                    visible: SableLook.on && !pageView.appEditing
+                    // The Hub has a bar of its own, and pushes this one out.
+                    x: pageView.hubShown * width
+                    width: parent.width
+                    visible: SableLook.on && !pageView.appEditing && pageView.hubShown < 1
                     currentPage: shell.currentPage
                     totalPages: shell.totalPages
                     onAppLaunched: app => Tasks.launchApp(app.id)
@@ -1979,6 +1981,7 @@ Item {
         id: peekFlow
 
         anchors.fill: parent
+        onFramesRequested: navBar.longSwipeUp()
         visible: !SessionStore.isLocked
         z: Constants.zIndexPeek
         backdrops: UIStore.appWindowOpen ? [appWindowContainer] : [wallpaperImage, mainContent]

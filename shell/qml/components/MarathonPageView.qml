@@ -21,6 +21,8 @@ Item {
     // The grid has its apps and the view sits on the home page.
     readonly property bool homeReady: initialPageSet && !forceIndexTimer.running
     property bool hubOverlayOpen: false
+    // How much of the Hub page is on screen, 0 to 1.
+    readonly property real hubShown: pageView.width > 0 ? Math.max(0, Math.min(1, 1 - (pageView.contentX - pageView.originX) / pageView.width)) : 0
     // What the Hub page frosts, bottom to top.
     property var hubBackdrops: []
     // App management mode, across every grid page.
@@ -324,6 +326,7 @@ Item {
                 backdrops: pageViewContainer.hubBackdrops
                 frostShown: pageView.contentX < pageView.width
                 onOverlayOpenChanged: pageViewContainer.hubOverlayOpen = overlayOpen
+                onFramesRequested: pageView.currentIndex = SableLook.framesPage
                 onClosed: {
                     // Return to the home (first app-grid page = index 2).
                     pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 2;

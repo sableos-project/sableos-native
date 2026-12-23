@@ -52,15 +52,16 @@ Rectangle {
         //: Qt date format pattern: keep the letters d, M, y; reorder or add separators only. Day and month for notification group headings, e.g. 26 October
         return Qt.formatDate(date, qsTr("d MMMM"));
     }
-    readonly property bool overlayOpen: weatherSheet.open
+    readonly property bool overlayOpen: weatherSheet.open || !!sableHub.item?.overlayOpen
 
     // Back: true when it closed the weather.
     function closeOverlay() {
-        return weatherSheet.back();
+        return !!sableHub.item?.back() || weatherSheet.back();
     }
 
     function dismissOverlay() {
         weatherSheet.open = false;
+        sableHub.item?.reset();
     }
 
     function refreshAgenda() {
@@ -148,6 +149,7 @@ Rectangle {
     }
 
     signal closed
+    signal framesRequested
 
     // The screen it peeks over, frosted live, or the ambience.
     color: SableLook.on ? SableLook.black : "transparent"
@@ -186,7 +188,8 @@ Rectangle {
         objectName: "hubList"
         anchors.fill: parent
         clip: true
-        model: shownNotifications
+        visible: !SableLook.on
+        model: SableLook.on ? null : shownNotifications
         spacing: 0
         // cacheBuffer must be non-negative — the height transition
         // through 0 during peek expand briefly produces an
@@ -463,6 +466,18 @@ Rectangle {
             }
         }
         visible: !hub.isInPeekMode && !list.atYEnd
+    }
+
+    // SableOS's Hub, over all of the above.
+    Loader {
+        id: sableHub
+
+        anchors.fill: parent
+        active: SableLook.on
+        sourceComponent: SableHub {
+            hub: hub
+            onFramesRequested: hub.framesRequested()
+        }
     }
 
     WeatherSheet {

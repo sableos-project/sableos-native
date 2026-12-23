@@ -18,6 +18,9 @@ QtObject {
     readonly property color muted: "#A6A6A6"
     readonly property color ink: "#FFFFFF"
     readonly property color accent: "#2E9BD6"
+    readonly property color outline: "#4D4D4D"
+    // Small red text and icons: a missed call.
+    readonly property color alert: "#FF5C52"
 
     property FontLoader _light: FontLoader {
         source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")
@@ -41,11 +44,44 @@ QtObject {
 
     readonly property real hairline: Math.max(1, Math.round(Constants.scaleFactor * 0.75))
 
+    // The status bar's icons, texts and clock.
+    readonly property int barIconSize: dp(22)
+    readonly property real barTextSize: dp(16)
+    readonly property real barClockSize: dp(19)
+
     // The app grid: six across on the square Q25, four on a tall phone.
     readonly property int gridColumns: Constants.isSquareScreen ? 6 : 4
     readonly property int gridRows: Math.max(3, Math.floor((Constants.screenHeight - Constants.statusBarHeight - Constants.navBarHeight - Constants.bottomBarHeight) / dp(84)))
     readonly property real launcherIconSize: dp(34)
     readonly property real labelSize: dp(13)
+
+    // The Hub's Priority list: the senders the owner picked, as senderKey
+    // names them. Here, because the Hub page and the peek share it.
+    property var prioritySenders: _storedPriority()
+
+    function _storedPriority() {
+        try {
+            const senders = JSON.parse(SettingsManagerCpp.get("sable/hubPriority", "[]"));
+            return Array.isArray(senders) ? senders : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function senderKey(appId, title) {
+        return appId + "|" + title;
+    }
+
+    function isPriority(appId, title) {
+        return prioritySenders.indexOf(senderKey(appId, title)) >= 0;
+    }
+
+    function setPriority(appId, title, on) {
+        const key = senderKey(appId, title);
+        const others = prioritySenders.filter(sender => sender !== key);
+        prioritySenders = on ? others.concat([key]) : others;
+        SettingsManagerCpp.set("sable/hubPriority", JSON.stringify(prioritySenders));
+    }
 
     // Marathon's own apps draw as plain line icons, without a tile.
     readonly property var _glyphs: ({

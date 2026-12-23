@@ -25,6 +25,9 @@ QtObject {
         quickSettingsOpen = false;
         quickSettingsHeight = 0;
     }
+    function openSearch() {
+        searchOpen = true;
+    }
     function closeSearch() {
         searchOpen = false;
     }
