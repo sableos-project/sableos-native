@@ -145,6 +145,21 @@ SablePage {
                 color: page.sound.fault !== "" ? Look.alert : Look.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: 14 * page.u
+                bottomPadding: 12 * page.u
+            }
+            ListHeading {
+                width: parent.width
+                u: page.u
+                text: qsTr("Bluetooth")
+            }
+            ToggleRow {
+                objectName: "ldacRow"
+                width: parent.width
+                u: page.u
+                on: page.sound.bestLdac
+                title: qsTr("LDAC at its best")
+                detail: qsTr("For headphones with LDAC, close to the phone")
+                onToggled: on => page.sound.setBestLdac(on)
             }
         }
     }

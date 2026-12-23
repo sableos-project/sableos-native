@@ -10,6 +10,7 @@ Item {
     property bool on: false
     property string preset: "flat"
     property var gains: Sound.presets[0].gains
+    property bool bestLdac: false
     property string fault
     readonly property var output: outputs.find(o => o.used) || null
     readonly property string kind: output ? output.kind : "speaker"
@@ -34,6 +35,12 @@ Item {
             gains = now.gains;
             preset = Sound.named(gains);
         });
+        service.ask("BestLdac", "", [], best => bestLdac = best === true);
+    }
+
+    function setBestLdac(to) {
+        bestLdac = to;
+        service.ask("SetBestLdac", "b", [to], () => later.restart(), () => bestLdac = !to);
     }
 
     function use(id) {
