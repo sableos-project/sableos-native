@@ -136,7 +136,10 @@ connect() {
     control=$(mktemp -d)
     ssh_opts=(-o ControlMaster=auto -o "ControlPath=$control/s" -o ControlPersist=60 -o ConnectTimeout=20)
     trap 'ssh "${ssh_opts[@]}" -O exit "user@$phone" 2>/dev/null || true; rm -rf "$control"' EXIT
-    ssh "${ssh_opts[@]}" "user@$phone" true
+    # The phone hangs up on a password prompt left waiting, as after a build.
+    until ssh "${ssh_opts[@]}" "user@$phone" true; do
+        read -rp "No connection to $phone. Enter tries again, Ctrl+C stops. " || exit 1
+    done
 }
 
 on_phone() {
