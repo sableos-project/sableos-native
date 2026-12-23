@@ -28,6 +28,7 @@ use zbus::message::Type as MessageType;
 use zbus::{fdo, MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
+use crate::call_rules::{self, Verdict};
 use crate::data_backoff::{self, activation_failed, Backoff};
 use crate::ipc::{self, value, State};
 use crate::network::{
@@ -119,7 +120,7 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "callFailed"]
         fn call_failed(self: Pin<&mut Self>, reason: &QString);
-        /// `kind`: "incoming", "outgoing", "missed" or "rejected".
+        /// `kind`: "incoming", "outgoing", "missed", "rejected" or "blocked".
         #[qsignal]
         #[cxx_name = "callEnded"]
         fn call_ended(
@@ -143,6 +144,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "sendDTMF"]
         fn send_dtmf(self: &Modem, digit: &QString);
+        /// The Phone app's rules for who may ring, as `call_rules` reads them.
+        #[qinvokable]
+        #[cxx_name = "setCallRules"]
+        fn set_call_rules(self: &Modem, json: &QString);
+        /// Whether a caller is to be shown without a sound.
+        #[qinvokable]
+        #[cxx_name = "isQuietCaller"]
+        fn is_quiet_caller(self: &Modem, number: &QString) -> bool;
+        /// Whether texts from this number are to come without a notification.
+        #[qinvokable]
+        #[cxx_name = "isBlockedSender"]
+        fn is_blocked_sender(self: &Modem, number: &QString) -> bool;
         #[qinvokable]
         #[cxx_name = "simulateIncomingCall"]
         fn simulate_incoming_call(self: Pin<&mut Modem>, number: &QString);
@@ -222,6 +235,8 @@ struct LoggedCall {
     started_ms: i64,
     answered_ms: Option<i64>,
     rejected: bool,
+    /// Ended by the owner's rules.
+    blocked: bool,
 }
 
 impl LoggedCall {
@@ -237,6 +252,7 @@ impl LoggedCall {
             started_ms: now,
             answered_ms: None,
             rejected: false,
+            blocked: false,
         });
         if state == "active" {
             call.answered_ms.get_or_insert(now);
@@ -244,6 +260,9 @@ impl LoggedCall {
     }
 
     fn kind(&self) -> &'static str {
+        if self.blocked {
+            return "blocked";
+        }
         match (self.incoming, self.answered_ms, self.rejected) {
             (true, None, true) => "rejected",
             (true, None, false) => "missed",
@@ -379,6 +398,9 @@ impl Modem {
 
     fn dial(self: Pin<&mut Self>, number: &QString) {
         let emergency = is_emergency(&number.to_string());
+        if emergency {
+            call_rules::emergency_called(now_ms());
+        }
         self.place(number, emergency);
     }
 
@@ -418,6 +440,7 @@ impl Modem {
                 self.operator_name
             ),
         );
+        call_rules::emergency_called(now_ms());
         self.place(number, true);
     }
 
@@ -456,6 +479,20 @@ impl Modem {
                 CallAction::Dtmf(digit.to_string()),
             ));
         }
+    }
+
+    fn set_call_rules(&self, json: &QString) {
+        if let Err(e) = call_rules::set(&json.to_string()) {
+            log::warn("modem", format_args!("call rules: {e}"));
+        }
+    }
+
+    fn is_quiet_caller(&self, number: &QString) -> bool {
+        call_rules::verdict(&number.to_string(), now_ms()) == Verdict::Quiet
+    }
+
+    fn is_blocked_sender(&self, number: &QString) -> bool {
+        call_rules::sender_blocked(&number.to_string())
     }
 
     fn simulate_incoming_call(self: Pin<&mut Self>, number: &QString) {
@@ -545,7 +582,18 @@ impl Modem {
     }
 
     fn call_added(mut self: Pin<&mut Self>, path: String, incoming: bool, number: &str) {
-        if incoming {
+        if incoming && call_rules::verdict(number, now_ms()) == Verdict::Block {
+            // Any other call stays as it is.
+            if path != SIMULATED_CALL {
+                self.command(Command::Call(path, CallAction::Hangup));
+            }
+            self.call_ended(
+                &QString::from(number),
+                &QString::from("blocked"),
+                now_ms(),
+                0,
+            );
+        } else if incoming {
             self.as_mut().rust_mut().call = Some(path);
             self.as_mut().rust_mut().logged = Some(LoggedCall {
                 number: number.to_owned(),
@@ -553,6 +601,7 @@ impl Modem {
                 started_ms: now_ms(),
                 answered_ms: None,
                 rejected: false,
+                blocked: false,
             });
             self.as_mut().set_active_number(number);
             self.as_mut().incoming_call(&QString::from(number));
@@ -573,8 +622,15 @@ impl Modem {
         }
         if let Some(logged) = self.as_mut().rust_mut().logged.as_mut() {
             number.clone_into(&mut logged.number);
+            // The network named the caller late, and the owner blocked them.
+            logged.blocked = logged.incoming
+                && logged.answered_ms.is_none()
+                && call_rules::verdict(number, now_ms()) == Verdict::Block;
         }
-        self.set_active_number(number);
+        self.as_mut().set_active_number(number);
+        if self.logged.as_ref().is_some_and(|l| l.blocked) {
+            self.hangup();
+        }
     }
 
     fn call_changed(self: Pin<&mut Self>, path: &str, state: Option<u32>) {
@@ -1493,7 +1549,20 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                         props.len()
                     ),
                 );
-                let number = props.get("Number").and_then(text).unwrap_or_default();
+                let mut number = props.get("Number").and_then(text).unwrap_or_default();
+                // A rule for hidden callers is not for one the network names
+                // a moment after the call.
+                let mut waits = if incoming && call_rules::hidden_matters() {
+                    10
+                } else {
+                    0
+                };
+                while number.is_empty() && waits > 0 {
+                    waits -= 1;
+                    async_io::Timer::after(Duration::from_millis(100)).await;
+                    let named = properties(&bus, &path, CALL).await;
+                    number = named.get("Number").and_then(text).unwrap_or_default();
+                }
                 // The state it had before this saw it: a change may have come first.
                 let followed = path.to_string();
                 qt.queue(move |obj| obj.call_added(path.to_string(), incoming, &number))

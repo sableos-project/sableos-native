@@ -24,4 +24,13 @@ QtObject {
     function acknowledge(path) {
         activeBroadcasts = activeBroadcasts.filter(b => b.path !== path);
     }
+
+    function setCallRules(json) {
+    }
+    function isQuietCaller(number) {
+        return false;
+    }
+    function isBlockedSender(number) {
+        return false;
+    }
 }

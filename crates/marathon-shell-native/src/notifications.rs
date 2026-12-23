@@ -24,8 +24,8 @@ use zbus::wire::StructureBuilder;
 use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::{
-    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, status_led, tasks,
-    telephonyd, usb, variant,
+    apps, audio, clock, gate, haptics, io, ipc, log, modem, power, settings, sound_profiles,
+    status_led, tasks, telephonyd, usb, variant,
 };
 
 pub use proxy::NotificationsProxy;
@@ -1123,14 +1123,15 @@ impl Notifications {
         let quiet = row.hint("suppress-sound").as_bool().unwrap_or(false);
         let mut shown = row.to_json();
         // Sounds, so it may light the screen.
-        shown["alerts"] = json!(!self.is_dnd_enabled && priority > 0 && !quiet);
+        let alerts = !self.is_dnd_enabled && priority > 0 && !quiet;
+        shown["alerts"] = json!(alerts && sound_profiles::current().alerts_light);
         self.as_mut().notification_received(&variant::map(&shown));
         if !self.is_dnd_enabled && priority > 0 {
             if !quiet {
                 audio::notification_sound();
             }
             settings::with(|s| {
-                if *s.vibration_enabled() {
+                if *s.vibration_enabled() && sound_profiles::current().alerts_buzz {
                     haptics::vibrate(&[50, 100, 50].map(OwnedValue::from));
                 }
             });

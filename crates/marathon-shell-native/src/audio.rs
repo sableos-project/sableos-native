@@ -18,6 +18,7 @@ use zbus::message::Header;
 use zbus::{DynamicType, OwnedVariant as OwnedValue};
 
 use crate::ipc::{self, value, State};
+use crate::sound_profiles::{self, plan, NAMES};
 use crate::{haptics, io, log, privacy, settings};
 
 #[cxx_qt::bridge(namespace = "marathon")]
@@ -70,6 +71,9 @@ pub mod qobject {
         #[cxx_name = "refreshStreams"]
         fn refresh_streams(self: &Audio);
 
+        /// Whether a call, or an alert, vibrates in this profile.
+        #[qinvokable]
+        fn buzzes(self: &Audio, call: bool) -> bool;
         #[qinvokable]
         #[cxx_name = "playRingtone"]
         fn play_ringtone(self: &Audio);
@@ -252,24 +256,16 @@ impl cxx_qt::Initialize for Audio {
             .iter()
             .any(|v| std::env::var(v).is_ok_and(|d| d.eq_ignore_ascii_case("marathon")));
         if marathon {
-            settings::with(|s| profile_changed(s.audio_profile().to_string()));
+            settings::with(|s| profile_changed(&s.audio_profile().to_string()));
         }
     }
 }
 
-/// The profile's mute, whichever control changed it; vibration stays.
-pub(crate) fn profile_changed(profile: String) {
-    with(move |obj| obj.apply_profile(&profile, false));
-}
-
-/// A profile's mute and vibration.
-fn profile_levels(profile: &str) -> Option<(bool, bool)> {
-    match profile {
-        "silent" => Some((true, false)),
-        "vibrate" => Some((true, true)),
-        "normal" | "loud" => Some((false, true)),
-        _ => None,
-    }
+/// Takes the profile, and ends a mute: a profile is for calls and alerts, and
+/// music and alarms go on in all of them.
+pub(crate) fn profile_changed(profile: &str) {
+    sound_profiles::set_current(profile);
+    with(|obj| obj.set_muted(false));
 }
 
 fn with(f: impl FnOnce(Pin<&mut Audio>) + Send + 'static) {
@@ -313,12 +309,6 @@ fn state(audio: &Audio) -> State {
         ("muted".to_owned(), value(audio.muted)),
         ("streams".to_owned(), value(streams)),
     ])
-}
-
-/// Ringtones and notifications are silent in the silent and vibrate
-/// profiles and under Do Not Disturb.
-fn ringer_audible(profile: &str, dnd: bool) -> bool {
-    !dnd && profile != "silent" && profile != "vibrate"
 }
 
 /// A `WirePlumber` role's loopback, each with its own level, so an alarm or a
@@ -481,11 +471,12 @@ impl Audio {
     #[allow(clippy::unused_self, reason = "QML calls it on the object")]
     fn play_ringtone(&self) {
         settings::with(|s| {
-            if ringer_audible(&s.audio_profile().to_string(), *s.dnd_enabled()) {
+            let plan = plan(&s.audio_profile().to_string());
+            if plan.calls_ring && !*s.dnd_enabled() {
                 play(
                     Role::Ringtone,
                     &s.ringtone().to_string(),
-                    *s.ringtone_volume(),
+                    plan.level(*s.ringtone_volume()),
                     true,
                 );
             }
@@ -501,11 +492,12 @@ impl Audio {
     pub(crate) fn play_notification_sound(&self) {
         let volume = if self.muted { 0.0 } else { self.volume };
         settings::with(move |s| {
-            if ringer_audible(&s.audio_profile().to_string(), *s.dnd_enabled()) {
+            let plan = plan(&s.audio_profile().to_string());
+            if plan.alerts_sound && !*s.dnd_enabled() {
                 play(
                     Role::Notification,
                     &s.notification_sound().to_string(),
-                    *s.notification_volume() * volume,
+                    plan.level(*s.notification_volume() * volume),
                     false,
                 );
             }
@@ -529,19 +521,13 @@ impl Audio {
         stop(Role::Alarm);
     }
 
-    /// The profile's mute, vibration and, when loud, level. A session that
-    /// starts in its profile keeps the vibration setting, which Quick
-    /// Settings and Sounds change without changing the profile.
-    fn apply_profile(mut self: Pin<&mut Self>, profile: &str, set_vibration: bool) {
-        let Some((muted, vibration)) = profile_levels(profile) else {
-            return;
-        };
-        self.as_mut().set_muted(muted);
-        if set_vibration {
-            settings::with(move |s| s.set_vibration_enabled(vibration));
-        }
-        if profile == "loud" {
-            self.set_volume(0.9);
+    #[allow(clippy::unused_self, reason = "QML calls it on the object")]
+    fn buzzes(&self, call: bool) -> bool {
+        let plan = sound_profiles::current();
+        if call {
+            plan.calls_buzz
+        } else {
+            plan.alerts_buzz
         }
     }
 
@@ -885,14 +871,13 @@ impl Audio1 {
         #[zbus(header)] h: Header<'_>,
     ) -> fdo::Result<()> {
         system(&h).await?;
-        if !["silent", "vibrate", "normal", "loud"].contains(&profile.as_str()) {
+        if !NAMES.contains(&profile.as_str()) {
             return Err(fdo::Error::InvalidArgs(format!(
                 "Invalid audio profile: {profile}"
             )));
         }
-        let set = profile.clone();
-        settings::with(move |s| s.set_audio_profile(&QString::from(&set)));
-        ipc::on_gui(&self.qt, move |obj| obj.apply_profile(&profile, true)).await
+        settings::with(move |s| s.set_audio_profile(&QString::from(&profile)));
+        Ok(())
     }
 
     async fn play_ringtone(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
@@ -975,14 +960,7 @@ fn gone(cache: &mut Cache) -> Report {
 
 #[cfg(test)]
 mod tests {
-    use super::{paplay, profile_levels, ringer_audible, Role, Sink};
-
-    #[test]
-    fn the_profile_and_dnd_decide_the_ringer() {
-        assert!(ringer_audible("normal", false) && ringer_audible("loud", false));
-        assert!(!ringer_audible("silent", false) && !ringer_audible("vibrate", false));
-        assert!(!ringer_audible("normal", true));
-    }
+    use super::{paplay, Role, Sink};
 
     #[test]
     fn each_sound_plays_on_its_role() {
@@ -1043,21 +1021,6 @@ mod tests {
         s.set_default("speaker");
         assert!(!s.report("speaker", 0.03, false));
         assert!((s.volume - 0.03).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_profile_change_applies_its_mute() {
-        let mut s = sink("speaker");
-        for (profile, muted) in [
-            ("silent", true),
-            ("normal", false),
-            ("vibrate", true),
-            ("loud", false),
-        ] {
-            let write = profile_levels(profile).and_then(|(mute, _)| s.set_muted(mute));
-            assert_eq!(write, Some(muted), "{profile}");
-        }
-        assert_eq!(profile_levels("party"), None);
     }
 
     #[test]

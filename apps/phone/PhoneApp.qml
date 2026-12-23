@@ -7,6 +7,7 @@ import Nemo.Configuration 1.0
 import "Phone.js" as Phone
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: root
@@ -15,6 +16,12 @@ ApplicationWindow {
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     readonly property bool emergencyOnly: route === "/emergency"
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
+
+    // SableOS's pages for the calls, the dial pad and a person (sable/).
+    property bool sable: true
+    property var desk: Desk {
+        host: root
+    }
 
     property bool hasContactsPermission: false
     readonly property var contacts: hasContactsPermission ? Contacts.contacts : []
@@ -45,6 +52,11 @@ ApplicationWindow {
             phone: root
         }
     }
+    property Component phonePage: Component {
+        PhonePage {
+            desk: root.desk
+        }
+    }
     property Component emergencyPage: Component {
         EmergencyPage {
             phone: root
@@ -60,7 +72,7 @@ ApplicationWindow {
     // "history", a missed call's notification, shows the call log.
     function handleRoute(name, params) {
         if (name === "history" && !inCall) {
-            const main = pageStack.currentPage as MainPage;
+            const main = pageStack.currentPage;
             if (main && main.tabs)
                 main.tabs.moveTo(1);
             markCallLogSeen();
@@ -72,7 +84,7 @@ ApplicationWindow {
         if (number.length === 0)
             return;
         dialedNumber = number;
-        const page = pageStack.currentPage as MainPage;
+        const page = pageStack.currentPage;
         if (page && page.tabs)
             page.tabs.moveTo(0);
     }
@@ -183,7 +195,7 @@ ApplicationWindow {
         }
     }
 
-    initialPage: emergencyOnly ? emergencyPage : mainPage
+    initialPage: emergencyOnly ? emergencyPage : sable ? phonePage : mainPage
 
     PhoneActions {
         phone: root

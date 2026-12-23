@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 1,
+  "id": "contacts",
+  "name": "Contacts",
+  "description": "Your contacts, A to Z",
+  "version": "1.0.0",
+  "entryPoint": "ContactsApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "permissions": ["contacts"],
+  "permissionReasons": {
+    "contacts": "Shows and edits your contacts"
+  },
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": ["Communication"],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": ["contacts", "people", "address book", "friends"],
+  "deepLinks": {},
+  "testedOn": { "widths": [720], "inputModes": ["touch", "keyboard"] },
+  "dataLifecycle": { "appData": "remove", "cache": "remove" }
+}

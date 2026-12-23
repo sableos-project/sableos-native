@@ -751,6 +751,9 @@ Item {
 
         function app(key) {
             const id = String((SettingsManagerCpp.speedKeys || {})[key.toLowerCase()] || "");
+            // As on a BlackBerry, Q held is for the ringer, unless an app has it.
+            if (SableLook.on && id === "" && key.toLowerCase() === "q")
+                return "sable:profiles";
             return id !== "" && AppModel.findById && AppModel.findById(id) ? id : "";
         }
 
@@ -766,6 +769,11 @@ Item {
         onTriggered: {
             const id = app(letter);
             letter = "";
+            if (id === "sable:profiles") {
+                HapticManager.medium();
+                soundProfiles.show();
+                return;
+            }
             const entry = AppModel.findById(id);
             HapticManager.medium();
             UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
@@ -1633,6 +1641,14 @@ Item {
                     totalPages: shell.totalPages
                     onAppLaunched: app => Tasks.launchApp(app.id)
                     onPageNavigationRequested: page => pageView.navigateToPage(page)
+                    onProfilesRequested: soundProfiles.show()
+                }
+                SableProfiles {
+                    id: soundProfiles
+
+                    anchors.fill: parent
+                    atHome: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen
+                    onClosed: shell.forceActiveFocus()
                 }
 
                 // Management's way out, where the thumb already is.
@@ -3762,9 +3778,12 @@ Item {
 
         function onIncomingCall(number) {
             ringing = number;
-            Display.turnScreenOn("incoming call");
-            AudioManagerCpp.playRingtone();
-            HapticManager.vibratePattern([1000, 500]);
+            if (!Modem.isQuietCaller(number)) {
+                Display.turnScreenOn("incoming call");
+                AudioManagerCpp.playRingtone();
+                if (AudioManagerCpp.buzzes(true))
+                    HapticManager.vibratePattern([1000, 500]);
+            }
             if (shell.incomingCallOverlay)
                 shell.incomingCallOverlay.show(number, contactName(number));
             else
@@ -3834,10 +3853,19 @@ Item {
                 "tag": tag,
                 "count": count
             });
-            HapticManager.heavy();
+            if (AudioManagerCpp.buzzes(false))
+                HapticManager.heavy();
         }
 
         target: Modem
+    }
+
+    // Phone's blocked numbers and rules for hidden and unknown callers.
+    ConfigurationValue {
+        key: "/apps/phone/callRules"
+        defaultValue: ""
+        onValueChanged: Modem.setCallRules(value)
+        Component.onCompleted: Modem.setCallRules(value)
     }
 
     // Phone's call log seen clears the missed-call notifications, as Android's does.
@@ -3868,6 +3896,8 @@ Item {
 
     Connections {
         function onMessageReceived(sender, text, timestamp, thread) {
+            if (Modem.isBlockedSender(sender))
+                return;
             // Silent shows no banner: the screen would wake to nothing.
             if (!NotificationService.isDndEnabled)
                 lockScreen.wakeFor("text message");
@@ -3889,7 +3919,8 @@ Item {
                 "conversation": thread,
                 "tag": "sms:" + thread
             });
-            HapticManager.medium();
+            if (AudioManagerCpp.buzzes(false))
+                HapticManager.medium();
             AudioManagerCpp.playNotificationSound();
         }
 

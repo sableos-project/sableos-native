@@ -46,6 +46,7 @@ QtObject {
         }
     ]
     property int screenTimeout: 0
+    property string audioProfile: "normal"
     property bool showNotificationsOnLockScreen: true
     property bool nightshadeEnabled: false
     property int nightshadeFrom: 1320

@@ -1,0 +1,350 @@
+import QtQuick
+import QtTest
+import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
+import Marathon.Platform 1.0
+import ".."
+import "../sable"
+import "../sable/People.js" as People
+
+// SableOS's Phone at the Zinwa Q25's app size.
+TestCase {
+    id: suite
+
+    name: "SablePhone"
+    when: windowShown
+    visible: true
+    width: 720
+    height: 604
+
+    // A folder for pictures of the pages; none unless asked for.
+    property string shots
+
+    Component {
+        id: deskStub
+        Desk {
+            rules: CallRules {
+                store: QtObject {
+                    property var value: ""
+                }
+            }
+            speedStore: QtObject {
+                property var value: "{}"
+            }
+            voicemailStore: QtObject {
+                property var value: ""
+            }
+        }
+    }
+    Component {
+        id: phoneApp
+        PhoneApp {
+            id: app
+            width: 720
+            height: 604
+            callLogSeen: QtObject {
+                property var value: 0
+            }
+            Component.onCompleted: desk = deskStub.createObject(app, {
+                host: app
+            })
+        }
+    }
+
+    readonly property var people: [["Ada Lovelace", "+44 20 7946 0001"], ["Alex Rivera", "+1 212 555 0142"], ["Ana Ortiz", "646 555 0119"], ["Book club", "555 0101"], ["Carla Mendes", "+1 917 555 0133"], ["Dad", "+1 212 555 0177"], ["Émile Roux", "+33 1 23 45 67 89"], ["Grace Hopper", "+1 415 555 0142"], ["Jamie Lee", "+1 718 555 0102"], ["Priya Nair", "+1 347 555 0155"], ["Sam Okafor", "+1 212 555 0160"], ["Tom Weller", "+1 203 555 0171"], ["Zoe Quinn", "+1 212 555 0188"], ["3 Guys Pizza", "+1 212 555 0199"]]
+
+    function init() {
+        Telephony.reset();
+        Contacts.reset();
+        CallHistory.reset();
+        Permissions.reset();
+        Navigation.reset();
+        Contacts.contacts = people.map((p, i) => ({
+                    id: i + 1,
+                    name: p[0],
+                    phone: p[1],
+                    email: "",
+                    favorite: p[0] === "Dad"
+                }));
+        const noon = new Date();
+        noon.setHours(12, 0, 0, 0);
+        const ago = (days, minutes) => Math.floor((noon - days * 86400000 - minutes * 60000) / 1000);
+        const call = (id, number, type, at, duration) => ({
+                    id: id,
+                    number: number,
+                    contactName: "Unknown",
+                    type: type,
+                    timestamp: at,
+                    duration: duration || 0
+                });
+        CallHistory.history = [call(9, "3475550155", "missed", ago(0, 0)), call(8, "+13475550155", "missed", ago(0, 4)), call(7, "+18005550100", "blocked", ago(0, 30)), call(6, "+12125550142", "outgoing", ago(1, 0), 245), call(5, "+12125550177", "incoming", ago(1, 90), 720), call(4, "+12125550177", "incoming", ago(3, 0), 61), call(3, "", "missed", ago(9, 0)), call(2, "+16465550100", "rejected", ago(9, 5))];
+    }
+
+    function makeApp() {
+        const app = createTemporaryObject(phoneApp, suite);
+        tryVerify(() => app.pageStack.currentPage !== null && app.pageStack.currentPage.objectName === "phonePage" && !app.pageStack.busy);
+        app.pageStack.currentPage.forceActiveFocus();
+        return app;
+    }
+
+    function shot(app, name) {
+        if (shots === "")
+            return;
+        wait(350);
+        grabImage(app).save(shots + "/" + name + ".png");
+    }
+
+    function texts(item, name) {
+        const out = [];
+        const walk = i => {
+            if (i.objectName === name && i.visible)
+                out.push(i.text);
+            for (let n = 0; i.children && n < i.children.length; ++n)
+                walk(i.children[n]);
+        };
+        walk(item);
+        return out;
+    }
+
+    function menuPick(page, name) {
+        const items = page.menu.items;
+        const i = items.findIndex(x => x.name === name);
+        verify(i >= 0, name + " in " + items.map(x => x.name));
+        page.menu.pick(i);
+    }
+
+    function test_callsByDay() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        tryCompare(app, "missedCount", 0);
+        const list = findChild(page, "calls");
+        tryCompare(list, "count", 7);
+        compare(page.rows[0].ids, [9, 8]);
+        compare(page.rows[0].name, "Priya Nair");
+        tryVerify(() => texts(page, "headingText").indexOf("Yesterday") >= 0);
+        verify(texts(page, "headingText").indexOf("Today") >= 0);
+        verify(texts(page, "title").indexOf("Priya Nair (2)") >= 0);
+        verify(texts(page, "detail").indexOf("Blocked") >= 0);
+        shot(app, "phone-calls");
+        keyClick(Qt.Key_Down);
+        verify(list.activeFocus);
+        keyClick(Qt.Key_Down);
+        compare(list.currentIndex, 1);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return);
+        compare(Telephony.log, ["dial:3475550155"]);
+    }
+
+    function test_lettersSearchPeopleAndCalls() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        keyClick("a");
+        keyClick("l");
+        const search = findChild(page, "searchBar");
+        compare(search.text, "al");
+        compare(page.rows.map(r => r.contact.name), ["Ada Lovelace", "Alex Rivera"]);
+        shot(app, "phone-search");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(Telephony.log, ["dial:+1 212 555 0142"]);
+    }
+
+    function test_backLeavesTheSearch() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        keyClick("z");
+        compare(page.rows.length, 1);
+        keyClick(Qt.Key_Escape);
+        compare(findChild(page, "searchBar").text, "");
+        compare(page.rows.length, 7);
+        keyClick("d");
+        compare(findChild(page, "searchBar").text, "d");
+    }
+
+    function test_heldLetterCallsItsSpeedDial() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        app.desk.setSpeedKey("m", "+12125550177", "Dad");
+        keyPress("m");
+        const search = findChild(page, "searchBar");
+        compare(search.text, "m");
+        // As a held key repeats.
+        verify(search.hold({
+            isAutoRepeat: true,
+            text: "m"
+        }));
+        compare(search.text, "");
+        compare(Telephony.log, ["dial:+12125550177"]);
+    }
+
+    function test_speedDialIsSetFromACall() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        page.rowMenu(page.rows[2]);
+        compare(page.menu.title, "Alex Rivera");
+        shot(app, "phone-menu");
+        menuPick(page, "Speed dial");
+        tryVerify(() => app.pageStack.currentPage.objectName === "speedDialPage" && !app.pageStack.busy);
+        app.pageStack.currentPage.forceActiveFocus();
+        keyClick("x");
+        compare(app.desk.speedKeys.x.number, "+12125550142");
+        tryVerify(() => app.pageStack.currentPage === page);
+    }
+
+    function test_dialPadTypesThePrintedDigits() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        keyClick("2");
+        compare(page.tab, "pad");
+        keyClick("w");
+        keyClick("e");
+        compare(app.dialedNumber, "212");
+        const pad = findChild(page, "dialPad");
+        compare(pad.found.map(f => f.contact.name), ["3 Guys Pizza", "Alex Rivera"]);
+        shot(app, "phone-dial");
+        keyClick(Qt.Key_Backspace);
+        compare(app.dialedNumber, "21");
+        app.dialedNumber = "0";
+        pad.hold("0");
+        compare(app.dialedNumber, "+");
+        app.dialedNumber = "";
+        keyClick(Qt.Key_Return);
+        compare(app.dialedNumber, "+12125550142");
+        keyClick(Qt.Key_Return);
+        compare(Telephony.log, ["dial:+12125550142"]);
+    }
+
+    function test_keypadSpellsNames() {
+        compare(People.dialMatches(Contacts.contacts, "472", 3).map(f => f.contact.name), ["Grace Hopper"]);
+        compare(People.dialMatches(Contacts.contacts, "4", 3), []);
+        compare(People.dialMatches(Contacts.contacts, "*#06#", 3), []);
+    }
+
+    function test_touchDials() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        mouseClick(findChild(page, "action-pad"));
+        compare(page.tab, "pad");
+        // The grid lays its keys out with the next frame.
+        waitForRendering(app);
+        for (const key of ["9", "1", "1"])
+            mouseClick(findChild(page, "key-" + key));
+        compare(app.dialedNumber, "911");
+        mouseClick(findChild(page, "callButton"));
+        compare(Telephony.log, ["emergency:911"]);
+    }
+
+    function test_blockFromACall() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        page.rowMenu(page.rows[0]);
+        menuPick(page, "Block");
+        verify(app.desk.rules.isBlocked("+1 (347) 555-0155"));
+        compare(JSON.parse(app.desk.rules.store.value).numbers, ["3475550155"]);
+        page.rowMenu(page.rows[0]);
+        menuPick(page, "Unblock");
+        verify(!app.desk.rules.isBlocked("3475550155"));
+        // A hidden number has nothing to block or call.
+        page.rowMenu(page.rows.find(r => r.number === ""));
+        compare(page.menu.items.map(i => i.name), ["Delete from calls"]);
+    }
+
+    function test_blockedCallersPage() {
+        const app = makeApp();
+        app.desk.rules.block("+13475550155");
+        app.desk.rules.block("+18885550100");
+        app.desk.rules.blockRange("+1 800");
+        app.desk.page("RulesPage.qml");
+        tryVerify(() => app.pageStack.currentPage.objectName === "rulesPage" && !app.pageStack.busy);
+        const page = app.pageStack.currentPage;
+        page.forceActiveFocus();
+        page.open(page.rows[1]);
+        menuPick(page, "No sound");
+        page.open(page.rows[0]);
+        menuPick(page, "Block");
+        compare(app.desk.rules.hidden, "block");
+        compare(app.desk.rules.unknown, "quiet");
+        shot(app, "phone-blocked");
+        keyClick("r");
+        tryVerify(() => app.pageStack.currentPage.objectName === "numberDialog" && !app.pageStack.busy);
+        const field = findChild(app.pageStack.currentPage, "numberField");
+        tryVerify(() => field.activeFocus);
+        keyClick("c");
+        keyClick("0");
+        keyClick("0");
+        compare(field.text, "900");
+        shot(app, "phone-block-range");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => app.pageStack.currentPage === page);
+        compare(app.desk.rules.starts, ["+1 800", "900"]);
+        // The shell reads the same words.
+        const stored = JSON.parse(app.desk.rules.store.value);
+        compare(Object.keys(stored).sort(), ["hidden", "numbers", "starts", "unknown"]);
+    }
+
+    function test_rulesThatCannotBeReadBlockNobody() {
+        const app = makeApp();
+        app.desk.rules.store.value = "{oops";
+        compare(app.desk.rules.numbers, []);
+        compare(app.desk.rules.hidden, "ring");
+    }
+
+    function test_voicemailAsksForItsNumberOnce() {
+        const app = makeApp();
+        app.desk.callVoicemail();
+        tryVerify(() => app.pageStack.currentPage.objectName === "numberDialog" && !app.pageStack.busy);
+        const field = findChild(app.pageStack.currentPage, "numberField");
+        tryVerify(() => field.activeFocus);
+        for (const c of "123")
+            keyClick(c);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage.objectName === "phonePage");
+        app.desk.callVoicemail();
+        compare(Telephony.log, ["dial:123"]);
+    }
+
+    function test_anotherAppFillsTheDialPad() {
+        const app = makeApp();
+        app.handleRoute("/call", {
+            number: "+12125550177"
+        });
+        compare(app.pageStack.currentPage.tab, "pad");
+        compare(app.dialedNumber, "+12125550177");
+        compare(Telephony.log, []);
+        app.handleRoute("history", {});
+        compare(app.pageStack.currentPage.tab, "calls");
+    }
+
+    function test_emergencyOnlyHasNoneOfIt() {
+        const app = createTemporaryObject(phoneApp, suite, {
+            route: "/emergency"
+        });
+        tryVerify(() => app.pageStack.currentPage !== null);
+        verify(app.pageStack.currentPage.objectName !== "phonePage");
+    }
+
+    function test_longLogIsQuick() {
+        const many = [];
+        for (let i = 0; i < 1000; ++i)
+            many.push({
+                id: i,
+                name: "Person " + i,
+                phone: "+1212555" + (1000 + i),
+                favorite: false
+            });
+        const calls = [];
+        for (let i = 0; i < 500; ++i)
+            calls.push({
+                id: i,
+                number: "212555" + (1000 + i * 2),
+                type: "incoming",
+                timestamp: 1800000000 - i * 60,
+                duration: 1
+            });
+        const start = Date.now();
+        const rows = People.callRows(calls, People.index(many), "");
+        verify(Date.now() - start < 1000);
+        compare(rows[499].name, "Person 998");
+    }
+}

@@ -86,9 +86,53 @@ QtObject {
         SettingsManagerCpp.set("sable/hubPriority", JSON.stringify(prioritySenders));
     }
 
+    // The sound profiles, as crates/marathon-shell-native/src/sound_profiles.rs
+    // plays them. All are for calls and alerts; music and alarms go on.
+    readonly property var soundProfiles: [
+        {
+            id: "normal",
+            glyph: "bell",
+            name: qsTr("Normal"),
+            detail: qsTr("Rings and alerts at your volume")
+        },
+        {
+            id: "loud",
+            glyph: "bell-ringing",
+            name: qsTr("Loud"),
+            detail: qsTr("Rings and alerts at full volume")
+        },
+        {
+            id: "vibrate",
+            glyph: "vibrate",
+            name: qsTr("Vibrate only"),
+            detail: qsTr("Vibrates for calls and alerts, no sound")
+        },
+        {
+            id: "calls",
+            glyph: "phone-call",
+            name: qsTr("Phone calls only"),
+            detail: qsTr("Calls ring, messages and alerts are silent")
+        },
+        {
+            id: "silent",
+            glyph: "bell-slash",
+            name: qsTr("All alerts off"),
+            detail: qsTr("Nothing rings or vibrates, alarms still sound")
+        },
+        {
+            id: "bedside",
+            glyph: "moon",
+            name: qsTr("Bedside"),
+            detail: qsTr("Alarms only, and the screen at its dimmest")
+        }
+    ]
+    // The PIN pad before /home is unlocked has no settings.
+    readonly property var soundProfile: soundProfiles.find(p => !Constants.noSession && p.id === SettingsManagerCpp.audioProfile) || soundProfiles[0]
+
     // Marathon's own apps draw as plain line icons, without a tile.
     readonly property var _glyphs: ({
             "phone": "phone",
+            "contacts": "address-book",
             "messages": "chat-circle-text",
             "email": "envelope",
             "calendar": "calendar-dots",

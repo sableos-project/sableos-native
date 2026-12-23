@@ -56,6 +56,7 @@ TestCase {
 
     function openLog() {
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         tryVerify(() => app.pageStack.currentPage !== null);
@@ -88,6 +89,7 @@ TestCase {
 
     function test_missedCallNotificationOpensTheLog() {
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         tryVerify(() => app.pageStack.currentPage !== null);
@@ -99,6 +101,7 @@ TestCase {
 
     function test_missedCountUntilSeen() {
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         compare(app.missedCount, 1);
@@ -117,6 +120,7 @@ TestCase {
             }
         ];
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         compare(app.missedCount, 0);
@@ -139,6 +143,7 @@ TestCase {
             }
         ];
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         app.pageStack.currentPage.tabs.moveTo(1);
@@ -218,6 +223,7 @@ TestCase {
             }
         ];
         const app = createTemporaryObject(appComponent, testCase, {
+            sable: false,
             callLogSeen: seenStub
         });
         app.pageStack.currentPage.tabs.moveTo(1);
