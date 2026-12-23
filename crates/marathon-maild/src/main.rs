@@ -6,6 +6,7 @@
 
 mod imap;
 mod oauth;
+mod pop;
 mod secrets;
 mod smtp;
 mod store;
@@ -30,6 +31,8 @@ use store::{Account, Server, Store};
 const BUS_NAME: &str = "org.marathonos.Mail";
 const PATH: &str = "/org/marathonos/Shell/Mail";
 const MAIL: &[&str] = &["secret-service"];
+/// How often a POP3 server, which cannot tell of new mail, is asked.
+const ASK: Duration = Duration::from_mins(15);
 /// IDLE is re-issued within the servers' 29-minute limit.
 const IDLE: Duration = Duration::from_mins(25);
 
@@ -98,11 +101,41 @@ impl Core {
     }
 
     async fn sync(&self, account: &Account, folder: &str) -> Result<(), Failure> {
+        if account.pop() {
+            return self.sync_pop(account).await;
+        }
         let mut s = imap::session(account).await?;
         imap::folders(&mut s, &self.store, account.id).await?;
         let fresh = imap::sync(&mut s, &self.store, account.id, folder).await?;
         s.logout().await.ok();
         self.notify(&fresh).await;
+        Ok(())
+    }
+
+    async fn sync_pop(&self, account: &Account) -> Result<(), Failure> {
+        let mut p = pop::session(account).await?;
+        let fresh = pop::sync(&mut p, &self.store, account.id).await?;
+        p.quit().await;
+        self.notify(&fresh).await;
+        Ok(())
+    }
+
+    /// Asks a POP3 account's server now and then until the account goes.
+    async fn follow_pop(&self, a: &Account) -> Result<(), Failure> {
+        let id = a.id;
+        while self
+            .store
+            .with(move |st| st.account(id))
+            .await
+            .map_err(|e| Failure::Server(format!("cannot read account {id}: {e}")))?
+            .is_some()
+        {
+            self.sync_pop(a).await?;
+            self.state(id, "idle", String::new()).await;
+            self.changed(id).await;
+            self.flush().await;
+            async_io::Timer::after(ASK).await;
+        }
         Ok(())
     }
 
@@ -210,6 +243,9 @@ impl Core {
     }
 
     async fn follow(&self, a: &Account) -> Result<(), Failure> {
+        if a.pop() {
+            return self.follow_pop(a).await;
+        }
         let mut s = imap::session(a).await?;
         imap::folders(&mut s, &self.store, a.id).await?;
         let id = a.id;
@@ -338,6 +374,15 @@ impl Core {
             match sent {
                 Ok(()) => {
                     self.store.with(move |s| s.sent(id)).await.ok();
+                    if a.pop() {
+                        self.store
+                            .with(move |s| s.pop_sent(account, &raw))
+                            .await
+                            .ok();
+                        MailService::send_succeeded(&self.emitter()).await.ok();
+                        self.changed(account).await;
+                        continue;
+                    }
                     let a2 = a.clone();
                     let sent_folder = match self
                         .store
@@ -385,9 +430,80 @@ impl Core {
         Ok((self.account(account).await?, folder, uid, mid))
     }
 
+    /// A POP3 message by the server's name for it, while the server has it.
+    async fn whole_pop(&self, a: &Account, uid: u32) -> Option<Vec<u8>> {
+        let account = a.id;
+        let name = self
+            .store
+            .with(move |s| s.pop_name(account, uid))
+            .await
+            .ok()??;
+        let mut p = pop::session(a).await.ok()?;
+        let whole = pop::whole(&mut p, &name).await;
+        p.quit().await;
+        whole.ok()
+    }
+
+    /// A POP3 message to another of the phone's folders. One deleted from
+    /// the trash is gone, and what is deleted goes from the server too when
+    /// the account says so.
+    async fn move_pop(
+        &self,
+        a: Account,
+        folder: &str,
+        uid: u32,
+        id: i64,
+        to: String,
+    ) -> fdo::Result<bool> {
+        let account = a.id;
+        let trash = to == "Trash";
+        if to == folder {
+            if !trash {
+                return Ok(false);
+            }
+            self.store
+                .with(move |s| s.delete(id).and_then(|()| s.pop_count(account)))
+                .await
+                .map_err(failed)?;
+        } else {
+            self.store
+                .with(move |s| s.pop_move(account, id, &to))
+                .await
+                .map_err(failed)?;
+        }
+        self.changed(account).await;
+        let name = self
+            .store
+            .with(move |s| s.pop_name(account, uid))
+            .await
+            .map_err(failed)?;
+        if let (true, true, Some(name)) = (trash, a.deletes_on_server(), name) {
+            io::spawn(async move {
+                let gone = async {
+                    let mut p = pop::session(&a).await?;
+                    pop::delete(&mut p, &name).await?;
+                    p.quit().await;
+                    Ok::<_, Failure>(())
+                };
+                if let Err(e) = gone.await {
+                    log::warn("Mail", format_args!("POP3 delete: {}", e.message()));
+                }
+            });
+        }
+        Ok(true)
+    }
+
     /// Verifies a new account by signing in; it is kept only if that works.
     async fn verify(&self, account: i64) {
         let failure = match self.store.with(move |s| s.account(account)).await {
+            Ok(Some(a)) if a.pop() => match pop::session(&a).await {
+                Ok(p) => {
+                    p.quit().await;
+                    self.store.with(move |s| s.pop_folders(account)).await.ok();
+                    None
+                }
+                Err(e) => Some(e.reason()),
+            },
             Ok(Some(a)) => match imap::session(&a).await {
                 Ok(mut s) => {
                     imap::folders(&mut s, &self.store, account).await.ok();
@@ -493,7 +609,11 @@ impl MailService {
             .parse(&raw)
             .is_some_and(|m| m.text_body().len() + m.html_body().len() == 0)
         {
-            if let Some(mut s) = self.0.session(&a).await {
+            if a.pop() {
+                if let Some(whole) = self.0.whole_pop(&a, uid).await {
+                    raw = whole;
+                }
+            } else if let Some(mut s) = self.0.session(&a).await {
                 if let Ok(whole) = imap::whole(&mut s, &folder, uid).await {
                     raw = whole;
                 }
@@ -601,6 +721,9 @@ impl MailService {
         admit(&self.0.bus, &h, "Mail", MAIL).await?;
         let core = self.0.clone();
         let a = core.account(id(&account)?).await?;
+        if a.pop() {
+            return Ok(());
+        }
         io::spawn(async move {
             if let Some(mut s) = core.session(&a).await {
                 imap::folders(&mut s, &core.store, a.id).await.ok();
@@ -624,6 +747,12 @@ impl MailService {
             .with(move |s| s.set_seen(mid, read))
             .await
             .map_err(failed)?;
+        if a.pop() {
+            let account = a.id;
+            let counted = self.0.store.with(move |s| s.pop_count(account)).await;
+            self.0.changed(account).await;
+            return counted.map_err(failed);
+        }
         self.0.changed(a.id).await;
         let core = self.0.clone();
         io::spawn(async move {
@@ -659,6 +788,9 @@ impl MailService {
         else {
             return Ok(false);
         };
+        if a.pop() {
+            return self.0.move_pop(a, &folder, uid, mid, to).await;
+        }
         if to == folder {
             return Ok(false);
         }
@@ -783,7 +915,8 @@ impl MailService {
     }
 
     /// A password account, kept once it signs in: `AccountSetupSucceeded`
-    /// or `AccountSetupFailed`. Security: 0 none, 1 TLS, 2 STARTTLS.
+    /// or `AccountSetupFailed`. Security: 0 none, 1 TLS, 2 STARTTLS; the
+    /// incoming server's is 10 more for POP3, 20 more to delete there too.
     #[allow(
         clippy::too_many_arguments,
         reason = "the account's fields, as MailService.addImapAccount takes them"
