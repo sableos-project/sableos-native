@@ -119,7 +119,7 @@ build() {
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
-                apps="music settings phone contacts messages email camera calendar notes terminal
+                apps="music settings phone contacts messages email camera calendar notes clock terminal
                     compass weather tasks reader printtogo vault spaces"
                 cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
                 rm -rf /work/system

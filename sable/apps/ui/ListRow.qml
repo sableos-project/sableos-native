@@ -15,6 +15,8 @@ M.ListItem {
     property color detailColor: Look.muted
     property color trailingColor: Look.muted
     property bool strong: false
+    property real titleSize: 17
+    property color titleColor: Look.ink
     // Where the lines start and end.
     property real lead: 16
     property real tail: 16
@@ -61,10 +63,10 @@ M.ListItem {
             text: row.title
             textFormat: Text.PlainText
             elide: Text.ElideRight
-            color: Look.ink
+            color: row.titleColor
             font.family: Theme.fontFamily
-            font.pixelSize: 17 * row.u
-            font.weight: row.strong ? Font.DemiBold : Font.Normal
+            font.pixelSize: row.titleSize * row.u
+            font.weight: row.strong ? Font.DemiBold : row.titleSize > 22 ? Font.Light : Font.Normal
         }
         Text {
             objectName: "detail"

@@ -1,16 +1,20 @@
 import QtQuick
 import "Look.js" as Look
 
-// A row that is on or off; Enter or a tap turns it.
+// A row that is on or off; Enter or a tap turns it. With `opens` they open
+// what the row is about instead, and the switch or Space turns it.
 ListRow {
     id: row
 
     property bool on: false
+    property bool opens: false
 
     signal toggled(bool on)
+    signal opened
 
     tail: 68
-    onClicked: toggled(!on)
+    onClicked: opens ? opened() : toggled(!on)
+    Keys.onSpacePressed: toggled(!on)
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: on
@@ -28,6 +32,13 @@ ListRow {
         color: row.on ? Look.accent : Look.black
         border.width: row.on ? 0 : Math.max(1, 1.5 * row.u)
         border.color: Look.muted
+
+        MouseArea {
+            anchors.fill: parent
+            anchors.margins: -10 * row.u
+            enabled: row.opens
+            onClicked: row.toggled(!row.on)
+        }
 
         Rectangle {
             x: row.on ? parent.width - width - 4 * row.u : 4 * row.u
