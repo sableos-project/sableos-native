@@ -9,6 +9,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | File | Change | Why | Upstreamable? | Added |
 |---|---|---|---|---|
 | `CMakeLists.txt` | `add_subdirectory(sable)` after `add_subdirectory(crates)` | Registers SableOS tests (`sable/CMakeLists.txt`) with CTest, so Marathon's CI runs them and `Lint_TestReachability` passes | No (SableOS only) | 2026-11-15 |
+| `shell/main.cpp` | The PIN pad after a restart in SableOS's blue | The approved look | No | 2026-12-23 |
 | `shell/CMakeLists.txt` | `include(sable/shell/SableShell.cmake)` after `QML_FILES`; `${SABLE_UI_RESOURCES}` in the module's `RESOURCES` | Adds SableOS's QML and the Phosphor Light font to the `MarathonOS.Shell` module | No (SableOS only) | 2026-12-23 |
 | `shell/qml/MarathonShell.qml` | Swipe up or Home goes to Frames, or to the apps with nothing open; swipe right drives the Hub peek; no left-edge peek inside apps; `SableDock` in place of `MarathonBottomBar`, pushed out by the Hub page; the peek's Frames button; no wallpaper; `SableProfiles` over the home screen, and Q held for it; Phone's call rules handed to `Modem`; no sound or vibration where the rules or the profile say so | The approved navigation and look | The navigation, as a setting | 2026-12-23 |
 | `shell/qml/components/MarathonNavBar.qml` | `peekEnabled` with `peekStarted`, `peekMoved`, `peekEnded`; `pillOnly` | Hub peek from the bottom bar: right, or up then right | Yes: off by default | 2026-12-23 |
