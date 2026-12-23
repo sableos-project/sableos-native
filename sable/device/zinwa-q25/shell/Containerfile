@@ -1,0 +1,27 @@
+# Everything CI installs to build and test the shell, and an arm64 sysroot to
+# cross-compile it for the phone. Built by q25-shell.sh; the packages stay in
+# the image, so only the first build downloads them.
+FROM docker.io/library/alpine:edge
+
+# The package lists of Marathon's CI and of its phone package.
+COPY build-and-test.sh APKBUILD /tmp/lists/
+RUN sed -n '/^apk add --no-cache/,/font-noto/p' /tmp/lists/build-and-test.sh | sh -e \
+ && apk add --no-cache clang clang-dev lld llvm gstreamer-dev gst-plugins-base-dev \
+      libcamera-dev libjpeg-turbo-dev zxing-cpp-dev
+
+# The phone's libraries and headers, and its Rust's standard library.
+RUN mkdir -p /sysroot/etc/apk \
+ && cp /etc/apk/repositories /sysroot/etc/apk/ \
+ && cp -r /etc/apk/keys /sysroot/etc/apk/ \
+ && cp /usr/share/apk/keys/aarch64/* /sysroot/etc/apk/keys/ \
+ && apk --root /sysroot --arch aarch64 --initdb --no-scripts --no-cache add \
+      $(sed -n '/^makedepends="/,/"$/p' /tmp/lists/APKBUILD | tr -d '"' | sed 's/makedepends=//;/keel-silica-dev/d') \
+      gcc musl-dev libstdc++-dev rust qt6-qtdeclarative-private-dev pulseaudio-dev \
+ && ln -s /sysroot/usr/lib/rustlib/aarch64-alpine-linux-musl /usr/lib/rustlib/
+
+COPY cargo-aarch64 /usr/local/bin/
+RUN printf '#!/bin/sh\nexec clang --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld "$@"\n' >/usr/local/bin/clang-aarch64 \
+ && printf '#!/bin/sh\nexec clang++ --target=aarch64-alpine-linux-musl --sysroot=/sysroot -fuse-ld=lld "$@"\n' >/usr/local/bin/clang++-aarch64 \
+ && printf '[Paths]\nPrefix=/usr\nHostPrefix=/usr\nHostBinaries=lib/qt6/bin\nHostLibraryExecutables=lib/qt6/libexec\nHeaders=include/qt6\nLibraries=lib\nArchData=lib/qt6\nData=share/qt6\nSysroot=/sysroot\nSysrootifyPrefix=true\n' >/usr/local/share/qt-aarch64.conf \
+ && printf '#!/bin/sh\nexec /usr/lib/qt6/bin/qmake -qtconf /usr/local/share/qt-aarch64.conf "$@"\n' >/usr/local/bin/qmake-aarch64 \
+ && chmod +x /usr/local/bin/*
