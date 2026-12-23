@@ -130,6 +130,7 @@ TestCase {
     Component {
         id: appComponent
         MessagesApp {
+            sable: false
             width: 540
             height: 1140
         }
