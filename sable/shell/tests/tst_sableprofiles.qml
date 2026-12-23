@@ -58,8 +58,8 @@ TestCase {
     function test_theDocksBellShowsThem() {
         const bell = findChild(dock, "dockProfile");
         const camera = findChild(dock, "dockCamera");
-        const apps = findChild(dock, "dockApps");
-        verify(bell.x >= apps.x + apps.width && bell.x + bell.width <= camera.x, "nothing overlaps");
+        const search = findChild(dock, "dockSearch");
+        verify(bell.x + bell.width <= search.x && search.x + search.width <= camera.x, "nothing overlaps");
         mouseClick(bell);
         verify(picker.open);
         const list = findChild(picker, "profileList");

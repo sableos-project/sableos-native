@@ -426,6 +426,19 @@ Item {
             }
         }
 
+        // SableOS's clock, counts and buttons, in place of the ones below.
+        Loader {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: statusBar.bottom
+            anchors.bottom: parent.bottom
+            active: SableLook.on
+            z: 5
+            sourceComponent: SableLock {
+                lock: lockScreen
+            }
+        }
+
         // ── Clock, player and notifications ─────────────────
         // One column between the status bar and the unlock controls: the
         // clock, the player under it and the notifications. It scrolls as a
@@ -444,7 +457,8 @@ Item {
             interactive: contentHeight > height && !MMotion.instant
             boundsBehavior: Flickable.StopAtBounds
             // The "Show on Lock Screen" privacy setting.
-            model: SettingsManagerCpp.showNotificationsOnLockScreen ? NotificationStacks : null
+            model: SettingsManagerCpp.showNotificationsOnLockScreen && !SableLook.on ? NotificationStacks : null
+            visible: !SableLook.on
             reuseItems: true
             spacing: lockScreen.tallLayout ? Silica.Theme.paddingLarge : Silica.Theme.paddingMedium
             onMovementStarted: lockScreen.engaged()
@@ -771,7 +785,7 @@ Item {
             id: lockScreenBottomBar
 
             // Quick settings open over the lock screen: its controls wait.
-            visible: UIStore.quickSettingsHeight === 0
+            visible: UIStore.quickSettingsHeight === 0 && !SableLook.on
 
             anchors.left: parent.left
             anchors.right: parent.right
@@ -827,7 +841,7 @@ Item {
             id: unlockHint
 
             objectName: "unlockHint"
-            visible: UIStore.quickSettingsHeight === 0 && lockScreen.comboLength === 0
+            visible: UIStore.quickSettingsHeight === 0 && lockScreen.comboLength === 0 && (!SableLook.on || lockScreen.fingerprintReady)
 
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom

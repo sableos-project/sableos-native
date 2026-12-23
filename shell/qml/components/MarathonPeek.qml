@@ -106,7 +106,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: peekComponent.peekProgress * 0.6
+        // Sable's Hub pushes what is under it aside instead.
+        opacity: SableLook.on ? 0 : peekComponent.peekProgress * 0.6
         visible: peekComponent.peekProgress > 0
 
         MouseArea {
@@ -300,7 +301,7 @@ Item {
             }
 
             MAxisDrag {
-                enabled: peekComponent.isFullyOpen
+                enabled: peekComponent.isFullyOpen && !hubPanel.overlayOpen
                 onActiveChanged: {
                     if (active) {
                         peekComponent.startPeekGesture(along(centroid.scenePosition));

@@ -13,6 +13,8 @@ import "../core/Clock.js" as Clock
 Rectangle {
     id: root
 
+    objectName: "sableHub"
+
     // The MarathonHub around this.
     required property var hub
     readonly property bool peeking: hub.isInPeekMode
@@ -31,6 +33,11 @@ Rectangle {
     // The trackpad's row, -1 for none.
     property int pointed: -1
 
+    readonly property real accountsWidth: SableLook.dp(264)
+    readonly property real menuWidth: SableLook.dp(236)
+    // The trackpad's account, -1 for none; past the last is the settings row.
+    property int pointedAccount: -1
+
     // While one is open the pages stay put.
     readonly property bool overlayOpen: accountsOpen || menuOpen
 
@@ -48,15 +55,32 @@ Rectangle {
         return qsTr("Hub");
     }
 
-    // The accounts: the ones everybody has, then every other app in the list.
+    // The accounts: everything, Priority, the ones everybody has, then every
+    // other app in the list.
     readonly property var accounts: {
         const always = ["messages", "email", "phone"];
-        const rows = always.map(app => ({
+        const row = (app, label) => ({
                     "app": app,
-                    "label": hub.accountFor(app),
+                    "view": "",
+                    "icon": SableLook.glyph(app) || "bell",
+                    "label": label,
                     "unread": hub.sources.find(s => s.app === app)?.unread ?? 0
-                }));
-        return rows.concat(hub.sources.filter(s => always.indexOf(s.app) < 0));
+                });
+        const everything = {
+            "app": "",
+            "view": "",
+            "icon": "tray",
+            "label": qsTr("Hub"),
+            "unread": unreadCount
+        };
+        const priority = {
+            "app": "",
+            "view": "priority",
+            "icon": "star",
+            "label": qsTr("Priority"),
+            "unread": priorityCount
+        };
+        return [everything, priority].concat(always.map(app => row(app, hub.accountFor(app))), hub.sources.filter(s => always.indexOf(s.app) < 0).map(s => row(s.app, s.label)));
     }
 
     signal framesRequested
@@ -235,6 +259,7 @@ Rectangle {
         return true;
     }
 
+    onAccountsOpenChanged: pointedAccount = -1
     onViewChanged: Qt.callLater(shownFilter.invalidate)
 
     Connections {
@@ -325,7 +350,9 @@ Rectangle {
         property string label
         property string end
         property color endColor: SableLook.accent
+        // The one the list shows, on a band of the accent.
         property bool chosen: false
+        property bool pointed: false
 
         width: parent ? parent.width : 0
         height: SableLook.dp(Constants.isSquareScreen ? 46 : 58)
@@ -335,8 +362,8 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            color: SableLook.line
-            visible: panelRow.pressed
+            color: panelRow.chosen ? SableLook.accent : SableLook.line
+            visible: panelRow.chosen || panelRow.pressed
         }
         GlyphIcon {
             id: panelIcon
@@ -345,7 +372,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             name: panelRow.iconName
             size: SableLook.dp(23)
-            color: panelRow.chosen ? SableLook.accent : SableLook.ink
+            color: panelRow.chosen ? SableLook.black : SableLook.ink
         }
         Label {
             anchors.left: panelIcon.right
@@ -354,7 +381,7 @@ Rectangle {
             anchors.rightMargin: SableLook.dp(8)
             anchors.verticalCenter: parent.verticalCenter
             text: panelRow.label
-            color: panelRow.chosen ? SableLook.accent : SableLook.ink
+            color: panelRow.chosen ? SableLook.black : SableLook.ink
         }
         Label {
             id: panelEnd
@@ -363,8 +390,15 @@ Rectangle {
             anchors.rightMargin: SableLook.dp(16)
             anchors.verticalCenter: parent.verticalCenter
             text: panelRow.end
-            color: panelRow.endColor
+            color: panelRow.chosen ? SableLook.black : panelRow.endColor
             font.pixelSize: SableLook.dp(14)
+        }
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.width: SableLook.dp(2)
+            border.color: panelRow.chosen ? SableLook.ink : SableLook.accent
+            visible: panelRow.pointed
         }
     }
 
@@ -564,167 +598,28 @@ Rectangle {
         }
     }
 
-    Item {
-        id: header
-
-        // As a page it starts under the status bar, as the peek behind it.
-        y: root.peeking ? Constants.statusBarHeight : 0
-        width: parent.width
-        height: SableLook.dp(Constants.isSquareScreen ? 46 : 60)
-
-        IconButton {
-            id: accountsButton
-
-            objectName: "hubAccounts"
-            x: SableLook.dp(4)
-            iconName: root.selecting ? "x" : "list"
-            name: root.selecting ? qsTr("Cancel") : qsTr("Accounts")
-            onClicked: {
-                if (root.selecting)
-                    root.stopSelecting();
-                else
-                    root.accountsOpen = true;
-            }
-        }
-        Label {
-            objectName: "hubHeading"
-            anchors.left: accountsButton.right
-            anchors.leftMargin: SableLook.dp(8)
-            anchors.right: searchButton.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.heading
-            font.pixelSize: SableLook.dp(Constants.isSquareScreen ? 21 : 24)
-        }
-        IconButton {
-            id: searchButton
-
-            objectName: "hubSearch"
-            anchors.right: parent.right
-            anchors.rightMargin: SableLook.dp(4)
-            iconName: "magnifying-glass"
-            name: qsTr("Search")
-            visible: !root.selecting
-            onClicked: {
-                UIStore.openSearch();
-                if (root.peeking)
-                    root.hub.closed();
-            }
-        }
-        Line {
-            anchors.bottom: parent.bottom
-        }
-    }
-
-    Item {
-        id: tabs
-
-        anchors.top: header.bottom
-        width: parent.width
-        height: SableLook.dp(Constants.isSquareScreen ? 36 : 44)
-
-        Row {
-            anchors.fill: parent
-
-            Tab {
-                objectName: "tabAll"
-                label: qsTr("All")
-                view: ""
-            }
-            Tab {
-                objectName: "tabPriority"
-                label: qsTr("Priority")
-                view: "priority"
-            }
-            Tab {
-                objectName: "tabUnread"
-                label: qsTr("Unread")
-                view: "unread"
-            }
-            Tab {
-                objectName: "tabMail"
-                label: qsTr("Mail")
-                view: "mail"
-            }
-        }
-        Line {
-            anchors.bottom: parent.bottom
-        }
-    }
-
-    ListView {
-        id: list
-
-        objectName: "sableHubList"
-        anchors.top: tabs.bottom
-        anchors.bottom: bar.top
-        width: parent.width
-        clip: true
-        model: shown
-        delegate: HubRow {}
-        activeFocusOnTab: true
-        keyNavigationEnabled: true
-        boundsBehavior: Flickable.DragAndOvershootBounds
-        onMovementStarted: root.pointed = -1
-        Accessible.role: Accessible.List
-
-        Keys.onPressed: event => {
-            const row = currentItem as HubRow;
-            if (!row)
-                return;
-            event.accepted = true;
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                row.clicked(null);
-            else if (event.key === Qt.Key_Menu)
-                root.openActions(row);
-            else if (event.key === Qt.Key_O)
-                NotificationService.markAsRead(row.notifId);
-            else if (event.key === Qt.Key_R && root.canReply(row))
-                root.reply(row.notifId, row.title);
-            else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && !row.ongoing)
-                NotificationService.dismissNotification(row.notifId);
-            else
-                event.accepted = false;
-        }
-
-        // Today needs no heading; the days before it have one each.
-        section.property: "day"
-        section.delegate: Rectangle {
-            id: dayHeading
-
-            required property string section
-            readonly property string label: section === "" ? "" : root.hub.dayLabel(section)
-            readonly property bool today: label === "" || label === root.hub.dayLabel(Qt.formatDate(new Date(), "yyyy-MM-dd"))
-
-            width: ListView.view.width
-            height: today ? 0 : SableLook.dp(30)
-            visible: !today
-            color: "#0B0B0B"
-
-            Label {
-                x: SableLook.dp(16)
-                anchors.verticalCenter: parent.verticalCenter
-                text: dayHeading.label
-                color: SableLook.muted
-                font.pixelSize: SableLook.dp(13)
-                font.weight: Font.DemiBold
-            }
-            Line {
-                anchors.bottom: parent.bottom
-            }
-        }
-
-        // Room for the last row to clear the round button.
-        footer: Item {
-            width: 1
-            height: SableLook.dp(20)
-        }
-    }
-
     // One step of the trackpad down the rows, as MarathonHub's: the first only
     // shows where it is, and a step right returns 1 for the pages to move on.
+    // A step left opens the accounts, and one right shuts them.
     function trackpadStep(dx, dy) {
-        if (overlayOpen)
+        if (accountsOpen) {
+            if (dx > 0)
+                accountsOpen = false;
+            else if (dx === 0) {
+                pointedAccount = pointedAccount < 0 ? 0 : Math.max(0, Math.min(accounts.length, pointedAccount + dy));
+                if (pointedAccount < accounts.length)
+                    accountList.positionViewAtIndex(pointedAccount, ListView.Contain);
+                HapticManager.light();
+            }
             return 0;
+        }
+        if (menuOpen)
+            return 0;
+        if (dx < 0) {
+            accountsOpen = true;
+            pointedAccount = 0;
+            return 0;
+        }
         if (dx > 0)
             return dx;
         if (list.count === 0)
@@ -744,7 +639,14 @@ Rectangle {
 
     function trackpadActivate() {
         const row = list.itemAtIndex(pointed) as HubRow;
-        if (overlayOpen)
+        if (accountsOpen) {
+            if (pointedAccount === accounts.length)
+                openApp("settings", "notifications");
+            else if (pointedAccount >= 0)
+                show(accounts[pointedAccount].view, accounts[pointedAccount].app);
+            return;
+        }
+        if (menuOpen)
             return;
         if (row)
             row.clicked(null);
@@ -760,344 +662,554 @@ Rectangle {
         return false;
     }
 
-    Label {
-        objectName: "hubEmpty"
-        anchors.centerIn: list
-        text: root.view === "priority" ? qsTr("Hold a message to add its sender to Priority") : qsTr("Nothing new")
-        color: SableLook.muted
-        font.pixelSize: SableLook.dp(15)
-        visible: list.count === 0
-    }
-
-    Rectangle {
-        id: bar
-
-        objectName: "hubBar"
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.peeking ? Constants.navBarHeight : 0
-        width: parent.width
-        height: Constants.isSquareScreen ? Constants.bottomBarHeight : SableLook.dp(66)
-        color: SableLook.raised
-
-        // Keeps taps between the buttons off the list.
-        MouseArea {
-            anchors.fill: parent
-        }
-        Line {}
-
-        Item {
-            anchors.fill: parent
-            visible: !root.selecting && root.replyTo === null
-
-            BarButton {
-                objectName: "hubFrames"
-                x: parent.width * 0.19 - width / 2
-                iconName: "squares-four"
-                label: qsTr("Frames")
-                onClicked: root.framesRequested()
-            }
-            Rectangle {
-                id: composeDisc
-
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: -SableLook.dp(16)
-                width: SableLook.dp(54)
-                height: width
-                radius: width / 2
-                color: composeArea.pressed ? SableLook.ink : SableLook.accent
-                border.width: SableLook.dp(4)
-                border.color: SableLook.black
-
-                GlyphIcon {
-                    anchors.centerIn: parent
-                    name: "pencil-simple"
-                    size: SableLook.dp(25)
-                    color: SableLook.black
-                }
-                MouseArea {
-                    id: composeArea
-
-                    objectName: "hubCompose"
-                    anchors.fill: parent
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("New message or email")
-                    Accessible.onPressAction: root.compose()
-                    onClicked: root.compose()
-                }
-            }
-            BarButton {
-                objectName: "hubSelect"
-                x: parent.width * 0.72 - width / 2
-                iconName: "check-square"
-                label: qsTr("Select")
-                enabled: list.count > 0
-                onClicked: root.selecting = true
-            }
-            BarButton {
-                objectName: "hubMore"
-                x: parent.width * 0.905 - width / 2
-                iconName: "dots-three-vertical"
-                label: qsTr("More")
-                onClicked: root.openMore()
-            }
-        }
-
-        Item {
-            anchors.fill: parent
-            visible: root.selecting
-
-            BarButton {
-                objectName: "hubMarkRead"
-                x: parent.width * 0.3 - width / 2
-                iconName: "envelope-simple-open"
-                label: qsTr("Mark read")
-                enabled: root.selected.length > 0
-                onClicked: root.forSelected(id => NotificationService.markAsRead(id))
-            }
-            BarButton {
-                objectName: "hubDelete"
-                x: parent.width * 0.7 - width / 2
-                iconName: "trash"
-                label: qsTr("Delete")
-                enabled: root.selected.length > 0
-                onClicked: root.forSelected(id => NotificationService.dismissNotification(id))
-            }
-        }
-
-        Item {
-            anchors.fill: parent
-            visible: root.replyTo !== null
-
-            Label {
-                x: SableLook.dp(16)
-                width: parent.width - 2 * x
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Reply to %1").arg(root.replyTo?.name ?? "")
-                color: SableLook.muted
-                font.pixelSize: SableLook.dp(16)
-                visible: replyField.text === ""
-            }
-            TextInput {
-                id: replyField
-
-                objectName: "hubReplyField"
-                x: SableLook.dp(16)
-                width: sendButton.x - 2 * x
-                height: parent.height
-                verticalAlignment: TextInput.AlignVCenter
-                clip: true
-                color: SableLook.ink
-                selectionColor: SableLook.accent
-                font.family: Silica.Theme.fontFamily
-                font.pixelSize: SableLook.dp(16)
-                Accessible.role: Accessible.EditableText
-                Accessible.name: qsTr("Reply")
-                onAccepted: root.sendReply()
-                Keys.onEscapePressed: root.replyTo = null
-            }
-            IconButton {
-                id: sendButton
-
-                objectName: "hubReplySend"
-                anchors.right: parent.right
-                iconName: "paper-plane-right"
-                name: qsTr("Send")
-                enabled: replyField.text.trim() !== ""
-                opacity: enabled ? 1 : 0.4
-                onClicked: root.sendReply()
-            }
-        }
-    }
-
-    // Beside an open panel, a tap closes it.
-    Rectangle {
-        anchors.fill: parent
-        color: SableLook.black
-        opacity: 0.55
-        visible: root.overlayOpen
-
-        MouseArea {
-            objectName: "hubShade"
-            anchors.fill: parent
-            onClicked: root.back()
-        }
-    }
-
     component Panel: Rectangle {
-        property bool open: false
-
         y: header.y
         height: bar.y + bar.height - y
-        color: SableLook.raised
-        visible: open
+        color: SableLook.black
 
-        // Keeps taps off the shade.
+        // Keeps taps off what is under it.
         MouseArea {
             anchors.fill: parent
         }
     }
 
-    Panel {
-        id: accountsPanel
+    // The list slides aside with the finger, as BlackBerry 10's: right off the
+    // accounts, which lie still under its left side, and left off the menu,
+    // which only a button or a held row opens. Shut and dragged left it stays,
+    // and the drag is the pages'.
+    Flickable {
+        id: sheet
 
-        objectName: "hubAccountsPanel"
-        width: SableLook.dp(300)
-        open: root.accountsOpen
+        objectName: "hubSheet"
 
-        Label {
-            id: accountsTitle
+        // Where the list covers the whole Hub.
+        readonly property real shut: root.accountsWidth
+        readonly property real target: root.accountsOpen ? 0 : root.menuOpen ? shut + root.menuWidth : shut
+        property real grabbedAt: shut
 
-            x: SableLook.dp(16)
-            y: SableLook.dp(12)
-            text: qsTr("Accounts")
-            font.pixelSize: SableLook.dp(18)
+        // Goes to where it belongs.
+        function settle() {
+            slide.stop();
+            slide.to = target;
+            slide.start();
         }
-        Flickable {
-            anchors.top: accountsTitle.bottom
-            anchors.topMargin: SableLook.dp(6)
-            anchors.bottom: settingsLine.top
-            width: parent.width
-            contentHeight: accountsColumn.height
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
 
-            Column {
-                id: accountsColumn
+        // Let go: a third of the way, or a flick, is enough.
+        function letGo() {
+            const moved = contentX - grabbedAt;
+            const speed = horizontalVelocity;
+            cancelFlick();
+            if (root.menuOpen) {
+                if (moved < -root.menuWidth / 3 || speed < -500)
+                    root.menuOpen = false;
+            } else if (root.accountsOpen) {
+                if (moved > root.accountsWidth / 3 || speed > 500)
+                    root.accountsOpen = false;
+            } else if (moved < -root.accountsWidth / 3 || speed < -500) {
+                HapticManager.tick();
+                root.accountsOpen = true;
+            }
+            settle();
+        }
 
+        anchors.fill: parent
+        contentWidth: shut + width + (root.menuOpen || contentX > shut ? root.menuWidth : 0)
+        contentHeight: height
+        contentX: shut
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        synchronousDrag: true
+        // A finger still holding the row whose menu slides in lets go of the list.
+        interactive: !slide.running
+        onTargetChanged: settle()
+        onDraggingChanged: {
+            if (dragging) {
+                slide.stop();
+                grabbedAt = contentX;
+            } else {
+                letGo();
+            }
+        }
+        onWidthChanged: {
+            slide.stop();
+            contentX = target;
+        }
+
+        NumberAnimation {
+            id: slide
+
+            target: sheet
+            property: "contentX"
+            duration: MMotion.ms(250)
+            easing.type: Easing.OutCubic
+        }
+
+        Panel {
+            id: accountsPanel
+
+            objectName: "hubAccountsPanel"
+            x: sheet.contentX
+            width: root.accountsWidth
+            visible: sheet.contentX < sheet.shut
+
+            ListView {
+                id: accountList
+
+                objectName: "accountList"
+                anchors.top: parent.top
+                anchors.bottom: settingsRow.top
                 width: parent.width
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.accounts
+                delegate: PanelRow {
+                    required property var modelData
+                    required property int index
 
-                PanelRow {
-                    objectName: "accountAll"
-                    iconName: "tray"
-                    label: qsTr("All accounts")
-                    end: root.unreadCount > 0 ? root.unreadCount : ""
-                    chosen: root.view === "" && root.hub.filterApp === ""
-                    onClicked: root.show("", "")
-                }
-                PanelRow {
-                    objectName: "accountPriority"
-                    iconName: "star"
-                    label: qsTr("Priority")
-                    end: root.priorityCount > 0 ? root.priorityCount : ""
-                    chosen: root.view === "priority" && root.hub.filterApp === ""
-                    onClicked: root.show("priority", "")
-                }
-                Repeater {
-                    objectName: "accountRows"
-                    model: root.accounts
+                    iconName: modelData.icon
+                    label: modelData.label
+                    end: modelData.unread > 0 ? modelData.unread : ""
+                    chosen: root.view === modelData.view && root.hub.filterApp === modelData.app
+                    pointed: root.pointedAccount === index
+                    onClicked: root.show(modelData.view, modelData.app)
 
-                    PanelRow {
-                        required property var modelData
-
-                        iconName: SableLook.glyph(modelData.app) || "bell"
-                        label: modelData.label
-                        end: modelData.unread > 0 ? modelData.unread : ""
-                        chosen: root.hub.filterApp === modelData.app
-                        onClicked: root.show("", modelData.app)
+                    Line {
+                        anchors.bottom: parent.bottom
                     }
                 }
             }
-        }
-        Line {
-            id: settingsLine
+            PanelRow {
+                id: settingsRow
 
-            anchors.bottom: settingsRow.top
-        }
-        PanelRow {
-            id: settingsRow
+                anchors.bottom: parent.bottom
+                iconName: "gear-six"
+                label: qsTr("Hub settings")
+                pointed: root.pointedAccount === root.accounts.length
+                onClicked: root.openApp("settings", "notifications")
 
-            anchors.bottom: parent.bottom
-            iconName: "gear-six"
-            label: qsTr("Hub settings")
-            onClicked: root.openApp("settings", "notifications")
-        }
-    }
-
-    Panel {
-        id: menuPanel
-
-        // The items that go at the panel's foot, and the rest.
-        readonly property var items: root.menu?.items ?? []
-
-        objectName: "hubMenu"
-        anchors.right: parent.right
-        width: SableLook.dp(236)
-        open: root.menuOpen
-
-        function run(item) {
-            root.menuOpen = false;
-            item.run();
+                Line {}
+            }
         }
 
-        Label {
-            id: menuTitle
+        Panel {
+            id: menuPanel
 
-            x: SableLook.dp(16)
-            width: parent.width - 2 * x
-            height: SableLook.dp(36)
-            verticalAlignment: Text.AlignVCenter
-            text: root.menu?.title ?? ""
-            color: SableLook.muted
-            font.pixelSize: SableLook.dp(15)
-        }
-        Line {
-            anchors.top: menuTitle.bottom
-        }
-        Flickable {
-            anchors.top: menuTitle.bottom
-            anchors.topMargin: SableLook.hairline
-            anchors.bottom: lastItems.top
-            width: parent.width
-            contentHeight: menuColumn.height
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            // The items that go at the panel's foot, and the rest.
+            readonly property var items: root.menu?.items ?? []
 
+            objectName: "hubMenu"
+            x: sheet.contentX + root.width - width
+            width: root.menuWidth
+            visible: sheet.contentX > sheet.shut
+
+            function run(item) {
+                root.menuOpen = false;
+                item.run();
+            }
+
+            Label {
+                id: menuTitle
+
+                x: SableLook.dp(16)
+                width: parent.width - 2 * x
+                height: SableLook.dp(36)
+                verticalAlignment: Text.AlignVCenter
+                text: root.menu?.title ?? ""
+                color: SableLook.muted
+                font.pixelSize: SableLook.dp(15)
+            }
+            Line {
+                anchors.top: menuTitle.bottom
+            }
+            Flickable {
+                anchors.top: menuTitle.bottom
+                anchors.topMargin: SableLook.hairline
+                anchors.bottom: lastItems.top
+                width: parent.width
+                contentHeight: menuColumn.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: menuColumn
+
+                    width: parent.width
+
+                    Repeater {
+                        objectName: "menuRows"
+                        model: menuPanel.items.filter(item => !item.last)
+
+                        PanelRow {
+                            required property var modelData
+
+                            iconName: modelData.icon
+                            label: modelData.label
+                            end: Constants.isSquareScreen ? modelData.key ?? "" : ""
+                            endColor: SableLook.muted
+                            onClicked: menuPanel.run(modelData)
+                        }
+                    }
+                }
+            }
             Column {
-                id: menuColumn
+                id: lastItems
 
+                anchors.bottom: parent.bottom
                 width: parent.width
 
                 Repeater {
-                    objectName: "menuRows"
-                    model: menuPanel.items.filter(item => !item.last)
+                    objectName: "menuLastRows"
+                    model: menuPanel.items.filter(item => item.last)
 
                     PanelRow {
                         required property var modelData
 
                         iconName: modelData.icon
                         label: modelData.label
-                        end: Constants.isSquareScreen ? modelData.key ?? "" : ""
-                        endColor: SableLook.muted
                         onClicked: menuPanel.run(modelData)
+
+                        Line {}
                     }
                 }
             }
-        }
-        Column {
-            id: lastItems
-
-            anchors.bottom: parent.bottom
-            width: parent.width
-
-            Repeater {
-                objectName: "menuLastRows"
-                model: menuPanel.items.filter(item => item.last)
-
-                PanelRow {
-                    required property var modelData
-
-                    iconName: modelData.icon
-                    label: modelData.label
-                    onClicked: menuPanel.run(modelData)
-
-                    Line {}
-                }
+            Rectangle {
+                width: SableLook.hairline
+                height: parent.height
+                color: SableLook.outline
             }
         }
+
         Rectangle {
-            width: SableLook.hairline
-            height: parent.height
-            color: SableLook.outline
+            id: page
+
+            objectName: "hubPage"
+            x: sheet.shut
+            width: sheet.width
+            height: sheet.height
+            color: SableLook.black
+
+            Item {
+                id: header
+
+                // As a page it starts under the status bar, as the peek behind it.
+                y: root.peeking ? Constants.statusBarHeight : 0
+                width: parent.width
+                height: SableLook.dp(Constants.isSquareScreen ? 46 : 60)
+
+                IconButton {
+                    id: accountsButton
+
+                    objectName: "hubAccounts"
+                    x: SableLook.dp(4)
+                    iconName: root.selecting ? "x" : "list"
+                    name: root.selecting ? qsTr("Cancel") : qsTr("Accounts")
+                    onClicked: {
+                        if (root.selecting)
+                            root.stopSelecting();
+                        else
+                            root.accountsOpen = true;
+                    }
+                }
+                Label {
+                    objectName: "hubHeading"
+                    anchors.left: accountsButton.right
+                    anchors.leftMargin: SableLook.dp(8)
+                    anchors.right: searchButton.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.heading
+                    font.pixelSize: SableLook.dp(Constants.isSquareScreen ? 21 : 24)
+                }
+                IconButton {
+                    id: searchButton
+
+                    objectName: "hubSearch"
+                    anchors.right: parent.right
+                    anchors.rightMargin: SableLook.dp(4)
+                    iconName: "magnifying-glass"
+                    name: qsTr("Search")
+                    visible: !root.selecting
+                    onClicked: {
+                        UIStore.openSearch();
+                        if (root.peeking)
+                            root.hub.closed();
+                    }
+                }
+                Line {
+                    anchors.bottom: parent.bottom
+                }
+            }
+
+            Item {
+                id: tabs
+
+                anchors.top: header.bottom
+                width: parent.width
+                height: SableLook.dp(Constants.isSquareScreen ? 36 : 44)
+
+                Row {
+                    anchors.fill: parent
+
+                    Tab {
+                        objectName: "tabAll"
+                        label: qsTr("All")
+                        view: ""
+                    }
+                    Tab {
+                        objectName: "tabPriority"
+                        label: qsTr("Priority")
+                        view: "priority"
+                    }
+                    Tab {
+                        objectName: "tabUnread"
+                        label: qsTr("Unread")
+                        view: "unread"
+                    }
+                    Tab {
+                        objectName: "tabMail"
+                        label: qsTr("Mail")
+                        view: "mail"
+                    }
+                }
+                Line {
+                    anchors.bottom: parent.bottom
+                }
+            }
+
+            ListView {
+                id: list
+
+                objectName: "sableHubList"
+                anchors.top: tabs.bottom
+                anchors.bottom: bar.top
+                width: parent.width
+                clip: true
+                model: shown
+                delegate: HubRow {}
+                activeFocusOnTab: true
+                keyNavigationEnabled: true
+                boundsBehavior: Flickable.DragAndOvershootBounds
+                onMovementStarted: root.pointed = -1
+                Accessible.role: Accessible.List
+
+                Keys.onPressed: event => {
+                    const row = currentItem as HubRow;
+                    if (!row)
+                        return;
+                    event.accepted = true;
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        row.clicked(null);
+                    else if (event.key === Qt.Key_Menu)
+                        root.openActions(row);
+                    else if (event.key === Qt.Key_O)
+                        NotificationService.markAsRead(row.notifId);
+                    else if (event.key === Qt.Key_R && root.canReply(row))
+                        root.reply(row.notifId, row.title);
+                    else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && !row.ongoing)
+                        NotificationService.dismissNotification(row.notifId);
+                    else
+                        event.accepted = false;
+                }
+
+                // Today needs no heading; the days before it have one each.
+                section.property: "day"
+                section.delegate: Rectangle {
+                    id: dayHeading
+
+                    required property string section
+                    readonly property string label: section === "" ? "" : root.hub.dayLabel(section)
+                    readonly property bool today: label === "" || label === root.hub.dayLabel(Qt.formatDate(new Date(), "yyyy-MM-dd"))
+
+                    width: ListView.view.width
+                    height: today ? 0 : SableLook.dp(30)
+                    visible: !today
+                    color: "#0B0B0B"
+
+                    Label {
+                        x: SableLook.dp(16)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: dayHeading.label
+                        color: SableLook.muted
+                        font.pixelSize: SableLook.dp(13)
+                        font.weight: Font.DemiBold
+                    }
+                    Line {
+                        anchors.bottom: parent.bottom
+                    }
+                }
+
+                // Room for the last row to clear the round button.
+                footer: Item {
+                    width: 1
+                    height: SableLook.dp(20)
+                }
+            }
+
+            Label {
+                objectName: "hubEmpty"
+                anchors.centerIn: list
+                text: root.view === "priority" ? qsTr("Hold a message to add its sender to Priority") : qsTr("Nothing new")
+                color: SableLook.muted
+                font.pixelSize: SableLook.dp(15)
+                visible: list.count === 0
+            }
+
+            Rectangle {
+                id: bar
+
+                objectName: "hubBar"
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: root.peeking ? Constants.navBarHeight : 0
+                width: parent.width
+                height: Constants.isSquareScreen ? Constants.bottomBarHeight : SableLook.dp(66)
+                color: SableLook.raised
+
+                // Keeps taps between the buttons off the list.
+                MouseArea {
+                    anchors.fill: parent
+                }
+                Line {}
+
+                Item {
+                    anchors.fill: parent
+                    visible: !root.selecting && root.replyTo === null
+
+                    BarButton {
+                        objectName: "hubFrames"
+                        x: parent.width * 0.19 - width / 2
+                        iconName: "squares-four"
+                        label: qsTr("Frames")
+                        onClicked: root.framesRequested()
+                    }
+                    Rectangle {
+                        id: composeDisc
+
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: -SableLook.dp(16)
+                        width: SableLook.dp(54)
+                        height: width
+                        radius: width / 2
+                        color: composeArea.pressed ? SableLook.ink : SableLook.accent
+                        border.width: SableLook.dp(4)
+                        border.color: SableLook.black
+
+                        GlyphIcon {
+                            anchors.centerIn: parent
+                            name: "pencil-simple"
+                            size: SableLook.dp(25)
+                            color: SableLook.black
+                        }
+                        MouseArea {
+                            id: composeArea
+
+                            objectName: "hubCompose"
+                            anchors.fill: parent
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("New message or email")
+                            Accessible.onPressAction: root.compose()
+                            onClicked: root.compose()
+                        }
+                    }
+                    BarButton {
+                        objectName: "hubSelect"
+                        x: parent.width * 0.72 - width / 2
+                        iconName: "check-square"
+                        label: qsTr("Select")
+                        enabled: list.count > 0
+                        onClicked: root.selecting = true
+                    }
+                    BarButton {
+                        objectName: "hubMore"
+                        x: parent.width * 0.905 - width / 2
+                        iconName: "dots-three-vertical"
+                        label: qsTr("More")
+                        onClicked: root.openMore()
+                    }
+                }
+
+                Item {
+                    anchors.fill: parent
+                    visible: root.selecting
+
+                    BarButton {
+                        objectName: "hubMarkRead"
+                        x: parent.width * 0.3 - width / 2
+                        iconName: "envelope-simple-open"
+                        label: qsTr("Mark read")
+                        enabled: root.selected.length > 0
+                        onClicked: root.forSelected(id => NotificationService.markAsRead(id))
+                    }
+                    BarButton {
+                        objectName: "hubDelete"
+                        x: parent.width * 0.7 - width / 2
+                        iconName: "trash"
+                        label: qsTr("Delete")
+                        enabled: root.selected.length > 0
+                        onClicked: root.forSelected(id => NotificationService.dismissNotification(id))
+                    }
+                }
+
+                Item {
+                    anchors.fill: parent
+                    visible: root.replyTo !== null
+
+                    Label {
+                        x: SableLook.dp(16)
+                        width: parent.width - 2 * x
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Reply to %1").arg(root.replyTo?.name ?? "")
+                        color: SableLook.muted
+                        font.pixelSize: SableLook.dp(16)
+                        visible: replyField.text === ""
+                    }
+                    TextInput {
+                        id: replyField
+
+                        objectName: "hubReplyField"
+                        x: SableLook.dp(16)
+                        width: sendButton.x - 2 * x
+                        height: parent.height
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        color: SableLook.ink
+                        selectionColor: SableLook.accent
+                        font.family: Silica.Theme.fontFamily
+                        font.pixelSize: SableLook.dp(16)
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Reply")
+                        onAccepted: root.sendReply()
+                        Keys.onEscapePressed: root.replyTo = null
+                    }
+                    IconButton {
+                        id: sendButton
+
+                        objectName: "hubReplySend"
+                        anchors.right: parent.right
+                        iconName: "paper-plane-right"
+                        name: qsTr("Send")
+                        enabled: replyField.text.trim() !== ""
+                        opacity: enabled ? 1 : 0.4
+                        onClicked: root.sendReply()
+                    }
+                }
+            }
+
+            // Its edge, once it is off the side.
+            Rectangle {
+                x: sheet.contentX < sheet.shut ? 0 : parent.width - width
+                y: header.y
+                width: SableLook.hairline
+                height: bar.y + bar.height - y
+                color: SableLook.outline
+                visible: sheet.contentX !== sheet.shut
+            }
+
+            // Slid aside, a tap on it brings it back.
+            MouseArea {
+                objectName: "hubShade"
+                anchors.fill: parent
+                enabled: root.overlayOpen
+                onClicked: root.back()
+            }
         }
     }
 }

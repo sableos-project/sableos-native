@@ -59,6 +59,16 @@ pub struct BusNames {
     pub own: Vec<String>,
 }
 
+/// What SableOS calls the apps whose own names don't say what they do.
+fn plain_name(id: &str) -> Option<&'static str> {
+    match id {
+        "shipwright-pacific" => Some("Browser"),
+        "shipwright-reef" => Some("Store"),
+        "shoal-pilot" => Some("Assistant"),
+        _ => None,
+    }
+}
+
 impl App {
     /// The manifest in `dir`, if it names what an app needs.
     pub fn read(dir: &Path) -> Option<Self> {
@@ -66,6 +76,11 @@ impl App {
         let mut app: Self = serde_json::from_slice(&bytes).ok()?;
         if app.id.is_empty() || app.name.is_empty() || app.entry_point.is_empty() {
             return None;
+        }
+        if let Some(name) = plain_name(&app.id) {
+            // Search still finds it by its own name.
+            app.search_keywords
+                .push(std::mem::replace(&mut app.name, name.to_owned()));
         }
         if app.version.is_empty() {
             "1.0.0".clone_into(&mut app.version);
@@ -269,6 +284,24 @@ mod tests {
             min_image: min_image.into(),
             ..App::default()
         }
+    }
+
+    #[test]
+    fn plain_names_keep_the_own_name_for_search() {
+        let dir = std::env::temp_dir().join(format!("sable-names-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (id, own, shown) in [
+            ("shipwright-pacific", "Pacific", "Browser"),
+            ("maps", "Maps", "Maps"),
+        ] {
+            let manifest =
+                format!(r#"{{"id": "{id}", "name": "{own}", "entryPoint": "Main.qml"}}"#);
+            fs::write(dir.join("manifest.json"), manifest).unwrap();
+            let app = App::read(&dir).unwrap();
+            assert_eq!(app.name, shown);
+            assert_eq!(app.search_keywords.contains(&own.to_owned()), own != shown);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
