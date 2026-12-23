@@ -23,6 +23,7 @@ mod audit;
 mod automount;
 mod backdrop;
 pub mod bluetooth;
+mod bluetooth_codecs;
 mod boost;
 mod bus_proxy;
 pub mod calendar_events;

@@ -541,6 +541,65 @@ TestCase {
         compare(child(s.page, "pairedDevices").count, 0);
     }
 
+    function test_bluetoothNamedDevicesFirst() {
+        Bluetooth.enabled = true;
+        Bluetooth.devices = [
+            {
+                alias: "11-22-33-44-55-66",
+                name: "",
+                address: "11:22:33:44:55:66",
+                paired: false,
+                rssi: -40
+            },
+            {
+                name: "Far",
+                address: "AA",
+                paired: false,
+                rssi: -90
+            },
+            {
+                name: "Near",
+                address: "BB",
+                paired: false,
+                rssi: -50
+            }
+        ];
+        const s = open("bluetooth");
+        compare(s.page.listed.map(d => d.name), ["Near", "Far"]);
+        compare(child(s.page, "availableDevices").count, 2);
+        child(s.page, "unnamedSwitch").clicked(null);
+        compare(child(s.page, "availableDevices").count, 3);
+    }
+
+    function test_bluetoothCodec() {
+        const s = open("bluetooth");
+        let current = "AAC";
+        const asked = [];
+        const page = s.app.pageStack.push(Qt.resolvedUrl("../pages/BluetoothCodecPage.qml"), {
+            address: "AA",
+            deviceName: "Buds",
+            service: {
+                codecs: (address, done) => done(["SBC", "AAC", "SBC-XQ"].map(l => ({
+                                label: l,
+                                current: l === current
+                            }))),
+                choose: (address, label, done) => {
+                    asked.push(address + " " + label);
+                    current = label;
+                    done();
+                }
+            }
+        }, PageStackAction.Immediate);
+        compare(page.codecs.map(c => c.label), ["SBC-XQ", "AAC", "SBC"]);
+        const xq = child(page, "codec-SBC-XQ");
+        verify(!xq.on);
+        verify(child(page, "codec-AAC").on);
+        xq.clicked(null);
+        compare(asked, ["AA SBC-XQ"]);
+        compare(page.pending, "");
+        verify(child(page, "codec-SBC-XQ").on);
+    }
+
     function test_bluetoothPairJustWorks() {
         Bluetooth.enabled = true;
         Bluetooth.devices = [

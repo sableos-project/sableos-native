@@ -66,8 +66,8 @@ apkbuild() {
 }
 
 # $1 is the Rust profile: dev-fast, or release for an image, which takes
-# longer to build, is smaller and faster, and has Media and its radio service
-# too, installed into $work/system.
+# longer to build, is smaller and faster, and has Media, its radio service
+# and Settings too, installed into $work/system.
 build() {
     local profile=$1
     mkdir -p "$work/build" "$work/cargo"
@@ -111,9 +111,11 @@ build() {
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
-                cmake --build /work/build-apps --target music musicplugin
+                cmake --build /work/build-apps --target music musicplugin settings settingsplugin
                 rm -rf /work/system
-                DESTDIR=/work/system cmake --install /work/build-apps/music >/dev/null
+                for app in music settings; do
+                    DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
+                done
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
                 install -D -m 755 /work/build/crates/cargo/release/marathon-radiod \
                     /work/system/usr/bin/marathon-radiod

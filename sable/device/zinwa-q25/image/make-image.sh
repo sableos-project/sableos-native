@@ -47,7 +47,7 @@ echo "== Putting SableOS into it"
 llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
-# Media and the radio service: Marathon's, replaced file by file.
+# Media, the radio service and Settings: Marathon's, replaced file by file.
 [ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
 (cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do
 	debugfs -R "stat ${dir#.}" "$root" 2>/dev/null | grep -q 'Type: directory' ||
