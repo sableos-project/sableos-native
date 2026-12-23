@@ -4,6 +4,7 @@ import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
 import MarathonOS.Settings 1.0
+import "../BluetoothCodecs.js" as Codecs
 import "../SettingsLogic.js" as Logic
 
 // qmllint disable required
@@ -15,14 +16,18 @@ Page {
     // The controller keeps the pairing dialog's state, including PIN requests from the device.
     readonly property bool dialogWanted: SettingsController.bluetoothDialogVisible && !SettingsController.bluetoothDialogPairing
     readonly property var available: Bluetooth.devices.filter(d => !d.paired)
+    readonly property int unnamedCount: available.filter(d => !Codecs.isNamed(d)).length
+    // Most devices around are other people's, and give no name.
+    property bool unnamedShown: false
+    readonly property var listed: unnamedShown ? Codecs.named(available).concat(available.filter(d => !Codecs.isNamed(d))) : Codecs.named(available)
     // Rows keep their places as signal strengths update (Logic.syncKeys).
     readonly property var availableByAddress: Logic.byKey(page.available, "address")
 
     function syncAvailable() {
-        Logic.syncKeys(availableOrder, Bluetooth.enabled ? page.available : [], "address");
+        Logic.syncKeys(availableOrder, Bluetooth.enabled ? page.listed : [], "address");
     }
 
-    onAvailableChanged: page.syncAvailable()
+    onListedChanged: page.syncAvailable()
     Component.onCompleted: page.syncAvailable()
 
     ListModel {
@@ -241,6 +246,15 @@ Page {
                                 onClicked: page.toggleConnection(paired.modelData)
                             }
                             MenuItem {
+                                objectName: "codecItem"
+                                visible: paired.modelData.connected === true
+                                text: qsTr("Codec")
+                                onClicked: pageStack.push(Qt.resolvedUrl("BluetoothCodecPage.qml"), {
+                                    address: paired.modelData.address,
+                                    deviceName: Logic.deviceName(paired.modelData)
+                                })
+                            }
+                            MenuItem {
                                 objectName: "removeItem"
                                 text: qsTr("Remove")
                                 onClicked: {
@@ -279,9 +293,18 @@ Page {
             }
             InfoLabel {
                 objectName: "noDevices"
-                visible: Bluetooth.enabled && page.available.length === 0
+                visible: Bluetooth.enabled && page.listed.length === 0
                 text: Bluetooth.scanning ? qsTr("Looking for devices…") : qsTr("No devices found")
                 font.pixelSize: Theme.fontSizeLarge
+            }
+            TextSwitch {
+                objectName: "unnamedSwitch"
+                visible: Bluetooth.enabled && (page.unnamedCount > 0 || page.unnamedShown)
+                text: qsTr("Show devices without a name")
+                description: page.unnamedCount === 1 ? qsTr("1 device nearby gives no name") : qsTr("%1 devices nearby give no name").arg(page.unnamedCount)
+                automaticCheck: false
+                checked: page.unnamedShown
+                onClicked: page.unnamedShown = !page.unnamedShown
             }
         }
 

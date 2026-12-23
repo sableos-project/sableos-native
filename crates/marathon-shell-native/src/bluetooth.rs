@@ -20,7 +20,7 @@ use zbus::{fdo, MatchRule, MessageStream};
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::ipc::{self, value, State};
-use crate::{io, log};
+use crate::{bluetooth_codecs, io, log};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -524,6 +524,42 @@ impl Bluetooth1 {
             obj.disconnect_device(&QString::from(&address));
         })
         .await
+    }
+
+    /// The codecs a connected device can play music with: `label`, and
+    /// whether it is the `current` one.
+    async fn codecs(
+        &self,
+        address: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<Vec<State>> {
+        ipc::admit(&h, "Bluetooth", &["system"]).await?;
+        let codecs = blocking::unblock(move || bluetooth_codecs::list(&address))
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        Ok(codecs
+            .into_iter()
+            .map(|c| {
+                State::from([
+                    ("label".to_owned(), value(c.label)),
+                    ("current".to_owned(), value(c.current)),
+                ])
+            })
+            .collect())
+    }
+
+    /// Plays to a connected device with the codec called `label`, now and
+    /// when it connects again.
+    async fn set_codec(
+        &self,
+        address: String,
+        label: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Bluetooth", &["system"]).await?;
+        blocking::unblock(move || bluetooth_codecs::choose(&address, &label))
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
     async fn pair_device(

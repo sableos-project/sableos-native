@@ -29,6 +29,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/music/tests/tst_musicapp.qml`, `tst_playlistpages.qml` | `sable: false`: they test Marathon's pages | Same | No | 2026-12-23 |
 | `apps/radio/manifest.json` | Named World Radio | It is the globe of online stations; FM is in Media | No | 2026-12-23 |
 | `crates/marathon-radiod/` | `recorder.rs` with `Record`, `StopRecording`, `DeleteRecording` and `recordingSince`; `PlayOnline`; US call signs from the RDS code | FM recordings; an online station that never turns into FM | Yes | 2026-12-23 |
+| `apps/settings/pages/BluetoothPage.qml`, `apps/settings/tests/tst_connectivity.qml` | Named devices first, by signal, the others behind a switch; Codec in a connected device's menu, with `BluetoothCodecPage.qml` and `BluetoothCodecs.js` | Readable pairing; a choice of sound quality | Yes | 2026-12-23 |
+| `crates/marathon-shell-native/src/bluetooth.rs`, `lib.rs` | `Codecs` and `SetCodec` on `Shell.Bluetooth1`, from `bluetooth_codecs.rs` | Same | Yes | 2026-12-23 |
 | `tests/ui/stubs/MarathonOS/Shell/` | `SableLook` stub with the look off, three SableOS types, `openSearch` on the `UIStore` stub, `weight` on the `GlyphIcon` stub | Marathon's UI suites keep testing Marathon's own shell | No (SableOS only) | 2026-12-23 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
