@@ -153,10 +153,17 @@ Rectangle {
 
     // The trackpad's selection: a row, -1 for none.
     property int selected: -1
+    onSelectedChanged: if (sableHub.item)
+        sableHub.item.pointed = selected
 
     // One step of the trackpad down the rows. The first only shows the
     // selection; a step right returns 1 for the page view to move on, else 0.
     function trackpadStep(dx, dy) {
+        if (sableHub.item) {
+            const past = sableHub.item.trackpadStep(dx, dy);
+            selected = sableHub.item.pointed;
+            return past;
+        }
         if (dx > 0)
             return dx;
         if (list.count === 0)
@@ -176,6 +183,10 @@ Rectangle {
     }
 
     function trackpadActivate() {
+        if (sableHub.item) {
+            sableHub.item.trackpadActivate();
+            return;
+        }
         const row = list.itemAtIndex(selected) as MHubRow;
         if (row === null) {
             trackpadStep(0, 0);
