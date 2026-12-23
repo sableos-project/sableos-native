@@ -14,6 +14,7 @@
     reason = "windowMapped: the window's facts, from the compositor"
 )]
 
+mod android_idle;
 mod dbus;
 pub(crate) use dbus::runner_name;
 mod keel;
@@ -550,6 +551,7 @@ impl cxx_qt::Initialize for Tasks {
         QT.set(self.qt_thread()).ok();
         crate::bus_proxy::remove_all();
         dbus::export(self.qt_thread());
+        android_idle::watch(self.qt_thread());
         crate::app_rules::export(self.qt_thread());
         keel::export(self.qt_thread());
         self.refill_later(std::time::Duration::from_secs(8));
