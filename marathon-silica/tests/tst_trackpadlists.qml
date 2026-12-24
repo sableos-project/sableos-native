@@ -297,6 +297,29 @@ TestCase {
         }
     }
 
+    Component {
+        id: plainPage
+        Page {}
+    }
+
+    Component {
+        id: keysApp
+        ApplicationWindow {
+            width: 540
+            height: 960
+            initialPage: Component {
+                Page {
+                    id: dial
+                    property alias steps: takes
+                    TrackpadSteps {
+                        id: takes
+                        active: dial.status === PageStatus.Active
+                    }
+                }
+            }
+        }
+    }
+
     function open(component) {
         const a = createTemporaryObject(component, testCase);
         tryVerify(() => a.pageStack.currentPage !== null);
@@ -549,5 +572,17 @@ TestCase {
         keyClick(Qt.Key_Down);
         compare(list.currentIndex, list.indexAt(10, list.contentY + 1));
         verify(list.currentItem.activeFocus);
+    }
+
+    // A page with no list takes the steps itself, until another covers it.
+    function test_aPageOfItsOwnKeysTakesTheSteps() {
+        const a = open(keysApp);
+        const first = a.pageStack.currentPage;
+        compare(TrackpadLists.current(), first.steps);
+        a.pageStack.push(plainPage, {}, PageStackAction.Immediate);
+        tryCompare(first, "status", PageStatus.Inactive);
+        verify(TrackpadLists.current() !== first.steps);
+        a.pageStack.pop(first, PageStackAction.Immediate);
+        tryVerify(() => TrackpadLists.current() === first.steps);
     }
 }

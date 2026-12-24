@@ -163,7 +163,9 @@ void GameView::keyPressEvent(QKeyEvent *event) {
     }
     const bool used =
         m_game && m_playing && sg_key(m_game, quint32(event->key()), true, event->isAutoRepeat());
-    event->setAccepted(used);
+    // A step of the trackpad that nothing takes would leave the app.
+    const bool arrow = event->key() >= Qt::Key_Left && event->key() <= Qt::Key_Down;
+    event->setAccepted(used || (m_playing && arrow));
     if (used)
         after();
 }

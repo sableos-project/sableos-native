@@ -31,9 +31,10 @@ FocusScope {
             at = Math.max(0, at - 1);
         else if (event.key === Qt.Key_Down)
             at = Math.min(items.length - 1, at + 1);
-        else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && items[at].length > 2)
-            page.turn(event.key === Qt.Key_Left ? -1 : 1);
-        else if (event.key === Qt.Key_P && kind === "pause")
+        else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+            if (items[at].length > 2)
+                page.turn(event.key === Qt.Key_Left ? -1 : 1);
+        } else if (event.key === Qt.Key_P && kind === "pause")
             page.play();
         else
             return;

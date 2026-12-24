@@ -34,6 +34,9 @@ Page {
     }
 
     // The keyboard (sable/CameraDeck.qml), and the last pictures'.
+    TrackpadSteps {
+        active: page.status === PageStatus.Active && page.captureModeActive && page._deck !== null
+    }
     readonly property Item _deck: captureView.captureOverlay ? captureView.captureOverlay.deck : null
     Keys.forwardTo: [sableKeys]
 

@@ -133,7 +133,7 @@ ApplicationWindow {
     cover: Component {
         CoverBackground {
             CoverPlaceholder {
-                text: root.playing ? root.playing.game.title : qsTr("Games")
+                text: qsTr("Games")
                 icon.source: "image://theme/icon-l-game"
             }
         }
