@@ -254,6 +254,7 @@ impl Calendar for Fake {
             end: from + 5400,
             all_day: false,
             location: None,
+            ..CalendarEvent::default()
         }])
     }
 }

@@ -1,13 +1,13 @@
 //! Synced `CalDAV` events in `dav-events.db`, kept per account, collection
 //! and resource, and served read-only as the Calendar app's event rows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection};
 use zbus::Variant as Value;
 
-use crate::accounts::Account;
+use crate::accounts::{Account, OFF};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -19,9 +19,10 @@ pub struct Event {
     pub start_ms: i64,
     pub end_ms: i64,
     pub all_day: bool,
-    /// `daily`, `weekly` or `monthly` when the `RRULE` is no more than that;
-    /// otherwise only the first occurrence shows.
-    pub recurring: String,
+    /// The `DTSTART`, `RRULE`, `RDATE` and `EXDATE` lines of one that repeats.
+    pub rule: String,
+    /// The start of the occurrence this one stands in for, if it does.
+    pub replaces_ms: Option<i64>,
 }
 
 /// A calendar resource, the unit a server adds, changes and deletes.
@@ -74,38 +75,62 @@ fn ical_ms(value: &str, date_only: bool, tzid: Option<&str>) -> Option<i64> {
     Some((unix - offset) * 1000)
 }
 
-/// The `daily`, `weekly` or `monthly` the Calendar app repeats on its own,
-/// when the rule says no more than that.
-fn simple_rule(rule: &str) -> Option<&'static str> {
-    let mut freq = None;
-    for part in rule.split(';').filter(|p| !p.is_empty()) {
-        let (key, value) = part.split_once('=')?;
-        match key.to_ascii_uppercase().as_str() {
-            "FREQ" => {
-                freq = match value.to_ascii_uppercase().as_str() {
-                    "DAILY" => Some("daily"),
-                    "WEEKLY" => Some("weekly"),
-                    "MONTHLY" => Some("monthly"),
-                    _ => return None,
-                };
-            }
-            "INTERVAL" if value == "1" => {}
-            "WKST" => {}
-            _ => return None,
-        }
+/// The days before today and after it that a repeating event is written out
+/// for, and that Google is asked for.
+pub const PAST: i64 = 60;
+pub const AHEAD: i64 = 400;
+const DAY_MS: i64 = 86_400_000;
+
+/// One of `rule`'s lines. A zone by a name of the server's own is taken for
+/// the phone's, as `ical_ms` does.
+fn rule_line(name: &str, value: &str, date_only: bool, tzid: Option<&str>) -> String {
+    if name == "RRULE" {
+        // An `UNTIL` that is a day is all of that day.
+        let parts: Vec<String> = value
+            .split(';')
+            .map(|part| match part.strip_prefix("UNTIL=") {
+                Some(day) if day.len() == 8 => format!("UNTIL={day}T235959Z"),
+                _ => part.to_owned(),
+            })
+            .collect();
+        return format!("RRULE:{}\n", parts.join(";"));
     }
-    freq
+    let zone = tzid
+        .filter(|id| id.parse::<chrono_tz::Tz>().is_ok())
+        .map_or_default(|id| format!(";TZID={id}"));
+    match (date_only, zone.is_empty()) {
+        // Midnight UTC, as an all-day event is kept.
+        (true, _) => {
+            let days: Vec<String> = value.split(',').map(|d| format!("{d}T000000Z")).collect();
+            format!("{name}:{}\n", days.join(","))
+        }
+        (false, true) => format!("{name}:{value}\n"),
+        (false, false) if value.ends_with('Z') => format!("{name}:{value}\n"),
+        (false, false) => format!("{name}{zone}:{value}\n"),
+    }
+}
+
+/// When a repeating event starts, from `from` to `to`.
+fn starts(rule: &str, from: i64, to: i64) -> Option<Vec<i64>> {
+    let at =
+        |ms| chrono::DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&rrule::Tz::UTC));
+    let set: rrule::RRuleSet = rule.trim_end().parse().ok()?;
+    let found = set.after(at(from)?).before(at(to)?).all(2000);
+    Some(
+        found
+            .dates
+            .iter()
+            .map(chrono::DateTime::timestamp_millis)
+            .collect(),
+    )
 }
 
 impl Event {
     /// `None` without a `UID` or a readable `DTSTART`.
     pub fn from_ical(event: &ical::parser::ical::component::IcalEvent) -> Option<Self> {
-        let mut e = Self {
-            recurring: "none".to_owned(),
-            ..Self::default()
-        };
-        let (mut start, mut end, mut rule) = (None, None, None);
-        let mut exceptions = false;
+        let mut e = Self::default();
+        let (mut start, mut end) = (None, None);
+        let (mut first, mut rule) = (String::new(), String::new());
         for p in &event.properties {
             let value = p.value.as_deref().unwrap_or_default().trim();
             let param = |name: &str| {
@@ -117,19 +142,25 @@ impl Event {
                     .map(String::as_str)
             };
             let date_only = param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"));
-            match p.name.to_ascii_uppercase().as_str() {
+            let name = p.name.to_ascii_uppercase();
+            match name.as_str() {
                 "UID" => value.clone_into(&mut e.uid),
-                "RECURRENCE-ID" => value.clone_into(&mut e.recurrence_id),
+                "RECURRENCE-ID" => {
+                    value.clone_into(&mut e.recurrence_id);
+                    e.replaces_ms = ical_ms(value, date_only, param("TZID"));
+                }
                 "SUMMARY" => value.clone_into(&mut e.summary),
                 "DESCRIPTION" => value.clone_into(&mut e.description),
                 "LOCATION" => value.clone_into(&mut e.location),
                 "DTSTART" => {
                     start = Some(ical_ms(value, date_only, param("TZID"))?);
                     e.all_day = date_only;
+                    first = rule_line("DTSTART", value, date_only, param("TZID"));
                 }
                 "DTEND" => end = ical_ms(value, date_only, param("TZID")),
-                "RRULE" => rule = Some(value.to_owned()),
-                "EXDATE" | "RDATE" => exceptions = true,
+                "RRULE" | "EXDATE" | "RDATE" => {
+                    rule += &rule_line(&name, value, date_only, param("TZID"));
+                }
                 _ => {}
             }
         }
@@ -137,16 +168,21 @@ impl Event {
         e.end_ms = end
             .filter(|end| *end >= e.start_ms)
             .unwrap_or(e.start_ms + if e.all_day { 86_400_000 } else { 0 });
-        if let Some(repeat) = rule.as_deref().and_then(simple_rule) {
-            if !exceptions && e.recurrence_id.is_empty() {
-                repeat.clone_into(&mut e.recurring);
-            }
+        if e.recurrence_id.is_empty() && rule.contains("RRULE:") {
+            e.rule = first + &rule;
         }
         (!e.uid.is_empty()).then_some(e)
     }
 
-    /// The row the Calendar app shows, its date and times in `zone`.
-    fn row(&self, account: &Account, collection: &str, zone: &tz::TimeZone) -> Value<'static> {
+    /// The row the Calendar app shows for the event as it starts at `start`,
+    /// its date and times in `zone`.
+    fn row(
+        &self,
+        account: &Account,
+        collection: &str,
+        zone: &tz::TimeZone,
+        start: i64,
+    ) -> Value<'static> {
         let at = |ms: i64| {
             let zone = if self.all_day {
                 tz::TimeZone::utc()
@@ -160,11 +196,15 @@ impl Event {
                 )
             })
         };
-        let (date, time) = at(self.start_ms);
-        let (end_date, end_time) = at(self.end_ms);
+        let (date, time) = at(start);
+        let (end_date, end_time) = at(start + self.end_ms - self.start_ms);
         let id = format!(
             "dav:{}",
-            serde_json::json!([account.id, collection, self.uid, self.recurrence_id])
+            if self.rule.is_empty() {
+                serde_json::json!([account.id, collection, self.uid, self.recurrence_id])
+            } else {
+                serde_json::json!([account.id, collection, self.uid, start])
+            }
         );
         Value::from(HashMap::from([
             ("id", Value::from(id)),
@@ -179,7 +219,10 @@ impl Event {
             ("endDate", Value::from(end_date)),
             ("endTime", Value::from(end_time)),
             ("allDay", Value::from(self.all_day)),
-            ("recurring", Value::from(self.recurring.clone())),
+            // Each occurrence is a row of its own.
+            ("recurring", Value::from("none")),
+            ("calendar", Value::from(account.calendar_name(collection))),
+            ("space", Value::from(account.space(collection).to_owned())),
             ("reminder", Value::from(-1i32)),
             ("readOnly", Value::from(true)),
         ]))
@@ -197,13 +240,14 @@ impl Events {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
              DROP TABLE IF EXISTS events;
-             CREATE TABLE IF NOT EXISTS calendar_events (account_id TEXT NOT NULL,
+             DROP TABLE IF EXISTS calendar_events;
+             CREATE TABLE IF NOT EXISTS synced_events (account_id TEXT NOT NULL,
                  collection TEXT NOT NULL, href TEXT NOT NULL, uid TEXT NOT NULL,
                  recurrence_id TEXT NOT NULL, summary TEXT NOT NULL, description TEXT NOT NULL,
                  location TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
-                 all_day INTEGER NOT NULL, recurring TEXT NOT NULL,
+                 all_day INTEGER NOT NULL, rule TEXT NOT NULL, replaces_ms INTEGER,
                  PRIMARY KEY (account_id, collection, href, uid, recurrence_id));
-             CREATE INDEX IF NOT EXISTS idx_calendar_events_start ON calendar_events(start_ms);",
+             CREATE INDEX IF NOT EXISTS idx_synced_events_start ON synced_events(start_ms);",
         )?;
         Ok(Self(db))
     }
@@ -218,13 +262,13 @@ impl Events {
         let tx = self.0.transaction()?;
         let drop_href = |href: &str| {
             tx.execute(
-                "DELETE FROM calendar_events WHERE account_id = ?1 AND collection = ?2 AND href = ?3",
+                "DELETE FROM synced_events WHERE account_id = ?1 AND collection = ?2 AND href = ?3",
                 params![account, collection, href],
             )
         };
         if change.full {
             let stored: Vec<String> = tx
-                .prepare("SELECT DISTINCT href FROM calendar_events WHERE account_id = ?1 AND collection = ?2")?
+                .prepare("SELECT DISTINCT href FROM synced_events WHERE account_id = ?1 AND collection = ?2")?
                 .query_map(params![account, collection], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             for href in stored.iter().filter(|h| !change.kept.contains(h)) {
@@ -241,8 +285,8 @@ impl Events {
         for resource in &change.resources {
             for e in &resource.events {
                 tx.execute(
-                    "INSERT OR REPLACE INTO calendar_events VALUES
-                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    "INSERT OR REPLACE INTO synced_events VALUES
+                     (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                     params![
                         account,
                         collection,
@@ -255,7 +299,8 @@ impl Events {
                         e.start_ms,
                         e.end_ms,
                         e.all_day,
-                        e.recurring
+                        e.rule,
+                        e.replaces_ms
                     ],
                 )?;
             }
@@ -266,18 +311,19 @@ impl Events {
     /// Drops a removed account's events.
     pub fn forget(&self, account: &str) -> rusqlite::Result<usize> {
         self.0.execute(
-            "DELETE FROM calendar_events WHERE account_id = ?1",
+            "DELETE FROM synced_events WHERE account_id = ?1",
             params![account],
         )
     }
 
-    /// The events of `accounts`' enabled calendars, by start.
-    pub fn list(&self, accounts: &[Account]) -> rusqlite::Result<Vec<Value<'static>>> {
+    /// The events of `accounts`' enabled calendars, those that repeat on each
+    /// of their days around `now`.
+    pub fn list(&self, accounts: &[Account], now: i64) -> rusqlite::Result<Vec<Value<'static>>> {
         let zone = tz::TimeZone::local().unwrap_or_else(|_| tz::TimeZone::utc());
         let mut query = self.0.prepare(
             "SELECT account_id, collection, uid, recurrence_id, summary, description, location,
-                 start_ms, end_ms, all_day, recurring
-             FROM calendar_events ORDER BY start_ms",
+                 start_ms, end_ms, all_day, rule, replaces_ms
+             FROM synced_events ORDER BY start_ms",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
@@ -292,21 +338,48 @@ impl Events {
                     start_ms: row.get(7)?,
                     end_ms: row.get(8)?,
                     all_day: row.get(9)?,
-                    recurring: row.get(10)?,
+                    rule: row.get(10)?,
+                    replaces_ms: row.get(11)?,
                 },
             ))
         })?;
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let replaced: HashSet<(&str, &str, &str, i64)> = rows
+            .iter()
+            .filter_map(|(id, collection, e)| {
+                Some((
+                    id.as_str(),
+                    collection.as_str(),
+                    e.uid.as_str(),
+                    e.replaces_ms?,
+                ))
+            })
+            .collect();
         let mut events = Vec::new();
-        for row in rows {
-            let (id, collection, event) = row?;
-            if let Some(account) = accounts
-                .iter()
-                .find(|a| a.enabled && a.id == id && a.collections_calendar.contains(&collection))
-            {
-                events.push(event.row(account, &collection, &zone));
+        for (id, collection, event) in &rows {
+            let Some(account) = accounts.iter().find(|a| {
+                a.enabled
+                    && a.id == *id
+                    && a.collections_calendar.contains(collection)
+                    && a.space(collection) != OFF
+            }) else {
+                continue;
+            };
+            let days = (now - PAST * DAY_MS, now + AHEAD * DAY_MS);
+            let starts = if event.rule.is_empty() {
+                None
+            } else {
+                starts(&event.rule, days.0, days.1)
+            };
+            // A rule that cannot be read shows its first day.
+            for start in starts.unwrap_or_else(|| vec![event.start_ms]) {
+                if !replaced.contains(&(id, collection, &event.uid, start)) {
+                    events.push((start, event.row(account, collection, &zone, start)));
+                }
             }
         }
-        Ok(events)
+        events.sort_by_key(|(start, _)| *start);
+        Ok(events.into_iter().map(|(_, row)| row).collect())
     }
 }
 
@@ -334,7 +407,6 @@ mod tests {
             uid: uid.to_owned(),
             start_ms,
             end_ms: start_ms,
-            recurring: "none".to_owned(),
             ..Event::default()
         }
     }
@@ -392,25 +464,82 @@ mod tests {
         assert_eq!(parse(&vevent("UID:x\r\n"))[0], None);
     }
 
-    #[test]
-    fn only_a_plain_rule_repeats() {
-        let repeat = |rule: &str| {
-            parse(&vevent(&format!(
-                "UID:r\r\nDTSTART:20261020T100000Z\r\n{rule}"
-            )))[0]
-                .as_ref()
-                .unwrap()
-                .recurring
-                .clone()
+    /// The days and times a calendar shows, seen from 24 October 2026.
+    fn shown(ics: &str) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Events::open(&dir.path().join("dav-events.db")).unwrap();
+        let change = Change {
+            resources: vec![Resource {
+                href: "/1.ics".to_owned(),
+                events: parse(ics).into_iter().flatten().collect(),
+            }],
+            full: true,
+            ..Change::default()
         };
-        assert_eq!(repeat("RRULE:FREQ=WEEKLY\r\n"), "weekly");
-        assert_eq!(repeat("RRULE:FREQ=DAILY;INTERVAL=1\r\n"), "daily");
-        assert_eq!(repeat("RRULE:FREQ=WEEKLY;COUNT=3\r\n"), "none");
-        assert_eq!(repeat("RRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n"), "none");
-        assert_eq!(repeat("RRULE:FREQ=YEARLY\r\n"), "none");
+        store.apply("a", "cal", &change).unwrap();
+        let rows = store
+            .list(&[account("a", "cal")], 1_792_800_000_000)
+            .unwrap();
+        rows.iter()
+            .map(|r| format!("{} {}", field(r, "date"), field(r, "title")))
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_is_shown_on_each_of_its_days() {
+        // Monday and Wednesday, as Google and Apple write every weekly event.
+        let days = shown(&vevent(
+            "UID:r\r\nSUMMARY:Gym\r\nDTSTART:20261019T100000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=5\r\nEXDATE:20261026T100000Z\r\n",
+        ));
         assert_eq!(
-            repeat("RRULE:FREQ=WEEKLY\r\nEXDATE:20261027T100000Z\r\n"),
-            "none"
+            days,
+            [
+                "2026-10-19 Gym",
+                "2026-10-21 Gym",
+                "2026-10-28 Gym",
+                "2026-11-02 Gym"
+            ]
+        );
+        let monthly = shown(&vevent(
+            "UID:m\r\nSUMMARY:Rent\r\nDTSTART;VALUE=DATE:20260901\r\nRRULE:FREQ=MONTHLY;UNTIL=20261201\r\n",
+        ));
+        assert_eq!(
+            monthly,
+            [
+                "2026-09-01 Rent",
+                "2026-10-01 Rent",
+                "2026-11-01 Rent",
+                "2026-12-01 Rent"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_keeps_its_hour_when_the_clocks_change() {
+        let e = parse(&vevent(
+            "UID:t\r\nDTSTART;TZID=America/New_York:20261026T090000\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n",
+        ));
+        let rule = &e[0].as_ref().unwrap().rule;
+        let from = 1_792_800_000_000;
+        // 13:00 UTC in October, 14:00 in November.
+        assert_eq!(
+            starts(rule, from, from + 30 * DAY_MS).unwrap(),
+            [1_793_019_600_000, 1_793_628_000_000]
+        );
+    }
+
+    #[test]
+    fn a_moved_occurrence_stands_in_for_its_own() {
+        let days = shown(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Standup\r\nDTSTART:20261020T100000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Late standup\r\nRECURRENCE-ID:20261021T100000Z\r\nDTSTART:20261021T150000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        assert_eq!(
+            days,
+            [
+                "2026-10-20 Standup",
+                "2026-10-21 Late standup",
+                "2026-10-22 Standup"
+            ]
         );
     }
 
@@ -425,7 +554,7 @@ mod tests {
         };
         let titles = |store: &Events| {
             store
-                .list(&accounts)
+                .list(&accounts, 1_792_490_400_000)
                 .unwrap()
                 .iter()
                 .map(|r| field(r, "id"))
@@ -499,16 +628,23 @@ mod tests {
             ..Change::default()
         };
         store.apply("a", "cal", &change).unwrap();
-        let rows = store.list(&[account("a", "cal")]).unwrap();
+        let rows = store.list(&[account("a", "cal")], 0).unwrap();
         assert_eq!(field(&rows[0], "title"), "Standup");
         assert_eq!(field(&rows[0], "source"), "caldav");
         assert_eq!(field(&rows[0], "readOnly"), "true");
         assert_eq!(field(&rows[0], "accountLabel"), "Work");
-        assert_eq!(store.list(&[account("a", "other")]).unwrap().len(), 0);
+        assert_eq!(field(&rows[0], "space"), "personal");
+        let mut marked = account("a", "cal");
+        marked.spaces.insert("cal".to_owned(), "work".to_owned());
+        let rows = store.list(std::slice::from_ref(&marked), 0).unwrap();
+        assert_eq!(field(&rows[0], "space"), "work");
+        marked.spaces.insert("cal".to_owned(), OFF.to_owned());
+        assert_eq!(store.list(&[marked], 0).unwrap().len(), 0);
+        assert_eq!(store.list(&[account("a", "other")], 0).unwrap().len(), 0);
         let disabled = Account {
             enabled: false,
             ..account("a", "cal")
         };
-        assert_eq!(store.list(&[disabled]).unwrap().len(), 0);
+        assert_eq!(store.list(&[disabled], 0).unwrap().len(), 0);
     }
 }

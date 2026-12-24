@@ -392,6 +392,65 @@ TestCase {
         compare(retry.displayName, "Work");
     }
 
+    function test_googleSignIn() {
+        const plain = open("accounts");
+        verify(!child(plain.page, "addGoogleItem").visible);
+        DavSync.googleReady = true;
+        const s = open("accounts");
+        child(s.page, "addGoogleItem").clicked();
+        compare(DavSync.calls, [["google"]]);
+        verify(child(s.page, "googleState").visible);
+        // The same item gives up.
+        child(s.page, "addGoogleItem").clicked();
+        compare(DavSync.calls[1], ["cancel"]);
+        verify(!s.page.browsing);
+        verify(!child(s.page, "googleState").visible);
+        child(s.page, "addGoogleItem").clicked();
+        DavSync.signInFailed("blocked");
+        verify(child(s.page, "googleState").text.indexOf("administrator") > 0);
+        child(s.page, "addGoogleItem").clicked();
+        DavSync.accountDiscovered("g1");
+        verify(!s.page.browsing);
+        verify(!child(s.page, "googleState").visible);
+        // iCloud only wants its address filled in.
+        child(s.page, "addICloudItem").clicked();
+        const dialog = pushed(s.app, s.page);
+        compare(dialog.baseUrl, "https://caldav.icloud.com");
+    }
+
+    function test_calendarsArePersonalOrWork() {
+        DavSync.accounts = [
+            {
+                id: "g1",
+                displayName: "pat@example.com",
+                username: "pat@example.com",
+                baseUrl: "https://calendar.google.com",
+                authKind: "google",
+                calendars: [
+                    {
+                        id: "one",
+                        name: "Team",
+                        space: "personal"
+                    },
+                    {
+                        id: "two",
+                        name: "Holidays",
+                        space: "off"
+                    }
+                ]
+            }
+        ];
+        const s = open("accounts");
+        child(s.page, "account-g1").clicked(null);
+        const calendars = pushed(s.app, s.page);
+        const team = child(calendars, "calendar-0");
+        compare(team.label, "Team");
+        compare(team.currentIndex, 0);
+        compare(child(calendars, "calendar-1").currentIndex, 2);
+        DavSync.setSpace("g1", "one", "work");
+        tryCompare(child(calendars, "calendar-0"), "currentIndex", 1);
+    }
+
     function test_removeAccount() {
         DavSync.accounts = [
             {

@@ -112,6 +112,24 @@ impl Settings {
     }
 }
 
+struct Synced;
+
+#[zbus::interface(name = "org.marathonos.Shell.CalendarEvents1")]
+impl Synced {
+    #[zbus(name = "ListEvents")]
+    fn list_events(&self) -> Vec<OwnedValue> {
+        vec![map(&[
+            ("title", Value::from("Review")),
+            ("date", Value::from("2026-10-05")),
+            ("time", Value::from("08:00")),
+            ("endDate", Value::from("2026-10-05")),
+            ("endTime", Value::from("09:00")),
+            ("allDay", Value::from(false)),
+            ("space", Value::from("work")),
+        ])]
+    }
+}
+
 struct Contacts;
 
 #[zbus::interface(name = "org.marathonos.Shell.Contacts1")]
@@ -186,6 +204,9 @@ async fn the_shells_services_back_the_adapters() {
     o.at("/org/marathonos/Shell/Settings", Settings)
         .await
         .unwrap();
+    o.at("/org/marathonos/Shell/CalendarEvents", Synced)
+        .await
+        .unwrap();
     o.at("/org/marathonos/Shell/Contacts", Contacts)
         .await
         .unwrap();
@@ -221,9 +242,11 @@ async fn the_shells_services_back_the_adapters() {
     let ev = cal
         .events(1_790_966_550, 1_790_966_550 + 8 * 86_400, 10)
         .unwrap();
-    assert_eq!(ev.len(), 1);
-    assert_eq!(ev[0].title, "Dentist");
-    assert_eq!(ev[0].end - ev[0].start, 1800);
+    // The typed event and the synced one, by time.
+    assert_eq!(ev.len(), 2);
+    assert_eq!((ev[0].title.as_str(), ev[0].work), ("Review", true));
+    assert_eq!((ev[1].title.as_str(), ev[1].work), ("Dentist", false));
+    assert_eq!(ev[1].end - ev[1].start, 1800);
 
     let contacts = ShellContacts::new(client.clone());
     assert_eq!(contacts.names(), ["Anna Virtanen"]);

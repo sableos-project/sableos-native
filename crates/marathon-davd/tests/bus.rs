@@ -153,3 +153,41 @@ fn synced_events_refuse_callers_without_calendar() {
             if matches!(error.as_ref(), zbus::fdo::Error::AccessDenied(_))));
     });
 }
+
+#[test]
+fn google_is_offered_when_the_build_can_and_a_space_is_one_of_three() {
+    let Some(mut bus) = PrivateBus::start() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    async_io::block_on(async {
+        let _shell = bus.shell(&[]).await.unwrap();
+        bus.run(env!("CARGO_BIN_EXE_marathon-davd"), home.path(), BUS)
+            .await
+            .unwrap();
+        let app = bus.connect().await.unwrap();
+        let state: HashMap<String, OwnedValue> = call(&app, "Dav", "GetState", &()).await.unwrap();
+        assert!(!bool::try_from(&state["googleReady"]).unwrap());
+
+        // Nothing listens at the address: the account is there all the same.
+        let id: String = call(
+            &app,
+            "Dav",
+            "AddAccount",
+            &("Home", "http://127.0.0.1:1", "pat", "pw", "basic"),
+        )
+        .await
+        .unwrap();
+        call::<()>(&app, "Dav", "SetSpace", &(id.as_str(), "cal", "work"))
+            .await
+            .unwrap();
+        let wrong = call::<()>(&app, "Dav", "SetSpace", &(id.as_str(), "cal", "play")).await;
+        assert!(wrong.is_err());
+        let saved = std::fs::read_to_string(
+            home.path()
+                .join("data/Marathon OS/Marathon Shell/marathon/dav-accounts.json"),
+        )
+        .unwrap();
+        assert!(saved.contains("\"cal\": \"work\""), "{saved}");
+    });
+}

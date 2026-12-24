@@ -93,6 +93,7 @@ DelegateChooser {
             required property string payload
             readonly property var c: JSON.parse(payload)
             range: c.range
+            part: c.part || ""
             events: c.events
         }
     }

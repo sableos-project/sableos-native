@@ -183,6 +183,8 @@ pub enum Card {
     Agenda {
         text: String,
         range: String,
+        /// Of the day: morning, afternoon, evening.
+        part: Option<String>,
         events: Vec<crate::adapters::CalendarEvent>,
     },
     /// What Pilot remembers: `action` is "remembered", "forgotten",
@@ -441,6 +443,7 @@ pub fn typed_card(
         "calendar.query" => Some(Card::Agenda {
             text: out.summary.clone(),
             range: s(args, "range").unwrap_or_else(|| "today".into()),
+            part: s(args, "part"),
             events: serde_json::from_value(out.data.get("events")?.clone()).ok()?,
         }),
         _ => None,
@@ -2445,6 +2448,14 @@ impl Pipeline {
                 }
             }
         }
+        // So is the person's day: no event goes to a model.
+        if let Some(slots) = intents::asks_agenda(text) {
+            return mk(
+                "handler",
+                self.run_slots(turn, "calendar_query", slots, "handler")
+                    .await,
+            );
+        }
         // What Pilot remembers is the phone's business: handled here, with
         // no model, online or not.
         if let Some(cmd) = intents::memory_command(text) {
@@ -3082,9 +3093,9 @@ impl Pipeline {
                 ),
             },
             Slots::Media(a) => ("media.control", json!({"action": a.as_str()})),
-            Slots::CalendarQuery(r) => (
+            Slots::CalendarQuery(r, part) => (
                 "calendar.query",
-                json!({"range": match r {
+                json!({"part": part.map(intents::DayPart::as_str), "range": match r {
                     intents::DayRange::Today => "today",
                     intents::DayRange::Tomorrow => "tomorrow",
                     intents::DayRange::Week => "week",

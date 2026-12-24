@@ -113,6 +113,68 @@ pub enum DayRange {
     Weekday(u32),
 }
 
+/// The part of a day a calendar question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum DayPart {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+impl DayPart {
+    pub fn named_in(text: &str) -> Option<Self> {
+        let lower = text.to_lowercase();
+        [
+            ("morning", Self::Morning),
+            ("afternoon", Self::Afternoon),
+            ("evening", Self::Evening),
+            ("tonight", Self::Evening),
+        ]
+        .into_iter()
+        .find_map(|(word, part)| lower.contains(word).then_some(part))
+    }
+
+    /// Its hours, the end not included.
+    pub fn hours(self) -> (u32, u32) {
+        match self {
+            Self::Morning => (0, 12),
+            Self::Afternoon => (12, 17),
+            Self::Evening => (17, 24),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Morning => "morning",
+            Self::Afternoon => "afternoon",
+            Self::Evening => "evening",
+        }
+    }
+}
+
+/// A question about the day that names no calendar: "how does my evening
+/// look?", "am I free tomorrow?", "what have I got on this afternoon?".
+pub fn asks_agenda(text: &str) -> Option<Slots> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let asks = re(
+        &RE,
+        r"(?ix)^\s*(?:
+            (?:how\s+does|how's|how\s+is)\s+my\s+(?:day|morning|afternoon|evening|night|week|schedule|
+                monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b
+            | am\s+i\s+(?:free|busy)\b
+            | (?:do\s+i\s+have|have\s+i\s+got)\s+(?:any(?:thing)?|a|plans)\b.*\b(?:today|tonight|
+                tomorrow|morning|afternoon|evening|week|monday|tuesday|wednesday|thursday|friday|
+                saturday|sunday)\b
+            | what(?:'s|\s+is)\s+my\s+(?:schedule|agenda|day)\b
+            | what(?:\s+do\s+i\s+have|\s+have\s+i\s+got)\b.*\b(?:today|tonight|tomorrow|morning|
+                afternoon|evening|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b
+        )[^?.!]*[?.!]*\s*$",
+    )
+    .is_match(text);
+    // One question, not the start of a longer request.
+    (asks && text.chars().count() <= 80).then(|| parse_calendar_query(text))
+}
+
 /// The days of the week, from Sunday (0), as the calendar names them.
 pub const WEEKDAYS: [&str; 7] = [
     "sunday",
@@ -140,7 +202,7 @@ pub enum Slots {
         when: When,
     },
     Media(MediaAction),
-    CalendarQuery(DayRange),
+    CalendarQuery(DayRange, Option<DayPart>),
     Cancel,
 }
 
@@ -575,7 +637,7 @@ pub fn parse_calendar_query(text: &str) -> Slots {
     } else {
         DayRange::Today
     };
-    Slots::CalendarQuery(range)
+    Slots::CalendarQuery(range, DayPart::named_in(text))
 }
 
 /// Slots for a Jev-chosen intent.
@@ -1094,7 +1156,10 @@ mod tests {
         );
         assert_eq!(
             local_intent("what's on my calendar tomorrow"),
-            Some(("calendar_query", Slots::CalendarQuery(DayRange::Tomorrow)))
+            Some((
+                "calendar_query",
+                Slots::CalendarQuery(DayRange::Tomorrow, None)
+            ))
         );
         assert_eq!(local_intent("never mind"), Some(("cancel", Slots::Cancel)));
         assert_eq!(local_intent("why is the sky blue"), None);
@@ -1252,7 +1317,7 @@ mod tests {
     #[test]
     fn calendar_questions_name_a_day() {
         let day = |t: &str| match parse_calendar_query(t) {
-            Slots::CalendarQuery(r) => r,
+            Slots::CalendarQuery(r, _) => r,
             other => panic!("{other:?}"),
         };
         assert_eq!(day("Do I have anything on Monday?"), DayRange::Weekday(1));
@@ -1264,9 +1329,50 @@ mod tests {
     }
 
     #[test]
+    fn questions_about_the_day_need_no_calendar_named() {
+        for (text, range, part) in [
+            (
+                "How does my evening look?",
+                DayRange::Today,
+                Some(DayPart::Evening),
+            ),
+            (
+                "am I free tomorrow afternoon",
+                DayRange::Tomorrow,
+                Some(DayPart::Afternoon),
+            ),
+            (
+                "Do I have any meetings on Monday?",
+                DayRange::Weekday(1),
+                None,
+            ),
+            (
+                "what have I got on tonight?",
+                DayRange::Today,
+                Some(DayPart::Evening),
+            ),
+            ("What's my schedule for tomorrow?", DayRange::Tomorrow, None),
+        ] {
+            assert_eq!(
+                asks_agenda(text),
+                Some(Slots::CalendarQuery(range, part)),
+                "{text}"
+            );
+        }
+        for other in [
+            "How does my car's evening mode work?",
+            "do I have a fever today or is it a cold? What should I take",
+            "What is my name?",
+            "Write a poem about my day",
+        ] {
+            assert_eq!(asks_agenda(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn calendar_follow_ups() {
         let range = |t| match calendar_follow_up(t) {
-            Some(Slots::CalendarQuery(r)) => Some(r),
+            Some(Slots::CalendarQuery(r, _)) => Some(r),
             _ => None,
         };
         assert_eq!(range("And tomorrow?"), Some(DayRange::Tomorrow));
