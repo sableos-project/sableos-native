@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use reef_backend::catalogue::Catalogue;
+use reef_backend::catalogue::{Catalogue, Install};
 use reef_backend::claim_codes::{PendingClaim, PendingClaims};
 use reef_backend::licences::{LicenceStore, EMBEDDED_KEYS};
 use reef_licence::{KeySet, Policy};
