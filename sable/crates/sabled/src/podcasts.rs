@@ -72,6 +72,8 @@ struct Show {
     fault: String,
     /// An audiobook.
     book: bool,
+    /// When it was last heard, in seconds since the epoch.
+    used: i64,
     /// The newest first; an audiobook's in order.
     episodes: Vec<Episode>,
 }
@@ -90,6 +92,9 @@ struct Listed<'a> {
     new: usize,
     all: usize,
     latest: i64,
+    used: i64,
+    /// How much of it is heard, from 0 to 1.
+    part: f64,
 }
 
 #[derive(Serialize)]
@@ -186,6 +191,7 @@ fn read(feed: &str) -> Result<Show, Fault> {
         art: art(channel),
         about: words(&web::said(channel, "description")),
         checked: Timestamp::now().as_second(),
+        used: 0,
         fault: String::new(),
         book: false,
         episodes,
@@ -193,6 +199,38 @@ fn read(feed: &str) -> Result<Show, Fault> {
 }
 
 impl Show {
+    /// How much of it is heard. Chapters whose length is not known count as
+    /// the others do.
+    fn part(&self) -> f64 {
+        let known: Vec<_> = self.episodes.iter().filter(|e| e.length > 0).collect();
+        let usual = known
+            .iter()
+            .map(|e| f64::from(e.length))
+            .sum::<f64>()
+            .max(1.0)
+            / f64::from(u32::try_from(known.len()).unwrap_or(1).max(1));
+        let long = |e: &Episode| {
+            if e.length > 0 {
+                f64::from(e.length)
+            } else {
+                usual
+            }
+        };
+        let heard = |e: &Episode| {
+            if e.heard {
+                long(e)
+            } else {
+                f64::from(e.place).min(long(e))
+            }
+        };
+        let whole: f64 = self.episodes.iter().map(long).sum();
+        if whole > 0.0 {
+            self.episodes.iter().map(heard).sum::<f64>() / whole
+        } else {
+            0.0
+        }
+    }
+
     /// What a feed says now, with what the owner did with its episodes. Of a
     /// show followed just now only the newest episode counts as new.
     fn update(&mut self, mut now: Self) {
@@ -218,6 +256,7 @@ impl Show {
             .cloned()
             .collect();
         now.episodes.extend(gone);
+        now.used = self.used;
         *self = now;
     }
 
@@ -661,6 +700,8 @@ impl Podcasts {
                     new: show.episodes.iter().filter(|e| !e.heard).count(),
                     all: show.episodes.len(),
                     latest: show.episodes.first().map_or(0, |e| e.date),
+                    used: show.used,
+                    part: show.part(),
                 })
                 .collect();
             listed.sort_by_key(|l| std::cmp::Reverse(l.latest));
@@ -926,7 +967,9 @@ impl Podcasts {
         heard: bool,
     ) -> fdo::Result<()> {
         self.change(move |shows| {
-            let episode = show(shows, &feed)?.episode(&id).ok_or("no such episode")?;
+            let show = show(shows, &feed)?;
+            show.used = Timestamp::now().as_second();
+            let episode = show.episode(&id).ok_or("no such episode")?;
             (episode.place, episode.heard) = (place, heard);
             if length > 0 {
                 episode.length = length;
@@ -1020,6 +1063,29 @@ mod tests {
         });
         assert_eq!(show.episodes.len(), 1);
         assert_eq!(show.episodes[0].id, "a1");
+    }
+
+    #[test]
+    fn how_much_of_a_book_is_heard() {
+        let of = |length, place, heard| Episode {
+            length,
+            place,
+            heard,
+            ..Episode::default()
+        };
+        let part = |episodes| {
+            let share = Show {
+                episodes,
+                ..Show::default()
+            }
+            .part();
+            (share * 100.0).round()
+        };
+        assert_eq!(part(vec![]), 0.0);
+        assert_eq!(part(vec![of(100, 0, true), of(300, 100, false)]), 50.0);
+        // The second is as long as the first, as far as is known.
+        assert_eq!(part(vec![of(100, 0, true), of(0, 0, false)]), 50.0);
+        assert_eq!(part(vec![of(0, 0, true), of(0, 0, true)]), 100.0);
     }
 
     #[test]

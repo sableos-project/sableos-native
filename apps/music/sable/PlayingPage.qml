@@ -33,7 +33,23 @@ SablePage {
         case "repeat":
             return player.cycleRepeat();
         case "speed":
-            return center.podcasts.stepSpeed(center.podcasts.speed >= 2 ? -5 : 1);
+            return center.podcasts.pickSpeed(menu, track.podcast.feed);
+        case "menu":
+            return menu.show(track ? track.title : qsTr("Now playing"), (podcast ? center.podcasts.menuItems(menu, track.podcast.feed) : [
+                    {
+                        icon: "moon",
+                        name: qsTr("Sleep timer"),
+                        key: "T",
+                        act: () => center.podcasts.pickSleep(menu)
+                    }
+                ]).concat([
+                {
+                    icon: "equalizer",
+                    name: qsTr("Sound"),
+                    key: "E",
+                    act: () => act("sound")
+                }
+            ]));
         case "sound":
             center.sound.reload();
             return pageStack.push(Qt.resolvedUrl("SoundPage.qml"), {
@@ -55,7 +71,10 @@ SablePage {
             return true;
         case Qt.Key_Left:
         case Qt.Key_Right:
-            skip(event.key === Qt.Key_Right ? 10 : -10);
+            if (podcast)
+                center.podcasts.step(event.key === Qt.Key_Right);
+            else
+                skip(event.key === Qt.Key_Right ? 10 : -10);
             return true;
         case Qt.Key_N:
         case Qt.Key_K:
@@ -76,8 +95,13 @@ SablePage {
                 center.star("song", track);
             return true;
         case Qt.Key_E:
-        case Qt.Key_Menu:
             act("sound");
+            return true;
+        case Qt.Key_T:
+            center.podcasts.pickSleep(menu);
+            return true;
+        case Qt.Key_Menu:
+            act("menu");
             return true;
         }
         return false;
@@ -89,6 +113,7 @@ SablePage {
         width: parent.width
         u: page.u
         title: qsTr("Now playing")
+        note: page.center.podcasts.sleepAt > 0 ? qsTr("Stops in %1 min").arg(page.center.podcasts.sleepLeft) : page.center.podcasts.sleepAtEnd ? qsTr("Stops when this is over") : ""
         icon: page.center.sound.kind
         iconName: qsTr("Sound")
         onIconClicked: page.act("sound")
@@ -234,7 +259,7 @@ SablePage {
         }
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
-        text: page.book ? qsTr("Space pause · N/P chapter · Left/Right 10 s · S speed · E sound") : page.podcast ? qsTr("Space pause · Left/Right 10 s · S speed · E sound") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
+        text: page.book ? qsTr("Space pause · N/P chapter · Left/Right skip · S speed · T sleep timer") : page.podcast ? qsTr("Space pause · Left/Right skip · S speed · T sleep timer") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * page.u
@@ -260,7 +285,7 @@ SablePage {
             {
                 id: "previous",
                 icon: "previous",
-                name: page.podcast ? qsTr("Back 15") : qsTr("Previous")
+                name: page.podcast ? page.center.podcasts.backName : qsTr("Previous")
             },
             {
                 id: "toggle",
@@ -271,7 +296,7 @@ SablePage {
             {
                 id: "next",
                 icon: "next",
-                name: page.podcast ? qsTr("On 30") : qsTr("Next")
+                name: page.podcast ? page.center.podcasts.onwardName : qsTr("Next")
             },
             page.podcast ? {
                 id: "sound",

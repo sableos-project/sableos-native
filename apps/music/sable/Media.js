@@ -138,3 +138,24 @@ function freePreset(presets) {
     }
     return 0;
 }
+
+// Audiobooks in `order`: "heard" has those begun first, the last heard at
+// the top, then those not begun and the finished ones, each by title.
+function shelf(books, order) {
+    const text = (a, b) => a.name.localeCompare(b.name);
+    const over = b => b.new === 0;
+    const begun = b => !over(b) && b.part > 0;
+    const last = (a, b) => (b.used || 0) - (a.used || 0) || text(a, b);
+    switch (order) {
+    case "begun":
+        return books.filter(begun).sort(last);
+    case "finished":
+        return books.filter(over).sort(last);
+    case "title":
+        return books.slice().sort(text);
+    case "author":
+        // Those without one at the end.
+        return books.slice().sort((a, b) => (a.author === "") - (b.author === "") || a.author.localeCompare(b.author) || text(a, b));
+    }
+    return books.filter(begun).sort(last).concat(books.filter(b => !begun(b) && !over(b)).sort(text), books.filter(over).sort(last));
+}
