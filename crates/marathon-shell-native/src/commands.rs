@@ -1,4 +1,4 @@
-//! SableOS: Command, what the search sheet makes of its own prefixes and
+//! `SableOS`: Command, what the search sheet makes of its own prefixes and
 //! words: `-buy milk` is a task, `call ana` a call. Nothing is sent or saved
 //! from here: the app opens with the text filled in.
 
@@ -506,7 +506,7 @@ mod tests {
             "dentist friday",
         );
         assert_eq!(typed("-buy milk", &[]).only, Some(Only::Commands));
-        assert!(typed("-", &[]).commands.is_empty());
+        assert_eq!(typed("-", &[]).commands, []);
     }
 
     #[test]
@@ -564,7 +564,7 @@ mod tests {
             "+442079460000",
         );
         has("911", "phone", "/call", "number", "911");
-        assert!(typed("2048", &[]).commands.is_empty());
+        assert_eq!(typed("2048", &[]).commands, []);
     }
 
     #[test]
@@ -617,7 +617,7 @@ mod tests {
     fn a_name_alone_offers_the_person_beside_the_apps() {
         let got = typed("lima", &people());
         assert_eq!((got.only, got.commands.len()), (None, 3));
-        assert!(typed("li", &people()).commands.is_empty());
+        assert_eq!(typed("li", &people()).commands, []);
     }
 
     #[test]

@@ -50,7 +50,7 @@ struct Known {
     emails: Vec<String>,
 }
 
-/// SableOS: the address book as Command searches it.
+/// `SableOS`: the address book as Command searches it.
 static PEOPLE: std::sync::Mutex<Vec<crate::commands::Person>> = std::sync::Mutex::new(Vec::new());
 
 pub(crate) fn people() -> Vec<crate::commands::Person> {

@@ -1,4 +1,4 @@
-//! SableOS's app compatibility: how large an Android app draws, for one that
+//! `SableOS`'s app compatibility: how large an Android app draws, for one that
 //! does not fit a small square screen. Android has one density for its whole
 //! display, so an app's size is put on while it is in front, over the phone's
 //! interface size, which `deckard-bridge` writes to the same file.
@@ -110,7 +110,7 @@ mod tests {
     fn the_shortcut_goes_through_every_size() {
         let mut seen = vec![100];
         while seen.len() < SIZES.len() {
-            seen.push(next(*seen.last().unwrap()));
+            seen.push(next(seen[seen.len() - 1]));
         }
         assert_eq!(seen, SIZES);
         assert_eq!(next(115), 100);
