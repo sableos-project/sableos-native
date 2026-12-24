@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import Sailfish.Silica 1.0
+import Marathon.Platform 1.0
 import ".."
 import "../Reading.js" as Reading
 
@@ -468,6 +469,12 @@ TestCase {
         compare(app.audiobooks.chosen, ["/home/user/Comics"]);
         compare(app.service.chosen, []);
         picture(app, "reader-add-audiobooks");
+    }
+
+    function test_listenOpensTheAudiobooksInMedia() {
+        const app = makeApp();
+        app.pageStack.currentPage.pick("listen");
+        compare(Navigation.opened, [["music", "/books", "{}"]]);
     }
 
     function test_aBookOfOnesOwnIsNotTakenAgain() {
