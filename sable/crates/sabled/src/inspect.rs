@@ -333,17 +333,6 @@ mod tests {
         assert_eq!(listed(list, "org"), None);
     }
 
-    /// `LOOK_APK=file cargo test -- --ignored --nocapture`: what is read
-    /// from a real app.
-    #[test]
-    #[ignore = "needs an app"]
-    fn reads_a_real_app() -> Result<(), Fault> {
-        let apk = apk::read(&[std::env::var("LOOK_APK")?])?;
-        assert!(apk.signer.is_some(), "{apk:#?}");
-        marathon_rt::log::warn("apk", format_args!("{apk:#?}"));
-        Ok(())
-    }
-
     #[test]
     fn reads_androids_record() {
         let dump = "Packages:\n  Package [org.a] (1f):\n    versionCode=12 minSdk=24 targetSdk=34\n    \
