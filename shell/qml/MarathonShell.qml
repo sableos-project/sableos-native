@@ -361,6 +361,10 @@ Item {
             systemMenu.close();
             UIStore.toggleSearch();
             break;
+        case "assistant":
+            systemMenu.close();
+            shell.runAssistAction("pilot");
+            return;
         case "privacyscreen":
             privacyScreen.on = !privacyScreen.on;
             break;
@@ -1981,6 +1985,9 @@ Item {
         appOpen: UIStore.appWindowOpen
         onChosen: id => {
             switch (id) {
+            case "assistant":
+                shell.runAssistAction("pilot");
+                break;
             case "menu":
                 Tasks.handleSystemMenu();
                 break;

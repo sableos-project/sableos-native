@@ -242,6 +242,7 @@ class TestSymControl : public QObject {
         key(QEvent::KeyPress, kAlt);
         key(QEvent::KeyPress, kShift);
         tap(kP);
+        tap(kC);
         key(QEvent::KeyRelease, kShift);
         tap(kMenu);
         key(QEvent::KeyRelease, kAlt);
@@ -249,7 +250,7 @@ class TestSymControl : public QObject {
         QTRY_COMPARE(fieldText(), QStringLiteral("ww"));
         QCOMPARE(asked,
                  QStringList({QStringLiteral("command"), QStringLiteral("privacyscreen"),
-                              QStringLiteral("systemmenu")}));
+                              QStringLiteral("assistant"), QStringLiteral("systemmenu")}));
         // Tapped or locked, Alt types: a space is a space.
         tap(kAlt);
         tap(kAlt);
@@ -258,7 +259,7 @@ class TestSymControl : public QObject {
         tap(kE);
         tap(kAlt);
         QTRY_COMPARE(fieldText(), QStringLiteral("ww1 2"));
-        QCOMPARE(asked.size(), 3);
+        QCOMPARE(asked.size(), 4);
         m_compositor->altShortcuts.requested = nullptr;
     }
 

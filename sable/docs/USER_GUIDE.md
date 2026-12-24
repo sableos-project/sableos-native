@@ -67,7 +67,8 @@ The trackpad's speed is in Settings > Trackpad.
 | Hold Alt and press | What it does |
 | --- | --- |
 | Space | Search and commands, from any app. On the lock screen, the emergency dialler |
-| The BlackBerry key | The phone's menu: Hub, the app's menu, close or switch app, quick settings, privacy screen, incognito, lock |
+| Shift and C | Cosgrove, over the app in front |
+| The BlackBerry key | The phone's menu: Hub, Cosgrove, the app's menu, close or switch app, quick settings, privacy screen, incognito, lock |
 | Shift and R | The next size for the Android app in front |
 | Shift and P | Privacy screen: all but one band goes dark. Drag the band by its grip |
 | Shift and I | Incognito typing: no word is learnt and nothing copied is kept, until you press it again |
@@ -365,6 +366,10 @@ is paused.
 and sends it only after your yes. "Last message from Anna" and "What did Anna
 say about Friday?" look through Messages. He does not read or send WhatsApp, Signal or
 Telegram messages.
+
+**From any app.** Hold Alt and Shift and press **C**, or choose *Ask Cosgrove* in the
+phone's menu (Alt and the BlackBerry key). He opens over the app and can see what
+it shows, so "Summarise this" works. Back closes him.
 
 **Hold Space to talk.** Hold it, speak, let go. The microphone is open only while
 it is held, and the speech becomes text on the phone. The first time, he asks to
