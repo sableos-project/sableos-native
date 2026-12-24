@@ -11,7 +11,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cxx_qt_lib::{QString, QVariant};
 
-use crate::{clock, io, log, settings};
+use crate::{clock, device, io, log, settings};
 
 /// What an unread notification lights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,16 +58,7 @@ const NO_RED: &str = "green,cyan,blue";
 /// Phones whose red status LED never lights, by their device tree.
 const WITHOUT_RED: [&str; 1] = ["zinwa,q25"];
 
-static HAS_RED: LazyLock<bool> = LazyLock::new(|| {
-    std::fs::read("/proc/device-tree/compatible").map_or(true, |names| has_red(&names))
-});
-
-/// `compatible`: names, each ended by a NUL.
-fn has_red(compatible: &[u8]) -> bool {
-    !compatible
-        .split(|b| *b == 0)
-        .any(|name| WITHOUT_RED.iter().any(|w| w.as_bytes() == name))
-}
+static HAS_RED: LazyLock<bool> = LazyLock::new(|| !device::is_one_of(&WITHOUT_RED));
 
 /// Three LEDs that are only on or off still make each of these.
 fn colour(name: &str) -> Option<Colour> {
@@ -351,7 +342,7 @@ pub fn battery(charging: bool, low: bool) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{colour, colours, find, has_red, Battery, Kind, Led, Show, State};
+    use super::{colour, colours, device, find, Battery, Kind, Led, Show, State, WITHOUT_RED};
 
     fn write(led: &Led, show: Show) -> std::io::Result<()> {
         super::write(led, show, State::new(0).colour(show))
@@ -499,8 +490,11 @@ mod tests {
 
     #[test]
     fn a_phone_without_red_shows_cyan_for_the_battery() {
-        assert!(!has_red(b"zinwa,q25\0mediatek,mt8781\0"));
-        assert!(has_red(b"jolla,jp2601\0mediatek,mt6858\0"));
+        assert!(device::named(b"zinwa,q25\0mediatek,mt8781\0", &WITHOUT_RED));
+        assert!(!device::named(
+            b"jolla,jp2601\0mediatek,mt6858\0",
+            &WITHOUT_RED
+        ));
         let mut s = State::new(0);
         s.colours = colours(false, |key| (key == "led/call").then(|| "purple".into()));
         assert_eq!(s.colour(Show::Call), [0, 0, 255], "purple needs red");

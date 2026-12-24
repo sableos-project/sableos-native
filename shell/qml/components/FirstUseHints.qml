@@ -12,7 +12,8 @@ Item {
     property bool homePending: false
     property var pendingCounter: null
     readonly property bool appLike: UIStore.appWindowOpen || UIStore.settingsOpen
-    readonly property bool ready: SettingsManagerCpp.firstRunComplete && !SessionStore.isLocked && Display.screenOn
+    // They teach the navigation bar.
+    readonly property bool ready: Constants.navBarShown !== false && SettingsManagerCpp.firstRunComplete && !SessionStore.isLocked && Display.screenOn
     readonly property string text: backLabel.visible ? backLabel.text : homeLabel.text
     readonly property bool showing: backLabel.visible || homeLabel.visible
 

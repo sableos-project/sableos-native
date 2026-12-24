@@ -198,7 +198,11 @@ impl Values {
     }
 
     pub fn navigation_keys(&self) -> bool {
-        self.flag("MARATHON_NAVIGATION_KEYS", "NAVIGATION_KEYS", false)
+        self.flag(
+            "MARATHON_NAVIGATION_KEYS",
+            "NAVIGATION_KEYS",
+            is_one_of(&KEYS_NAVIGATE),
+        )
     }
 
     /// The vibrator's strength in percent of full; 0 is no vibrator.
@@ -229,6 +233,22 @@ impl Values {
             self.number("MARATHON_APP_HEIGHT", "RUNNER_HEIGHT", 1140, |n| *n > 0),
         )
     }
+}
+
+/// Phones by their device tree whose own keys go back and home, whatever
+/// their profile says.
+pub const KEYS_NAVIGATE: [&str; 1] = ["zinwa,q25"];
+
+/// Whether this phone's device tree names one of `models`.
+pub fn is_one_of(models: &[&str]) -> bool {
+    std::fs::read("/proc/device-tree/compatible").is_ok_and(|names| named(&names, models))
+}
+
+/// `compatible`: names, each ended by a NUL.
+pub fn named(compatible: &[u8], models: &[&str]) -> bool {
+    compatible
+        .split(|b| *b == 0)
+        .any(|name| models.iter().any(|m| m.as_bytes() == name))
 }
 
 pub static VALUES: LazyLock<Values> = LazyLock::new(|| {

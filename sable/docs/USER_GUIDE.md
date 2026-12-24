@@ -26,15 +26,19 @@ A blue star means something new.
 
 | To | Do this |
 |---|---|
-| Go home | BlackBerry key, or swipe up from the bottom bar |
+| Go home | BlackBerry key |
 | See the open apps | Home. Each open app is a square card there |
 | Close an app | Flick its card away |
 | See the apps | Press a number in the bottom row, or swipe left on home |
-| Look at the Hub from anywhere | Slide right along the bottom bar; go on to stay, back to return |
+| Look at the Hub from anywhere | Slide in from the left edge; go on to stay, back to return |
 | Go back | Back key |
 | Search | Start typing on home |
 | Open an app with one key | Hold its letter on home. Set the letters in Settings > Keyboard |
+| Open quick settings | Swipe down from the top |
 | Change the sound profile | Press the speaker at the top right of home, or hold **Q** |
+
+There is no bar under the apps. Marathon's, with its swipes for back, home and the
+Hub, comes back with Settings > Display > Navigation bar.
 
 In the Hub, the button at the top left lists its parts: Priority, Messages, Mail,
 Phone and Calendar. Hold a row for what can be done with it. **R** replies, **O**

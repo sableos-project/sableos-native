@@ -90,6 +90,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/phone/pages/ActiveCallPage.qml` | Keys for mute, speaker and the keypad | Calls without touch | Yes | 2026-12-24 |
 | `shell/CMakeLists.txt` | `-fno-lto` where Qt's static library is linked | Alpine's GCC 16 refuses the bytecode of 15 | Yes | 2026-12-24 |
 | `apps/CMakeLists.txt` | `add_subdirectory(games)` | Sable Games (`apps/games/`) | No | 2026-12-24 |
+| `crates/marathon-shell-native/src/device.rs`, `settings.rs`, `shell/qml/MarathonShell.qml`, `shell/qml/components/FirstUseHints.qml`, `apps/settings/pages/DisplayPage.qml` | On the Q25 the navigation bar goes, once; Settings > Display brings it back. Without it the Hub is pulled in from the left edge, over apps too, and its hints are not shown | A pull down on it opened Quick Settings over apps; the phone's keys go back and home | The device's own profile, yes | 2026-12-24 |
+| `shell/qml/models/FilteredAppModel.qml` | No app comes first on the app pages: all go from A to Z | An app is found by its name | No | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
