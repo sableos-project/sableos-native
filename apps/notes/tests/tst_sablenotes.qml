@@ -275,6 +275,19 @@ TestCase {
         compare(app.notes.some(n => n.id === 1), false);
     }
 
+    // From Command: "note blue paint" is kept as it is.
+    function test_aCommandWritesTheNote() {
+        open([], "");
+        app.openRoute("/new", JSON.stringify({
+            text: "blue paint"
+        }));
+        tryVerify(() => app.pageStack.depth === 2 && !app.pageStack.busy);
+        compare(app.pageStack.currentPage.editor.text, "blue paint");
+        app.pageStack.currentPage.commit();
+        compare(app.notes.length, 1);
+        compare(app.notes[0].content, "blue paint");
+    }
+
     function test_route() {
         open(sample, "/tasks");
         compare(page.view, "tasks");

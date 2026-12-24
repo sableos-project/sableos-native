@@ -46,7 +46,11 @@ Item {
     // for its name) or the widest name in the compact type, whichever is
     // wider: three on a square phone, four on a tall one, up to five on a
     // tablet or a monitor. The larger type follows where the columns hold it.
-    readonly property real contentWidth: Math.max(0, width - Silica.Theme.horizontalPageMargin * 2)
+    readonly property real contentWidth: Math.max(0, width - sideMargin * 2)
+    // SableOS: on a square screen the names are a quarter larger, with less
+    // beside them: a smaller margin, and no chevron on the cards.
+    readonly property bool square: Constants.isSquareScreen
+    readonly property real sideMargin: square ? Silica.Theme.paddingLarge : Silica.Theme.horizontalPageMargin
     readonly property real gridGap: Silica.Theme.paddingSmall
     readonly property real compactDisc: Silica.Theme.itemSizeExtraSmall * 0.75
     // The smallest disc a tall shade draws: Silica's small icon, padded.
@@ -75,8 +79,8 @@ Item {
     // disc, and on a tall shade the largest disc up to Silica's small item
     // that leaves the names their room.
     readonly property bool largeText: roomy && discRoom(widestSmall, Silica.Theme.fontSizeSmall) >= compactDisc
-    readonly property real labelSize: largeText ? Silica.Theme.fontSizeSmall : Silica.Theme.fontSizeExtraSmall
-    readonly property real statusSize: largeText ? Silica.Theme.fontSizeExtraSmall : Silica.Theme.fontSizeTiny
+    readonly property real labelSize: square ? Math.round(Silica.Theme.fontSizeExtraSmall * 1.25) : largeText ? Silica.Theme.fontSizeSmall : Silica.Theme.fontSizeExtraSmall
+    readonly property real statusSize: square ? Math.round(Silica.Theme.fontSizeTiny * 1.25) : largeText ? Silica.Theme.fontSizeExtraSmall : Silica.Theme.fontSizeTiny
     readonly property real discSize: roomy ? Math.max(discFloor, Math.min(Silica.Theme.itemSizeExtraSmall, discRoom(largeText ? widestSmall : widestExtraSmall, labelSize))) : compactDisc
     // Three fifths of the disc, as Silica's small icon in the compact disc.
     readonly property real glyphSize: Math.round(discSize * 0.6)
@@ -85,10 +89,10 @@ Item {
     // A card's chevron column: what the name's room leaves, from the chevron
     // and a small padding up to a medium padding each side of it.
     readonly property real chevronColumn: Math.max(Silica.Theme.iconSizeExtraSmall + Silica.Theme.paddingSmall, Math.min(Silica.Theme.iconSizeExtraSmall + Silica.Theme.paddingMedium * 2, cardWidth - Silica.Theme.paddingMedium * 2 - Silica.Theme.paddingSmall - discSize - cardNameEms * labelSize))
-    readonly property real rowHeight: Math.max(discSize, Math.ceil(labelMetrics.height) + Math.ceil(statusMetrics.height)) + Silica.Theme.paddingMedium * 2
+    readonly property real rowHeight: Math.max(discSize, Math.ceil(labelMetrics.height) + Math.ceil(statusMetrics.height)) + (square ? Silica.Theme.paddingSmall : Silica.Theme.paddingMedium * 2)
     // Between every two sections, and from the status bar to the date: on a
     // tall shade, which has the height, the page's side margin.
-    readonly property real sectionGap: roomy ? Math.max(Silica.Theme.paddingLarge, Silica.Theme.horizontalPageMargin) : Silica.Theme.paddingLarge
+    readonly property real sectionGap: roomy ? Math.max(Silica.Theme.paddingLarge, Silica.Theme.horizontalPageMargin) : square ? Silica.Theme.paddingMedium : Silica.Theme.paddingLarge
 
     // Reads the metrics' font, so it is measured again when the font changes.
     function widest(metrics) {
@@ -323,7 +327,7 @@ Item {
                 route: "wifi",
                 label: wifiJoined ? SystemStatusStore.wifiNetwork : qsTr("Wi-Fi"),
                 //: Quick settings Wi-Fi tile status, e.g. "Wi-Fi · strong"
-                status: wifiJoined ? qsTr("Wi-Fi · %1").arg(signalWord(SystemStatusStore.wifiStrength)) : wifiOn ? qsTr("Not connected") : qsTr("Off"),
+                status: wifiJoined ? (square ? signalWord(SystemStatusStore.wifiStrength) : qsTr("Wi-Fi · %1").arg(signalWord(SystemStatusStore.wifiStrength))) : !wifiOn ? qsTr("Off") : square ? qsTr("No network") : qsTr("Not connected"),
                 on: wifiOn
             });
         if (Modem.modemAvailable) {
@@ -332,7 +336,8 @@ Item {
                 id: "cellular",
                 icon: "cell-signal-full",
                 route: "cellular",
-                label: SystemStatusStore.carrier || qsTr("Mobile"),
+                // A SIM without a name gives its network's number.
+                label: /\D/.test(SystemStatusStore.carrier || "") ? SystemStatusStore.carrier : qsTr("Mobile"),
                 //: Quick settings mobile tile status: network type and signal, e.g. "LTE · good"
                 status: dataOn ? (SystemStatusStore.dataType ? qsTr("%1 · %2").arg(SystemStatusStore.dataType).arg(signalWord(SystemStatusStore.cellularStrength)) : signalWord(SystemStatusStore.cellularStrength)) : Modem.dataFailed ? qsTr("Can't connect") : Modem.modemEnabled && !Modem.simPresent ? qsTr("No SIM") : Modem.modemEnabled && !Modem.registered ? qsTr("No service") : qsTr("Data off"),
                 on: dataOn,
@@ -345,7 +350,7 @@ Item {
             icon: "bluetooth",
             route: "bluetooth",
             label: btOn && bluetoothDevice ? (bluetoothDevice.alias || bluetoothDevice.name) : qsTr("Bluetooth"),
-            status: !btOn ? qsTr("Off") : bluetoothDevice ? qsTr("Connected") : qsTr("On · no device"),
+            status: !btOn ? qsTr("Off") : bluetoothDevice ? qsTr("Connected") : square ? qsTr("No device") : qsTr("On · no device"),
             on: btOn
         }, {
             id: "airplane",
@@ -688,9 +693,9 @@ Item {
         Column {
             id: content
 
-            x: Silica.Theme.horizontalPageMargin
+            x: quickSettings.sideMargin
             y: quickSettings.sectionGap
-            width: shadeScroll.width - Silica.Theme.horizontalPageMargin * 2
+            width: shadeScroll.width - quickSettings.sideMargin * 2
             spacing: quickSettings.sectionGap
 
             // Flattened only while it fades, so it fades as one piece; open,
@@ -783,6 +788,7 @@ Item {
                         glyphSize: quickSettings.glyphSize
                         labelSize: quickSettings.labelSize
                         statusSize: quickSettings.statusSize
+                        inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                         iconName: t.icon || ""
                         label: t.label || ""
                         status: t.status || ""
@@ -841,6 +847,7 @@ Item {
                                 glyphSize: quickSettings.glyphSize
                                 labelSize: quickSettings.labelSize
                                 statusSize: quickSettings.statusSize
+                                inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                                 iconName: t.icon || ""
                                 label: t.label || ""
                                 status: t.status !== undefined ? t.status : t.id === "hotspot" && t.on ? SystemControlStore.hotspotSsid : quickSettings.onOff(t.on)
@@ -1021,6 +1028,7 @@ Item {
                         glyphSize: quickSettings.glyphSize
                         labelSize: quickSettings.labelSize
                         statusSize: quickSettings.statusSize
+                        inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                         iconName: "alarm"
                         label: quickSettings.alarmCard.label
                         status: quickSettings.alarmCard.status
@@ -1035,6 +1043,7 @@ Item {
                         glyphSize: quickSettings.glyphSize
                         labelSize: quickSettings.labelSize
                         statusSize: quickSettings.statusSize
+                        inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                         iconName: "calendar-blank"
                         label: quickSettings.eventCard.label
                         status: quickSettings.eventCard.status
@@ -1051,6 +1060,7 @@ Item {
                         glyphSize: quickSettings.glyphSize
                         labelSize: quickSettings.labelSize
                         statusSize: quickSettings.statusSize
+                        inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                         iconName: "leaf"
                         label: quickSettings.batteryText
                         status: SystemControlStore.isLowPowerMode ? qsTr("Saver on") : qsTr("Saver off")
@@ -1080,6 +1090,7 @@ Item {
                         glyphSize: quickSettings.glyphSize
                         labelSize: quickSettings.labelSize
                         statusSize: quickSettings.statusSize
+                        inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
                         checkable: false
                         iconName: modelData.icon
                         label: modelData.label

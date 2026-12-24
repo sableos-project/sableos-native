@@ -145,6 +145,22 @@ TestCase {
         verify(!entry.activeFocus);
     }
 
+    // From Command: "-buy milk" waits in the entry line for Enter.
+    function test_aCommandFillsTheEntry() {
+        const app = week();
+        app.pageStack.currentPage.show("done");
+        app.openRoute("/new", JSON.stringify({
+            text: "buy milk"
+        }));
+        const page = app.pageStack.currentPage;
+        const entry = findChild(page, "entry");
+        compare(entry.text, "buy milk");
+        verify(entry.activeFocus);
+        verify(titles(page).indexOf("buy milk") < 0);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => titles(page).indexOf("buy milk") >= 0);
+    }
+
     function test_datesInTypedWords() {
         // A Wednesday, at noon.
         const noon = new Date(2026, 11, 23, 12, 0);

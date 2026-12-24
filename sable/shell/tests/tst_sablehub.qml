@@ -155,6 +155,26 @@ TestCase {
         mouseClick(found[0]);
     }
 
+    function test_keysMoveThroughTheList() {
+        for (let i = 0; i < 20; i++)
+            add("messages", "Person " + i, "Hello " + i, i);
+        tryVerify(() => list.count === 24);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_B);
+        compare(list.currentIndex, 23);
+        keyClick(Qt.Key_T);
+        compare(list.currentIndex, 0);
+        keyClick(Qt.Key_Space);
+        const page = list.currentIndex;
+        verify(page > 2 && page < 23, page);
+        keyClick(Qt.Key_Space, Qt.ShiftModifier);
+        verify(list.currentIndex < page);
+        const read = NotificationService.read.length;
+        keyClick(Qt.Key_U);
+        compare(NotificationService.read.length, read + 1);
+    }
+
     function test_listsEverythingNewestFirst() {
         compare(titles(), ["Alex", "Morgan", "Missed Call", "Design review"]);
         verify(findChild(list.itemAtIndex(0), "unreadEdge").visible);

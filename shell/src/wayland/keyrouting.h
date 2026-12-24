@@ -100,4 +100,21 @@ namespace KeyRouting {
         }
     }
 
+    // SableOS: a shortcut held with the Q25's Alt; empty if none. By scan code:
+    // with Alt the key itself is its printed symbol.
+    inline QString altShortcut(quint32 scanCode, bool shift) {
+        if (scanCode == MenuScanCode)
+            return QStringLiteral("systemmenu");
+        if (!shift)
+            return scanCode == 57 + 8 ? QStringLiteral("command") : QString();
+        switch (scanCode) {
+            case 19 + 8: return QStringLiteral("appsize");       // R
+            case 23 + 8: return QStringLiteral("incognito");     // I
+            case 25 + 8: return QStringLiteral("privacyscreen"); // P
+            case 37 + 8: return QStringLiteral("keyboard");      // K
+            case 47 + 8: return QStringLiteral("clipboard");     // V
+            default: return {};
+        }
+    }
+
 } // namespace KeyRouting

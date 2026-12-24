@@ -137,6 +137,26 @@ TestCase {
         tryVerify(() => app.pageStack.depth === 1 && !app.pageStack.busy);
     }
 
+    // M, S and D, and the digits from the letters once the keypad is open.
+    function test_activeCallKeys() {
+        const app = makeApp();
+        app.call("5551234567");
+        tryVerify(() => app.callPage !== null);
+        Telephony.setState("active");
+        waitIdle(app);
+        const page = app.callPage;
+        page.forceActiveFocus();
+        keyClick(Qt.Key_M);
+        keyClick(Qt.Key_S);
+        keyClick(Qt.Key_D);
+        verify(page.keypadOpen);
+        keyClick(Qt.Key_D);
+        keyClick("7");
+        compare(Telephony.log, ["dial:5551234567", "mute:true", "speaker:true", "dtmf:5", "dtmf:7"]);
+        keyClick(Qt.Key_K);
+        verify(!page.keypadOpen);
+    }
+
     function test_callTogglesAreLabelledSwitches() {
         const app = makeApp();
         app.call("5551234567");

@@ -26,6 +26,7 @@ Item {
     property real glyphSize: Silica.Theme.iconSizeSmall
     property real labelSize: Silica.Theme.fontSizeExtraSmall
     property real statusSize: Silica.Theme.fontSizeTiny
+    property real inset: Silica.Theme.paddingMedium
 
     signal toggled
     signal held
@@ -72,7 +73,7 @@ Item {
         readonly property bool pressed: tile.busy && busyPulse.bright
 
         objectName: "ring"
-        x: Silica.Theme.paddingMedium
+        x: tile.inset
         anchors.verticalCenter: parent.verticalCenter
         width: tile.discSize
         height: width

@@ -116,6 +116,21 @@ ApplicationWindow {
             } : null]));
     }
 
+    // "/new" with a text: SableOS's page with it written, kept on leaving.
+    function openRoute(name, paramsJson) {
+        if (name !== "/new" || !sable)
+            return;
+        let text = "";
+        try {
+            text = String(JSON.parse(paramsJson || "{}").text || "").trim();
+        } catch (e) {}
+        pageStack.push(Qt.resolvedUrl("sable/NotePage.qml"), {
+            store: app,
+            start: text,
+            keepsStart: true
+        }, PageStackAction.Immediate);
+    }
+
     appId: "notes"
     onApplicationActiveChanged: {
         const page = pageStack.currentPage;
@@ -132,6 +147,20 @@ ApplicationWindow {
             pageStack.push(Qt.resolvedUrl(route === "/folders" ? "pages/FoldersPage.qml" : "pages/TasksPage.qml"), {
                 store: app
             }, PageStackAction.Immediate);
+        else if (typeof MARATHON_APP_ROUTE_PARAMS !== "undefined")
+            openRoute(route, MARATHON_APP_ROUTE_PARAMS);
+    }
+
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route, params) {
+            if (appId !== app.appId)
+                return;
+            app.activate();
+            app.openRoute(route, JSON.stringify(params || {}));
+        }
     }
 
     NotesActions {

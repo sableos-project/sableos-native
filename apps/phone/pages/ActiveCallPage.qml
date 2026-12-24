@@ -3,6 +3,7 @@ import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
 import "../Phone.js" as Phone
+import "../sable/ui/Printed.js" as Printed
 
 Page {
     id: root
@@ -33,6 +34,26 @@ Page {
     function sendTone(digit) {
         Telephony.sendDTMF(digit);
         tones += digit;
+    }
+
+    // M mutes, S is the speaker, D or K the keypad, whose digits then come
+    // from the keys they are printed on; with Alt always.
+    Keys.onPressed: event => {
+        if (event.isAutoRepeat || root.endedAt > 0)
+            return;
+        const typed = event.text.toLowerCase();
+        const digit = /^[0-9*#]$/.test(typed) ? typed : root.keypadOpen ? Printed.digit(typed) : "";
+        if (digit !== "" && root.connected)
+            sendTone(digit);
+        else if (typed === "m")
+            muteButton.clicked(null);
+        else if (typed === "s")
+            speakerButton.clicked(null);
+        else if (typed === "d" || typed === "k")
+            root.keypadOpen = !root.keypadOpen;
+        else
+            return;
+        event.accepted = true;
     }
 
     Timer {
@@ -157,6 +178,8 @@ Page {
         visible: root.endedAt === 0
 
         CallButton {
+            id: speakerButton
+
             name: "speaker"
             width: root.column
             checkable: true
@@ -177,6 +200,8 @@ Page {
             onClicked: root.keypadOpen = !root.keypadOpen
         }
         CallButton {
+            id: muteButton
+
             name: "mute"
             width: root.column
             checkable: true

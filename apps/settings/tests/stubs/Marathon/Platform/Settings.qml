@@ -2,6 +2,15 @@ pragma Singleton
 import QtQml
 
 QtObject {
+    property var values: ({})
+    function get(key, defaultValue) {
+        return key in values ? values[key] : defaultValue;
+    }
+    function set(key, value) {
+        values = Object.assign({}, values, {
+            [key]: value
+        });
+    }
     property string timeZone: "Europe/London"
     property string wallpaperPath: "file:///wallpapers/slate-aurora.svg"
     property string timeFormat: "24h"

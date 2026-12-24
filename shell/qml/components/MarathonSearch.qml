@@ -83,7 +83,8 @@ Item {
     function accept() {
         const query = searchQuery.trim().toLowerCase();
         const top = searchResults.length > 0 ? searchResults[0] : null;
-        if (top && (top.title.toLowerCase().startsWith(query) || top.keywords.indexOf(query) >= 0))
+        // SableOS: a command is what was typed, whatever its title.
+        if (top && (top.type === "command" || top.type === "switch" || top.title.toLowerCase().startsWith(query) || top.keywords.indexOf(query) >= 0))
             selectResult(top);
         else
             askPilot();
@@ -215,7 +216,7 @@ Item {
                 Text {
                     objectName: "searchPlaceholder"
                     anchors.fill: parent
-                    text: PilotClient.available ? qsTr("Search apps, or ask Pilot") : qsTr("Search apps")
+                    text: SableLook.on ? qsTr("Search or type a command") : PilotClient.available ? qsTr("Search apps, or ask Pilot") : qsTr("Search apps")
                     color: Silica.Theme.secondaryColor
                     font: parent.font
                     elide: Text.ElideRight

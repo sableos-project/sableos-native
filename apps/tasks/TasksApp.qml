@@ -44,8 +44,38 @@ ApplicationWindow {
         _change("ClearDone", "", []);
     }
 
+    // "/new" with a text: it waits in the entry line for Enter.
+    function openRoute(name, paramsJson) {
+        if (name !== "/new")
+            return;
+        let text = "";
+        try {
+            text = String(JSON.parse(paramsJson || "{}").text || "").trim();
+        } catch (e) {}
+        const first = pageStack.find(p => !pageStack.previousPage(p));
+        if (pageStack.currentPage !== first)
+            pageStack.pop(first, PageStackAction.Immediate);
+        first.write(text);
+    }
+
     appId: "tasks"
-    Component.onCompleted: refresh()
+    Component.onCompleted: {
+        refresh();
+        if (typeof MARATHON_APP_ROUTE !== "undefined")
+            openRoute(MARATHON_APP_ROUTE, MARATHON_APP_ROUTE_PARAMS);
+    }
+
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route, params) {
+            if (appId !== root.appId)
+                return;
+            root.activate();
+            root.openRoute(route, JSON.stringify(params || {}));
+        }
+    }
 
     // Another day may have begun, and a reminder may have brought them here.
     Connections {
