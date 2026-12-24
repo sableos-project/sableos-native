@@ -24,6 +24,7 @@ SablePage {
     }
 
     objectName: "notesPage"
+    steps: true
     onStatusChanged: if (status === PageStatus.Active)
         focusRow(Math.max(0, list.currentIndex))
 

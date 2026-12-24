@@ -28,8 +28,18 @@ const themes = {
 const themeOrder = ["night", "sepia", "day"];
 const sizes = [11, 13, 14.5, 16, 18, 20, 23, 26, 30, 36, 42];
 const aligns = ["left", "justify", "book"];
-// Before the owner's own.
-const fonts = ["serif", "sans"];
+// Before the owner's own: the phone's usual ones, and those that the image
+// adds (sable/device/*/image/extras.txt), where it has them.
+const fonts = ["serif", "sans", "Merriweather", "EB Garamond", "Vollkorn", "Linux Libertine", "Liberation Serif", "Lato", "Open Sans", "Andika"];
+const fontNames = {
+    "serif": qsTr("With serifs"),
+    "sans": qsTr("Plain")
+};
+const plainFonts = ["sans", "Lato", "Open Sans", "Andika"];
+
+function fontsOf(families) {
+    return fonts.filter(f => f in fontNames || families.includes(f));
+}
 const alignNames = [qsTr("Left"), qsTr("Even edges"), qsTr("As the book")];
 // What goes by steps: the least, the most, the step, and what it is at first.
 const ranges = {
@@ -108,16 +118,24 @@ function heading(contents, chapter) {
     return found;
 }
 
-const sorts = ["title", "author", "added", "progress"];
+const sorts = ["opened", "title", "author", "added", "progress"];
 const sortNames = {
+    "opened": qsTr("Last opened"),
     "title": qsTr("Title"),
     "author": qsTr("Author"),
     "added": qsTr("Newest first"),
     "progress": qsTr("How far read")
 };
 
+// Comics are listed by themselves.
+function isComic(book) {
+    return /\.(cbz|cbr)$/i.test(book.path || "");
+}
+
 // Books as the shelf has them. `view` is "reading", those begun and not
-// finished, the last first, "all", in the order of `sort`, or "finished".
+// finished, the last first; "all" books or "comics", in the order of `sort`;
+// or "finished", of both. Words look through the comics from there, else
+// through the books.
 function shelf(books, view, words, sort) {
     const wanted = words.trim().toLowerCase().split(/\s+/).filter(w => w);
     const matches = b => wanted.every(w => (b.title + " " + b.author).toLowerCase().includes(w));
@@ -125,17 +143,20 @@ function shelf(books, view, words, sort) {
     const byTitle = (a, b) => plain(a).localeCompare(plain(b));
     // By the last of their names, as on a shelf.
     const last = b => (b.author || "").split(",")[0].trim().split(/\s+/).pop();
+    const added = (a, b) => (b.added || 0) - (a.added || 0) || byTitle(a, b);
     const orders = {
+        // Those never opened after the others, the newest first.
+        "opened": (a, b) => (b.opened || 0) - (a.opened || 0) || added(a, b),
         "title": byTitle,
         // Without an author last, wherever the language would put an empty name.
         "author": (a, b) => !last(a) - !last(b) || last(a).localeCompare(last(b)) || byTitle(a, b),
-        "added": (a, b) => (b.added || 0) - (a.added || 0) || byTitle(a, b),
+        "added": added,
         "progress": (a, b) => b.progress - a.progress || byTitle(a, b)
     };
-    if (wanted.length > 0)
+    if (wanted.length > 0 && view !== "comics")
         view = "all";
-    const shown = b => view === "all" || (view === "finished" ? finished(b) : b.opened > 0 && !finished(b));
-    return books.filter(b => matches(b) && shown(b)).sort(view === "reading" ? (a, b) => b.opened - a.opened : orders[sort] || byTitle);
+    const shown = b => view === "finished" ? finished(b) : isComic(b) === (view === "comics") && (view !== "reading" || b.opened > 0 && !finished(b));
+    return books.filter(b => matches(b) && shown(b)).sort(view === "reading" ? orders.opened : orders[sort] || orders.opened);
 }
 
 function finished(book) {
@@ -426,13 +447,16 @@ function catalogs(json) {
 
 // The shelf's book that a catalog's is: of its title, and by the same person
 // however the name is written ("Melville, Herman, 1819-1891").
+// Else the file that taking it made, which is named after it.
 function owned(books, offer) {
     const words = name => (name || "").toLowerCase().split(/[\s\d.,;:'"!?()\-\u2010-\u2019\u201C\u201D]+/).filter(w => w !== "");
     const plain = title => words(title).join("");
     const person = words(offer.author);
+    const file = b => plain((b.path || "").split("/").pop().replace(/\.[^.]*$/, ""));
+    const taken = b => !b.fault && plain(offer.title) !== "" && file(b) === plain(offer.title) && /\/Books\/[^\/]*$/.test(b.path);
     return books.find(b => {
         const mine = words(b.author);
         const same = person.length <= mine.length ? person.every(w => mine.includes(w)) : mine.every(w => person.includes(w));
         return !b.fault && mine.length > 0 && person.length > 0 && same && plain(b.title) !== "" && plain(b.title) === plain(offer.title);
-    }) || null;
+    }) || books.find(taken) || null;
 }

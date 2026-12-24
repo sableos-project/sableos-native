@@ -16,7 +16,7 @@ SablePage {
     property var blocks: []
     readonly property var look: app.look
     readonly property var colors: Reading.themes[look.theme]
-    readonly property var fonts: Reading.fonts.concat(app.fonts.map(f => f.name))
+    readonly property var fonts: Reading.fontsOf(Qt.fontFamilies()).concat(app.fonts.map(f => f.name))
     readonly property var sample: blocks.length > 0 ? blocks.slice(0, 6) : [
         {
             kind: "heading",
@@ -54,7 +54,7 @@ SablePage {
                 value: String(Reading.sizes.indexOf(look.size) + 1),
                 by: by => app.setLook("size", Reading.step(Reading.sizes, look.size, by))
             },
-            among("font", fonts, qsTr("Letters"), look.font === "serif" ? qsTr("With serifs") : look.font === "sans" ? qsTr("Plain") : look.font), along("spacing", qsTr("Line height"), n => n.toFixed(2)), among("align", Reading.aligns, qsTr("Edges"), Reading.alignNames[Reading.aligns.indexOf(look.align)]), along("margin", qsTr("Side margins"), String), along("gap", qsTr("Between paragraphs"), String), along("indent", qsTr("First line set in"), String), along("letters", qsTr("Between letters"), signed), along("words", qsTr("Between words"), signed), turned("hyphens", qsTr("Part long words")), turned("own", qsTr("The book's own styles")),
+            among("font", fonts, qsTr("Letters"), Reading.fontNames[look.font] || look.font), along("spacing", qsTr("Line height"), n => n.toFixed(2)), among("align", Reading.aligns, qsTr("Edges"), Reading.alignNames[Reading.aligns.indexOf(look.align)]), along("margin", qsTr("Side margins"), String), along("gap", qsTr("Between paragraphs"), String), along("indent", qsTr("First line set in"), String), along("letters", qsTr("Between letters"), signed), along("words", qsTr("Between words"), signed), turned("hyphens", qsTr("Part long words")), turned("own", qsTr("The book's own styles")),
             {
                 name: qsTr("All as it was at first"),
                 value: "",
@@ -73,6 +73,7 @@ SablePage {
     }
 
     objectName: "looksPage"
+    steps: true
     Component.onCompleted: app.loadFonts()
     onStatusChanged: if (status === PageStatus.Active)
         focusRow(Math.max(0, list.currentIndex))
