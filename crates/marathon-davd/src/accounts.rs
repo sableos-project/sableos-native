@@ -21,13 +21,35 @@ pub struct Account {
     pub home_url_calendar: String,
     pub collections_contacts: Vec<String>,
     pub collections_calendar: Vec<String>,
+    /// The calendars' names, and which are the `work` ones or `off`, by URL.
+    pub names: HashMap<String, String>,
+    pub spaces: HashMap<String, String>,
+    /// Its calendars are the `work` ones unless they are marked.
+    pub work: bool,
     pub enabled: bool,
     /// A secret from before the keyring, kept until the keyring takes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
 }
 
+/// A calendar that is not shown.
+pub const OFF: &str = "off";
+
 impl Account {
+    pub fn calendar_name(&self, collection: &str) -> String {
+        self.names.get(collection).cloned().unwrap_or_else(|| {
+            let last = collection.trim_end_matches('/').rsplit('/').next();
+            last.unwrap_or(collection).to_owned()
+        })
+    }
+
+    /// `personal`, `work` or `off`.
+    pub fn space(&self, collection: &str) -> &str {
+        self.spaces
+            .get(collection)
+            .map_or(if self.work { "work" } else { "personal" }, String::as_str)
+    }
+
     pub fn row(&self) -> HashMap<&'static str, Value<'static>> {
         HashMap::from([
             ("id", Value::from(self.id.clone())),
@@ -50,6 +72,21 @@ impl Account {
             (
                 "collectionsCalendar",
                 Value::from(self.collections_calendar.clone()),
+            ),
+            (
+                "calendars",
+                Value::from(
+                    self.collections_calendar
+                        .iter()
+                        .map(|c| {
+                            Value::from(HashMap::from([
+                                ("id", Value::from(c.clone())),
+                                ("name", Value::from(self.calendar_name(c))),
+                                ("space", Value::from(self.space(c).to_owned())),
+                            ]))
+                        })
+                        .collect::<Vec<_>>(),
+                ),
             ),
             ("enabled", Value::from(self.enabled)),
         ])
@@ -153,6 +190,13 @@ impl Accounts {
         self.unstored.insert(account.id.clone(), secret);
         self.saved.accounts.push(account);
         self.save();
+    }
+
+    /// A new secret for an account that is there.
+    pub fn renew(&mut self, id: &str, secret: String) {
+        self.waiting.remove(id);
+        self.secrets.insert(id.to_owned(), secret.clone());
+        self.unstored.insert(id.to_owned(), secret);
     }
 
     pub fn remove(&mut self, id: &str) -> bool {

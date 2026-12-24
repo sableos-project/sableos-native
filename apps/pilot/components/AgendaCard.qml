@@ -13,8 +13,13 @@ Glass {
 
     property string range: "today"     // today, tomorrow, week, next
     property var events: []
+    property string part: ""          // morning, afternoon, evening
 
     function heading() {
+        if (part !== "" && range === "today")
+            return part === "morning" ? qsTr("This morning") : part === "afternoon" ? qsTr("This afternoon") : qsTr("This evening");
+        if (part !== "" && range === "tomorrow")
+            return part === "morning" ? qsTr("Tomorrow morning") : part === "afternoon" ? qsTr("Tomorrow afternoon") : qsTr("Tomorrow evening");
         switch (range) {
         case "tomorrow":
             return qsTr("Tomorrow");
@@ -48,7 +53,7 @@ Glass {
         visible: card.events.length === 0
         width: parent.width
         wrapMode: Text.Wrap
-        text: card.range === "tomorrow" ? qsTr("Nothing planned for tomorrow.") : card.range === "week" ? qsTr("Nothing planned this week.") : card.range === "next" ? qsTr("Nothing coming up.") : qsTr("Nothing planned for today.")
+        text: card.part !== "" ? qsTr("Nothing planned then.") : card.range === "tomorrow" ? qsTr("Nothing planned for tomorrow.") : card.range === "week" ? qsTr("Nothing planned this week.") : card.range === "next" ? qsTr("Nothing coming up.") : qsTr("Nothing planned for today.")
         font.pixelSize: Theme.fontSizeMedium
         color: Theme.secondaryColor
     }
@@ -62,7 +67,7 @@ Glass {
             spacing: Theme.paddingLarge
             Label {
                 width: Theme.itemSizeMedium
-                text: eventRow.modelData.all_day ? qsTr("All day") : Format.formatDate(new Date(eventRow.modelData.start * 1000), Formatter.TimeValue)
+                text: eventRow.modelData.all_day ? (eventRow.modelData.task ? qsTr("Task") : qsTr("All day")) : Format.formatDate(new Date(eventRow.modelData.start * 1000), Formatter.TimeValue)
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.primaryColor
             }
@@ -70,7 +75,7 @@ Glass {
                 width: parent.width - Theme.itemSizeMedium - Theme.paddingLarge
                 Label {
                     width: parent.width
-                    text: eventRow.modelData.title
+                    text: (eventRow.modelData.task ? "\u2610 " : "") + eventRow.modelData.title + (eventRow.modelData.work ? " " + qsTr("(Work)") : "")
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     truncationMode: TruncationMode.Fade

@@ -109,6 +109,7 @@ impl Mkcal {
                     all_day: tz.as_deref() == Some(FLOATING),
                     start,
                     end: end.unwrap_or(start),
+                    ..CalendarEvent::default()
                 })
             })
             .map_err(|e| AdapterError::Failed(format!("calendar: {e}")))?;

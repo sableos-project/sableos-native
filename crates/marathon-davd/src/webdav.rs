@@ -104,6 +104,7 @@ pub struct Response {
     pub href: String,
     pub gone: bool,
     pub resource_type: Vec<String>,
+    pub name: String,
     pub body: String,
 }
 
@@ -175,6 +176,7 @@ pub fn multistatus(xml: &str) -> Multistatus {
                     ("href", "response") => current.href = value,
                     ("status", "response") => current.gone = value.contains(" 404"),
                     ("sync-token", _) => out.sync_token = value,
+                    ("displayname", _) => current.name = value,
                     ("address-data" | "calendar-data", _) => current.body = value,
                     ("response", _) => out.responses.push(std::mem::take(&mut current)),
                     _ => {}

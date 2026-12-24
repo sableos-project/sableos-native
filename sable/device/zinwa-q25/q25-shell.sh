@@ -24,6 +24,10 @@
 #                                   put Google's Android Auto stub, which it
 #                                   downloads, into the images made from now
 #                                   on (off unless asked for)
+#   q25-shell.sh google <file>|off  let images made from now on sign in to
+#                                   Google, for calendars and Mail, as the
+#                                   app that file is for: the JSON that
+#                                   Google's console gives for a desktop app
 #
 # <phone> is its address, such as 192.168.1.20, with Remote connection on.
 # ssh and sudo ask for the phone's password; it is not stored.
@@ -120,8 +124,14 @@ build() {
                 # Mail'"'"'s Outlook sign-in; public, as in any app for a phone.
                 MARATHON_DEFAULT_MICROSOFT_CLIENT_ID=$(cat /sable/sable/device/zinwa-q25/microsoft-client-id 2>/dev/null || true)
                 export MARATHON_DEFAULT_MICROSOFT_CLIENT_ID
+                # Google: the id, then what it calls a secret, which any
+                # app on a phone gives away.
+                if [ -e /work/google-client ]; then
+                    { read -r MARATHON_DEFAULT_GOOGLE_CLIENT_ID; read -r MARATHON_DEFAULT_GOOGLE_CLIENT_SECRET; } </work/google-client
+                    export MARATHON_DEFAULT_GOOGLE_CLIENT_ID MARATHON_DEFAULT_GOOGLE_CLIENT_SECRET
+                fi
                 cmake --build /work/build --target marathon-app-runner marathonsilicaplugin \
-                    marathon-radiod_cargo marathon-maild_cargo
+                    marathon-radiod_cargo marathon-maild_cargo marathon-davd_cargo
                 cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
                     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
@@ -165,7 +175,7 @@ build() {
                 (cd /src && CARGO_TARGET_DIR=/work/build-pilotd /usr/local/bin/cargo-aarch64 build \
                     --profile release-unwind --locked --manifest-path crates/Cargo.toml -p pilotd)
                 install -D -m 755 /work/build-pilotd/release-unwind/pilotd /work/system/usr/bin/pilotd
-                for daemon in marathon-radiod marathon-maild; do
+                for daemon in marathon-radiod marathon-maild marathon-davd; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
                 done
                 install -D -m 755 "$(find /work/build -name marathon-app-runner -type f | head -n 1)" \
@@ -319,10 +329,32 @@ android_auto() {
     esac
 }
 
+google() {
+    if [ "$1" = off ]; then
+        rm -f "$work/google-client"
+        echo "Images made from now on do not sign in to Google."
+        return
+    fi
+    [ -f "$1" ] || { echo "There is no file $1" >&2; exit 1; }
+    mkdir -p "$work"
+    (umask 077 && python3 -c '
+import json, sys
+app = json.load(open(sys.argv[1])).get("installed")
+if not app:
+    sys.exit("This is not the file of a desktop app: make the client again as Desktop app")
+print(app["client_id"], app["client_secret"], sep="\n")' "$1" >"$work/google-client.new")
+    mv "$work/google-client.new" "$work/google-client"
+    echo "Images made from now on can sign in to Google."
+}
+
 case "${1:-}" in
 build) build dev-fast ;;
 image) make_image ;;
 check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;;
+google)
+    [ $# -eq 2 ] || { usage; exit 2; }
+    google "$2"
+    ;;
 android-auto)
     [ $# -eq 2 ] || { usage; exit 2; }
     android_auto "$2"

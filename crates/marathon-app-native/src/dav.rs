@@ -28,7 +28,17 @@ pub mod qobject {
         #[qproperty(bool, syncing, READ, NOTIFY = state_changed)]
         #[qproperty(QString, last_error, cxx_name = "lastError", READ, NOTIFY = state_changed)]
         #[qproperty(i64, last_sync_ms, cxx_name = "lastSyncMs", READ, NOTIFY = state_changed)]
+        /// This build can sign in to Google.
+        #[qproperty(bool, google_ready, cxx_name = "googleReady", READ, NOTIFY = state_changed)]
         type DavSync = super::DavSyncRust;
+
+        /// The page to open in the browser.
+        #[qsignal]
+        #[cxx_name = "signInPage"]
+        fn sign_in_page(self: Pin<&mut Self>, url: &QString);
+        #[qsignal]
+        #[cxx_name = "signInFailed"]
+        fn sign_in_failed(self: Pin<&mut Self>, reason: &QString);
 
         #[qsignal]
         #[cxx_name = "accountsChanged"]
@@ -62,6 +72,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "enableAccount"]
         fn enable_account(self: &DavSync, id: &QString, enabled: bool);
+        /// `signInPage`, then `accountDiscovered` or `signInFailed`.
+        #[qinvokable]
+        #[cxx_name = "googleSignIn"]
+        fn google_sign_in(self: &DavSync);
+        #[qinvokable]
+        #[cxx_name = "cancelSignIn"]
+        fn cancel_sign_in(self: &DavSync);
+        /// Marks a calendar `personal`, `work` or `off`.
+        #[qinvokable]
+        #[cxx_name = "setSpace"]
+        fn set_space(self: &DavSync, account: &QString, calendar: &QString, space: &QString);
         #[qinvokable]
         #[cxx_name = "syncNow"]
         fn sync_now(self: &DavSync);
@@ -84,6 +105,7 @@ pub struct DavSyncRust {
     syncing: bool,
     last_error: QString,
     last_sync_ms: i64,
+    google_ready: bool,
 }
 
 type Qt = cxx_qt::CxxQtThread<DavSync>;
@@ -108,12 +130,19 @@ impl cxx_qt::Initialize for DavSync {
                 obj.account_discovery_failed(&QString::from(&id), &QString::from(&why));
             },
         );
+        relay(qt.clone(), DAV, "SignInPage", |obj, (url,): (String,)| {
+            obj.sign_in_page(&QString::from(&url));
+        });
+        relay(qt.clone(), DAV, "SignInFailed", |obj, (why,): (String,)| {
+            obj.sign_in_failed(&QString::from(&why));
+        });
         mirror(qt.clone(), DAV, "system", |mut obj, update| {
             let Update::State(s) = update else { return };
             let mut d = obj.as_mut().rust_mut();
             d.syncing = get(&s, "syncing");
             d.last_error = get(&s, "lastError");
             d.last_sync_ms = get(&s, "lastSyncMs");
+            d.google_ready = get(&s, "googleReady");
             obj.state_changed();
         });
         io::spawn(async move {
@@ -144,6 +173,9 @@ async fn accounts(qt: &Qt) {
 impl DavSync {
     crate::shell::calls! { DAV;
         enable_account(id: &QString, enabled: bool) => "EnableAccount";
+        google_sign_in() => "GoogleSignIn";
+        cancel_sign_in() => "CancelSignIn";
+        set_space(account: &QString, calendar: &QString, space: &QString) => "SetSpace";
         sync_now() => "SyncNow";
     }
     crate::shell::asks! { DAV;

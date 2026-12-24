@@ -6,6 +6,7 @@
 //! pipeline and the system tools use, with one Sailfish implementation and
 //! fakes in tests.
 
+pub mod agenda;
 pub mod calendar;
 pub mod clock;
 pub mod connman;
@@ -88,7 +89,7 @@ pub trait Media: Send + Sync {
     async fn control(&self, action: MediaAction) -> Result<String, AdapterError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 pub struct CalendarEvent {
     pub title: String,
     /// Unix seconds.
@@ -96,6 +97,12 @@ pub struct CalendarEvent {
     pub end: i64,
     pub all_day: bool,
     pub location: Option<String>,
+    /// From a calendar marked Work.
+    #[serde(default)]
+    pub work: bool,
+    /// A task that is due, not an event.
+    #[serde(default)]
+    pub task: bool,
 }
 
 /// The calendar (mkcal).

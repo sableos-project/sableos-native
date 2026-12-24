@@ -6,12 +6,15 @@
 mod accounts;
 mod contacts;
 mod events;
+mod google;
 mod secrets;
 mod sync;
 mod webdav;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -41,6 +44,10 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
+fn new_id() -> std::io::Result<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/uuid").map(|id| id.trim().to_owned())
+}
+
 #[derive(Default)]
 struct SyncState {
     syncing: bool,
@@ -60,6 +67,8 @@ struct Core {
     agent: ureq::Agent,
     /// Wakes the keyring task.
     keyring: Sender<()>,
+    /// Stops the Google sign-in that is waiting for the browser.
+    waiting: Shared<Arc<AtomicBool>>,
 }
 
 fn emitter(bus: &Connection, path: &'static str) -> SignalEmitter<'static> {
@@ -103,6 +112,7 @@ impl Core {
                             *known = Account {
                                 enabled: known.enabled,
                                 display_name: known.display_name.clone(),
+                                spaces: known.spaces.clone(),
                                 ..account
                             };
                             a.save();
@@ -121,6 +131,80 @@ impl Core {
         }
     }
 
+    /// The calendars a Google account has by now.
+    async fn look_for_new_calendars(&self) {
+        let google = |a: &mut Accounts| {
+            let accounts = a.saved.accounts.iter();
+            accounts
+                .filter(|x| x.auth_kind == google::KIND)
+                .filter_map(|x| a.ready(&x.id))
+                .collect::<Vec<_>>()
+        };
+        for (known, secret) in self.accounts.with(google).await {
+            let agent = self.agent.clone();
+            let mut account = known.clone();
+            let found = blocking::unblock(move || {
+                google::calendars(&agent, &mut account, &secret).map(|()| account)
+            })
+            .await;
+            let Ok(found) = found else { continue };
+            if (&found.collections_calendar, &found.names)
+                == (&known.collections_calendar, &known.names)
+            {
+                continue;
+            }
+            self.accounts
+                .with(move |a| {
+                    if let Some(known) = a.get_mut(&found.id) {
+                        known.collections_calendar = found.collections_calendar;
+                        known.names = found.names;
+                        a.save();
+                    }
+                })
+                .await;
+            DavService::accounts_changed(&self.dav()).await.ok();
+        }
+    }
+
+    /// Adds the account the browser signed in to, or takes the new sign-in
+    /// for one that is there.
+    async fn signed_in(&self, found: google::SignIn) {
+        let added = self
+            .accounts
+            .with(move |a| {
+                let known = a
+                    .saved
+                    .accounts
+                    .iter()
+                    .find(|x| x.auth_kind == google::KIND && x.username == found.address)
+                    .map(|x| x.id.clone());
+                if let Some(id) = known {
+                    a.renew(&id, found.refresh);
+                    return Some(id);
+                }
+                let id = new_id().ok()?;
+                let account = Account {
+                    id: id.clone(),
+                    display_name: found.address.clone(),
+                    base_url: "https://calendar.google.com".to_owned(),
+                    username: found.address,
+                    auth_kind: google::KIND.to_owned(),
+                    work: found.work,
+                    enabled: true,
+                    ..Account::default()
+                };
+                a.add(account, found.refresh);
+                Some(id)
+            })
+            .await;
+        self.keyring.try_send(()).ok();
+        DavService::accounts_changed(&self.dav()).await.ok();
+        if let Some(id) = added {
+            self.discover(id).await;
+            self.sync().await;
+        }
+    }
+
     /// Pulls every enabled account's collections into the address book and
     /// the event store.
     #[allow(
@@ -135,6 +219,7 @@ impl Core {
         if !started {
             return;
         }
+        self.look_for_new_calendars().await;
         let ready: Vec<(Account, String)> = self
             .accounts
             .with(|a| {
@@ -443,7 +528,7 @@ impl CalendarEventsService {
         let accounts = self.0.accounts.with(|a| a.saved.accounts.clone()).await;
         self.0
             .events
-            .with(move |events| events.list(&accounts))
+            .with(move |events| events.list(&accounts, now_ms()))
             .await
             .map_err(|e| fdo::Error::Failed(e.to_string()))
     }
@@ -490,10 +575,7 @@ impl DavService {
         auth_kind: String,
     ) -> fdo::Result<String> {
         self.admit(&h).await?;
-        let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
-            .map_err(|e| fdo::Error::Failed(e.to_string()))?
-            .trim()
-            .to_owned();
+        let id = new_id().map_err(|e| fdo::Error::Failed(e.to_string()))?;
         let auth_kind = if auth_kind.is_empty() {
             "basic".to_owned()
         } else {
@@ -555,6 +637,71 @@ impl DavService {
         Ok(())
     }
 
+    /// Signs in to Google in the browser: `SignInPage` with the page to
+    /// open, then `AccountDiscovered` or `SignInFailed`.
+    async fn google_sign_in(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        self.admit(&h).await?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let ours = Arc::clone(&cancelled);
+        let last = self
+            .0
+            .waiting
+            .with(move |w| std::mem::replace(w, ours))
+            .await;
+        last.store(true, Ordering::Relaxed);
+        let core = self.0.clone();
+        io::spawn(async move {
+            let (pages, page) = async_channel::bounded::<String>(1);
+            let relay = core.dav();
+            io::spawn(async move {
+                if let Ok(url) = page.recv().await {
+                    Self::sign_in_page(&relay, &url).await.ok();
+                }
+            });
+            let agent = core.agent.clone();
+            let found = blocking::unblock(move || {
+                google::sign_in(&agent, |url| drop(pages.try_send(url)), &cancelled)
+            })
+            .await;
+            match found {
+                Ok(found) => core.signed_in(found).await,
+                Err(why) => drop(Self::sign_in_failed(&core.dav(), &why).await),
+            }
+        });
+        Ok(())
+    }
+
+    async fn cancel_sign_in(&self) {
+        let waiting = self.0.waiting.with(|w| Arc::clone(w)).await;
+        waiting.store(true, Ordering::Relaxed);
+    }
+
+    /// Marks a calendar `personal`, `work` or `off`.
+    async fn set_space(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        account: String,
+        calendar: String,
+        space: String,
+    ) -> fdo::Result<()> {
+        self.admit(&h).await?;
+        if !["personal", "work", accounts::OFF].contains(&space.as_str()) {
+            return Err(fdo::Error::InvalidArgs(space));
+        }
+        self.0
+            .accounts
+            .with(move |a| {
+                if let Some(known) = a.get_mut(&account) {
+                    known.spaces.insert(calendar, space);
+                    a.save();
+                }
+            })
+            .await;
+        Self::accounts_changed(&self.0.dav()).await?;
+        self.0.events_changed().await;
+        Ok(())
+    }
+
     async fn sync_now(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
         self.admit(&h).await?;
         let core = self.0.clone();
@@ -582,11 +729,16 @@ impl DavService {
             ("syncing", Value::from(syncing)),
             ("lastError", Value::from(last_error)),
             ("lastSyncMs", Value::from(last_sync_ms)),
+            ("googleReady", Value::from(google::configured())),
         ]))
     }
 
     #[zbus(signal)]
     async fn accounts_changed(e: &SignalEmitter<'_>) -> zbus::Result<()>;
+    #[zbus(signal)]
+    async fn sign_in_page(e: &SignalEmitter<'_>, url: &str) -> zbus::Result<()>;
+    #[zbus(signal)]
+    async fn sign_in_failed(e: &SignalEmitter<'_>, reason: &str) -> zbus::Result<()>;
     #[zbus(signal)]
     async fn sync_finished(e: &SignalEmitter<'_>, account_id: &str) -> zbus::Result<()>;
     #[zbus(signal)]
@@ -617,6 +769,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         state: Shared::new(SyncState::default()),
         agent: webdav::agent(),
         keyring,
+        waiting: Shared::new(Arc::default()),
     };
     bus.object_server()
         .at(CONTACTS_PATH, ContactsService(core.clone()))
