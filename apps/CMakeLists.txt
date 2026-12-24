@@ -259,6 +259,7 @@ add_subdirectory(terminal)
 add_subdirectory(test)
 add_subdirectory(email)
 add_subdirectory(files)
+add_subdirectory(games)
 
 message(STATUS "==========================================")
 message(STATUS "Marathon Apps Build Configuration")
