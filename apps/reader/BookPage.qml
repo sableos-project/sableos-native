@@ -57,6 +57,8 @@ SablePage {
     readonly property string ownFont: app.ownFont
 
     objectName: "bookPage"
+    // A page scrolls and turns by the swipe; a choice of words goes step by step.
+    steps: slider.open || !!range
     Component.onCompleted: app.service.ask("Open", "s", [path], json => {
         const opened = JSON.parse(json);
         page.book = opened;

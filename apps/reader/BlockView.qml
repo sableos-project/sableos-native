@@ -131,7 +131,7 @@ Item {
         cursorVisible: false
         selectionColor: "#2E9BD6"
         selectedTextColor: "#000000"
-        text: view.hasWords ? Reading.html(view.block, view.look, Reading.family(font.family, view.look.font === "sans", view.plain), view.marks.map(m => {
+        text: view.hasWords ? Reading.html(view.block, view.look, Reading.family(font.family, Reading.plainFonts.includes(view.look.font), view.plain), view.marks.map(m => {
             const color = Reading.kindOf(m.kind).color;
             const part = at => parseInt(color.slice(at, at + 2), 16);
             return {
@@ -144,7 +144,7 @@ Item {
         wrapMode: TextEdit.Wrap
         textMargin: 0
         color: (view.block.kind === "quote" ? view.colors.soft : view.colors.ink) || "gray"
-        font.family: view.block.kind === "code" ? "JetBrains Mono" : view.ownFont !== "" ? view.ownFont : view.look.font === "sans" ? Theme.fontFamily : "Noto Serif"
+        font.family: view.block.kind === "code" ? "JetBrains Mono" : view.ownFont !== "" ? view.ownFont : view.look.font === "sans" ? Theme.fontFamily : Reading.fonts.indexOf(view.look.font) > 1 ? view.look.font : "Noto Serif"
         font.pixelSize: view.size
         font.weight: view.title ? Font.DemiBold : Font.Normal
         font.letterSpacing: (view.look.letters || 0) * view.u

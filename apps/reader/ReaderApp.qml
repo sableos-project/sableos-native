@@ -20,10 +20,6 @@ ApplicationWindow {
     property var service: Service {
         name: "Reader"
     }
-    // Media keeps the audiobooks; one added here is there.
-    property var audiobooks: Service {
-        name: "Podcasts"
-    }
     property QtObject kept: ConfigurationValue {
         key: "/apps/reader/look"
         defaultValue: "{}"
@@ -34,7 +30,7 @@ ApplicationWindow {
     }
     property QtObject sortStore: ConfigurationValue {
         key: "/apps/reader/sort"
-        defaultValue: "title"
+        defaultValue: "opened"
     }
     // The owner's own fonts: [{ name, file }], and the one that is chosen.
     property var fonts: []
@@ -80,11 +76,6 @@ ApplicationWindow {
             pageStack.replace(page, values);
         else
             pageStack.push(page, values);
-    }
-
-    // Audiobooks play in Media, with the headphones' keys and the lock screen.
-    function listen() {
-        Navigation.launchAppWithRoute("music", "/books", "{}");
     }
 
     // A file another app opens: Files, or a print in Print To Go.

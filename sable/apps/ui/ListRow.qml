@@ -14,6 +14,8 @@ M.ListItem {
     property string trailing
     property color detailColor: Look.muted
     property color trailingColor: Look.muted
+    // A picture after the lines, of SableIcon's names.
+    property string mark
     property bool strong: false
     property real titleSize: 17
     property color titleColor: Look.ink
@@ -52,7 +54,7 @@ M.ListItem {
         anchors {
             left: parent.left
             leftMargin: row.lead * row.u
-            right: after.left
+            right: sign.visible ? sign.left : after.left
             rightMargin: 8 * row.u
         }
         y: (row.contentHeight - height) / 2
@@ -93,5 +95,19 @@ M.ListItem {
         color: row.trailingColor
         font.family: Theme.fontFamily
         font.pixelSize: 13 * row.u
+    }
+    SableIcon {
+        id: sign
+
+        objectName: "mark"
+        anchors {
+            right: after.left
+            rightMargin: (after.text !== "" ? 8 : 0) * row.u
+        }
+        y: (row.contentHeight - height) / 2
+        visible: row.mark !== ""
+        name: row.mark
+        size: 24 * row.u
+        color: Look.accent
     }
 }
