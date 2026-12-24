@@ -123,8 +123,9 @@ what is in use and what else they take. LDAC, aptX HD and aptX sound best;
 SBC-XQ is for headphones that have none of them.
 
 The notification light works while the screen is off: blue for a missed call,
-green for other notifications, red for a low battery and yellow while charging.
-Settings > Notifications has a color for each, or Off.
+green for other notifications, cyan for a low battery and while charging. The Q25's
+light shows only green, blue and cyan; its red never lights. Settings >
+Notifications has one of the three for each, or Off.
 
 ## The apps
 
