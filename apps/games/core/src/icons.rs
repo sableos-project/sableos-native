@@ -266,6 +266,107 @@ fn picture(id: &str, c: &mut Canvas) {
             back(c, 34.0, 50.0, -12.0);
             card(c, 60.0, 50.0, 10.0, "J", 0);
         }
+        "ballmaze" => {
+            let board = Rect::new(16.0, 16.0, 68.0, 68.0);
+            c.image("maze_plastic_round.png", Rect::default(), board, 1.0);
+            let wall = 0xFF2F_5DB8;
+            c.arc(
+                Rect::new(28.0, 28.0, 44.0, 44.0),
+                20.0,
+                230.0,
+                false,
+                wall,
+                round_pen(4.0),
+            );
+            c.circle(50.0, 50.0, 9.0, 0xFFF3_D5D8);
+            c.arc(
+                Rect::new(41.0, 41.0, 18.0, 18.0),
+                100.0,
+                280.0,
+                false,
+                0xFFD8_414C,
+                round_pen(3.5),
+            );
+            c.circle(66.0, 63.0, 7.0, 0xFF7E_878E);
+            c.circle(64.5, 61.0, 4.5, 0xFFC4_CDD4);
+        }
+        "tiltcircuit" => {
+            c.keep(|c| {
+                c.clip_path(Path::new().oval(Rect::new(14.0, 14.0, 72.0, 72.0)));
+                c.image(
+                    "circuit_easy_0_2.png",
+                    Rect::default(),
+                    Rect::new(6.0, 4.0, 84.0, 84.0),
+                    1.0,
+                );
+            });
+            c.keep(|c| {
+                c.turn(40.0, 48.0, 50.0);
+                c.image(
+                    "f1_yellow.png",
+                    Rect::default(),
+                    Rect::new(33.0, 31.0, 30.0, 38.0),
+                    1.0,
+                );
+            });
+        }
+        "skyroll" => {
+            for (x, y, w) in [(16.0, 58.0, 44.0), (58.0, 34.0, 28.0)] {
+                let rock = Rect::new(x, y + 9.0, w, w * 0.5);
+                c.image("sky_rock_0.png", Rect::default(), rock, 1.0);
+                c.image(
+                    "sky_goal.png",
+                    Rect::default(),
+                    Rect::new(x, y, w, 12.0),
+                    1.0,
+                );
+            }
+            c.image(
+                "sky_ball.png",
+                Rect::default(),
+                Rect::new(26.0, 34.0, 28.0, 28.0),
+                1.0,
+            );
+            c.image(
+                "sky_shine.png",
+                Rect::default(),
+                Rect::new(26.0, 34.0, 28.0, 28.0),
+                1.0,
+            );
+        }
+        "ramprush" => {
+            c.poly(
+                &[(20.0, 84.0), (42.0, 26.0), (58.0, 26.0), (80.0, 84.0)],
+                0xFF4A_4A52,
+            );
+            c.poly(
+                &[(36.0, 42.0), (64.0, 42.0), (69.0, 56.0), (31.0, 56.0)],
+                GOLD,
+            );
+            c.keep(|c| {
+                c.turn(-9.0, 50.0, 56.0);
+                let car = Rect::new(20.0, 39.0, 60.0, 33.0);
+                c.image("ramp_car_red.png", Rect::default(), car, 1.0);
+            });
+        }
+        "tiltracer" => {
+            c.rect(Rect::new(24.0, 16.0, 52.0, 68.0), 0xFF3A_3A3A);
+            for y in [20.0, 44.0, 68.0] {
+                c.rect(Rect::new(48.5, y, 3.0, 12.0), 0xFFBF_BFBF);
+            }
+            c.image(
+                "f1_blue.png",
+                Rect::default(),
+                Rect::new(26.0, 18.0, 21.0, 26.0),
+                1.0,
+            );
+            c.image(
+                "f1_red.png",
+                Rect::default(),
+                Rect::new(52.0, 48.0, 23.0, 29.0),
+                1.0,
+            );
+        }
         _ => {
             let mut p = Path::new();
             p.to(38.0, 30.0).line(72.0, 50.0).line(38.0, 70.0).close();
