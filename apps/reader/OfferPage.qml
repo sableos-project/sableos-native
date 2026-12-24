@@ -54,10 +54,7 @@ SablePage {
 
     function go() {
         if (ready)
-            pageStack.replace(Qt.resolvedUrl("BookPage.qml"), {
-                app: app,
-                path: file
-            });
+            app.openBook(file, null, true);
         else if (got < 0)
             take(book.files[0]);
     }
