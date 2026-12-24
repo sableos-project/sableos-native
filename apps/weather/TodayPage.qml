@@ -20,6 +20,7 @@ SablePage {
     readonly property var dayNames: [qsTr("Sunday"), qsTr("Monday"), qsTr("Tuesday"), qsTr("Wednesday"), qsTr("Thursday"), qsTr("Friday"), qsTr("Saturday")]
 
     objectName: "todayPage"
+    steps: true
 
     function act(id) {
         switch (id) {

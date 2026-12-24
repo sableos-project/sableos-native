@@ -267,6 +267,9 @@ Item {
             if (steps.length > 0 && _adjust)
                 _adjust(key === Qt.Key_Up ? 1 : -1);
             return true;
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            return true;
         case Qt.Key_D:
             expose(-1);
             return true;

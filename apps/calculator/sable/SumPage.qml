@@ -29,6 +29,7 @@ SablePage {
     readonly property string large: problem !== "" ? problem : done !== "" ? calc.fmt(calc.lastAnswer) : text === "" ? "0" : Sums.plain(text) ? numbers(text) : now.value !== undefined ? calc.fmt(now.value) : numbers(text)
 
     objectName: "sumPage"
+    steps: true
 
     // The function letters: what is left of the keyboard.
     readonly property var letters: ({

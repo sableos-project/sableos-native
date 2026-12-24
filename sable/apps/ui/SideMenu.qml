@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica 1.0 as M
 import "Look.js" as Look
 
 // The menu at the right edge: a page's own, or a row's. The trackpad or the
@@ -44,6 +45,10 @@ Item {
     anchors.fill: parent
     visible: open
     z: 100
+
+    M.TrackpadSteps {
+        active: menu.open
+    }
 
     MouseArea {
         anchors.fill: parent

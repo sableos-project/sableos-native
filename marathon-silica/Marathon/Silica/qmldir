@@ -30,6 +30,7 @@ Switch 1.0 Switch.qml
 TextArea 1.0 TextArea.qml
 TextField 1.0 TextField.qml
 TextSwitch 1.0 TextSwitch.qml
+TrackpadSteps 1.0 TrackpadSteps.qml
 ValueButton 1.0 ValueButton.qml
 FilterChip 1.0 FilterChip.qml
 PageIndicator 1.0 PageIndicator.qml

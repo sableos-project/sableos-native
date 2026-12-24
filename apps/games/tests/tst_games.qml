@@ -13,6 +13,14 @@ TestCase {
     width: 720
     height: 604
 
+    // Steps nothing in the app took: with those the trackpad leaves it.
+    property int strays: 0
+
+    Keys.onPressed: event => {
+        if (event.key >= Qt.Key_Left && event.key <= Qt.Key_Down)
+            ++strays;
+    }
+
     // A folder for pictures of the pages; none unless asked for.
     property string shots
 
@@ -115,6 +123,24 @@ TestCase {
         app.open(page.game.id);
         compare(onPage(app, "playPage"), page);
         verify(page.begun);
+    }
+
+    function test_theTrackpadStaysInAGame() {
+        const app = makeApp();
+        const arrows = [Qt.Key_Left, Qt.Key_Up, Qt.Key_Right, Qt.Key_Down];
+        strays = 0;
+        for (const id of ["snake", "sudoku"]) {
+            const page = openGame(app, id);
+            arrows.forEach(key => keyClick(key));
+            page.play();
+            verify(findChild(page, "gameView").playing);
+            arrows.forEach(key => keyClick(key));
+            findChild(page, "gameView").pauseAsked();
+            arrows.forEach(key => keyClick(key));
+            app.pageStack.pop(null, PageStackAction.Immediate);
+            onPage(app, "gamesPage");
+        }
+        compare(strays, 0);
     }
 
     function test_theRulesAreRead() {
