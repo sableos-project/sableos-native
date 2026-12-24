@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- Aurora Store's blacklist until one is chosen in it: microG stands in for
+     these, and Google's own cannot be installed over it. -->
+<map>
+    <string name="PREFERENCE_BLACKLIST">["com.google.android.gms","com.android.vending"]</string>
+</map>
