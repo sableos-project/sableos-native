@@ -13,12 +13,26 @@ ApplicationWindow {
     property bool pin: true
     property bool loaded: false
     property bool busy: false
+    property bool studying: false
     property var apps: []
+    property var focusMode: ({
+            on: false,
+            apps: []
+        })
+    property var student: ({
+            on: false,
+            days: [],
+            from: 0,
+            to: 0,
+            allowed: []
+        })
     property string refusal
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
     // The app that was asked for while Vault was closed.
     property string wanted
+    // It is paused, put away or not private: what can be done about it.
+    signal kept(var app)
 
     property var service: Service {
         service: "org.marathonos.Shell"
@@ -30,6 +44,9 @@ ApplicationWindow {
         service.ask("State", "", [], json => {
             const state = JSON.parse(json);
             root.apps = state.apps;
+            root.focusMode = state.focus;
+            root.student = state.student;
+            root.studying = state.studying;
             root.pin = state.pin;
             root.open = state.open;
             root.loaded = true;
@@ -60,6 +77,10 @@ ApplicationWindow {
         service.ask("Set", ["s", "s", "b"], [app.id, rule, on], refresh, refresh);
     }
 
+    function setModes(focus, student) {
+        service.ask("SetModes", ["s", "s"], [JSON.stringify(focus), JSON.stringify(student)], refresh, refresh);
+    }
+
     function start(app) {
         service.ask("Launch", "s", [app.id]);
     }
@@ -69,8 +90,10 @@ ApplicationWindow {
         if (!app)
             return;
         wanted = "";
-        if (app.private && !app.frozen)
+        if (app.private && !app.frozen && !app.paused)
             start(app);
+        else
+            Qt.callLater(kept, app);
     }
 
     function openRoute(route, params) {

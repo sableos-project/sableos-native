@@ -1,12 +1,15 @@
 #!/bin/sh
 # Puts what starts sabled's services and timers into SYSTEM: a D-Bus file and
 # a user unit for each service, and the units that run at sign-in and hourly.
-# Print To Go's port is opened on Wi-Fi only.
+# Print To Go's port is opened on Wi-Fi only. Vault's rules for Android apps
+# are put in force by root, when they change and when Android starts.
 #
 #   install.sh SYSTEM
 set -eu
 units=$1/usr/lib/systemd/user names=$1/usr/share/dbus-1/services
-mkdir -p "$units/graphical-session.target.wants" "$names" "$1/etc/nftables.d"
+system=$1/usr/lib/systemd/system
+mkdir -p "$units/graphical-session.target.wants" "$units/deckard-session.service.d" "$names" \
+	"$system/multi-user.target.wants" "$1/etc/nftables.d"
 
 service() {
 	job=$(printf %s "$1" | tr '[:upper:]' '[:lower:]')
@@ -91,3 +94,29 @@ cat >"$1/etc/nftables.d/60_sable_print.nft" <<-EOF
 	        }
 	}
 EOF
+
+cat >"$units/deckard-session.service.d/50-sable.conf" <<-EOF
+	[Service]
+	ExecStartPost=-/bin/touch %t/sable-android-started
+EOF
+cat >"$system/sable-android.path" <<-EOF
+	[Unit]
+	Description=SableOS rules for Android apps, when they change or Android starts
+
+	[Path]
+	PathChanged=/home/user/.config/marathon/app-rules.json
+	PathChanged=/run/user/1000/sable-android-started
+EOF
+cat >"$system/sable-android.service" <<-EOF
+	[Unit]
+	Description=SableOS rules for Android apps
+	# Vault may change many in a row.
+	StartLimitIntervalSec=0
+
+	[Service]
+	Type=oneshot
+	ExecStart=/usr/bin/sabled android
+	StateDirectory=sable
+	TimeoutStartSec=5min
+EOF
+ln -sf ../sable-android.path "$system/multi-user.target.wants/sable-android.path"

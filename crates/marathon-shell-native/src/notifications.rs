@@ -1144,7 +1144,7 @@ impl Notifications {
         self.as_mut().set_rows(rows);
         // Progress is for the Hub, and a repeat was news once; neither calls
         // for attention.
-        if !ongoing && seen.is_none() {
+        if !ongoing && seen.is_none() && !crate::app_rules::paused(&row.app_id) {
             self.as_mut().announce(&row, priority);
         }
         u32::try_from(id).unwrap_or_default()

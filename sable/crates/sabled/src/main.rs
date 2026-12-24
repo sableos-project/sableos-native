@@ -8,7 +8,9 @@
 //!   nothing has called it for a while.
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
+//! - `android`: run as root when Vault's rules change or Android starts.
 
+mod android;
 mod chosen;
 mod contacts;
 mod copies;
@@ -30,6 +32,7 @@ type Fault = Box<dyn std::error::Error + Send + Sync>;
 
 async fn run(job: &str) -> Result<(), Fault> {
     match job {
+        "android" => blocking::unblock(android::guard).await,
         "contacts" => contacts::serve().await,
         "tasks" => tasks::serve().await,
         "podcasts" => podcasts::serve().await,

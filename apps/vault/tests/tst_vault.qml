@@ -20,6 +20,17 @@ TestCase {
         property bool open: false
         property bool pin: true
         property var launched: []
+        property var focused: ({
+                on: false,
+                apps: []
+            })
+        property var student: ({
+                on: false,
+                days: [1, 2, 3, 4, 5],
+                from: 480,
+                to: 1020,
+                allowed: []
+            })
         property var all: ["Browser", "Camera", "Files", "Maps", "Notes", "Photos", "Reader"].map(name => ({
                     id: name.toLowerCase(),
                     name: name,
@@ -27,6 +38,9 @@ TestCase {
                     private: name === "Notes",
                     frozen: false,
                     offline: name === "Reader",
+                    asleep: false,
+                    sleeps: name === "Maps",
+                    paused: false,
                     network: name !== "Files"
                 }))
 
@@ -35,6 +49,9 @@ TestCase {
                 done(JSON.stringify({
                     open: open,
                     pin: pin,
+                    studying: student.on,
+                    focus: focused,
+                    student: student,
                     apps: open ? all : []
                 }));
             } else if (method === "Open") {
@@ -45,6 +62,12 @@ TestCase {
                 done();
             } else if (method === "Set") {
                 all.find(a => a.id === values[0])[values[1]] = values[2];
+                done();
+            } else if (method === "SetModes") {
+                focused = JSON.parse(values[0]);
+                student = JSON.parse(values[1]);
+                for (const a of all)
+                    a.paused = focused.on && focused.apps.includes(a.id);
                 done();
             } else if (method === "Launch") {
                 launched.push(values[0]);
@@ -130,10 +153,93 @@ TestCase {
         keyClick(Qt.Key_Return);
         verify(page.menu.open);
         shot(app, "vault-menu");
-        compare(page.menu.items.map(i => i.name), ["Make private", "Keep offline", "Put away", "Lock Vault"]);
+        compare(page.menu.items.map(i => i.name), ["Make private", "Keep offline", "Put to sleep", "Put away", "Focus and Student mode", "Lock Vault"]);
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         verify(app.service.all.find(a => a.id === "maps").offline);
+    }
+
+    function open(app, name) {
+        tryVerify(() => app.pageStack.currentPage.objectName === name && !app.pageStack.busy);
+        return app.pageStack.currentPage;
+    }
+
+    function test_focusModePausesTheChosen() {
+        const app = makeApp();
+        unlock(app);
+        app.pageStack.currentPage.modes();
+        const modes = open(app, "modesPage");
+        tryVerify(() => findChild(modes, "focus").activeFocus);
+        // Turned on with nothing chosen, it asks for the apps.
+        keyClick(Qt.Key_Return);
+        verify(app.service.focused.on);
+        const choose = open(app, "choosePage");
+        tryVerify(() => findChild(choose, "choices").currentItem.activeFocus);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(app.service.focused.apps, ["camera"]);
+        verify(findChild(choose, "choices").currentItem.activeFocus);
+        shot(app, "vault-choose");
+        keyClick("n");
+        compare(choose.rows.map(a => a.name), ["Notes"]);
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Return);
+        compare(app.service.focused.apps, ["camera", "notes"]);
+        app.pageStack.pop();
+        open(app, "modesPage");
+        shot(app, "vault-modes");
+        app.pageStack.pop();
+        // A paused app does not open, private or not.
+        const page = open(app, "vaultPage");
+        page.focusRow(0);
+        compare(page.rows[0].name, "Notes");
+        keyClick(Qt.Key_Return);
+        compare(app.service.launched, []);
+        verify(page.menu.open);
+        shot(app, "vault-paused");
+    }
+
+    function test_studentModeHasTimesAndDays() {
+        const app = makeApp();
+        unlock(app);
+        app.pageStack.currentPage.modes();
+        const modes = open(app, "modesPage");
+        const student = () => app.service.student;
+        findChild(modes, "student").toggled(true);
+        verify(student().on && app.studying);
+        findChild(modes, "from").forceActiveFocus();
+        keyClick(Qt.Key_Right);
+        compare(student().from, 495);
+        for (const key of ["0", "7", "4", "0"])
+            keyClick(key);
+        compare(student().from, 460);
+        keyClick(Qt.Key_Left);
+        compare(student().from, 450);
+        keyClick(Qt.Key_Down);
+        for (const key of ["2", "5", "0", "0"] // No such hour.
+        )
+            keyClick(key);
+        compare(student().to, 1020);
+        keyClick(Qt.Key_Down);
+        verify(findChild(modes, "days").activeFocus);
+        keyClick(Qt.Key_Right);
+        compare(student().days.length, 7);
+        // The phone locked: only the PIN is left.
+        app.service.open = false;
+        app.refresh();
+        open(app, "vaultPage");
+    }
+
+    function test_aPausedAppThatWasAskedForSaysSo() {
+        const app = makeApp({
+            route: "/app",
+            routeParams: '{"app":"maps"}'
+        });
+        app.service.all.find(a => a.id === "maps").paused = true;
+        unlock(app);
+        tryVerify(() => app.pageStack.currentPage.menu.open);
+        compare(app.pageStack.currentPage.menu.title, "Maps");
+        compare(app.service.launched, []);
     }
 
     function test_whatWasAskedForOpensAfterThePin() {

@@ -298,6 +298,15 @@ Vault opens with the phone's PIN. **Private** apps leave home and search and ope
 from here; **Offline** apps have no network; an app that is **put away** does not
 run at all until you bring it back.
 
+An Android app can also be **offline**, which cuts it off every network, and
+**asleep**: it then runs only while you have it open, so its messages may come
+late. One that is put away is suspended in Android too.
+
+**Focus and Student mode** are behind the pause sign at the top. Focus mode
+pauses the apps you choose until you turn it off. Student mode pauses every app
+you have not allowed, on its days and between its times. A paused app does not
+open, and its notifications wait silently in the Hub.
+
 ### Spaces
 
 <p>
@@ -355,6 +364,9 @@ Android keeps it.
 **An app that looks cramped:** open Settings > Android apps, choose the app and
 set **App size** under App compatibility, or press Alt+Shift+R in the app. The
 size is only used while that app is in front.
+
+**An app you do not trust:** keep it offline, asleep or put away in
+[Vault](#vault).
 
 ## Files to and from a computer
 
