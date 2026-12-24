@@ -74,6 +74,44 @@ TestCase {
             }
         }
     }
+    component FakeInspector: QtObject {
+        property bool running: true
+        property var asked: []
+
+        function ask(method, types, values, done, failed) {
+            asked.push(method + " " + values[0]);
+            done(JSON.stringify(running ? {
+                error: "",
+                version: "12.4",
+                target: 35,
+                signer: "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+                signer_name: "Radio Company",
+                installer: "com.aurora.store",
+                permissions: ["android.permission.ACCESS_FINE_LOCATION", "android.permission.CAMERA", "android.permission.INTERNET", "android.permission.VIBRATE", "android.permission.SYSTEM_ALERT_WINDOW"],
+                granted: ["android.permission.CAMERA", "android.permission.INTERNET", "android.permission.VIBRATE"],
+                exposed: ["activity org.radio.Main", "activity org.radio.Share", "service org.radio.Play"],
+                powers: ["notifications"],
+                trackers: ["AppsFlyer"],
+                native: ["arm64-v8a"],
+                known_trackers: 30,
+                first: false,
+                changes: [
+                    {
+                        at: 1798000000,
+                        kind: "tracker",
+                        what: "AppsFlyer"
+                    },
+                    {
+                        at: 1798000000,
+                        kind: "version",
+                        what: "12.4"
+                    }
+                ]
+            } : {
+                error: "asleep"
+            }));
+        }
+    }
     Component {
         id: vaultApp
 
@@ -81,6 +119,7 @@ TestCase {
             width: 720
             height: 604
             service: Fake {}
+            inspector: FakeInspector {}
         }
     }
 
@@ -162,6 +201,59 @@ TestCase {
     function open(app, name) {
         tryVerify(() => app.pageStack.currentPage.objectName === name && !app.pageStack.busy);
         return app.pageStack.currentPage;
+    }
+
+    // The security page of an Android app, by its menu.
+    function security(app) {
+        app.service.all.find(a => a.id === "maps").id = "deckard.org.radio";
+        app.refresh();
+        const vault = app.pageStack.currentPage;
+        const row = vault.rows.find(r => r.id === "deckard.org.radio");
+        vault.choices(row).find(c => c && c.name === "App security").act();
+        return open(app, "securityPage");
+    }
+
+    function test_whatAnAndroidAppCanDo() {
+        const app = makeApp();
+        unlock(app);
+        verify(!app.pageStack.currentPage.choices(app.apps[0]).some(c => c && c.name === "App security"), "Android's apps only");
+        const page = security(app);
+        compare(app.inspector.asked, ["Look deckard.org.radio"]);
+        const list = findChild(page, "facts");
+        tryVerify(() => list.currentItem !== null && list.currentItem.activeFocus);
+        const said = page.rows.map(r => r.title + "|" + r.detail);
+        compare(said[0], "Installed by Aurora Store|Version 12.4, made for Android 15");
+        verify(said[1].startsWith("Signed by Radio Company|CB84 069B"));
+        verify(said.includes("Location|Not allowed"));
+        verify(said.includes("Camera|Allowed"));
+        verify(said.includes("Drawing over other apps|Only if you allow it in Android's settings"));
+        verify(said.includes("Smaller permissions: 1|Such as vibrating or keeping the phone awake"));
+        verify(said.includes("Reading notifications|"));
+        verify(said.includes("Screens: 2|Main, Share"));
+        verify(said.includes("AppsFlyer|Its code is in the app"));
+        verify(said.some(s => s.startsWith("New tracker: AppsFlyer|")));
+        shot(app, "vault-security");
+        // The keys go through it all.
+        for (let i = 1; i < said.length; i++)
+            keyClick(Qt.Key_Down);
+        verify(list.currentItem.title.startsWith("Updated to 12.4"));
+        shot(app, "vault-security-end");
+        app.lock();
+        open(app, "vaultPage");
+    }
+
+    function test_withoutAndroidItSaysSo() {
+        const app = makeApp();
+        unlock(app);
+        app.inspector.running = false;
+        const page = security(app);
+        verify(page.refusal.startsWith("Android is not running."));
+        verify(findChild(page, "note").visible);
+        app.inspector.running = true;
+        page.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(page.refusal, "");
+        verify(page.rows.length > 0);
     }
 
     function test_focusModePausesTheChosen() {
