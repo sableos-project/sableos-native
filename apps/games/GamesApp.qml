@@ -134,7 +134,7 @@ ApplicationWindow {
         CoverBackground {
             CoverPlaceholder {
                 text: root.playing ? root.playing.game.title : qsTr("Games")
-                icon.source: "image://theme/icon-l-gaming"
+                icon.source: "image://theme/icon-l-game"
             }
         }
     }

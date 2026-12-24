@@ -8,7 +8,9 @@
 //! and the earth's, which goes with how far x points along the guessed north
 //! and east and up:
 //!
-//!     x = offset + a (x · east) + c (x · north) + d (x · up)
+//! ```text
+//! x = offset + a (x · east) + c (x · north) + d (x · up)
+//! ```
 //!
 //! Readings from a phone that has turned some way settle those four, and the
 //! true north lies a east and c north of the guess.
