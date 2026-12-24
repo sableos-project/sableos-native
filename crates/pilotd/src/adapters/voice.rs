@@ -48,6 +48,12 @@ impl VoiceControl for SystemdVoice {
         self.hear("ListenHeld", report).await
     }
 
+    async fn expect(&self, names: &[String]) -> Result<(), AdapterError> {
+        let p =
+            zbus::Proxy::new(&self.session, VOICE_BUS_NAME, VOICE_PATH, VOICE_INTERFACE).await?;
+        Ok(p.call::<_, _, ()>("Expect", &(names,)).await?)
+    }
+
     async fn finish(&self) -> Result<(), AdapterError> {
         self.running("Finish").await
     }

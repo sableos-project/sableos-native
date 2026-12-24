@@ -796,6 +796,19 @@ pub async fn serve_on(d: &Daemon, conn: &zbus::Connection) -> zbus::Result<()> {
 const VOICE_UNAVAILABLE: &str =
     "Speaking to Pilot isn't available on this phone yet. Type your question instead.";
 
+/// What people are called to their face, each once, as many as speech
+/// recognition takes.
+fn first_names(names: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    names
+        .iter()
+        .filter_map(|n| n.split_whitespace().next())
+        .filter(|n| n.chars().all(char::is_alphabetic) && seen.insert(n.to_lowercase()))
+        .take(60)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A push-to-talk turn (`held`: until the key is let go, not until a pause): `pilot-voice` hears it, the pipeline handles the
 /// transcript as a spoken turn, and `pilot-tts` speaks the headline.
 pub async fn listen_turn(
@@ -830,12 +843,22 @@ pub async fn listen_turn(
     // Pressing the microphone while Pilot speaks interrupts it, as it
     // would a person: the new question matters more than the old answer.
     adapters.speech.stop();
-    let report = |stage: &str, level: f64| pipeline.progress(stage, level);
-    let heard = if held {
-        adapters.voice.listen_held(&report).await
-    } else {
-        adapters.voice.listen_reporting(&report).await
+    // While the microphone opens, not before it.
+    let names = first_names(&adapters.contacts.names());
+    let expected = async {
+        if let Err(e) = adapters.voice.expect(&names).await {
+            log::debug!("names for pilot-voice: {e}");
+        }
     };
+    let report = |stage: &str, level: f64| pipeline.progress(stage, level);
+    let hearing = async {
+        if held {
+            adapters.voice.listen_held(&report).await
+        } else {
+            adapters.voice.listen_reporting(&report).await
+        }
+    };
+    let (heard, ()) = tokio::join!(hearing, expected);
     let result = match heard {
         // A processor whisper.cpp was not built for (pilot-voice NO_CPU).
         Err(crate::adapters::AdapterError::Failed(m)) if m.starts_with("NoCpu") => pipeline
