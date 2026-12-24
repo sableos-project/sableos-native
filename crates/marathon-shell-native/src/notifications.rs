@@ -747,10 +747,13 @@ impl Incoming {
 
 impl Notifications {
     fn row_count(&self, parent: &QModelIndex) -> i32 {
+        // The rows as they are while they change, not the `count` property,
+        // which follows: a view asks in the middle of each change, and by an
+        // old count the first message of an empty Hub was not there yet.
         if parent.is_valid() {
             0
         } else {
-            self.count
+            i32::try_from(self.rows.len()).unwrap_or(i32::MAX)
         }
     }
 

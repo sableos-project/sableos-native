@@ -83,6 +83,7 @@ TestCase {
     }
 
     function init() {
+        hub.pointed = -1;
         hub.reset();
         hub.show("", "");
         settled();
@@ -390,6 +391,41 @@ TestCase {
     }
 
     // The peek uncovers a Hub that lies still, and never rests half way.
+    // Everything drawn in the list that says "Today".
+    function headings(item) {
+        const found = item.text === "Today" && item.visible ? [item] : [];
+        return Array.from(item.children).reduce((all, child) => all.concat(headings(child)), found);
+    }
+
+    function test_aNewMessageShowsAtOnce() {
+        const now = {
+            "day": Qt.formatDate(new Date(), "yyyy-MM-dd")
+        };
+        for (let i = 0; i < 12; ++i)
+            add("messages", "Sam " + i, "Earlier", 90 + i, now);
+        tryCompare(list, "count", 16);
+        waitForRendering(list);
+        verify(list.atYBeginning);
+        add("messages", "Robin", "Are you there?", 0, now);
+        tryCompare(list, "count", 17);
+        tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).title === "Robin" && list.itemAtIndex(0).mapToItem(list, 0, 0).y === 0);
+        compare(headings(list).length, 0, "today has no heading");
+    }
+
+    function test_theTrackpadKeepsItsRow() {
+        const title = () => list.itemAtIndex(hub.pointed)?.title ?? "";
+        hub.trackpadStep(0, 1);
+        hub.trackpadStep(0, 1);
+        tryVerify(() => title() !== "");
+        const was = title();
+        add("messages", "Robin", "Are you there?", 0);
+        tryCompare(list, "count", 5);
+        tryVerify(() => title() === was);
+        NotificationService.remove(NotificationService.count - 1);
+        tryCompare(list, "count", 4);
+        tryVerify(() => title() === was);
+    }
+
     function test_peekUncoversTheHub() {
         peek.visible = true;
         const peekHub = findChild(peek, "peekHub");
