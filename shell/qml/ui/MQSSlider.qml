@@ -13,6 +13,7 @@ Item {
     property real from: 0
     property real to: 100
     property string a11yName: ""
+    property real valueSize: Silica.Theme.fontSizeSmall
 
     signal moved(real value)
 
@@ -58,7 +59,7 @@ Item {
             text: Math.round(root.value)
             color: Silica.Theme.secondaryColor
             font.family: Silica.Theme.fontFamily
-            font.pixelSize: Silica.Theme.fontSizeSmall
+            font.pixelSize: root.valueSize
             font.features: ({
                     "tnum": 1
                 })

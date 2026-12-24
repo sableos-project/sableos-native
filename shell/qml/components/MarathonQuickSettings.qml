@@ -31,6 +31,13 @@ Item {
     readonly property real discSize: roomy ? Silica.Theme.itemSizeSmall : Silica.Theme.itemSizeExtraSmall * 0.75
     readonly property real glyphSize: roomy ? Math.round(discSize * 0.44) : Silica.Theme.iconSizeSmall
 
+    // SableOS: on a square screen the names are a quarter larger, with less
+    // beside them.
+    readonly property bool square: Constants.isSquareScreen
+    readonly property real sideMargin: square ? Silica.Theme.paddingLarge : Silica.Theme.horizontalPageMargin
+    readonly property real labelSize: Math.round(Silica.Theme.fontSizeExtraSmall * (square ? 1.25 : 1))
+    readonly property real statusSize: Math.round(Silica.Theme.fontSizeTiny * (square ? 1.25 : 1))
+
     signal closed
     signal launchApp(var app)
     // Emitted when the Power quick-action is tapped. Wired by
@@ -221,7 +228,7 @@ Item {
                 route: "wifi",
                 label: wifiJoined ? SystemStatusStore.wifiNetwork : qsTr("Wi-Fi"),
                 //: Quick settings Wi-Fi tile status, e.g. "Wi-Fi · strong"
-                status: wifiJoined ? qsTr("Wi-Fi · %1").arg(signalWord(SystemStatusStore.wifiStrength)) : wifiOn ? qsTr("Not connected") : qsTr("Off"),
+                status: wifiJoined ? (square ? signalWord(SystemStatusStore.wifiStrength) : qsTr("Wi-Fi · %1").arg(signalWord(SystemStatusStore.wifiStrength))) : !wifiOn ? qsTr("Off") : square ? qsTr("No network") : qsTr("Not connected"),
                 on: wifiOn
             });
         if (Modem.modemAvailable) {
@@ -230,7 +237,8 @@ Item {
                 id: "cellular",
                 icon: "cell-signal-high",
                 route: "cellular",
-                label: SystemStatusStore.carrier || qsTr("Mobile"),
+                // A SIM without a name gives its network's number.
+                label: /\D/.test(SystemStatusStore.carrier || "") ? SystemStatusStore.carrier : qsTr("Mobile"),
                 //: Quick settings mobile tile status: network type and signal, e.g. "LTE · good"
                 status: dataOn ? (SystemStatusStore.dataType ? qsTr("%1 · %2").arg(SystemStatusStore.dataType).arg(signalWord(SystemStatusStore.cellularStrength)) : signalWord(SystemStatusStore.cellularStrength)) : Modem.dataFailed ? qsTr("Can't connect") : Modem.modemEnabled && !Modem.simPresent ? qsTr("No SIM") : Modem.modemEnabled && !Modem.registered ? qsTr("No service") : qsTr("Data off"),
                 on: dataOn
@@ -242,7 +250,7 @@ Item {
             icon: "bluetooth",
             route: "bluetooth",
             label: btOn && bluetoothDevice ? (bluetoothDevice.alias || bluetoothDevice.name) : qsTr("Bluetooth"),
-            status: !btOn ? qsTr("Off") : bluetoothDevice ? qsTr("Connected") : qsTr("On · no device"),
+            status: !btOn ? qsTr("Off") : bluetoothDevice ? qsTr("Connected") : square ? qsTr("No device") : qsTr("On · no device"),
             on: btOn
         }, {
             id: "airplane",
@@ -528,9 +536,9 @@ Item {
         Column {
             id: content
 
-            x: Silica.Theme.horizontalPageMargin
-            y: Silica.Theme.paddingMedium
-            width: shadeScroll.width - Silica.Theme.horizontalPageMargin * 2
+            x: quickSettings.sideMargin
+            y: quickSettings.square ? 0 : Silica.Theme.paddingMedium
+            width: shadeScroll.width - quickSettings.sideMargin * 2
             spacing: quickSettings.roomy ? Silica.Theme.paddingLarge : Silica.Theme.paddingMedium
 
             // Flattened only while it fades, so it fades as one piece; open,
@@ -547,7 +555,7 @@ Item {
             // ── Date, Settings and Power ─────────────────────────
             Item {
                 width: parent.width
-                height: quickSettings.roomy ? Silica.Theme.itemSizeSmall : Silica.Theme.itemSizeExtraSmall
+                height: quickSettings.roomy ? Silica.Theme.itemSizeSmall : Silica.Theme.itemSizeExtraSmall - (quickSettings.square ? Silica.Theme.paddingMedium : 0)
 
                 Silica.Label {
                     anchors.left: parent.left
@@ -558,7 +566,7 @@ Item {
                     text: Qt.formatDate(SystemStatusStore.dateString ? new Date() : new Date(), qsTr("dddd, d MMMM"))
                     truncationMode: Silica.TruncationMode.Fade
                     color: Silica.Theme.secondaryHighlightColor
-                    font.pixelSize: Silica.Theme.fontSizeSmall
+                    font.pixelSize: quickSettings.square ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeSmall
 
                     Silica.Label {
                         objectName: "batteryLine"
@@ -568,13 +576,14 @@ Item {
                         //: Quick settings date line battery, e.g. "· 98% charging"
                         text: (SystemStatusStore.isCharging ? qsTr("· %1% charging") : qsTr("· %1%")).arg(SystemStatusStore.batteryLevel)
                         color: Silica.Theme.secondaryColor
-                        font.pixelSize: Silica.Theme.fontSizeExtraSmall
+                        font.pixelSize: quickSettings.square ? Silica.Theme.fontSizeSmall : Silica.Theme.fontSizeExtraSmall
                     }
                 }
                 Row {
                     id: headerButtons
 
                     anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
                     // Glyphs flush with the page margin.
                     anchors.rightMargin: -(Silica.Theme.itemSizeExtraSmall - Silica.Theme.iconSizeSmall) / 2
 
@@ -632,6 +641,11 @@ Item {
                             height: quickSettings.roomy ? Silica.Theme.itemSizeLarge : implicitHeight
                             discSize: quickSettings.discSize
                             glyphSize: quickSettings.glyphSize
+                            labelSize: quickSettings.labelSize
+                            statusSize: quickSettings.statusSize
+                            inset: quickSettings.square ? 0 : Silica.Theme.paddingMedium
+                            textGap: quickSettings.square ? Silica.Theme.paddingMedium : Silica.Theme.paddingLarge
+                            padding: quickSettings.square ? Silica.Theme.paddingSmall / 2 : Silica.Theme.paddingMedium
                             iconName: t.icon || ""
                             label: t.label || ""
                             status: t.status !== undefined ? t.status : t.id === "hotspot" && t.on ? SystemControlStore.hotspotSsid : quickSettings.onOff(t.on)
@@ -660,7 +674,7 @@ Item {
 
                         required property int index
                         width: Silica.Theme.paddingLarge
-                        height: width
+                        height: quickSettings.square ? Silica.Theme.paddingMedium : width
                         onClicked: tilePager.currentIndex = index
 
                         Rectangle {
@@ -699,7 +713,8 @@ Item {
 
                 MQSSlider {
                     objectName: "brightnessSlider"
-                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : implicitHeight
+                    valueSize: quickSettings.square ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeSmall
+                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : quickSettings.square ? Silica.Theme.itemSizeExtraSmall - Silica.Theme.paddingMedium : implicitHeight
                     width: parent.width
                     iconName: "sun"
                     a11yName: qsTr("Brightness")
@@ -708,7 +723,8 @@ Item {
                 }
                 MQSSlider {
                     objectName: "warmthSlider"
-                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : implicitHeight
+                    valueSize: quickSettings.square ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeSmall
+                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : quickSettings.square ? Silica.Theme.itemSizeExtraSmall - Silica.Theme.paddingMedium : implicitHeight
                     visible: SystemControlStore.hasWarmLight && SystemControlStore.isNightLightOn
                     width: parent.width
                     iconName: "moon"
@@ -718,7 +734,8 @@ Item {
                 }
                 MQSSlider {
                     objectName: "volumeSlider"
-                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : implicitHeight
+                    valueSize: quickSettings.square ? Silica.Theme.fontSizeMedium : Silica.Theme.fontSizeSmall
+                    height: quickSettings.roomy ? Silica.Theme.itemSizeSmall + Silica.Theme.paddingSmall : quickSettings.square ? Silica.Theme.itemSizeExtraSmall - Silica.Theme.paddingMedium : implicitHeight
                     width: parent.width
                     iconName: "speaker-high"
                     a11yName: qsTr("Volume")

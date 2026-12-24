@@ -20,13 +20,19 @@ Item {
     property bool busy: false
     property real discSize: Silica.Theme.itemSizeExtraSmall * 0.75
     property real glyphSize: Silica.Theme.iconSizeSmall
+    // A square screen's: larger names, and the room for them.
+    property real labelSize: Silica.Theme.fontSizeExtraSmall
+    property real statusSize: Silica.Theme.fontSizeTiny
+    property real inset: Silica.Theme.paddingMedium
+    property real textGap: Silica.Theme.paddingLarge
+    property real padding: Silica.Theme.paddingMedium
 
     signal toggled
     signal held
     signal opened
 
     implicitWidth: Silica.Theme.itemSizeExtraLarge * 2
-    implicitHeight: Math.max(Silica.Theme.itemSizeSmall, textColumn.implicitHeight + Silica.Theme.paddingMedium * 2)
+    implicitHeight: Math.max(Silica.Theme.itemSizeSmall, textColumn.implicitHeight + padding * 2)
 
     Accessible.role: Accessible.Button
     Accessible.name: status !== "" ? label + ", " + status : label
@@ -61,7 +67,7 @@ Item {
         readonly property bool pressed: tile.busy && busyPulse.bright
 
         objectName: "ring"
-        x: Silica.Theme.paddingMedium
+        x: tile.inset
         anchors.verticalCenter: parent.verticalCenter
         width: tile.discSize
         height: width
@@ -84,7 +90,7 @@ Item {
         id: textColumn
 
         anchors.left: disc.right
-        anchors.leftMargin: Silica.Theme.paddingLarge
+        anchors.leftMargin: tile.textGap
         anchors.right: parent.right
         anchors.rightMargin: Silica.Theme.paddingSmall
         anchors.verticalCenter: parent.verticalCenter
@@ -94,7 +100,7 @@ Item {
             text: tile.label
             color: Silica.Theme.primaryColor
             font.family: Silica.Theme.fontFamily
-            font.pixelSize: Silica.Theme.fontSizeExtraSmall
+            font.pixelSize: tile.labelSize
             elide: Text.ElideRight
         }
         Text {
@@ -104,7 +110,7 @@ Item {
             text: tile.status
             color: Silica.Theme.secondaryColor
             font.family: Silica.Theme.fontFamily
-            font.pixelSize: Silica.Theme.fontSizeTiny
+            font.pixelSize: tile.statusSize
             elide: Text.ElideRight
         }
     }
