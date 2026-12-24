@@ -21,17 +21,28 @@ static int wr(u8 r, u8 v) {
 static void hex(u8 v) { ch("0123456789abcdef"[v >> 4]); ch("0123456789abcdef"[v & 15]); }
 static void num(int v) { char t[12]; int i = 0; ch(' '); if (v < 0) { ch('-'); v = -v; } do t[i++] = '0' + v % 10; while (v /= 10); while (i) ch(t[--i]); }
 static void dump(void) { for (int r = 0; r < 0x40; r++) { u8 v = 0xee; rd(r, &v, 1); hex(v); if ((r & 7) == 7) ch(' '); } flush(); }
-static void one(u8 pulse) {
-  u8 b[9], s; wr(0x1b, pulse); ms(2); wr(0x1b, 1);
-  for (int i = 0; i < 30; i++) { ms(2); if (!rd(0x18, &s, 1) && (s & 0x40)) break; }
-  rd(0, b, 9);
+static int st(void) { u8 s = 0; rd(0x18, &s, 1); return s; }
+static void out(void) {
+  u8 b[9]; rd(0, b, 9);
   for (int i = 0; i < 3; i++) num(((b[2 * i] << 12) | (b[2 * i + 1] << 4) | (b[6 + i] >> 4)) - 524288);
   ch(' '); ch('|');
 }
+static void take(u8 c) { wr(0x1b, c); for (int i = 0; i < 40; i++) { ms(2); if (st() & 0x40) break; } out(); }
+static void name(const char *s) { while (*s) ch(*s++); flush(); }
+static void clean(void) { wr(0x1d, 0); wr(0x1b, 0); wr(0x1c, 0x80); ms(30); }
 void _start(void) {
   fd = sc(56, -100, (L)"/dev/i2c-1", 2, 0);
   if (fd < 0) { ch('E'); num(fd); flush(); sc(93, 1, 0, 0, 0); }
-  dump(); num(wr(0x1c, 0x80)); flush(); ms(30); dump();
-  for (int i = 0; i < 60; i++) { one(8); one(16); flush(); ms(200); }
-  dump(); sc(93, 0, 0, 0, 0);
+  clean(); name("A no pulses");
+  for (int i = 0; i < 12; i++) { take(1); flush(); ms(250); }
+  name("B pulse, long wait");
+  for (int i = 0; i < 12; i++) { wr(0x1b, 8); ms(100); take(1); wr(0x1b, 16); ms(100); take(1); flush(); ms(50); }
+  name("C chip's own set and reset");
+  for (int i = 0; i < 12; i++) { take(0x21); flush(); ms(250); }
+  clean(); name("D continuous, as Android");
+  wr(0x1c, 0); wr(0x1a, 50); wr(0x1b, 0xa0); wr(0x1d, 0x10); ms(100);
+  for (int i = 0; i < 40; i++) { out(); num(st()); flush(); ms(200); }
+  clean(); name("E each bandwidth");
+  for (int i = 0; i < 4; i++) { wr(0x1c, i); wr(0x1b, 8); ms(5); take(1); take(1); wr(0x1b, 16); ms(5); take(1); take(1); flush(); }
+  wr(0x1c, 0); sc(93, 0, 0, 0, 0);
 }

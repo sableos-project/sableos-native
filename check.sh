@@ -1,37 +1,43 @@
 #!/bin/sh
-# Restarts the Q25's magnetometer and prints what it reads for 20 seconds.
+# Reads the Q25's magnetometer in each of its modes, and lists the sensors.
 # The program is check.c, built for arm64.
 set -e
 f=$(mktemp)
 base64 -d <<'B' | gzip -dc >"$f"
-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
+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
+KnZ0OyfbZ/6NvdL+AtRmIDNgDQAA
 B
 chmod +x "$f"
-for r in /sys/class/regulator/*; do
-	echo "$(cat "$r/name" "$r/microvolts" "$r/state" 2>/dev/null | tr '\n' ' '),"
-done | tr '\n' ' '
-echo
+for d in /sys/bus/iio/devices/iio:device*; do
+	echo "$(cat "$d/name"): $(ls "$d" | grep _raw | tr '\n' ' ')"
+done
 sudo "$f" || true
 rm "$f"
