@@ -10,6 +10,7 @@ Item {
     property var look: ({})
     property var colors: ({})
     property bool found: false // where a search or the contents led
+    property real tall: Infinity // a picture is never higher
     readonly property bool title: block.kind === "title" || block.kind === "heading"
     readonly property bool picture: block.kind === "image"
     // Its lines: where the first is, and how high each.
@@ -50,13 +51,13 @@ Item {
         id: image
 
         readonly property real ratio: view.block.width > 0 ? view.block.height / view.block.width : implicitWidth > 0 ? implicitHeight / implicitWidth : 0
-        // As large as it is in the book, never wider than the page.
+        // As large as it is in the book, never larger than the page.
         readonly property real natural: view.block.width > 0 ? view.block.width * view.u * 0.75 : implicitWidth
 
         anchors.horizontalCenter: parent.horizontalCenter
         y: 12 * view.u
         visible: view.picture
-        width: view.picture ? Math.min(view.width - 2 * view.side, Math.max(natural, 24 * view.u)) : 0
+        width: view.picture ? Math.min(view.width - 2 * view.side, Math.max(natural, 24 * view.u), ratio > 0 ? view.tall / ratio : Infinity) : 0
         height: width * ratio
         source: view.picture && view.block.image ? "file://" + view.block.image : ""
         sourceSize.width: view.block.width > 0 && width > 0 ? Math.ceil(Math.min(width, view.block.width)) : 0

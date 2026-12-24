@@ -9,7 +9,8 @@
   "author": "SableOS",
   "dbus": {
     "talk": [
-      "org.sableos.Reader"
+      "org.sableos.Reader",
+      "org.sableos.Podcasts"
     ]
   },
   "permissions": [
@@ -32,6 +33,7 @@
     "pdf",
     "ebook",
     "comics",
+    "audiobooks",
     "cbz",
     "cbr",
     "read",

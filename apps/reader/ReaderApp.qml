@@ -19,6 +19,10 @@ ApplicationWindow {
     property var service: Service {
         name: "Reader"
     }
+    // Media keeps the audiobooks; one added here is there.
+    property var audiobooks: Service {
+        name: "Podcasts"
+    }
     property QtObject kept: ConfigurationValue {
         key: "/apps/reader/look"
         defaultValue: "{}"
