@@ -1247,7 +1247,7 @@ Item {
     // to 30 s; if the user is past the lock screen and the device sits idle
     // for that long, blank the panel and re-lock. Once locked, the lock
     // screen's own idleTimer takes over: a wake that isn't followed by an
-    // unlock goes back off after its 10 s glance.
+    // unlock goes back off after its 30 s glance.
     //
     // Reset triggers (cursorTracker.onPositionChanged + onPressed) fire on
     // ANY touch / pointer activity inside the shell's coordinate space — the
