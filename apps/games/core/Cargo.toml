@@ -1,0 +1,18 @@
+[package]
+name = "sable-games"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The rules and the drawing of Sable Games"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

@@ -1,0 +1,291 @@
+//! The walls of Bricks: four worlds of five.
+//!
+//! `.` is empty, `n` a plain brick, `2` and `3` take that many hits, `s` is
+//! steel and never breaks, `x` explodes and clears its neighbours.
+
+pub struct Level {
+    pub name: &'static str,
+    pub rows: &'static [&'static str],
+    /// Odd rows slide from side to side.
+    pub sliding: bool,
+    /// The wall comes down a row this often, in seconds; 0 is never.
+    pub ceiling: f32,
+}
+
+pub const PER_WORLD: usize = 5;
+
+pub const WORLDS: [(&str, &str); 4] = [
+    ("Shapes", "Plain bricks in shaped walls. Learn the angles."),
+    ("Tough bricks", "Bricks that take 2 or 3 hits."),
+    ("Steel", "Unbreakable steel and explosive bricks."),
+    ("Moving walls", "Rows slide and the ceiling drops."),
+];
+
+pub const LEVELS: [Level; 20] = [
+    Level {
+        name: "Wall",
+        rows: &[
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Arch",
+        rows: &[
+            "nnnnnnnnnn",
+            "nnn....nnn",
+            "nn......nn",
+            "nn......nn",
+            "nn......nn",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Steps",
+        rows: &[
+            "n.........",
+            "nn........",
+            "nnn.......",
+            "nnnn......",
+            "nnnnn.....",
+            "nnnnnn....",
+            "nnnnnnn...",
+            "nnnnnnnn..",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Diamond",
+        rows: &[
+            "....nn....",
+            "...nnnn...",
+            "..nnnnnn..",
+            ".nnnnnnnn.",
+            ".nnnnnnnn.",
+            "..nnnnnn..",
+            "...nnnn...",
+            "....nn....",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Heart",
+        rows: &[
+            ".nn....nn.",
+            "nnnn..nnnn",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            ".nnnnnnnn.",
+            "..nnnnnn..",
+            "...nnnn...",
+            "....nn....",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Layers",
+        rows: &[
+            "2222222222",
+            "nnnnnnnnnn",
+            "2222222222",
+            "nnnnnnnnnn",
+            "2222222222",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Chequer",
+        rows: &[
+            "2.2.2.2.2.",
+            ".n.n.n.n.n",
+            "2.2.2.2.2.",
+            ".n.n.n.n.n",
+            "2.2.2.2.2.",
+            ".n.n.n.n.n",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Crown",
+        rows: &[
+            "3...33...3",
+            "33.3333.33",
+            "3333333333",
+            "2222222222",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Fortress",
+        rows: &[
+            "2222222222",
+            "2nnnnnnnn2",
+            "2n333333n2",
+            "2n333333n2",
+            "2nnnnnnnn2",
+            "2222..2222",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Hive",
+        rows: &[
+            ".3.3.3.3.3",
+            "2222222222",
+            "3.3.3.3.3.",
+            "2222222222",
+            ".3.3.3.3.3",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Bars",
+        rows: &[
+            "nnnnnnnnnn",
+            "s.s.s.s.s.",
+            "nnnnnnnnnn",
+            ".s.s.s.s.s",
+            "nnnnnnnnnn",
+            "2222222222",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Maze",
+        rows: &[
+            "ssssssssss",
+            "snnnnsnnns",
+            "snssnsnsns",
+            "snnsnnnsns",
+            "sssnsssnns",
+            "nnnnnnnnnn",
+            "2222222222",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Cage",
+        rows: &[
+            "ssss..ssss",
+            "s3333333s.",
+            "s3xnnnx3s.",
+            "s3nnnnn3s.",
+            "s3333333s.",
+            "ssssssss..",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Chain",
+        rows: &[
+            "nnnnnnnnnn",
+            "nxnnxnnxnn",
+            "nnnnnnnnnn",
+            "ssnnssnnss",
+            "2222222222",
+            "nnxnnnnxnn",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Vault",
+        rows: &[
+            "ssssssssss",
+            "s33xx33x3s",
+            "s3333333.s",
+            "s222222222",
+            "s.nnnnnnns",
+            "ss......ss",
+        ],
+        sliding: false,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Drift",
+        rows: &[
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+            "2222222222",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+        ],
+        sliding: true,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Tide",
+        rows: &[
+            "nnnnnnnnnn",
+            "2222222222",
+            "nnnnnnnnnn",
+            "3333333333",
+            "nnnnnnnnnn",
+        ],
+        sliding: false,
+        ceiling: 30.0,
+    },
+    Level {
+        name: "Zipper",
+        rows: &[
+            "nnnnn.....",
+            ".....nnnnn",
+            "22222.....",
+            ".....22222",
+            "nnnnn.....",
+            ".....nnnnn",
+        ],
+        sliding: true,
+        ceiling: 0.0,
+    },
+    Level {
+        name: "Pistons",
+        rows: &[
+            "s.s.s.s.s.",
+            "nnnnnnnnnn",
+            "2x22222x22",
+            "nnnnnnnnnn",
+            "3333333333",
+        ],
+        sliding: true,
+        ceiling: 35.0,
+    },
+    Level {
+        name: "Finale",
+        rows: &[
+            "3333333333",
+            "3xx3333xx3",
+            "2222222222",
+            "snnnnnnnns",
+            "2222222222",
+            "nnnnnnnnnn",
+            "nnnnnnnnnn",
+        ],
+        sliding: true,
+        ceiling: 30.0,
+    },
+];

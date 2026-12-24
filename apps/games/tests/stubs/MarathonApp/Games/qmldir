@@ -1,0 +1,3 @@
+module MarathonApp.Games
+GameView 1.0 GameView.qml
+GameIcon 1.0 GameIcon.qml

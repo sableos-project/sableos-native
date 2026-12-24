@@ -123,7 +123,7 @@ build() {
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
                 apps="music settings phone contacts messages email camera calendar notes clock calculator files terminal
-                    compass weather tasks reader printtogo vault spaces"
+                    compass weather tasks reader printtogo vault spaces games"
                 cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
                 rm -rf /work/system
                 for app in $apps; do
