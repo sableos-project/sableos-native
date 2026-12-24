@@ -300,7 +300,7 @@ Page {
                 width: parent.width
                 visible: page.chosen
                 label: qsTr("What you call him")
-                placeholderText: "Cosgrove"
+                placeholderText: "Cosgrove" // i18n: literal
                 maximumLength: 24
                 text: page.server.name
                 EnterKey.onClicked: focus = false
