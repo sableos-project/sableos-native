@@ -507,7 +507,7 @@ impl Audio {
                 play(
                     Role::Ringtone,
                     &s.ringtone().to_string(),
-                    plan.level(*s.ringtone_volume()),
+                    *s.ringtone_volume(),
                     true,
                 );
             }
@@ -528,7 +528,7 @@ impl Audio {
                 play(
                     Role::Notification,
                     &s.notification_sound().to_string(),
-                    plan.level(*s.notification_volume() * volume),
+                    *s.notification_volume() * volume,
                     false,
                 );
             }

@@ -1,0 +1,582 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
+import Marathon.Platform 1.0
+import Sailfish.Pickers 1.0
+import "../MessagesLogic.js" as Logic
+import "Chats.js" as Chats
+import "People.js" as People
+import "ui"
+import "ui/Look.js" as Look
+
+// A conversation. Typing writes, Enter sends, Up goes into the messages and
+// Enter or the menu key there says what can be done with one.
+SablePage {
+    id: page
+
+    property var desk
+    readonly property var app: desk.host
+    property var conversation
+    property var messages: []
+    readonly property string number: conversation.contactNumber
+    readonly property string name: Chats.name(conversation, desk.names)
+    readonly property bool canCall: People.numberKey(number) !== ""
+    readonly property bool blocked: desk.rules.isBlocked(number)
+    property string pendingText: ""
+    property string problem: ""
+    // Pictures to send with the text, as MMS: [{contentType, filePath, name}].
+    property var attachments: []
+    readonly property bool canSend: Telephony.hasModem && pendingText === "" && (input.text.trim() !== "" || attachments.length > 0)
+    // Texts are read while the conversation is on screen, not while it waits
+    // behind another app.
+    readonly property bool reading: status === PageStatus.Active && Application.state === Qt.ApplicationActive
+
+    objectName: "chatPage"
+    onReadingChanged: markRead()
+    onStatusChanged: if (status === PageStatus.Active)
+        input.forceActiveFocus()
+    Component.onCompleted: {
+        load();
+        input.text = app.drafts[conversation.id] || "";
+        input.cursorPosition = input.length;
+    }
+
+    function markRead() {
+        const current = app.conversations.find(c => c.id === conversation.id);
+        if (reading && current && current.unreadCount > 0)
+            Sms.markAsRead(conversation.id);
+    }
+
+    function load() {
+        messages = Logic.messageRows(Sms.getMessages(conversation.id));
+        list.currentIndex = -1;
+        list.positionViewAtEnd();
+    }
+
+    function send() {
+        if (!canSend)
+            return;
+        problem = "";
+        if (attachments.length > 0) {
+            Sms.sendMms([number], input.text.trim(), attachments);
+            attachments = [];
+            input.text = "";
+            return load();
+        }
+        pendingText = input.text.trim();
+        waiting.restart();
+        Sms.sendMessage(number, pendingText);
+    }
+
+    // A message that failed goes again, with its pictures read back from
+    // where they were stored, and the failed one goes.
+    function retry(message) {
+        const parts = (message.attachments || []).map(a => ({
+                    contentType: a.contentType,
+                    filePath: Sms.openAttachment(a.id, a.name),
+                    name: a.name
+                }));
+        if (parts.some(p => p.filePath === "")) {
+            problem = qsTr("The picture couldn't be read again.");
+            return;
+        }
+        if (parts.length > 0)
+            Sms.sendMms([number], message.text, parts);
+        else
+            Sms.sendMessage(number, message.text);
+        Sms.deleteMessage(message.id);
+        load();
+    }
+
+    function attach() {
+        if (Sms.mmsAvailable)
+            pageStack.push(picker);
+        else
+            problem = qsTr("Pictures go as MMS, which isn't available on this phone.");
+    }
+
+    // telephonyd's SendFailed codes.
+    function reasonText(reason) {
+        switch (reason) {
+        case "no-modem":
+            return qsTr("Not sent. The phone's modem isn't ready yet; try again in a moment.");
+        case "no-smsc":
+            return qsTr("Not sent. This SIM has no message centre number; your carrier can set one.");
+        case "network":
+            return qsTr("Not sent. No mobile network is available; check the signal and try again.");
+        case "sim":
+            return qsTr("Not sent. Check the SIM card.");
+        case "refused":
+            return qsTr("Not sent. The network refused the message.");
+        case "attachment":
+            return qsTr("Not sent. An attachment couldn't be read.");
+        case "too-large":
+            return qsTr("Not sent. It's too large to send as a picture message.");
+        case "mms-unavailable":
+            return qsTr("Not sent. Picture messages aren't set up for this SIM.");
+        }
+        return qsTr("Not sent. Try again.");
+    }
+
+    function dayOf(message) {
+        const at = new Date(message.timestamp);
+        const today = new Date();
+        const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+        if (at.toDateString() === today.toDateString())
+            return qsTr("Today");
+        if (at.toDateString() === yesterday.toDateString())
+            return qsTr("Yesterday");
+        return at.toLocaleDateString(Qt.locale(), at.getFullYear() === today.getFullYear() ? "dddd, d MMMM" : "d MMMM yyyy");
+    }
+
+    function openPicture(path) {
+        pageStack.push(picture, {
+            source: "file://" + path
+        });
+    }
+
+    function messageMenu(message) {
+        const shown = (message.attachments || []).filter(a => a.contentType.indexOf("image/") === 0)[0];
+        menu.show("", [message.status === "failed" ? {
+                icon: "refresh",
+                name: qsTr("Try again"),
+                act: () => retry(message)
+            } : null, shown ? {
+                icon: "picture",
+                name: qsTr("Open picture"),
+                act: () => openPicture(Sms.openAttachment(shown.id, shown.name))
+            } : null].concat(Chats.links(message.text).map(l => ({
+                    icon: "network",
+                    name: l.replace(/^https?:\/\/(www\.)?/i, ""),
+                    act: () => Qt.openUrlExternally(l)
+                })), message.text ? [
+            {
+                icon: "copy",
+                name: qsTr("Copy"),
+                act: () => {
+                    Clipboard.text = message.text;
+                    Notices.show(qsTr("Copied"));
+                }
+            },
+            {
+                icon: "forward",
+                name: qsTr("Forward"),
+                act: () => app.newMessage(message.text)
+            }
+        ] : [], [
+            {
+                icon: "delete",
+                name: qsTr("Delete message"),
+                act: () => remove(message)
+            }
+        ]));
+    }
+
+    function remove(message) {
+        remorse.execute(qsTr("Deleting message"), () => {
+            Sms.deleteMessage(message.id);
+            page.load();
+        });
+    }
+
+    function mainMenu() {
+        const id = conversation.id;
+        const kept = messages.length > 0;
+        const pinned = app.pinnedIds.indexOf(id) >= 0;
+        const archived = app.archivedIds.indexOf(id) >= 0;
+        menu.show(name, desk.numberActions(number, name).concat([
+            {
+                icon: "attach",
+                name: qsTr("Attach a picture"),
+                act: () => attach()
+            },
+            kept ? {
+                icon: pinned ? "unpin" : "pin",
+                name: pinned ? qsTr("Unpin") : qsTr("Pin to the top"),
+                act: () => app.setPinned(id, !pinned)
+            } : null, kept ? {
+                icon: archived ? "message" : "archive",
+                name: archived ? qsTr("Move to chats") : qsTr("Archive"),
+                act: () => {
+                    app.setArchived(id, !archived);
+                    pageStack.pop();
+                }
+            } : null, kept ? {
+                icon: "delete",
+                name: qsTr("Delete chat"),
+                act: () => remorse.execute(qsTr("Deleting chat"), () => {
+                        page.app.deleteConversation(id);
+                        pageStack.pop();
+                    })
+            } : null]));
+    }
+
+    keyed: event => {
+        const message = list.activeFocus ? messages[list.currentIndex] : null;
+        switch (event.key) {
+        case Qt.Key_Menu:
+            if (message)
+                messageMenu(message);
+            else
+                mainMenu();
+            return true;
+        case Qt.Key_Backspace:
+        case Qt.Key_Delete:
+            if (!message || event.isAutoRepeat)
+                return false;
+            remove(message);
+            return true;
+        case Qt.Key_Down:
+            input.forceActiveFocus();
+            return true;
+        }
+        if (!input.activeFocus && !(event.modifiers & Qt.ControlModifier) && /^[^\x00-\x1f\x7f]$/.test(event.text)) {
+            input.forceActiveFocus();
+            input.insert(input.cursorPosition, event.text);
+            return true;
+        }
+        return false;
+    }
+
+    // Into the messages from below.
+    function enterList() {
+        if (list.count === 0)
+            return;
+        list.currentIndex = list.count - 1;
+        list.forceActiveFocus();
+        list.currentItem.forceActiveFocus();
+    }
+
+    RemorsePopup {
+        id: remorse
+    }
+    Timer {
+        id: waiting
+
+        interval: 30000
+        onTriggered: {
+            page.pendingText = "";
+            page.problem = qsTr("Couldn't confirm the message was sent. Check the chat before sending again.");
+        }
+    }
+    Connections {
+        target: Sms
+
+        function onMessageSent(recipient, timestamp) {
+            if (page.pendingText !== "" && Logic.sameNumber(recipient, page.number)) {
+                waiting.stop();
+                if (input.text.trim() === page.pendingText)
+                    input.text = "";
+                page.pendingText = "";
+            }
+            page.load();
+        }
+        function onSendFailed(recipient, reason) {
+            if (page.pendingText === "" || (recipient !== "" && !Logic.sameNumber(recipient, page.number)))
+                return;
+            console.warn("Messages: send failed:", reason);
+            waiting.stop();
+            page.pendingText = "";
+            page.problem = page.reasonText(reason);
+        }
+        function onMessageStatusChanged(id, status) {
+            page.load();
+        }
+        function onMessageReceived(sender, text, timestamp) {
+            if (Logic.sameNumber(sender, page.number))
+                page.load();
+        }
+    }
+    Connections {
+        target: page.app
+
+        function onConversationsChanged() {
+            page.markRead();
+        }
+    }
+
+    TitleBar {
+        id: title
+
+        width: parent.width
+        u: page.u
+        title: page.name
+        icon: page.canCall ? "call" : ""
+        iconName: qsTr("Call")
+        icon2: "menu"
+        icon2Name: qsTr("More")
+        onIconClicked: page.desk.call(page.number)
+        onIcon2Clicked: page.mainMenu()
+    }
+    Item {
+        anchors {
+            top: title.bottom
+            bottom: composer.top
+        }
+        width: parent.width
+        clip: true
+
+        SilicaListView {
+            id: list
+
+            objectName: "messages"
+            anchors.fill: parent
+            model: page.messages
+            currentIndex: -1
+            onHeightChanged: if (currentIndex < 0)
+                positionViewAtEnd()
+            delegate: Bubble {
+                required property var modelData
+
+                objectName: "bubble"
+                width: list.width
+                u: page.u
+                message: modelData
+                day: modelData.showDay ? page.dayOf(modelData) : ""
+                onClicked: failed ? page.retry(modelData) : page.messageMenu(modelData)
+                onMenuRequested: page.messageMenu(modelData)
+                onPictureOpened: path => page.openPicture(path)
+            }
+
+            VerticalScrollDecorator {}
+        }
+        EmptyNote {
+            u: page.u
+            visible: list.count === 0
+            title: qsTr("No messages yet")
+            text: Sms.formatNumber(page.number)
+        }
+    }
+    Rectangle {
+        id: composer
+
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: column.height
+        color: Look.raised
+
+        Rectangle {
+            width: parent.width
+            height: 1
+            color: Look.line
+        }
+        Column {
+            id: column
+
+            width: parent.width
+
+            Text {
+                objectName: "problem"
+                x: 16 * page.u
+                width: parent.width - 2 * x
+                topPadding: 6 * page.u
+                visible: text !== ""
+                text: !Telephony.hasModem ? qsTr("No SIM. Messages can't be sent.") : page.problem !== "" ? page.problem : page.pendingText !== "" ? qsTr("Sending…") : page.blocked ? qsTr("This number is blocked.") : ""
+                wrapMode: Text.Wrap
+                color: !Telephony.hasModem || page.problem !== "" ? Look.alert : Look.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: 13 * page.u
+            }
+            Row {
+                objectName: "attached"
+                x: 16 * page.u
+                topPadding: 6 * page.u
+                spacing: 6 * page.u
+                visible: page.attachments.length > 0
+
+                Repeater {
+                    model: page.attachments
+
+                    Image {
+                        id: attached
+
+                        required property var modelData
+                        required property int index
+
+                        width: 56 * page.u
+                        height: width
+                        fillMode: Image.PreserveAspectCrop
+                        sourceSize.width: width
+                        asynchronous: true
+                        source: "file://" + modelData.filePath
+
+                        // Tapped, it is taken off again.
+                        MouseArea {
+                            objectName: "takeOff"
+                            anchors.fill: parent
+                            onClicked: page.attachments = page.attachments.filter((a, i) => i !== attached.index)
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Remove %1").arg(attached.modelData.name)
+                            Accessible.onPressAction: clicked(null)
+
+                            Rectangle {
+                                anchors.right: parent.right
+                                width: 20 * page.u
+                                height: width
+                                color: Look.black
+
+                                SableIcon {
+                                    anchors.centerIn: parent
+                                    name: "close"
+                                    size: 14 * page.u
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Item {
+                width: parent.width
+                height: Math.max(48 * page.u, field.height + 16 * page.u)
+
+                MouseArea {
+                    objectName: "attach"
+                    anchors.bottom: parent.bottom
+                    width: 48 * page.u
+                    height: 48 * page.u
+                    onClicked: page.attach()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Attach a picture")
+                    Accessible.onPressAction: clicked(null)
+
+                    SableIcon {
+                        anchors.centerIn: parent
+                        name: "attach"
+                        size: 23 * page.u
+                    }
+                }
+                Flickable {
+                    id: field
+
+                    x: 48 * page.u
+                    width: parent.width - x - 56 * page.u
+                    height: Math.min(input.implicitHeight, 88 * page.u)
+                    anchors.verticalCenter: parent.verticalCenter
+                    contentHeight: input.implicitHeight
+                    contentWidth: width
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    TextEdit {
+                        id: input
+
+                        objectName: "input"
+                        width: field.width
+                        height: Math.max(implicitHeight, field.height)
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.PlainText
+                        color: Look.ink
+                        selectionColor: Look.accent
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 17 * page.u
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Message")
+                        onTextChanged: page.app.setDraft(page.conversation.id, text)
+                        onCursorRectangleChanged: {
+                            if (cursorRectangle.y < field.contentY)
+                                field.contentY = cursorRectangle.y;
+                            else if (cursorRectangle.y + cursorRectangle.height > field.contentY + field.height)
+                                field.contentY = cursorRectangle.y + cursorRectangle.height - field.height;
+                        }
+                        Keys.onPressed: event => {
+                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                                event.accepted = true;
+                                if (!event.isAutoRepeat)
+                                    page.send();
+                            } else if (event.key === Qt.Key_Up && cursorRectangle.y < cursorRectangle.height) {
+                                event.accepted = true;
+                                page.enterList();
+                            }
+                        }
+
+                        Text {
+                            visible: input.text === "" && input.preeditText === ""
+                            text: qsTr("Write a message")
+                            color: Look.muted
+                            font: input.font
+                        }
+                    }
+                }
+                Text {
+                    readonly property var sms: Logic.smsLength(input.text)
+
+                    objectName: "count"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 60 * page.u
+                    anchors.bottom: parent.bottom
+                    visible: page.attachments.length > 0 || sms.parts > 1 || sms.limit - sms.used <= 20
+                    text: page.attachments.length > 0 ? qsTr("MMS") : sms.parts > 1 ? qsTr("%1 texts").arg(sms.parts) : sms.limit - sms.used
+                    color: Look.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11 * page.u
+                }
+                MouseArea {
+                    objectName: "send"
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    width: 56 * page.u
+                    height: 48 * page.u
+                    enabled: page.canSend
+                    onClicked: page.send()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Send")
+                    Accessible.onPressAction: clicked(null)
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 38 * page.u
+                        height: width
+                        radius: width / 2
+                        color: page.canSend ? Look.accent : Look.line
+
+                        SableIcon {
+                            anchors.centerIn: parent
+                            name: "send"
+                            size: 21 * page.u
+                            color: page.canSend ? Look.black : Look.muted
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: picker
+
+        ImagePickerPage {
+            onSelectedContentPropertiesChanged: page.attachments = page.attachments.concat([
+                {
+                    contentType: selectedContentProperties.mimeType,
+                    filePath: selectedContentProperties.filePath,
+                    name: selectedContentProperties.fileName
+                }
+            ])
+        }
+    }
+    Component {
+        id: picture
+
+        Page {
+            property alias source: shown.source
+
+            objectName: "picturePage"
+            allowedOrientations: Orientation.All
+            showNavigationIndicator: false
+
+            Rectangle {
+                anchors.fill: parent
+                color: Look.black
+            }
+            Image {
+                id: shown
+
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+            }
+        }
+    }
+}

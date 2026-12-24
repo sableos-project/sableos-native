@@ -256,6 +256,25 @@ TestCase {
         }
     }
 
+    // Two numbers that follow the page, and dots for the other pages.
+    function test_moreThanTwoPagesShowAsDots() {
+        const row = createTemporaryQmlObject("import MarathonOS.Shell; SableDock { width: 720 }", tc);
+        const earlier = findChild(row, "dockEarlier");
+        const later = findChild(row, "dockLater");
+        row.totalPages = 2;
+        compare([earlier.width, later.width], [0, 0]);
+        row.totalPages = 5;
+        for (const [page, before, first, after] of [[-1, 0, 0, 3], [1, 0, 0, 3], [2, 1, 1, 2], [4, 3, 3, 0], [3, 3, 3, 0], [2, 2, 2, 1], [-2, 0, 0, 3]]) {
+            row.currentPage = page;
+            compare([earlier.hidden, row.firstNumber, later.hidden], [before, first, after], "page " + page);
+            if (page >= 0)
+                verify(findChild(row, "dockApps" + page).selected);
+        }
+        compare(later.nearest, 2);
+        row.totalPages = 1;
+        compare([row.firstNumber, later.hidden], [0, 0]);
+    }
+
     function test_theHubIconCarriesASplatForNewNotifications() {
         verify(!findChild(dock, "hubSplat").visible);
         NotificationService.notifications = [
@@ -275,10 +294,12 @@ TestCase {
         tryCompare(grid, "count", 3);
         const date = findChild(pages, "homeDate");
         verify(date.visible);
+        verify(findChild(date.parent, "homeProfile").visible);
         compare(date.text, Qt.formatDate(new Date(), "dddd, MMMM d"));
         verify(findChild(pages, "homeWeather").text.length > 0);
         verify(grid.y >= date.parent.y + date.parent.height, "the cards start under the date");
-        const edge = findChild(grid, "cardEdge");
+        let edge = null;
+        tryVerify(() => (edge = findChild(grid, "cardEdge")) !== null);
         verify(edge.visible);
         compare(edge.radius, 0);
     }
@@ -304,6 +325,23 @@ TestCase {
         compare(icon.font.family, SableLook.iconFont);
         verify(SableLook.iconFont !== "");
         compare(SableLook.glyph("deckard.org.example"), "");
+    }
+
+    // An app opening, its card and its search result name its icon's file.
+    function test_theIconFileOfASystemAppGivesItsLineIcon() {
+        const icon = createTemporaryQmlObject("import MarathonOS.Shell; MAppIcon {}", tc);
+        icon.source = "/usr/share/marathon-apps/shipwright-pacific/icons/shipwright-pacific.svg";
+        compare(icon.shown, "globe");
+        verify(!icon.isImage);
+        icon.source = "/usr/share/icons/hicolor/scalable/apps/other.svg";
+        compare(icon.shown, icon.source);
+        verify(icon.isImage);
+        icon.source = "";
+        compare(icon.shown, "");
+        const notice = createTemporaryQmlObject("import MarathonOS.Shell; NotificationIcon {}", tc);
+        notice.source = "marathon-mark";
+        verify(!notice.isMark && notice.isGlyph);
+        compare(notice.glyph, "device-mobile");
     }
 
     function test_theLookIgnoresTheWallpaper() {

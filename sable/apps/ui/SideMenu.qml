@@ -11,7 +11,7 @@ Item {
 
     property real u: 1
     property string title
-    property var items: [] // [{ icon, name, act }]
+    property var items: [] // [{ icon, name, act, key }], key the one that does it without the menu
     property Item _before: null
     readonly property bool open: items.length > 0
     property alias current: list.currentIndex
@@ -145,7 +145,7 @@ Item {
                 }
                 Text {
                     x: 50 * menu.u
-                    width: parent.width - x - 12 * menu.u
+                    width: parent.width - x - (key.visible ? key.width + 22 * menu.u : 12 * menu.u)
                     anchors.verticalCenter: parent.verticalCenter
                     text: item.modelData.name
                     textFormat: Text.PlainText
@@ -153,6 +153,20 @@ Item {
                     color: item.lit ? Look.black : Look.ink
                     font.family: Theme.fontFamily
                     font.pixelSize: 17 * menu.u
+                }
+                Text {
+                    id: key
+
+                    anchors {
+                        right: parent.right
+                        rightMargin: 14 * menu.u
+                        verticalCenter: parent.verticalCenter
+                    }
+                    visible: text !== ""
+                    text: item.modelData.key || ""
+                    color: item.lit ? Look.black : Look.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 14 * menu.u
                 }
             }
         }

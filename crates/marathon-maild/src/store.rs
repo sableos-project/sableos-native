@@ -1,6 +1,8 @@
 //! `mail.db`: the accounts, their folders, and the newest messages of each
 //! folder as the server sent them (RFC 822), parsed for the lists.
 
+pub mod pop;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -11,7 +13,8 @@ use zbus::Variant as Value;
 
 pub type Row = HashMap<&'static str, Value<'static>>;
 
-/// How a server is reached: 0 plain, 1 TLS, 2 STARTTLS.
+/// How a server is reached: 0 plain, 1 TLS, 2 STARTTLS. The incoming
+/// server's is 10 more for POP3, 20 more for POP3 that deletes there too.
 #[derive(Clone, Debug, Default)]
 pub struct Server {
     pub host: String,
@@ -29,6 +32,17 @@ pub struct Account {
     pub smtp: Server,
     /// "" for a password, else the OAuth provider ("gmail", "outlook").
     pub provider: String,
+}
+
+impl Account {
+    pub fn pop(&self) -> bool {
+        self.imap.security >= 10
+    }
+
+    /// What is deleted on the phone goes from the POP3 server too.
+    pub fn deletes_on_server(&self) -> bool {
+        self.imap.security >= 20
+    }
 }
 
 /// A message's list entry, from its headers and first text.
@@ -134,6 +148,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, account INTEGER, raw BLOB, recipients TEXT);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);",
         )?;
+        db.execute_batch(pop::TABLE)?;
         Ok(Self { db })
     }
 
@@ -152,6 +167,7 @@ impl Store {
             "folders WHERE account",
             "messages WHERE account",
             "outbox WHERE account",
+            "pop WHERE account",
         ] {
             self.db
                 .execute(&format!("DELETE FROM {table} = ?1"), [id])?;

@@ -13,6 +13,7 @@ TestCase {
         id: appComponent
 
         FilesApp {
+            sable: false
             width: 540
             height: 1140
         }
@@ -23,6 +24,7 @@ TestCase {
         id: squareComponent
 
         FilesApp {
+            sable: false
             width: 720
             height: 720
         }

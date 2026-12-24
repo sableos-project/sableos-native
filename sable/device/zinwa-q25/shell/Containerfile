@@ -31,3 +31,14 @@ COPY extras.txt /tmp/lists/
 RUN mkdir -p /extras/etc/apk \
  && cp -r /sysroot/etc/apk/repositories /sysroot/etc/apk/keys /extras/etc/apk/ \
  && apk --root /extras --arch aarch64 --initdb --no-scripts --no-cache add $(grep -v '^#' /tmp/lists/extras.txt)
+
+# The Reader's dictionary: Princeton's WordNet 3.1, as npm keeps it.
+RUN mkdir -p /extras/usr/share/sable/dictionary /tmp/wordnet \
+ && wget -qO /tmp/wordnet.tgz https://registry.npmjs.org/wordnet-db/-/wordnet-db-3.1.14.tgz \
+ && echo "cd5c85b2f13e9aaf4c0a6c175161c87297dbac71c29595998953b3292c4d26bb887059f645b639e7392188030cc4cf330954a6b4d8958aaf05b006521693186a  /tmp/wordnet.tgz" | sha512sum -c - \
+ && tar xzf /tmp/wordnet.tgz -C /tmp/wordnet \
+ && for kind in noun verb adj adv; do \
+        cp "/tmp/wordnet/package/dict/index.$kind" "/tmp/wordnet/package/dict/data.$kind" /extras/usr/share/sable/dictionary/; \
+    done \
+ && cp /tmp/wordnet/package/LICENSE /extras/usr/share/sable/dictionary/ \
+ && rm -rf /tmp/wordnet /tmp/wordnet.tgz

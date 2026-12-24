@@ -166,8 +166,8 @@ Page {
             }
             TextSwitch {
                 objectName: "startAtLoginSwitch"
-                text: qsTr("Start at login")
-                description: qsTr("Android apps open faster and their notifications arrive from the start, at the cost of memory and battery")
+                text: qsTr("Keep Android running")
+                description: qsTr("Android apps open at once and their notifications arrive, for a gigabyte or more of memory. Otherwise Android starts with the first of its apps and closes ten minutes after the last")
                 automaticCheck: false
                 checked: !!page.runtime.startAtLogin
                 onClicked: AndroidApps.setStartAtLogin(!checked)

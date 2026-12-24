@@ -123,7 +123,10 @@ Item {
         x: SableLook.dp(14)
         y: SableLook.dp(4)
         width: parent.width - 2 * x
-        visible: SableLook.on && Tasks.taskCount > 0
+        visible: SableLook.on
+        soundOnly: Tasks.taskCount === 0
+        // Over the pull-down area above, which takes every tap with no app open.
+        z: 3
     }
 
     // No open apps: the lock screen's clock, in the same place.

@@ -11,6 +11,7 @@ TestCase {
     Component {
         id: appComponent
         CalculatorApp {
+            sable: false
             width: 720
             height: 1440
         }

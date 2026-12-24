@@ -31,7 +31,7 @@ function messageLine(line) {
     case "no_licence_store": return qsTr("No place to store licences (HOME is not set).")
     case "licence_remove_failed": return qsTr("Could not remove the licence: %1").arg(p[1])
     case "catalogue_missing":
-        return qsTr("Reef has no catalogue for Marathon (%1) yet.").arg(p[1])
+        return qsTr("The store has no list of apps for this phone yet.")
     case "catalogue_download_failed": return qsTr("Could not download the catalogue: %1").arg(p[1])
     case "no_licence_server": return qsTr("No licence service is configured.")
     case "revocations_unsigned": return qsTr("The list of refunded licences is not signed.")
@@ -126,7 +126,7 @@ function permission(name) {
     case "Sharing": return { label: qsTr("Sharing"), icon: "image://theme/icon-m-share" }
     case "Notifications": return { label: qsTr("Notifications"), icon: "image://theme/icon-m-notifications" }
     case "UnifiedPush": return { label: qsTr("Push notifications"), icon: "image://theme/icon-m-notifications" }
-    case "ShipwrightLicences": return { label: qsTr("Your Reef licences"), icon: "image://theme/icon-m-certificates" }
+    case "ShipwrightLicences": return { label: qsTr("Your licences"), icon: "image://theme/icon-m-certificates" }
     case "ShoalPilot": return { label: qsTr("The Pilot assistant service"), icon: "image://theme/icon-m-chat" }
     case "KeelPolicy": return { label: qsTr("Camera and sound settings"), icon: "image://theme/icon-m-sounds" }
     }

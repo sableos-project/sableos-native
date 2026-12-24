@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 module=$stage/MarathonApp/Camera
 mkdir -p "$module"
-(cd "$here/.." && find . -name '*.qml' ! -path './tests/*' | tar -cf - -T -) | tar -C "$module" -xf -
+(cd "$here/.." && find -L . \( -name '*.qml' -o -name '*.js' -o -name '*.ttf' \) ! -path './tests/*' | tar -chf - -T -) | tar -C "$module" -xf -
 cp "$here"/native/*.qml "$module"
 (
 	cd "$module"

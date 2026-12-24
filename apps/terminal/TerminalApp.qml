@@ -20,7 +20,7 @@ ApplicationWindow {
     readonly property int maxFontSize: Theme.fontSizeExtraLarge
     property QtObject fontSize: ConfigurationValue {
         key: "/apps/terminal/fontSize"
-        defaultValue: Theme.fontSizeTiny
+        defaultValue: Theme.fontSizeExtraSmall
     }
     // "ambience", "dark" or "light"
     property QtObject colorScheme: ConfigurationValue {

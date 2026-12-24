@@ -55,7 +55,7 @@ CoverBackground {
             maximumLineCount: 2
             fontSizeMode: Text.Fit
             minimumPixelSize: Theme.fontSizeExtraSmall
-            text: Reef.busy ? Texts.busyText(Reef.busyText) : qsTr("Store")
+            text: Reef.busy ? Texts.busyText(Reef.busyText) : Reef.updatesCount > 0 ? qsTr("%n update(s)", "", Reef.updatesCount) : qsTr("Store")
 
             TextMetrics {
                 id: stateMetrics
@@ -71,12 +71,12 @@ CoverBackground {
         // in the smaller cover at the larger text sizes).
         Label {
             id: name
-            visible: content.height - badge.height - stateLabel.needed - 2 * content.spacing >= height
+            visible: text !== stateLabel.text && content.height - badge.height - stateLabel.needed - 2 * content.spacing >= height
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Theme.fontSizeExtraSmall
             color: Theme.secondaryColor
-            text: qsTr("Reef")
+            text: qsTr("Store")
         }
     }
 

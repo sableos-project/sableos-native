@@ -94,7 +94,7 @@ SablePage {
                 y: 14 * page.u
                 width: parent.width
                 height: width
-                opacity: page.known || page.held ? 1 : 0.45
+                north: page.known || page.held ? Look.accent : Look.muted
                 heading: page.heading
                 up: page.held && page.keptUp ? page.keptUp : page.app.up
             }

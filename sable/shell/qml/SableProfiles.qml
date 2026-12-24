@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import MarathonOS.Shell
 import QtQuick
 
-// The sound profiles over the home screen, from the dock's bell or Q held.
+// The sound profiles over the home screen, from the speaker over Frames or Q held.
 // The trackpad moves, Enter uses one, its first letter does too, Back closes.
 FocusScope {
     id: picker
@@ -38,6 +38,14 @@ FocusScope {
     onAtHomeChanged: if (!atHome)
         open = false
     visible: open
+
+    Connections {
+        target: SableLook
+
+        function onProfilesAskedChanged() {
+            picker.show();
+        }
+    }
 
     // Bedside dims the screen; the brightness from before comes back with any
     // other profile, also after a restart in between.

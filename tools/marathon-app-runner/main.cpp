@@ -3,6 +3,7 @@
 #include <memory>
 #include <QQuickWindow>
 #include <QScreen>
+#include "../../sable/silica/sablesilica.h"
 #include "services/touchresampler.h"
 #include "services/translations.h"
 #include <QSGRendererInterface>
@@ -264,6 +265,7 @@ static void applyHostAmbience(QQmlEngine *engine) {
 // spare sets them up before it is adopted.
 static int  sharedImportPathCount = 0;
 static void addSharedImportPaths(QQmlEngine *engine) {
+    new SableSilica(engine);
     const QStringList roots =
         marathon::runner::shell_import_roots(QCoreApplication::applicationDirPath());
     engine->setImportPathList(roots + engine->importPathList());

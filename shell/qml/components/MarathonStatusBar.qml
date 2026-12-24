@@ -13,6 +13,9 @@ Item {
     id: statusBar
 
     readonly property bool aroundCutout: Constants.displayCutout.width > 0 && Constants.displayCutout.x < width / 2 && Constants.displayCutout.x + Constants.displayCutout.width > width / 2
+    // SableOS: the clock left, on the lock screen too, and the modes, the
+    // radios and the battery right.
+    readonly property bool clockFirst: SableLook.on && !aroundCutout
     readonly property real cutoutGap: Silica.Theme.paddingMedium
     // How far a surface drawn under it (the shade) covers it, 0..1: the
     // cutout's band gives way to it, so the bar sits on the shade.
@@ -100,41 +103,72 @@ Item {
 
     height: Constants.statusBarHeight
 
-    states: State {
-        when: statusBar.aroundCutout
+    states: [
+        State {
+            when: statusBar.clockFirst
 
-        AnchorChanges {
-            target: centerContent
-            anchors.horizontalCenter: undefined
-            anchors.left: statusBar.left
+            AnchorChanges {
+                target: centerContent
+                anchors.horizontalCenter: undefined
+                anchors.left: statusBar.left
+            }
+            AnchorChanges {
+                target: activityChipLoader
+                anchors.horizontalCenter: undefined
+                anchors.left: statusBar.left
+            }
+            AnchorChanges {
+                target: leftIconGroup
+                anchors.left: undefined
+                anchors.right: statusBar.right
+            }
+            AnchorChanges {
+                target: rightIconGroup
+                anchors.right: leftIconGroup.left
+            }
+            PropertyChanges {
+                centerContent.anchors.leftMargin: Silica.Theme.horizontalPageMargin
+                activityChipLoader.anchors.leftMargin: Silica.Theme.horizontalPageMargin
+                leftIconGroup.anchors.rightMargin: Silica.Theme.horizontalPageMargin
+                rightIconGroup.anchors.rightMargin: Silica.Theme.paddingMedium
+            }
+        },
+        State {
+            when: statusBar.aroundCutout
+
+            AnchorChanges {
+                target: centerContent
+                anchors.horizontalCenter: undefined
+                anchors.left: statusBar.left
+            }
+            AnchorChanges {
+                target: activityChipLoader
+                anchors.horizontalCenter: undefined
+                anchors.left: statusBar.left
+            }
+            AnchorChanges {
+                target: leftIconGroup
+                anchors.left: undefined
+                anchors.right: statusBar.right
+            }
+            AnchorChanges {
+                target: rightIconGroup
+                anchors.right: leftIconGroup.left
+            }
+            AnchorChanges {
+                target: modeIconGroup
+                anchors.right: undefined
+            }
+            PropertyChanges {
+                centerContent.anchors.leftMargin: Silica.Theme.horizontalPageMargin
+                activityChipLoader.anchors.leftMargin: Silica.Theme.horizontalPageMargin
+                leftIconGroup.anchors.rightMargin: Silica.Theme.horizontalPageMargin
+                rightIconGroup.anchors.rightMargin: Silica.Theme.paddingMedium
+                // After the clock, its privacy dot or the activity chip in its place.
+                modeIconGroup.x: Math.max(centerContent.visible ? centerContent.x + centerContent.width : 0, privacyDot.visible ? privacyDot.x + privacyDot.width : 0, activityChipLoader.active ? activityChipLoader.x + activityChipLoader.width : 0) + Silica.Theme.paddingMedium
+            }
         }
-        AnchorChanges {
-            target: activityChipLoader
-            anchors.horizontalCenter: undefined
-            anchors.left: statusBar.left
-        }
-        AnchorChanges {
-            target: leftIconGroup
-            anchors.left: undefined
-            anchors.right: statusBar.right
-        }
-        AnchorChanges {
-            target: rightIconGroup
-            anchors.right: leftIconGroup.left
-        }
-        AnchorChanges {
-            target: modeIconGroup
-            anchors.right: undefined
-        }
-        PropertyChanges {
-            centerContent.anchors.leftMargin: Silica.Theme.horizontalPageMargin
-            activityChipLoader.anchors.leftMargin: Silica.Theme.horizontalPageMargin
-            leftIconGroup.anchors.rightMargin: Silica.Theme.horizontalPageMargin
-            rightIconGroup.anchors.rightMargin: Silica.Theme.paddingMedium
-            // After the clock, its privacy dot or the activity chip in its place.
-            modeIconGroup.x: Math.max(centerContent.visible ? centerContent.x + centerContent.width : 0, privacyDot.visible ? privacyDot.x + privacyDot.width : 0, activityChipLoader.active ? activityChipLoader.x + activityChipLoader.width : 0) + Silica.Theme.paddingMedium
-        }
-    }
+    ]
 
     // Ongoing-activity chip; replaces the clock while non-null.
     property Component activityChip: null
@@ -350,7 +384,7 @@ Item {
 
             anchors.centerIn: parent
             visible: opacity > 0.01
-            opacity: SessionStore.isOnLockScreen ? 0 : 1
+            opacity: SessionStore.isOnLockScreen && !SableLook.on ? 0 : 1
             text: SystemStatusStore.timeString
             color: centerTone.glyph
             font.family: Silica.Theme.fontFamily
@@ -374,7 +408,7 @@ Item {
             anchors.centerIn: parent
             // Hard visibility gate: an opacity-only gate left a faint
             // glyph behind the clock on the L5 panel.
-            visible: SessionStore.isOnLockScreen
+            visible: SessionStore.isOnLockScreen && !SableLook.on
             opacity: SessionStore.isOnLockScreen ? 1 : 0
             name: SessionStore.isLocked ? "lock" : "lock-open"
             size: statusBar.iconSize

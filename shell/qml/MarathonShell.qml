@@ -207,18 +207,29 @@ Item {
         pageView.currentIndex = SableLook.on ? SableLook.homePage(Tasks.taskCount) : 1;
     }
 
-    // The BlackBerry key: the menu of the app in front, else home.
+    // The BlackBerry key: home on SableOS; else the menu of the app in front,
+    // or home without one.
     function handleMenuKey() {
         if (SessionStore.isLocked)
             return;
-        if (!UIStore.appWindowOpen || !Tasks.handleSystemMenu())
-            handleHomeKey();
+        if (SableLook.on || !UIStore.appWindowOpen || !Tasks.handleSystemMenu())
+            handleHomeKeyPress();
     }
 
     // A hardware home key does nothing on the lock screen.
     function handleHomeKeyPress() {
-        if (!SessionStore.isLocked)
-            handleHomeKey();
+        if (SessionStore.isLocked)
+            return;
+        // Over whatever is open on top, not under it.
+        if (SableLook.on) {
+            soundProfiles.close();
+            UIStore.closeSearch();
+            UIStore.closeClipboardManager();
+            UIStore.closeQuickSettings();
+            if (peekFlow.peekProgress > 0)
+                peekFlow.closePeek();
+        }
+        handleHomeKey();
     }
 
     // Opens an app, through the PIN first while locked.
@@ -1810,7 +1821,6 @@ Item {
                     totalPages: shell.totalPages
                     onAppLaunched: app => Tasks.launchApp(app.id)
                     onPageNavigationRequested: page => pageView.navigateToPage(page)
-                    onProfilesRequested: soundProfiles.show()
                 }
 
                 // Management's way out, where the thumb already is.

@@ -122,7 +122,7 @@ QtObject {
     readonly property real safeAreaRight: 0
     readonly property real pageIndicatorSizeInactive: Math.round(16 * scaleFactor)
     readonly property real touchTargetLarge: Math.round(90 * scaleFactor)
-    readonly property real touchTargetMedium: Math.round(70 * scaleFactor)
+    readonly property real touchTargetMedium: Math.round(56 * scaleFactor)
     readonly property real touchTargetSmall: Math.round(60 * scaleFactor)
     readonly property real touchTargetIndicator: Math.round(50 * scaleFactor)
     // Physical px per mm: the panel's true pitch where the profile knows it

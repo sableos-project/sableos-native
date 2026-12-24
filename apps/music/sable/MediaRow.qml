@@ -7,6 +7,7 @@ import MarathonOS.Music 1.0 as Native
 import "../Library.js" as Library
 import "Look.js" as Look
 import "Media.js" as Media
+import "ui"
 
 // One row of any Media list: a song, an album, a playlist, an FM or online
 // station, or a recording. The focused row is filled with the accent.
@@ -45,6 +46,10 @@ M.ListItem {
         switch (kind) {
         case "station":
             return Media.joined([center.stationDetail(item), preset > 0 ? qsTr("Preset %1").arg(preset) : ""]);
+        case "add":
+            return qsTr("Or type a title, to find a free one at LibriVox");
+        case "show":
+            return item.fault || item.author || "";
         case "recording":
             return center.recordingDate(item.info);
         case "song":
@@ -64,6 +69,10 @@ M.ListItem {
             return Media.duration(item.duration);
         case "recording":
             return Media.duration(item.track.duration);
+        case "show":
+            if (item.book && !item.follow)
+                return item.new === 0 ? qsTr("Heard") : item.part > 0 ? Math.max(1, Math.round(item.part * 100)) + "%" : "";
+            return item.follow ? item.book ? qsTr("Add") : qsTr("Follow") : item.new > 0 ? qsTr("%1 new").arg(item.new) : "";
         case "album":
         case "artist":
             return item.trackCount === 1 ? qsTr("1 song") : qsTr("%1 songs").arg(item.trackCount);
@@ -121,8 +130,15 @@ M.ListItem {
 
         MediaIcon {
             anchors.centerIn: parent
-            visible: art.status !== Image.Ready
+            visible: art.status !== Image.Ready && row.kind !== "show" && row.kind !== "add"
             name: row.station ? "online" : row.kind === "playlist" ? "playlist" : row.kind === "recording" ? "record" : "song"
+            size: 21 * row.u
+            color: row.lit ? Look.ink : Look.accent
+        }
+        SableIcon {
+            anchors.centerIn: parent
+            visible: art.status !== Image.Ready && (row.kind === "show" || row.kind === "add")
+            name: row.kind === "add" ? "add" : row.item.book ? "books" : "podcast"
             size: 21 * row.u
             color: row.lit ? Look.ink : Look.accent
         }
@@ -137,6 +153,8 @@ M.ListItem {
             source: {
                 if (row.station)
                     return /^https?:/.test(row.item.favicon || "") ? row.item.favicon : "";
+                if (row.kind === "show")
+                    return row.item.art || "";
                 if (row.kind === "song")
                     return Native.Artwork.art(row.item.path);
                 if (row.kind === "album") {

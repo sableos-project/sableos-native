@@ -18,6 +18,7 @@ TestCase {
     Component {
         id: appComponent
         ClockApp {
+            sable: false
             width: 540
             height: 1140
         }

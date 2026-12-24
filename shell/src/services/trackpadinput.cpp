@@ -70,11 +70,13 @@ TrackpadInput::TrackpadInput(QObject *parent)
     open();
 }
 
-// Settings > Trackpad's speed scales how far a swipe goes and how soon a
-// selection steps, around the built-in tuning.
+// Settings > Trackpad's speed scales how far a swipe goes, how soon a
+// selection or the caret steps and how far the pointer moves, around the
+// built-in tuning.
 void TrackpadInput::applySpeed() {
-    static const double     kSpeedScale[] = {0.6, 0.8, 1.0, 1.25, 1.55};
-    const double            scale         = kSpeedScale[qBound(1, m_speed, 5) - 1];
+    static const double kSpeedScale[] = {0.6, 0.8, 1.0, 1.25, 1.55};
+    const double        scale         = kSpeedScale[qBound(1, m_speed, 5) - 1];
+    m_scale                           = scale;
     TrackpadGesture::Tuning tuning;
     tuning.slowGain *= scale;
     tuning.gainSlope *= scale;
@@ -248,7 +250,7 @@ void TrackpadInput::moveMouse(int dx, int dy, qint64 dtMs) {
     const qreal ms    = dtMs > 100 ? 8.0 : qMax<qreal>(dtMs, 4.0);
     const qreal speed = std::hypot(dx, dy) * 8.0 / ms;
     const qreal gain  = kSlowGain + kGainSlope * qBound<qreal>(0.0, speed - 1.0, kMaxSpeed);
-    m_carry += QPointF(dx, dy) * gain;
+    m_carry += QPointF(dx, dy) * gain * m_scale;
     const QPointF step(std::trunc(m_carry.x()), std::trunc(m_carry.y()));
     m_carry -= step;
     if (step.isNull())
@@ -307,16 +309,17 @@ void TrackpadInput::gesture(int dx, int dy) {
     const qint64 now = m_clock.elapsed();
     if (typing()) {
         stopGestures();
+        const qreal caretStep = kCaretStep / m_scale;
         m_steps += QPointF(dx, dy);
-        while (qMax(std::abs(m_steps.x()), std::abs(m_steps.y())) >= kCaretStep) {
+        while (qMax(std::abs(m_steps.x()), std::abs(m_steps.y())) >= caretStep) {
             if (std::abs(m_steps.x()) >= std::abs(m_steps.y())) {
                 const bool right = m_steps.x() > 0;
                 key(right ? Qt::Key_Right : Qt::Key_Left, right ? KEY_RIGHT : KEY_LEFT);
-                m_steps.rx() -= right ? kCaretStep : -kCaretStep;
+                m_steps.rx() -= right ? caretStep : -caretStep;
             } else {
                 const bool down = m_steps.y() > 0;
                 key(down ? Qt::Key_Down : Qt::Key_Up, down ? KEY_DOWN : KEY_UP);
-                m_steps.ry() -= down ? kCaretStep : -kCaretStep;
+                m_steps.ry() -= down ? caretStep : -caretStep;
             }
         }
         return;

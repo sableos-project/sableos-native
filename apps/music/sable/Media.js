@@ -55,6 +55,9 @@ function split(tracks) {
     const recordings = [];
     for (const t of tracks) {
         const r = recording(t);
+        // Saved podcasts and audiobooks have pages of their own.
+        if (/\/Music\/(Podcasts|Audiobooks)\//.test(t.path))
+            continue;
         if (r)
             recordings.push({ track: t, info: r });
         else
@@ -90,6 +93,11 @@ function duration(seconds) {
     const h = Math.floor(s / 3600);
     const m = Math.floor(s % 3600 / 60);
     return h > 0 ? h + ":" + pad(m) + ":" + pad(s % 60) : m + ":" + pad(s % 60);
+}
+
+// How much is left of an episode, or how long it is, in whole minutes.
+function minutes(seconds) {
+    return Math.max(1, Math.round(seconds / 60));
 }
 
 function joined(parts) {
@@ -129,4 +137,25 @@ function freePreset(presets) {
             return n;
     }
     return 0;
+}
+
+// Audiobooks in `order`: "heard" has those begun first, the last heard at
+// the top, then those not begun and the finished ones, each by title.
+function shelf(books, order) {
+    const text = (a, b) => a.name.localeCompare(b.name);
+    const over = b => b.new === 0;
+    const begun = b => !over(b) && b.part > 0;
+    const last = (a, b) => (b.used || 0) - (a.used || 0) || text(a, b);
+    switch (order) {
+    case "begun":
+        return books.filter(begun).sort(last);
+    case "finished":
+        return books.filter(over).sort(last);
+    case "title":
+        return books.slice().sort(text);
+    case "author":
+        // Those without one at the end.
+        return books.slice().sort((a, b) => (a.author === "") - (b.author === "") || a.author.localeCompare(b.author) || text(a, b));
+    }
+    return books.filter(begun).sort(last).concat(books.filter(b => !begun(b) && !over(b)).sort(text), books.filter(over).sort(last));
 }

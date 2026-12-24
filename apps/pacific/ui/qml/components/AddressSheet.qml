@@ -59,6 +59,13 @@ Item {
         openAnim.restart();
         field.forceActiveFocus();
     }
+    // Opens with `text` typed, so the next letter follows it.
+    function type(text: var): void {
+        open("");
+        field._selectedOnce = true;
+        field.text = text;
+        Qt.callLater(() => field.cursorPosition = field.text.length);
+    }
     // Back to the page: the sheet goes as the keyboard goes.
     function leave(): void {
         if (!_open)

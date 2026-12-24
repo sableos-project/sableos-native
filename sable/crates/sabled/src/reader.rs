@@ -2,11 +2,19 @@
 //! chapter at a time, and where the owner is in each. The Reader itself sees
 //! none of the owner's files: pictures it shows are put in its cache.
 
-mod book;
-mod markup;
+pub mod book;
+mod catalog;
+mod dictionary;
+mod fold;
+mod hyphen;
+pub mod markup;
+mod shops;
+mod stardict;
+mod style;
 pub mod text;
+mod wikibook;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
@@ -17,14 +25,20 @@ use marathon_rt::daemon::Shared;
 use serde::{Deserialize, Serialize};
 use zbus::{fdo, interface};
 
+use crate::chosen::{self, Chosen};
+use crate::copies;
 use crate::service::{self, failed};
 use crate::Fault;
-use book::{Book, Entry};
+use book::{About, Book, Entry};
 use markup::{Block, Kind};
 
 const FILE: &str = "books.json";
+/// Folders and files the owner added.
+const CHOSEN: &str = "book-folders.json";
 /// Folders into folders that are looked through, and books that are listed.
 const DEPTH: usize = 5;
+/// The largest font taken, in bytes: Chinese ones are twenty million.
+const LARGEST_FONT: u64 = 40 << 20;
 /// Places a search tells.
 const HITS: usize = 200;
 
@@ -38,6 +52,26 @@ struct Place {
     /// The words there, for a bookmark.
     #[serde(skip_serializing_if = "String::is_empty")]
     text: String,
+}
+
+/// Words the owner marked, from `block` and `from` to `to_block` and `to`,
+/// counted in letters of the blocks as they are shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+#[allow(clippy::struct_field_names, reason = "the Reader has it by this name")]
+struct Note {
+    chapter: usize,
+    block: usize,
+    from: usize,
+    to_block: usize,
+    to: usize,
+    text: String,
+    /// "general", "research", "quotes", "characters" or "recap".
+    kind: String,
+    /// What the owner wrote about it.
+    note: String,
+    /// In seconds.
+    made: i64,
 }
 
 /// What is kept about a book.
@@ -57,7 +91,14 @@ struct Kept {
     progress: f64,
     /// When it was last open, in seconds; 0 for never.
     opened: i64,
+    /// When it was first seen here.
+    added: i64,
     marks: Vec<Place>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<Note>,
+    /// How the owner looks at this comic, as the Reader keeps it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    view: String,
 }
 
 #[derive(Serialize)]
@@ -71,12 +112,36 @@ struct Listed<'a> {
 struct Opened<'a> {
     title: &'a str,
     author: &'a str,
+    language: &'a str,
     /// Its chapters are pages.
     paged: bool,
+    /// They are drawn from a PDF.
+    pdf: bool,
+    view: &'a str,
     contents: &'a [Entry],
     sizes: &'a [u64],
     place: &'a Place,
     marks: &'a [Place],
+    notes: &'a [Note],
+}
+
+/// All about a book, for its page in the library.
+#[derive(Serialize)]
+struct Told {
+    file: String,
+    folder: String,
+    size: u64,
+    pages: usize,
+    language: String,
+    #[serde(flatten)]
+    about: About,
+}
+
+/// A font file of the owner's, where the Reader can load it.
+#[derive(Debug, PartialEq, Serialize)]
+struct Font {
+    name: String,
+    file: String,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -96,12 +161,37 @@ struct Shelf {
 }
 
 fn is_book(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ["epub", "pdf", "cbz", "txt"].contains(&e.to_ascii_lowercase().as_str()))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["epub", "pdf", "cbz", "cbr", "txt"].contains(&e.to_ascii_lowercase().as_str())
+    })
 }
 
-fn key(text: &str) -> String {
+fn is_font(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["ttf", "otf"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The owner's own files for the Reader: `name` in their Documents and in
+/// `Books`, and on their cards.
+fn own_folders(name: &str) -> Vec<PathBuf> {
+    let mut folders = vec![
+        service::folder("DOCUMENTS", "Documents").join(name),
+        marathon_rt::dirs::home().join("Books").join(name),
+    ];
+    for card in fs::read_dir(chosen::cards())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        folders.push(card.path().join(name));
+        folders.push(card.path().join("Documents").join(name));
+        folders.push(card.path().join("Books").join(name));
+    }
+    folders
+}
+
+pub fn key(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -129,18 +219,27 @@ fn put(
 impl Shelf {
     fn on_this_phone() -> Self {
         let home = marathon_rt::dirs::home();
-        let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         Self {
             folders: vec![
                 home.join("Books"),
                 service::folder("DOCUMENTS", "Documents"),
                 service::folder("DOWNLOAD", "Downloads"),
-                PathBuf::from("/run/media").join(user),
+                chosen::cards(),
             ],
             cache: marathon_rt::dirs::cache().join("marathon-apps/reader/books"),
             books: service::load(FILE),
             open: None,
         }
+    }
+
+    fn chosen(&self) -> Chosen {
+        Chosen::load(CHOSEN, self.folders.clone())
+    }
+
+    /// Everywhere there are books.
+    fn places(&self) -> Vec<PathBuf> {
+        let chosen = self.chosen();
+        self.folders.iter().chain(chosen.paths()).cloned().collect()
     }
 
     fn save(&self) -> Result<(), Fault> {
@@ -151,7 +250,7 @@ impl Shelf {
     fn allowed(&self, path: &str) -> Result<PathBuf, Fault> {
         let real = fs::canonicalize(path)?;
         let inside = self
-            .folders
+            .places()
             .iter()
             .filter_map(|f| fs::canonicalize(f).ok())
             .any(|f| real.starts_with(f));
@@ -165,8 +264,12 @@ impl Shelf {
     /// Every book there is, new ones read for their names and covers.
     fn list(&mut self) -> Result<String, Fault> {
         let mut found = Vec::new();
-        for folder in &self.folders {
-            service::find(folder, DEPTH, is_book, &mut found);
+        for place in self.places() {
+            if place.is_file() {
+                found.push(place);
+            } else {
+                service::find(&place, DEPTH, is_book, &mut found);
+            }
         }
         let mut changed = false;
         let mut present = Vec::new();
@@ -188,6 +291,9 @@ impl Shelf {
             }
             let mut kept = before.cloned().unwrap_or_default();
             (kept.size, kept.changed) = (meta.len(), time);
+            if kept.added == 0 {
+                kept.added = Timestamp::now().as_second();
+            }
             // Should reading it end this service, it is not tried again.
             kept.title = path
                 .file_stem()
@@ -222,12 +328,54 @@ impl Shelf {
         // A book on a card that is out keeps its place, but is not shown.
         present.sort();
         present.dedup();
-        let listed: Vec<Listed<'_>> = present
-            .iter()
-            .filter_map(|p| self.books.get_key_value(p))
+        let listed: Vec<Listed<'_>> = self
+            .once(&present)
+            .into_iter()
             .map(|(path, kept)| Listed { path, kept })
             .collect();
         Ok(serde_json::to_string(&listed)?)
+    }
+
+    /// These books, each once: of copies the one read last. Copies are the
+    /// same file, or EPUBs with one title and author, as a shop or catalog
+    /// changes them. In order of their paths.
+    fn once(&self, present: &[String]) -> BTreeMap<&String, &Kept> {
+        let mut all: Vec<_> = present
+            .iter()
+            .filter_map(|p| self.books.get_key_value(p))
+            .collect();
+        all.sort_by_key(|(_, kept)| std::cmp::Reverse(kept.opened));
+        let mut sizes: BTreeMap<u64, Vec<&String>> = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        all.into_iter()
+            .filter(|(path, kept)| {
+                let as_long = sizes.entry(kept.size).or_default();
+                if as_long
+                    .iter()
+                    .any(|p| copies::same(Path::new(p), Path::new(path)))
+                {
+                    return false;
+                }
+                as_long.push(path);
+                let name = [copies::plain(&kept.title), copies::person(&kept.author)];
+                let epub = path.to_ascii_lowercase().ends_with(".epub");
+                !epub || name.iter().any(String::is_empty) || names.insert(name)
+            })
+            .collect()
+    }
+
+    /// The owner's choice of a folder, or of a file that is not a copy.
+    fn add(&mut self, path: &str) -> Result<(), Fault> {
+        let copy = self.books.iter().find(|(p, _)| {
+            Path::new(path).is_file()
+                && *p != path
+                && copies::same(Path::new(p), Path::new(path))
+                && self.allowed(p).is_ok()
+        });
+        if let Some((_, kept)) = copy {
+            return Err(format!("{} is in Reader already", kept.title).into());
+        }
+        self.chosen().add(path, is_book)
     }
 
     fn book(&mut self, path: &str) -> Result<&mut Book, Fault> {
@@ -248,7 +396,7 @@ impl Shelf {
         if let Ok(entries) = fs::read_dir(&self.cache) {
             for entry in entries.flatten() {
                 let name = entry.file_name();
-                if name != "covers" && name.to_string_lossy() != own {
+                if name != "covers" && name != "fonts" && name.to_string_lossy() != own {
                     fs::remove_dir_all(entry.path()).ok();
                 }
             }
@@ -262,17 +410,22 @@ impl Shelf {
         Ok(serde_json::to_string(&Opened {
             title: &book.title,
             author: &book.author,
+            language: &book.language,
             paged: book.paged(),
+            pdf: path.to_ascii_lowercase().ends_with(".pdf"),
+            view: &kept.view,
             contents: &book.contents,
             sizes: &book.sizes,
             place: &kept.place,
             marks: &kept.marks,
+            notes: &kept.notes,
         })?)
     }
 
-    fn chapter(&mut self, path: &str, n: usize) -> Result<String, Fault> {
+    fn chapter(&mut self, path: &str, n: usize, hyphens: bool) -> Result<String, Fault> {
         let folder = self.cache.join(key(path));
         let book = self.book(path)?;
+        let language = book.language.clone();
         let mut blocks = book.chapter(n)?;
         for block in blocks.iter_mut().filter(|b| b.kind == Kind::Image) {
             // One that is missing leaves an empty block: places count them.
@@ -285,6 +438,13 @@ impl Shelf {
             }
             block.image = file;
         }
+        if hyphens {
+            for block in &mut blocks {
+                if matches!(block.kind, Kind::Text | Kind::Quote | Kind::Item) {
+                    block.text = hyphen::soften(&block.text, &language);
+                }
+            }
+        }
         Ok(serde_json::to_string(&blocks)?)
     }
 
@@ -293,8 +453,74 @@ impl Shelf {
         self.save()
     }
 
+    /// A finished book, or one not begun.
+    fn set_read(&mut self, path: &str, read: bool) -> Result<(), Fault> {
+        self.keep(path, |kept| {
+            kept.progress = if read { 1.0 } else { 0.0 };
+            if read {
+                kept.opened = kept.opened.max(1);
+            } else {
+                kept.opened = 0;
+                kept.place = Place::default();
+            }
+        })
+    }
+
+    /// Takes the file off the phone, and what is kept about it.
+    fn delete(&mut self, path: &str) -> Result<(), Fault> {
+        let real = self.allowed(path)?;
+        if self.open.as_ref().is_some_and(|(open, _)| open == path) {
+            self.open = None;
+        }
+        fs::remove_file(real)?;
+        self.chosen().remove(path)?;
+        self.books.remove(path);
+        self.save()
+    }
+
+    fn about(&mut self, path: &str) -> Result<Told, Fault> {
+        let size = fs::metadata(path).map_or(0, |m| m.len());
+        let book = self.book(path)?;
+        let path = Path::new(path);
+        let text = |part: Option<&std::ffi::OsStr>| {
+            part.unwrap_or_default().to_string_lossy().into_owned()
+        };
+        Ok(Told {
+            file: text(path.file_name()),
+            folder: text(path.parent().map(Path::as_os_str)),
+            size,
+            pages: if book.paged() { book.sizes.len() } else { 0 },
+            language: book.language.clone(),
+            about: book.about.clone(),
+        })
+    }
+
+    /// The fonts in `folders`, put where the Reader sees them.
+    fn fonts(&self, folders: &[PathBuf]) -> Vec<Font> {
+        let mut found = Vec::new();
+        for folder in folders {
+            service::find(folder, 2, is_font, &mut found);
+        }
+        found.sort();
+        let cache = self.cache.join("fonts");
+        found
+            .iter()
+            .filter_map(|path| {
+                let meta = path.metadata().ok()?;
+                if meta.len() > LARGEST_FONT {
+                    return None;
+                }
+                let name = format!("{}{}", meta.len(), path.to_string_lossy());
+                Some(Font {
+                    name: path.file_stem()?.to_string_lossy().replace('_', " "),
+                    file: put(&cache, &name, || Ok(fs::read(path)?)).ok()?,
+                })
+            })
+            .collect()
+    }
+
     fn search(&mut self, path: &str, words: &str) -> Result<Vec<Hit>, Fault> {
-        let words = words.trim().to_lowercase();
+        let words = fold::fold(words.trim());
         let mut hits = Vec::new();
         if words.is_empty() {
             return Ok(hits);
@@ -322,20 +548,30 @@ impl Shelf {
     }
 }
 
-/// `words`, in lower case, in `text`, with some of what is around them.
+/// `words`, folded, in `text`, with some of what is around them.
 fn around(text: &str, words: &str) -> Option<String> {
-    // Compared letter by letter: lower case can be longer than upper.
-    let letters: Vec<char> = text.chars().collect();
+    // Compared letter by letter: a folded letter can be two.
+    let folded = fold::letters(text);
     let wanted: Vec<char> = words.chars().collect();
-    let same = |a: char, b: char| a.to_lowercase().next() == Some(b);
-    let at = letters
+    let found = folded
         .windows(wanted.len())
-        .position(|w| w.iter().zip(&wanted).all(|(a, b)| same(*a, *b)))?;
-    let end = at + wanted.len();
+        .position(|w| w.iter().zip(&wanted).all(|((a, _), b)| a == b))?;
+    let letters: Vec<char> = text.chars().collect();
+    let at = folded[found].1;
+    let end = folded
+        .get(found + wanted.len())
+        .map_or(letters.len(), |l| l.1);
+    // Not between a letter and the signs that go with it.
+    let apart = |mut n: usize, back: bool| {
+        while n > 0 && n < letters.len() && !letters[n].is_whitespace() {
+            n = if back { n - 1 } else { n + 1 };
+        }
+        n
+    };
     let part =
         |from: usize, to: usize| markup::escape(&letters[from..to].iter().collect::<String>());
-    let from = at.saturating_sub(30);
-    let to = (end + 60).min(letters.len());
+    let from = apart(at.saturating_sub(30), true);
+    let to = apart((end + 60).min(letters.len()), false);
     Some(format!(
         "{}{}<b>{}</b>{}{}",
         if from > 0 { "…" } else { "" },
@@ -346,7 +582,45 @@ fn around(text: &str, words: &str) -> Option<String> {
     ))
 }
 
+/// What the dictionary in the phone and the owner's own say of `word`.
+fn define(word: &str) -> Result<dictionary::Entry, Fault> {
+    let own = stardict::define(&own_folders("Dictionaries"), word);
+    // One that is missing does not keep the others from being asked.
+    let mut entry = match dictionary::define(Path::new(dictionary::FOLDER), word) {
+        Err(e) if own.is_empty() => return Err(e),
+        entry => entry.unwrap_or_default(),
+    };
+    if entry.word.is_empty() && !own.is_empty() {
+        fold::word(word).clone_into(&mut entry.word);
+    }
+    entry.senses.extend(own);
+    Ok(entry)
+}
+
+fn like(start: &str) -> Result<Vec<String>, Fault> {
+    let own = stardict::like(&own_folders("Dictionaries"), start, dictionary::LIKE);
+    let mut words = match dictionary::like(Path::new(dictionary::FOLDER), start) {
+        Err(e) if own.is_empty() => return Err(e),
+        words => words.unwrap_or_default(),
+    };
+    words.extend(own);
+    words.sort();
+    words.dedup();
+    words.truncate(dictionary::LIKE);
+    Ok(words)
+}
+
 struct Reader(Shared<Shelf>);
+
+/// What `work` finds, as JSON, while the books stay free.
+async fn answer<R: Serialize + Send + 'static>(
+    work: impl FnOnce() -> Result<R, Fault> + Send + 'static,
+) -> fdo::Result<String> {
+    service::used();
+    blocking::unblock(move || Ok::<_, Fault>(serde_json::to_string(&work()?)?))
+        .await
+        .map_err(failed)
+}
 
 impl Reader {
     async fn on<R: Send + 'static>(
@@ -365,14 +639,40 @@ impl Reader {
         self.on(Shelf::list).await
     }
 
+    /// What is in a folder, to add books from it; `Chosen::look`.
+    async fn look(&self, path: String) -> fdo::Result<String> {
+        self.on(move |shelf| shelf.chosen().look(&path, is_book))
+            .await
+    }
+
+    /// Lists the books of a folder too, or one file.
+    async fn add(&self, path: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.add(&path)).await
+    }
+
+    async fn remove(&self, path: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.chosen().remove(&path)).await
+    }
+
     /// A book's names, contents, chapter lengths, place and bookmarks.
     async fn open(&self, path: String) -> fdo::Result<String> {
         self.on(move |shelf| shelf.start(&path)).await
     }
 
-    /// The blocks of a chapter, or a comic's page, as a JSON list.
-    async fn chapter(&self, path: String, n: u32) -> fdo::Result<String> {
-        self.on(move |shelf| shelf.chapter(&path, n as usize)).await
+    /// The blocks of a chapter, or a comic's page, as a JSON list; with
+    /// `hyphens`, soft ones where words may be parted.
+    async fn chapter(&self, path: String, n: u32, hyphens: bool) -> fdo::Result<String> {
+        self.on(move |shelf| shelf.chapter(&path, n as usize, hyphens))
+            .await
+    }
+
+    /// The blocks of the note that a link leads to.
+    async fn note(&self, path: String, n: u32, id: String) -> fdo::Result<String> {
+        self.on(move |shelf| {
+            let note = shelf.book(&path)?.note(n as usize, &id)?;
+            Ok(serde_json::to_string(&note)?)
+        })
+        .await
     }
 
     /// Keeps where the owner is, and how far along that is.
@@ -395,6 +695,80 @@ impl Reader {
         .await
     }
 
+    /// The words the owner marked in a book, all of them.
+    async fn set_notes(&self, path: String, notes: String) -> fdo::Result<()> {
+        self.on(move |shelf| {
+            let notes = serde_json::from_str(&notes)?;
+            shelf.keep(&path, |kept| kept.notes = notes)
+        })
+        .await
+    }
+
+    /// How a comic is looked at; the Reader's own words.
+    async fn set_view(&self, path: String, view: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.keep(&path, |kept| kept.view = view))
+            .await
+    }
+
+    async fn set_read(&self, path: String, read: bool) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.set_read(&path, read)).await
+    }
+
+    /// Deletes a book's file.
+    async fn delete(&self, path: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.delete(&path)).await
+    }
+
+    /// What a book says of itself, and its file, as JSON.
+    async fn about(&self, path: String) -> fdo::Result<String> {
+        self.on(move |shelf| Ok(serde_json::to_string(&shelf.about(&path)?)?))
+            .await
+    }
+
+    /// The owner's own fonts, as a JSON list of names and files.
+    async fn fonts(&self) -> fdo::Result<String> {
+        self.on(|shelf| Ok(serde_json::to_string(&shelf.fonts(&own_folders("Fonts")))?))
+            .await
+    }
+
+    /// What `word` means, as JSON: the word as the dictionary has it, or "",
+    /// and its senses.
+    async fn define(&self, word: String) -> fdo::Result<String> {
+        answer(move || define(&word)).await
+    }
+
+    /// The dictionary's words that begin with `start`, as a JSON list.
+    async fn words(&self, start: String) -> fdo::Result<String> {
+        answer(move || like(&start)).await
+    }
+
+    /// A page of an online catalog, as JSON.
+    async fn catalog(&self, url: String) -> fdo::Result<String> {
+        answer(move || catalog::page(&url)).await
+    }
+
+    /// What a catalog has for `words`; `at` is its page's `search`.
+    async fn search_catalog(&self, at: String, words: String) -> fdo::Result<String> {
+        answer(move || catalog::search(&at, &words)).await
+    }
+
+    /// Begins to take a catalog's book into Books. The file it will be.
+    async fn get_book(&self, url: String, title: String, kind: String) -> fdo::Result<String> {
+        service::used();
+        let folder = marathon_rt::dirs::home().join("Books");
+        blocking::unblock(move || catalog::get(&folder, url, &title, &kind))
+            .await
+            .map_err(failed)
+    }
+
+    /// How much of that file has come in, in percent.
+    async fn got(&self, file: String) -> fdo::Result<i32> {
+        service::used();
+        blocking::unblock(move || catalog::got(Path::new(&file)))
+            .await
+            .map_err(failed)
+    }
+
     /// Where `words` are, as a JSON list of chapter, block and text.
     async fn search(&self, path: String, words: String) -> fdo::Result<String> {
         self.on(move |shelf| Ok(serde_json::to_string(&shelf.search(&path, &words)?)?))
@@ -412,9 +786,6 @@ pub async fn serve() -> Result<(), Fault> {
 mod tests {
     use super::*;
 
-    /// The data folder is one for the whole process: one test at a time.
-    static DATA: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn shelf(dir: &Path) -> Shelf {
         // `save` writes there.
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
@@ -429,9 +800,7 @@ mod tests {
 
     #[test]
     fn books_are_found_read_and_kept() {
-        let _one = DATA
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = service::tests::data();
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let path = dir.path().join("Books/deep/x.epub");
@@ -452,7 +821,8 @@ mod tests {
         let path = path.to_str().unwrap();
         let open: serde_json::Value = serde_json::from_str(&shelf.start(path).unwrap()).unwrap();
         assert_eq!(open["contents"][1]["id"], "mid");
-        let blocks: Vec<Block> = serde_json::from_str(&shelf.chapter(path, 0).unwrap()).unwrap();
+        let blocks: Vec<Block> =
+            serde_json::from_str(&shelf.chapter(path, 0, false).unwrap()).unwrap();
         assert!(Path::new(&blocks[2].image).starts_with(dir.path().join("cache")));
 
         let place = Place {
@@ -468,13 +838,91 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].text, "The first <b>whale</b>.");
         assert_eq!((hits[1].chapter, hits[1].block), (1, 1));
+
+        shelf.set_read(path, true).unwrap();
+        assert!(shelf.books[path].progress > 0.999);
+        shelf.set_read(path, false).unwrap();
+        assert_eq!(shelf.books[path].place, Place::default());
+        let told = shelf.about(path).unwrap();
+        assert_eq!(
+            (told.file.as_str(), told.language.as_str()),
+            ("x.epub", "hi")
+        );
+        shelf.delete(path).unwrap();
+        assert!(!Path::new(path).exists() && !shelf.books.contains_key(path));
+        assert!(shelf.delete("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn words_are_found_however_they_are_spelt() {
+        let text = "उसने किताब पढ\u{93c}ी और सो गया।";
+        let found = around(text, &fold::fold("प\u{95d}ी")).unwrap();
+        assert_eq!(found, "उसने किताब <b>पढ\u{93c}ी</b> और सो गया।");
+        assert_eq!(around("The WHALE.", "whale").unwrap(), "The <b>WHALE</b>.");
+        assert_eq!(
+            around("soft\u{ad}ly", "softly").unwrap(),
+            "<b>soft\u{ad}ly</b>"
+        );
+        assert!(around(text, "whale").is_none());
+    }
+
+    #[test]
+    fn the_owners_fonts_are_put_where_the_reader_sees_them() {
+        let _one = service::tests::data();
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = shelf(dir.path());
+        let fonts = dir.path().join("Fonts");
+        fs::create_dir(&fonts).unwrap();
+        fs::write(fonts.join("My_Hand.TTF"), "font").unwrap();
+        fs::write(fonts.join("read.me"), "x").unwrap();
+        let found = shelf.fonts(&[fonts, dir.path().join("none")]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "My Hand");
+        assert!(Path::new(&found[0].file).starts_with(dir.path().join("cache/fonts")));
+    }
+
+    #[test]
+    fn a_book_is_listed_once() {
+        let _one = service::tests::data();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shelf = shelf(dir.path());
+        let at = |name: &str| dir.path().join(name);
+        fs::create_dir(at("more")).unwrap();
+        shelf.folders.push(at("more"));
+        // Comics of one name are two, unless they are the same file.
+        for (name, page) in [
+            ("Books/1.cbz", "a"),
+            ("more/1.cbz", "b"),
+            ("more/2.cbz", "a"),
+        ] {
+            book::tests::archive(&at(name), &[("p.jpg", page)]);
+        }
+        book::tests::epub(&at("Books/tale.epub"), &[]);
+        book::tests::epub(&at("more/tale, again.epub"), &[("more.txt", "x")]);
+        let listed = |shelf: &mut Shelf| -> Vec<String> {
+            let list: serde_json::Value = serde_json::from_str(&shelf.list().unwrap()).unwrap();
+            let path = |b: &serde_json::Value| b["path"].as_str().unwrap().to_owned();
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|b| path(b).replace(&*dir.path().to_string_lossy(), ""))
+                .collect()
+        };
+        let all = listed(&mut shelf);
+        assert_eq!(all, ["/Books/1.cbz", "/Books/tale.epub", "/more/1.cbz"]);
+        // The one being read is the one that is shown.
+        shelf.start(at("more/2.cbz").to_str().unwrap()).unwrap();
+        let all = listed(&mut shelf);
+        assert_eq!(all, ["/Books/tale.epub", "/more/1.cbz", "/more/2.cbz"]);
+
+        fs::copy(at("Books/1.cbz"), at("copy.cbz")).unwrap();
+        let refused = shelf.add(at("copy.cbz").to_str().unwrap());
+        assert!(refused.unwrap_err().to_string().contains("already"));
     }
 
     #[test]
     fn only_books_in_the_folders_open() {
-        let _one = DATA
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = service::tests::data();
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let outside = dir.path().join("secret.txt");
@@ -495,5 +943,9 @@ mod tests {
                 "{path}"
             );
         }
+        // Once the owner adds it, it is one.
+        service::save(CHOSEN, &[fs::canonicalize(&outside).unwrap()]).unwrap();
+        assert!(shelf.start(outside.to_str().unwrap()).is_ok());
+        assert!(shelf.list().unwrap().contains("secret.txt"));
     }
 }

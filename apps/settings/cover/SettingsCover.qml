@@ -79,6 +79,7 @@ CoverBackground {
         }
         StateLine {
             objectName: "coverBattery"
+            visible: lines.columns === 1
             icon: "image://theme/icon-s-battery"
             name: qsTr("Battery")
             text: Logic.batterySummary(Power.batteryLevel, Power.isCharging)

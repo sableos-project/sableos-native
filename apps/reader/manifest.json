@@ -2,18 +2,23 @@
   "manifestVersion": 1,
   "id": "reader",
   "name": "Reader",
-  "description": "Books in EPUB and PDF, comics and plain text",
+  "description": "Books in EPUB and PDF, in the languages of India too, comics and plain text",
   "version": "1.0.0",
   "entryPoint": "ReaderApp.qml",
   "icon": "assets/icon.svg",
   "author": "SableOS",
   "dbus": {
     "talk": [
-      "org.sableos.Reader"
+      "org.sableos.Reader",
+      "org.sableos.Podcasts"
     ]
   },
-  "permissions": [],
-  "permissionReasons": {},
+  "permissions": [
+    "network"
+  ],
+  "permissionReasons": {
+    "network": "Shows the covers of books in online catalogs"
+  },
   "minShellVersion": "1.0.0",
   "protected": true,
   "categories": [
@@ -28,8 +33,17 @@
     "pdf",
     "ebook",
     "comics",
+    "audiobooks",
     "cbz",
-    "read"
+    "cbr",
+    "read",
+    "dictionary",
+    "gutenberg",
+    "wikisource",
+    "highlights",
+    "notes",
+    "hindi",
+    "opds"
   ],
   "deepLinks": {},
   "testedOn": {

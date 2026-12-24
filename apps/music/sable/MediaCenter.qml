@@ -42,6 +42,12 @@ Item {
     }
     readonly property var stars: Media.parse(starStore.value, [])
 
+    readonly property Podcasts podcasts: Podcasts {
+        player: center.music.player
+        onNotice: text => center.notice(text)
+    }
+    readonly property SoundCenter sound: SoundCenter {}
+
     signal notice(string text)
 
     function _now() {
@@ -57,7 +63,7 @@ Item {
         if (track) {
             const cut = Media.recording(track);
             return {
-                kind: cut ? "recording" : "song",
+                kind: cut ? "recording" : track.podcast ? "podcast" : "song",
                 title: cut ? recordingTitle(cut) : track.title,
                 detail: cut ? recordingDate(cut) : track.artist
             };
@@ -180,6 +186,8 @@ Item {
             stepFm(forward);
         else if (source === "radio")
             forward ? radio.next() : radio.previous();
+        else if (track && track.podcast)
+            podcasts.step(forward);
         else
             forward ? music.player.next() : music.player.previous();
     }

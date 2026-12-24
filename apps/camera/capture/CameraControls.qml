@@ -82,18 +82,35 @@ PinchArea {
     // Geometry. The frame is the viewfinder's picture, as CaptureView places it.
     readonly property bool wide: width > height * 1.3
     readonly property rect frame: captureView.frameRect
+    // SableOS's strip of buttons and its keys (sable/CameraDeck.qml).
+    readonly property bool sableDeck: captureView.deck
+    readonly property Item deck: deckLoader.item
+    readonly property real _du: width / 412
+    // The exposure asked for with the keys, which a new focus point keeps.
+    property real keptExposure: 0
+
+    // The middle of the strip's five places, the shutter the third.
+    function railY(place) {
+        const heights = [44, 48, 62, 48, 44];
+        const gap = (height / _du - 20 - 246) / 4;
+        let y = 10;
+        for (let i = 0; i < place; ++i)
+            y += heights[i] + gap;
+        return (y + heights[place] / 2) * _du;
+    }
+
     readonly property real unit: captureView.unit
     readonly property real barSize: captureView.barSize
     // Below a 4:3 frame on a tall screen, so the shutter keeps still from
     // photo to video; a video's taller frame runs under it.
-    readonly property real deckTop: wide ? 0 : Math.min(height - captureView.deckSize, barSize + width * 4 / 3)
-    readonly property real shutterSize: captureView.shutterSize
-    readonly property real sideSize: captureView.sideSize
+    readonly property real deckTop: sableDeck ? height : wide ? 0 : Math.min(height - captureView.deckSize, barSize + width * 4 / 3)
+    readonly property real shutterSize: sableDeck ? 62 * _du : captureView.shutterSize
+    readonly property real sideSize: sableDeck ? 48 * _du : captureView.sideSize
     // The shutter's row, under photo and video; the last capture and the
     // flip halfway between it and the edges.
-    readonly property point shutterCentre: wide ? Qt.point(width - barSize / 2 - unit * 2, height / 2) : Qt.point(width / 2, (deckTop + captureView.modeRowSize + height) / 2)
+    readonly property point shutterCentre: sableDeck ? Qt.point(width - captureView.railWidth / 2, railY(2)) : wide ? Qt.point(width - barSize / 2 - unit * 2, height / 2) : Qt.point(width / 2, (deckTop + captureView.modeRowSize + height) / 2)
     readonly property real _sideX: (width - shutterSize) / 4
-    readonly property rect thumbnailRect: wide ? Qt.rect(shutterCentre.x - sideSize / 2, height - unit * 3 - sideSize, sideSize, sideSize) : Qt.rect(_sideX - sideSize / 2, shutterCentre.y - sideSize / 2, sideSize, sideSize)
+    readonly property rect thumbnailRect: sableDeck ? Qt.rect(shutterCentre.x - sideSize / 2, railY(3) - sideSize / 2, sideSize, sideSize) : wide ? Qt.rect(shutterCentre.x - sideSize / 2, height - unit * 3 - sideSize, sideSize, sideSize) : Qt.rect(_sideX - sideSize / 2, shutterCentre.y - sideSize / 2, sideSize, sideSize)
 
     width: captureView.width
     height: captureView.height
@@ -127,6 +144,8 @@ PinchArea {
     readonly property bool lensesShown: lenses.length > 1 && !!_lens
     // The zoom shown, as the lens labels count it: 0.6 is the wide lens.
     readonly property real zoom: (_lens ? _lens.zoom : 1) * camera.digitalZoom
+    // Where a change on its way ends.
+    readonly property real zoomGoal: zoomAnimation.running ? (_lens ? _lens.zoom : 1) * zoomAnimation.to : zoom
     readonly property real _minZoom: lensesShown ? lenses[0].zoom : 1
     readonly property real _maxZoom: (lensesShown ? lenses[lenses.length - 1].zoom : (_lens ? _lens.zoom : 1)) * camera.maximumDigitalZoom
 
@@ -220,7 +239,7 @@ PinchArea {
         ring.pulse();
         // Held by the tap: a photo no longer hands focus back to the whole frame.
         captureView.tapFocusActive = true;
-        camera.controller.exposureCompensation = 0;
+        camera.controller.exposureCompensation = keptExposure;
         camera.controller.exposureLocked = false;
         if (camera.controller.exposureSupported)
             camera.controller.meterAt(p.x, p.y);
@@ -246,7 +265,7 @@ PinchArea {
         locked = false;
         captureView.tapFocusActive = false;
         camera.controller.exposureLocked = false;
-        camera.controller.exposureCompensation = 0;
+        camera.controller.exposureCompensation = keptExposure;
         camera.controller.meterWholeFrame();
         camera.controller.unlockFocus();
     }
@@ -618,7 +637,7 @@ PinchArea {
     // video's taller frame, or a screen too short for bands of their own).
     Rectangle {
         z: -1
-        visible: !root.wide && root.frame.y < root.barSize - 1
+        visible: !root.wide && !root.sableDeck && root.frame.y < root.barSize - 1
         width: root.width
         height: root.barSize
         color: Qt.rgba(0, 0, 0, 0.35)
@@ -626,11 +645,27 @@ PinchArea {
     }
     Rectangle {
         z: -1
-        visible: !root.wide && root.frame.y + root.frame.height > root.deckTop + 1
+        visible: !root.wide && !root.sableDeck && root.frame.y + root.frame.height > root.deckTop + 1
         y: root.deckTop
         width: root.width
         height: root.height - y
         color: Qt.rgba(0, 0, 0, 0.35)
+    }
+
+    // Black around the picture beside SableOS's strip.
+    Repeater {
+        model: root.sableDeck ? [Qt.rect(root.frame.x + root.frame.width, 0, root.width, root.height), Qt.rect(0, 0, root.frame.x, root.height), Qt.rect(0, 0, root.width, root.frame.y), Qt.rect(0, root.frame.y + root.frame.height, root.width, root.height)] : []
+
+        Rectangle {
+            required property rect modelData
+
+            z: -1
+            x: modelData.x
+            y: modelData.y
+            width: Math.max(0, Math.min(modelData.width, root.width - x))
+            height: Math.max(0, Math.min(modelData.height, root.height - y))
+            color: "black"
+        }
     }
 
     // -- Above the frame ------------------------------------------------------
@@ -641,7 +676,7 @@ PinchArea {
         width: root.wide ? root.barSize : root.width
         height: root.wide ? root.height : root.barSize
         opacity: root._idleOpacity
-        visible: opacity > 0
+        visible: opacity > 0 && !root.sableDeck
 
         Grid {
             // The flash only where there is one.
@@ -719,8 +754,8 @@ PinchArea {
     Row {
         id: timerLabel
 
-        anchors.horizontalCenter: root.wide ? undefined : parent.horizontalCenter
-        x: root.wide ? root.unit * 2 : 0
+        anchors.horizontalCenter: root.wide || root.sableDeck ? undefined : parent.horizontalCenter
+        x: root.sableDeck ? root.frame.x + (root.frame.width - width) / 2 : root.wide ? root.unit * 2 : 0
         y: (root.barSize - height) / 2
         spacing: root.unit
         opacity: root._recording ? 1 : 0
@@ -828,7 +863,7 @@ PinchArea {
         width: root.wide ? modes.width : root.width
         height: root.wide ? modes.height : root.captureView.modeRowSize
         opacity: root._idleOpacity
-        visible: opacity > 0 && CameraConfigs.supportedVideoResolutions.length > 0
+        visible: opacity > 0 && !root.sableDeck && CameraConfigs.supportedVideoResolutions.length > 0
 
         Grid {
             id: modes
@@ -1039,8 +1074,8 @@ PinchArea {
         id: flip
 
         objectName: "cameraSwitch"
-        x: root.wide ? root.shutterCentre.x - width / 2 : root.width - root._sideX - width / 2
-        y: root.wide ? root.unit * 3 : root.shutterCentre.y - height / 2
+        x: root.wide || root.sableDeck ? root.shutterCentre.x - width / 2 : root.width - root._sideX - width / 2
+        y: root.sableDeck ? root.railY(1) - height / 2 : root.wide ? root.unit * 3 : root.shutterCentre.y - height / 2
         width: root.sideSize
         height: root.sideSize
         visible: root.camera.hasCameraOnBothSides && opacity > 0
@@ -1050,7 +1085,7 @@ PinchArea {
         Rectangle {
             anchors.fill: parent
             radius: width / 2
-            color: flip.pressed ? Qt.rgba(1, 1, 1, 0.2) : root._controlFill
+            color: flip.pressed ? Qt.rgba(1, 1, 1, 0.2) : root.sableDeck ? "transparent" : root._controlFill
         }
 
         Icon {
@@ -1082,15 +1117,29 @@ PinchArea {
             onStopped: flipIcon.rotation = Qt.binding(() => root.glyphRotation)
         }
 
-        onClicked: {
-            spin.restart();
-            root.captureView.viewfinder.changeLens(0);
-            root.captureView.pressFeedback();
-            if (Settings.global.position === Camera.BackFace)
-                Settings.deviceId = Settings.global.frontFacingDeviceId;
-            else
-                Settings.deviceId = Settings.global.previousBackFacingDeviceId;
-            root.camera.digitalZoom = 1.0;
+        onClicked: root.flipCamera()
+    }
+
+    function flipCamera() {
+        if (!flip.enabled)
+            return;
+        spin.restart();
+        captureView.viewfinder.changeLens(0);
+        captureView.pressFeedback();
+        if (Settings.global.position === Camera.BackFace)
+            Settings.deviceId = Settings.global.frontFacingDeviceId;
+        else
+            Settings.deviceId = Settings.global.previousBackFacingDeviceId;
+        camera.digitalZoom = 1.0;
+    }
+
+    Loader {
+        id: deckLoader
+
+        anchors.fill: parent
+        active: root.sableDeck
+        sourceComponent: CameraDeck {
+            controls: root
         }
     }
 

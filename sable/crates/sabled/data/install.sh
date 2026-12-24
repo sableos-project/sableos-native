@@ -33,6 +33,8 @@ service Reader "books"
 service Print "printer"
 service Work "Work space"
 service Contacts "contact files"
+service Sound "sound outputs and equalizer"
+service Podcasts "podcasts"
 
 cat >"$units/sable-arm.service" <<-EOF
 	[Unit]
@@ -61,6 +63,19 @@ cat >"$units/sable-rain.timer" <<-EOF
 	OnActiveSec=10min
 	OnUnitActiveSec=1h
 	RandomizedDelaySec=5min
+EOF
+# The equalizer: sabled writes its file, starts it and stops it.
+cat >"$units/sable-equalizer.service" <<-EOF
+	[Unit]
+	Description=SableOS equalizer
+	PartOf=graphical-session.target pipewire.service
+	Requisite=pipewire.service
+	After=pipewire.service wireplumber.service
+
+	[Service]
+	ExecStart=/usr/bin/pipewire -c %h/.local/share/sable/equalizer.conf
+	Restart=on-failure
+	RestartSec=2
 EOF
 for unit in sable-arm.service sable-rain.timer; do
 	ln -sf "../$unit" "$units/graphical-session.target.wants/$unit"

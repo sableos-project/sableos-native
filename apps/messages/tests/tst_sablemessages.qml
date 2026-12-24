@@ -1,0 +1,359 @@
+import QtQuick
+import QtTest
+import Sailfish.Silica 1.0
+import Marathon.Silica 1.0
+import Marathon.Platform 1.0
+import ".."
+import "../sable"
+import "../sable/Chats.js" as Chats
+
+// SableOS's Messages at the Zinwa Q25's app size.
+TestCase {
+    id: suite
+
+    name: "SableMessages"
+    when: windowShown
+    visible: true
+    width: 720
+    height: 604
+
+    // A folder for pictures of the pages; none unless asked for.
+    property string shots
+    readonly property real now: Date.now()
+
+    Component {
+        id: value
+        QtObject {
+            property var value: ""
+        }
+    }
+    Component {
+        id: deskStub
+        Desk {
+            id: stubbed
+            rules: CallRules {
+                store: QtObject {
+                    property var value: ""
+                }
+            }
+        }
+    }
+    Component {
+        id: messagesApp
+        MessagesApp {
+            id: app
+            width: 720
+            height: 604
+            store: QtObject {
+                property var value: "{}"
+            }
+            Component.onCompleted: desk = deskStub.createObject(app, {
+                host: app
+            })
+        }
+    }
+
+    function talk(id, name, number, last, minutes, unread) {
+        return {
+            id: id,
+            contactName: name,
+            contactNumber: number,
+            lastMessage: last,
+            lastTimestamp: now - minutes * 60000,
+            unreadCount: unread || 0
+        };
+    }
+
+    function init() {
+        const day = 1440;
+        Sms.reset([talk("alex", "", "+12125550142", "Dinner at 6? I can book a table.", 5, 1), talk("jamie", "", "7185550102", "Thanks, see you tomorrow.", 60, 2), talk("dad", "", "+12125550177", "Call when you land", 2 * day), talk("bank", "BANK", "BANK", "Your code is 402913", 3 * day), talk("library", "", "+12125550100", "Your card expires in 30 days", 12 * day)], {
+            alex: [
+                {
+                    id: 1,
+                    text: "Are you free tonight?",
+                    timestamp: now - 1450 * 60000,
+                    isOutgoing: false
+                },
+                {
+                    id: 2,
+                    text: "Yes, after five. The place by the river has a good menu: https://www.riverside.example/menu.",
+                    timestamp: now - 9 * 60000,
+                    isOutgoing: true
+                },
+                {
+                    id: 3,
+                    text: "Dinner at 6? I can book a table.",
+                    timestamp: now - 5 * 60000,
+                    isOutgoing: false
+                }
+            ]
+        });
+        Contacts.log = [];
+        Contacts.contacts = [["Alex Rivera", "+1 212 555 0142"], ["Jamie Lee", "+1 718 555 0102"], ["Dad", "+1 212 555 0177"], ["Priya Nair", "+1 347 555 0155"]].map((p, i) => ({
+                    id: i + 1,
+                    name: p[0],
+                    phone: p[1]
+                }));
+        Telephony.hasModem = true;
+        Navigation.launches = [];
+        Clipboard.text = "";
+    }
+
+    function makeApp() {
+        const app = createTemporaryObject(messagesApp, suite);
+        waitFor(app, "chatsPage");
+        app.pageStack.currentPage.forceActiveFocus();
+        return app;
+    }
+
+    function waitFor(app, name) {
+        tryVerify(() => app.pageStack.currentPage !== null && app.pageStack.currentPage.objectName === name && !app.pageStack.busy, 5000, name);
+        return app.pageStack.currentPage;
+    }
+
+    function openFirst(app) {
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        const page = waitFor(app, "chatPage");
+        tryVerify(() => findChild(page, "input").activeFocus);
+        return page;
+    }
+
+    function shot(app, name) {
+        if (shots === "")
+            return;
+        wait(350);
+        grabImage(app).save(shots + "/" + name + ".png");
+    }
+
+    function type(text) {
+        for (const c of text)
+            keyClick(c);
+    }
+
+    function pick(page, name) {
+        const at = page.menu.items.findIndex(i => i.name === name);
+        verify(at >= 0, name + " in " + page.menu.items.map(i => i.name));
+        for (let i = 0; i < at; ++i)
+            keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+    }
+
+    function test_chatsAreNamedByTheAddressBook() {
+        const page = makeApp().pageStack.currentPage;
+        compare(page.rows.map(r => r.name), ["Alex Rivera", "Jamie Lee", "Dad", "BANK", "+12125550100"]);
+        compare(page.unread, 3);
+        shot(page, "messages-chats");
+    }
+
+    function test_typingFindsChatsWordsAndPeople() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        type("code");
+        compare(page.rows.map(r => r.name), ["BANK"]);
+        keyClick(Qt.Key_Escape);
+        compare(page.rows.length, 5);
+        type("pr");
+        compare(page.rows.map(r => r.name), ["Priya Nair"]);
+        shot(app, "messages-search");
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Return);
+        compare(waitFor(app, "chatPage").number, "+1 347 555 0155");
+    }
+
+    function test_writeAndSendWithoutTouch() {
+        const app = makeApp();
+        const page = openFirst(app);
+        compare(page.name, "Alex Rivera");
+        compare(Sms.read, ["alex"]);
+        type("ok");
+        keyClick(Qt.Key_Return, Qt.ShiftModifier);
+        type("bye");
+        shot(app, "messages-chat");
+        keyClick(Qt.Key_Return);
+        compare(Sms.sent, [
+            {
+                recipient: "+12125550142",
+                text: "ok\nbye"
+            }
+        ]);
+        compare(findChild(page, "input").text, "ok\nbye");
+        Sms.messageSent("+12125550142", now);
+        compare(findChild(page, "input").text, "");
+        compare(app.drafts.alex, undefined);
+    }
+
+    function test_aFailureKeepsTheText() {
+        const page = openFirst(makeApp());
+        type("ok");
+        keyClick(Qt.Key_Return);
+        Sms.sendFailed("+12125550142", "network");
+        verify(findChild(page, "problem").text.indexOf("No mobile network") >= 0);
+        compare(findChild(page, "input").text, "ok");
+        verify(page.canSend);
+    }
+
+    function test_noSimSaysSo() {
+        Telephony.hasModem = false;
+        const page = openFirst(makeApp());
+        verify(findChild(page, "problem").visible);
+        type("ok");
+        keyClick(Qt.Key_Return);
+        compare(Sms.sent, []);
+    }
+
+    function test_upReachesTheMessages() {
+        const app = makeApp();
+        const page = openFirst(app);
+        keyClick(Qt.Key_Up);
+        const list = findChild(page, "messages");
+        compare(list.currentIndex, 2);
+        keyClick(Qt.Key_Up);
+        compare(list.currentIndex, 1);
+        keyClick(Qt.Key_Menu);
+        compare(page.menu.items.map(i => i.name), ["riverside.example/menu", "Copy", "Forward", "Delete message"]);
+        shot(app, "messages-menu");
+        pick(page, "Copy");
+        verify(Clipboard.text.indexOf("Yes, after five") === 0);
+        // Back down, and typing writes again.
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        tryVerify(() => findChild(page, "input").activeFocus);
+        keyClick(Qt.Key_Up);
+        type("hi");
+        compare(findChild(page, "input").text, "hi");
+    }
+
+    function test_forwardTakesTheTextToANewMessage() {
+        const app = makeApp();
+        const page = openFirst(app);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return);
+        pick(page, "Forward");
+        waitFor(app, "newChatPage");
+        type("dad");
+        shot(app, "messages-new");
+        keyClick(Qt.Key_Return);
+        const next = waitFor(app, "chatPage");
+        compare(next.conversation.id, "dad");
+        compare(findChild(next, "input").text, "Dinner at 6? I can book a table.");
+    }
+
+    function test_aNumberNobodyHas() {
+        const app = makeApp();
+        keyClick(Qt.Key_N, Qt.ControlModifier);
+        const page = waitFor(app, "newChatPage");
+        tryVerify(() => findChild(page, "to").activeFocus);
+        type("6465550119");
+        keyClick(Qt.Key_Return);
+        compare(waitFor(app, "chatPage").number, "6465550119");
+    }
+
+    function test_deleteAMessageWaits() {
+        const page = openFirst(makeApp());
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Delete);
+        compare(Sms.deletedMessages, []);
+        tryCompare(Sms, "deletedMessages", [3], 8000);
+        compare(page.messages.length, 2);
+    }
+
+    function test_aFailedPictureGoesAgain() {
+        const app = makeApp();
+        Sms.messages = {
+            alex: [
+                {
+                    id: 9,
+                    text: "Here",
+                    timestamp: now - 1000,
+                    isOutgoing: true,
+                    status: "failed",
+                    attachments: [
+                        {
+                            id: 4,
+                            contentType: "image/jpeg",
+                            name: "a.jpg"
+                        }
+                    ]
+                }
+            ]
+        };
+        openFirst(app);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return);
+        compare(Sms.sentMms.length, 1);
+        compare(Sms.sentMms[0].attachments[0].filePath, "/cache/mms/4/a.jpg");
+        compare(Sms.deletedMessages, [9]);
+    }
+
+    function test_picturesGoAsMms() {
+        const page = openFirst(makeApp());
+        page.attachments = [
+            {
+                contentType: "image/jpeg",
+                filePath: "/p/a.jpg",
+                name: "a.jpg"
+            }
+        ];
+        compare(findChild(page, "count").text, "MMS");
+        keyClick(Qt.Key_Return);
+        compare(Sms.sentMms.length, 1);
+        compare(page.attachments, []);
+    }
+
+    function test_blockingMovesTheChatAway() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Menu);
+        shot(app, "messages-rowmenu");
+        pick(page, "Block");
+        compare(app.desk.rules.numbers, ["7185550102"]);
+        compare(page.rows.map(r => r.name).indexOf("Jamie Lee"), -1);
+        compare(page.unread, 1);
+        page.show("blocked");
+        compare(page.rows.map(r => r.name), ["Jamie Lee"]);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Menu);
+        pick(page, "Unblock");
+        compare(page.rows, []);
+        shot(app, "messages-blocked");
+    }
+
+    function test_archiveAndPin() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        app.setPinned("dad", true);
+        compare(page.rows[0].name, "Dad");
+        app.setArchived("alex", true);
+        keyClick(Qt.Key_Right);
+        compare(page.view, "archive");
+        compare(page.rows.map(r => r.name), ["Alex Rivera"]);
+        keyClick(Qt.Key_Left);
+        compare(page.view, "chats");
+    }
+
+    function test_aSenderNameCannotBeCalledOrBlocked() {
+        const app = makeApp();
+        compare(app.desk.numberActions("BANK", "BANK"), []);
+        app.openConversation(app.conversations[3]);
+        verify(!waitFor(app, "chatPage").canCall);
+    }
+
+    function test_callsGoThroughPhone() {
+        const app = makeApp();
+        const page = openFirst(app);
+        mouseClick(findChild(page, "titleIcon"));
+        compare(Navigation.launches[0].route, "/call");
+    }
+
+    function test_whenAndLinks() {
+        const at = new Date(2026, 11, 23, 12);
+        const en = Qt.locale("en_US");
+        compare(Chats.when(new Date(2026, 11, 21, 9).getTime(), at, en), "Mon");
+        compare(Chats.when(new Date(2026, 11, 14, 9).getTime(), at, en), "Dec 14");
+        compare(Chats.when(new Date(2025, 11, 14, 9).getTime(), at, en), "Dec 14, 2025");
+        compare(Chats.links("See https://a.example/b, https://a.example/b and http://c.example."), ["https://a.example/b", "http://c.example"]);
+    }
+}

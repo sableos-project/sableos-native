@@ -13,6 +13,9 @@ ignore = [
     # basic-toml, unmaintained: world_magnetic_model reads its own templates'
     # settings with it while it builds. None of it is in what we ship.
     "RUSTSEC-2026-0374",
+    # chrono, unmaintained: rars, which reads CBR comics, uses it on Windows
+    # only. It is in the lock file, and in nothing that we build.
+    "RUSTSEC-2026-0543",
 ]
 
 # Every dependency's licence must be compatible with shipping Apache-2.0
@@ -32,6 +35,11 @@ allow = [
     "CC0-1.0",
 ]
 confidence-threshold = 0.9
+exceptions = [
+    # Mozilla's list of certificate authorities, as data: permissive, and
+    # what every TLS client in Rust ships.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
 unused-allowed-license = "allow"
 
 # One version of each crate where possible; no wildcard version requirements.

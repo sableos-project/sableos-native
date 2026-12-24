@@ -8,9 +8,13 @@ import "ClockLogic.js" as Logic
 import "models"
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: root
+
+    // SableOS's pages (sable/); Marathon's own without.
+    property bool sable: true
 
     readonly property var alarms: Alarms.alarms
     property var cities: Logic.parseCities(Settings.get("clock/worldCities", ""), Logic.defaultCities)
@@ -103,7 +107,7 @@ ApplicationWindow {
             hour: now.getHours(),
             minute: now.getMinutes()
         };
-        pageStack.push(Qt.resolvedUrl("pages/AlarmDialog.qml"), {
+        pageStack.push(Qt.resolvedUrl(sable ? "sable/AlarmForm.qml" : "pages/AlarmDialog.qml"), {
             app: root,
             alarmId: alarm ? alarm.id : "",
             hour: t.hour,
@@ -215,7 +219,18 @@ ApplicationWindow {
             }
         }
     }
-    initialPage: Component {
+    initialPage: sable ? sableClock : marathonClock
+
+    Component {
+        id: sableClock
+
+        ClockPage {
+            app: root
+        }
+    }
+    Component {
+        id: marathonClock
+
         MainPage {
             app: root
         }

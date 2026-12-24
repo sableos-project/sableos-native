@@ -23,6 +23,7 @@ TestCase {
     Component {
         id: appComponent
         EmailApp {
+            sable: false
             width: 540
             height: 1140
         }

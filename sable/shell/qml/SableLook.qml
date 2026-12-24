@@ -91,15 +91,15 @@ QtObject {
     readonly property var soundProfiles: [
         {
             id: "normal",
-            glyph: "bell",
+            glyph: "speaker-low",
             name: qsTr("Normal"),
             detail: qsTr("Rings and alerts at your volume")
         },
         {
             id: "loud",
-            glyph: "bell-ringing",
+            glyph: "speaker-high",
             name: qsTr("Loud"),
-            detail: qsTr("Rings and alerts at full volume")
+            detail: qsTr("Rings and alerts louder than in the others")
         },
         {
             id: "vibrate",
@@ -115,7 +115,7 @@ QtObject {
         },
         {
             id: "silent",
-            glyph: "bell-slash",
+            glyph: "speaker-slash",
             name: qsTr("All alerts off"),
             detail: qsTr("Nothing rings or vibrates, alarms still sound")
         },
@@ -127,6 +127,10 @@ QtObject {
         }
     ]
     // The PIN pad before /home is unlocked has no settings.
+    // Counts up to have SableProfiles show them all. Not a signal: what calls
+    // one of another file's is compiled with the wrong index.
+    property int profilesAsked: 0
+
     readonly property var soundProfile: soundProfiles.find(p => !Constants.noSession && p.id === SettingsManagerCpp.audioProfile) || soundProfiles[0]
 
     // Marathon's own apps draw as plain line icons, without a tile.
@@ -163,5 +167,11 @@ QtObject {
     // in the Work space has the first app's.
     function glyph(appId) {
         return _glyphs[(appId || "").replace(/^work-/, "")] || "";
+    }
+
+    // The same for an icon file of an installed app, by the folder it is in.
+    function glyphAt(path) {
+        const found = /\/marathon-apps\/([^\/]+)\//.exec(path || "");
+        return found ? glyph(found[1]) : "";
     }
 }
