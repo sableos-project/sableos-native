@@ -136,8 +136,20 @@ ApplicationWindow {
         });
     }
 
-    // A notification's message. A draft being written is saved first.
+    // A notification's message, or "compose" with a to and a subject. A draft
+    // being written is saved first.
     function openRoute(name, paramsJson) {
+        if (name === "compose") {
+            let given = {};
+            try {
+                given = JSON.parse(paramsJson || "{}");
+            } catch (e) {}
+            saveDraft();
+            return compose({
+                defaultTo: String(given.to || ""),
+                defaultSubject: String(given.subject || "")
+            });
+        }
         if (name !== "message")
             return null;
         const ref = Logic.routedMessage(paramsJson);

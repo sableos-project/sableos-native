@@ -195,6 +195,20 @@ TestCase {
         compare([event.title, event.date, event.time, event.endTime], ["lunch", "2026-12-23", "13:30", "14:45"]);
     }
 
+    // From Command: "+dentist friday".
+    function test_aCommandFillsTheTitle() {
+        open([]);
+        app.openRoute("/new", JSON.stringify({
+            title: "dentist friday"
+        }));
+        const form = pushed(2);
+        compare(findChild(form, "title").text, "dentist friday");
+        compare(form.start % 60, 0);
+        app.pageStack.pop();
+        pushed(1);
+        compare(Calendar.events.map(e => e.title), ["dentist friday"]);
+    }
+
     function test_anUntitledOrDroppedEventIsNotKept() {
         open([]);
         keyClick(Qt.Key_N);
