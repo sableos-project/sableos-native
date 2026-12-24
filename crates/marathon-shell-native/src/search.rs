@@ -227,7 +227,7 @@ fn command(c: Command) -> Item {
     let icon = crate::apps::all()
         .into_iter()
         .find(|a| a.id == app)
-        .map_or_default(|a| a.icon.clone());
+        .map_or_default(|a| a.icon);
     Item {
         kind,
         id: route.to_owned(),
