@@ -371,6 +371,7 @@ if(TARGET Qt6::WaylandCompositorPrivate)
     add_executable(test_shell_symcontrol
         test_symcontrol.cpp
         ../../shell/src/wayland/symcontrol.cpp
+        ../../shell/src/wayland/altshortcuts.cpp
         ../../shell/src/wayland/keyboardmodifiers.cpp
         ../../shell/src/wayland/sharedclipboard.cpp
     )

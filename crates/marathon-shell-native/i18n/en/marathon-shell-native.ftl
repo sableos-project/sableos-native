@@ -77,6 +77,39 @@ search-native-app = Native App
 search-marathon-app = Marathon App
 share-not-taken = The app did not take the share
 
+## Command: what the search sheet does with what is typed
+
+command-section = Command
+command-switches = Switches
+command-task = New task
+command-note = New note
+command-event = New event
+command-map = Find on the map
+command-web = Search the web
+command-open = Open { $address }
+command-call = Call { $who }
+command-text = Text { $who }
+command-text-new = New text message
+command-email = Email { $who }
+command-email-new = New email
+command-hub = Hub
+command-wifi = Wi-Fi on or off
+command-bluetooth = Bluetooth on or off
+command-data = Mobile data on or off
+command-airplane = Airplane mode on or off
+command-torch = Flashlight on or off
+command-silent = Silent on or off
+command-vibration = Vibration on or off
+command-location = Location on or off
+command-hotspot = Hotspot on or off
+command-battery = Battery saver on or off
+command-night = Night light on or off
+command-screenshot = Take a screenshot
+command-privacy = Privacy screen on or off
+command-incognito = Incognito typing on or off
+command-lock = Lock the screen
+command-power = Power off or restart
+
 ## Unlocking
 
 security-pin-empty = PIN cannot be empty

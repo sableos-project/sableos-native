@@ -26,6 +26,7 @@
 
 #include <functional>
 
+#include "src/wayland/altshortcuts.h"
 #include "src/wayland/hiddenframethrottle.h"
 #include "src/wayland/symcontrol.h"
 
@@ -411,6 +412,7 @@ class WaylandCompositor : public QWaylandCompositor {
     char               m_speedLetterDown   = 0;
     KeyboardModifiers *m_keyboardModifiers = nullptr;
     SymControl         m_symControl;
+    AltShortcuts       m_altShortcuts;
     // The menu (BlackBerry) key: pressed, the app's menu; held, home.
     QTimer                  m_menuHoldTimer;
     bool                    m_menuDown = false;

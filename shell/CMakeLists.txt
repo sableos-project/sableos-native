@@ -50,6 +50,8 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/keyboardmodifiers.cpp
         src/wayland/symcontrol.h
         src/wayland/symcontrol.cpp
+        src/wayland/altshortcuts.h
+        src/wayland/altshortcuts.cpp
         src/wayland/fifov1.h
         src/wayland/fifov1.cpp
         src/wayland/committimingv1.h

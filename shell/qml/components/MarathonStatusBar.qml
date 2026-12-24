@@ -33,6 +33,11 @@ Item {
                 "locked": KeyboardModifiers.alt === KeyboardModifiers.Locked,
                 "label": KeyboardModifiers.alt === KeyboardModifiers.Locked ? qsTr("Alt locked") : qsTr("Alt on for the next key")
             });
+        if (ClipboardManagerCpp.incognito)
+            shown.push({
+                "glyph": "detective",
+                "label": qsTr("Incognito typing")
+            });
         if (AudioManagerCpp.output !== "")
             shown.push({
                 "glyph": "headphones",

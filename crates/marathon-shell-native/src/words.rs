@@ -293,7 +293,7 @@ impl Dictionary {
 
     fn learn(&self, before_word: &QString, word: &QString) {
         let word = word.to_string();
-        if word.trim().is_empty() {
+        if word.trim().is_empty() || crate::clipboard::incognito() {
             return;
         }
         let before_word = before(before_word);

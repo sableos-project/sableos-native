@@ -77,6 +77,13 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/pacific/ui/qml/pages/BrowserPage.qml`, `components/AddressBar.qml`, `components/AddressSheet.qml` | SableOS's bar, menu, tabs and new tab (`apps/pacific/ui/qml/sable/`) unless `sable` is false; a key for each act while no text is typed | The approved look, and a browser for the keyboard | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/settings.rs`, `apps/settings/pages/SoundPage.qml` | A sound profile that comes into use puts its own tones and levels in the settings (`sound_profiles.rs`); the profile is chosen over them | A volume and a tone for each profile | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/tasks.rs`, `apps/settings/pages/AndroidPage.qml` | `tasks/android_idle.rs` closes Android ten minutes after the last of its apps, unless the switch keeps it | Android takes a gigabyte or more of memory while it runs | Yes | 2026-12-23 |
+| `crates/marathon-shell-native/src/search.rs`, `contacts.rs`, `lib.rs`, `i18n/en/`, `shell/qml/components/MarathonSearch.qml`, `tests/ui/tst_search.qml` | Search asks `commands.rs` first; the address book is kept for it | Command: a task, note, call, text or switch typed in search | No | 2026-12-24 |
+| `apps/{tasks,notes,calendar}`, `apps/email/EmailApp.qml`, `apps/pacific/ui/qml/shipwright-pacific.qml` | Routes that open a new item, an email, an address or a web search filled in | What Command opens | Email's and the browser's | 2026-12-24 |
+| `shell/src/wayland/keyrouting.h`, `waylandcompositor.{h,cpp}`, `shell/CMakeLists.txt`, `tests/shell/` | `altshortcuts.{h,cpp}`: keys held with the Q25's Alt | SableOS's shortcuts | No | 2026-12-24 |
+| `shell/qml/MarathonShell.qml`, `components/MarathonStatusBar.qml` | What those shortcuts do: `SableSystemMenu`, `SablePrivacyScreen`, incognito's mark | The same | No | 2026-12-24 |
+| `crates/marathon-shell-native/src/clipboard.rs`, `words.rs` | `incognito`: nothing is remembered or learnt | Alt+Shift+I | Yes | 2026-12-24 |
+| `crates/marathon-shell-native/src/tasks.rs`, `tasks/lifecycle.rs`, `apps/settings/pages/AndroidAppDetails.qml`, `apps/settings/tests/` | `android_size.rs`: a density for each Android app, on while it is in front | App compatibility on a square screen | Yes | 2026-12-24 |
+| `apps/phone/pages/ActiveCallPage.qml` | Keys for mute, speaker and the keypad | Calls without touch | Yes | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
