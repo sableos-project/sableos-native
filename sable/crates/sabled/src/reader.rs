@@ -8,7 +8,7 @@ mod dictionary;
 pub mod markup;
 pub mod text;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
@@ -19,12 +19,16 @@ use marathon_rt::daemon::Shared;
 use serde::{Deserialize, Serialize};
 use zbus::{fdo, interface};
 
+use crate::chosen::{self, Chosen};
+use crate::copies;
 use crate::service::{self, failed};
 use crate::Fault;
 use book::{Book, Entry};
 use markup::{Block, Kind};
 
 const FILE: &str = "books.json";
+/// Folders and files the owner added.
+const CHOSEN: &str = "book-folders.json";
 /// Folders into folders that are looked through, and books that are listed.
 const DEPTH: usize = 5;
 /// Places a search tells.
@@ -103,7 +107,7 @@ fn is_book(path: &Path) -> bool {
     })
 }
 
-fn key(text: &str) -> String {
+pub fn key(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -131,18 +135,27 @@ fn put(
 impl Shelf {
     fn on_this_phone() -> Self {
         let home = marathon_rt::dirs::home();
-        let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         Self {
             folders: vec![
                 home.join("Books"),
                 service::folder("DOCUMENTS", "Documents"),
                 service::folder("DOWNLOAD", "Downloads"),
-                PathBuf::from("/run/media").join(user),
+                chosen::cards(),
             ],
             cache: marathon_rt::dirs::cache().join("marathon-apps/reader/books"),
             books: service::load(FILE),
             open: None,
         }
+    }
+
+    fn chosen(&self) -> Chosen {
+        Chosen::load(CHOSEN, self.folders.clone())
+    }
+
+    /// Everywhere there are books.
+    fn places(&self) -> Vec<PathBuf> {
+        let chosen = self.chosen();
+        self.folders.iter().chain(chosen.paths()).cloned().collect()
     }
 
     fn save(&self) -> Result<(), Fault> {
@@ -153,7 +166,7 @@ impl Shelf {
     fn allowed(&self, path: &str) -> Result<PathBuf, Fault> {
         let real = fs::canonicalize(path)?;
         let inside = self
-            .folders
+            .places()
             .iter()
             .filter_map(|f| fs::canonicalize(f).ok())
             .any(|f| real.starts_with(f));
@@ -167,8 +180,12 @@ impl Shelf {
     /// Every book there is, new ones read for their names and covers.
     fn list(&mut self) -> Result<String, Fault> {
         let mut found = Vec::new();
-        for folder in &self.folders {
-            service::find(folder, DEPTH, is_book, &mut found);
+        for place in self.places() {
+            if place.is_file() {
+                found.push(place);
+            } else {
+                service::find(&place, DEPTH, is_book, &mut found);
+            }
         }
         let mut changed = false;
         let mut present = Vec::new();
@@ -224,12 +241,54 @@ impl Shelf {
         // A book on a card that is out keeps its place, but is not shown.
         present.sort();
         present.dedup();
-        let listed: Vec<Listed<'_>> = present
-            .iter()
-            .filter_map(|p| self.books.get_key_value(p))
+        let listed: Vec<Listed<'_>> = self
+            .once(&present)
+            .into_iter()
             .map(|(path, kept)| Listed { path, kept })
             .collect();
         Ok(serde_json::to_string(&listed)?)
+    }
+
+    /// These books, each once: of copies the one read last. Copies are the
+    /// same file, or EPUBs with one title and author, as a shop or catalog
+    /// changes them. In order of their paths.
+    fn once(&self, present: &[String]) -> BTreeMap<&String, &Kept> {
+        let mut all: Vec<_> = present
+            .iter()
+            .filter_map(|p| self.books.get_key_value(p))
+            .collect();
+        all.sort_by_key(|(_, kept)| std::cmp::Reverse(kept.opened));
+        let mut sizes: BTreeMap<u64, Vec<&String>> = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        all.into_iter()
+            .filter(|(path, kept)| {
+                let as_long = sizes.entry(kept.size).or_default();
+                if as_long
+                    .iter()
+                    .any(|p| copies::same(Path::new(p), Path::new(path)))
+                {
+                    return false;
+                }
+                as_long.push(path);
+                let name = [copies::plain(&kept.title), copies::person(&kept.author)];
+                let epub = path.to_ascii_lowercase().ends_with(".epub");
+                !epub || name.iter().any(String::is_empty) || names.insert(name)
+            })
+            .collect()
+    }
+
+    /// The owner's choice of a folder, or of a file that is not a copy.
+    fn add(&mut self, path: &str) -> Result<(), Fault> {
+        let copy = self.books.iter().find(|(p, _)| {
+            Path::new(path).is_file()
+                && *p != path
+                && copies::same(Path::new(p), Path::new(path))
+                && self.allowed(p).is_ok()
+        });
+        if let Some((_, kept)) = copy {
+            return Err(format!("{} is in Reader already", kept.title).into());
+        }
+        self.chosen().add(path, is_book)
     }
 
     fn book(&mut self, path: &str) -> Result<&mut Book, Fault> {
@@ -377,6 +436,21 @@ impl Reader {
         self.on(Shelf::list).await
     }
 
+    /// What is in a folder, to add books from it; `Chosen::look`.
+    async fn look(&self, path: String) -> fdo::Result<String> {
+        self.on(move |shelf| shelf.chosen().look(&path, is_book))
+            .await
+    }
+
+    /// Lists the books of a folder too, or one file.
+    async fn add(&self, path: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.add(&path)).await
+    }
+
+    async fn remove(&self, path: String) -> fdo::Result<()> {
+        self.on(move |shelf| shelf.chosen().remove(&path)).await
+    }
+
     /// A book's names, contents, chapter lengths, place and bookmarks.
     async fn open(&self, path: String) -> fdo::Result<String> {
         self.on(move |shelf| shelf.start(&path)).await
@@ -462,9 +536,6 @@ pub async fn serve() -> Result<(), Fault> {
 mod tests {
     use super::*;
 
-    /// The data folder is one for the whole process: one test at a time.
-    static DATA: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     fn shelf(dir: &Path) -> Shelf {
         // `save` writes there.
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
@@ -479,9 +550,7 @@ mod tests {
 
     #[test]
     fn books_are_found_read_and_kept() {
-        let _one = DATA
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = service::tests::data();
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let path = dir.path().join("Books/deep/x.epub");
@@ -521,10 +590,47 @@ mod tests {
     }
 
     #[test]
+    fn a_book_is_listed_once() {
+        let _one = service::tests::data();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shelf = shelf(dir.path());
+        let at = |name: &str| dir.path().join(name);
+        fs::create_dir(at("more")).unwrap();
+        shelf.folders.push(at("more"));
+        // Comics of one name are two, unless they are the same file.
+        for (name, page) in [
+            ("Books/1.cbz", "a"),
+            ("more/1.cbz", "b"),
+            ("more/2.cbz", "a"),
+        ] {
+            book::tests::archive(&at(name), &[("p.jpg", page)]);
+        }
+        book::tests::epub(&at("Books/tale.epub"), &[]);
+        book::tests::epub(&at("more/tale, again.epub"), &[("more.txt", "x")]);
+        let listed = |shelf: &mut Shelf| -> Vec<String> {
+            let list: serde_json::Value = serde_json::from_str(&shelf.list().unwrap()).unwrap();
+            let path = |b: &serde_json::Value| b["path"].as_str().unwrap().to_owned();
+            list.as_array()
+                .unwrap()
+                .iter()
+                .map(|b| path(b).replace(&*dir.path().to_string_lossy(), ""))
+                .collect()
+        };
+        let all = listed(&mut shelf);
+        assert_eq!(all, ["/Books/1.cbz", "/Books/tale.epub", "/more/1.cbz"]);
+        // The one being read is the one that is shown.
+        shelf.start(at("more/2.cbz").to_str().unwrap()).unwrap();
+        let all = listed(&mut shelf);
+        assert_eq!(all, ["/Books/tale.epub", "/more/1.cbz", "/more/2.cbz"]);
+
+        fs::copy(at("Books/1.cbz"), at("copy.cbz")).unwrap();
+        let refused = shelf.add(at("copy.cbz").to_str().unwrap());
+        assert!(refused.unwrap_err().to_string().contains("already"));
+    }
+
+    #[test]
     fn only_books_in_the_folders_open() {
-        let _one = DATA
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = service::tests::data();
         let dir = tempfile::tempdir().unwrap();
         let mut shelf = shelf(dir.path());
         let outside = dir.path().join("secret.txt");
@@ -545,5 +651,9 @@ mod tests {
                 "{path}"
             );
         }
+        // Once the owner adds it, it is one.
+        service::save(CHOSEN, &[fs::canonicalize(&outside).unwrap()]).unwrap();
+        assert!(shelf.start(outside.to_str().unwrap()).is_ok());
+        assert!(shelf.list().unwrap().contains("secret.txt"));
     }
 }

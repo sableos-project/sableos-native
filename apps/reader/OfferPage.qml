@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Sailfish.Silica 1.0
+import "Reading.js" as Reading
 import "sable/ui"
 import "sable/ui/Look.js" as Look
 
@@ -20,6 +21,14 @@ SablePage {
     readonly property bool ready: got >= 100
 
     objectName: "offerPage"
+    // One that the shelf has is read, not taken a second time.
+    Component.onCompleted: {
+        const mine = Reading.owned(app.books, book);
+        if (mine) {
+            file = mine.path;
+            got = 100;
+        }
+    }
 
     function take(offer) {
         problem = "";

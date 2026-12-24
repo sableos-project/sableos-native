@@ -46,6 +46,8 @@ M.ListItem {
         switch (kind) {
         case "station":
             return Media.joined([center.stationDetail(item), preset > 0 ? qsTr("Preset %1").arg(preset) : ""]);
+        case "add":
+            return qsTr("Or type a title, to find a free one at LibriVox");
         case "show":
             return item.fault || item.author || "";
         case "recording":
@@ -128,15 +130,15 @@ M.ListItem {
 
         MediaIcon {
             anchors.centerIn: parent
-            visible: art.status !== Image.Ready && row.kind !== "show"
+            visible: art.status !== Image.Ready && row.kind !== "show" && row.kind !== "add"
             name: row.station ? "online" : row.kind === "playlist" ? "playlist" : row.kind === "recording" ? "record" : "song"
             size: 21 * row.u
             color: row.lit ? Look.ink : Look.accent
         }
         SableIcon {
             anchors.centerIn: parent
-            visible: art.status !== Image.Ready && row.kind === "show"
-            name: row.item.book ? "books" : "podcast"
+            visible: art.status !== Image.Ready && (row.kind === "show" || row.kind === "add")
+            name: row.kind === "add" ? "add" : row.item.book ? "books" : "podcast"
             size: 21 * row.u
             color: row.lit ? Look.ink : Look.accent
         }

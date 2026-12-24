@@ -3,9 +3,11 @@
 //! which needs no account; everything else comes from the show itself.
 //!
 //! An audiobook is a show too, its chapters in order: one of `LibriVox`'s,
-//! which has a feed for each, or a folder of files in Music/Audiobooks.
+//! which has a feed for each, or a folder of files, in Music/Audiobooks or
+//! where the owner said.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,11 +18,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zbus::{fdo, interface};
 
+use crate::chosen::{self, Chosen};
+use crate::copies;
 use crate::reader::{book::natural, markup};
 use crate::service::{self, failed};
 use crate::{web, Fault};
 
 const FILE: &str = "podcasts.json";
+/// Folders and files with audiobooks that the owner added.
+const CHOSEN: &str = "audiobook-folders.json";
 const DIRECTORY: &str = "https://itunes.apple.com/search?media=podcast&limit=40&term=";
 const LIBRIVOX: &str = "https://librivox.org/api/feed/audiobooks/?format=json&limit=30&";
 /// What an audiobook in a folder has for a feed, before the folder.
@@ -252,6 +258,99 @@ fn is_sound(path: &Path) -> bool {
         .is_some_and(|e| SOUNDS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// An m4b is a whole book; other files side by side are one's chapters.
+fn is_chapter(path: &Path) -> bool {
+    is_sound(path)
+        && path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("m4b"))
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The files at `book`, a folder or one file, as a show.
+fn book_of(book: &Path, mut files: Vec<PathBuf>) -> (String, Show) {
+    files.sort_by_cached_key(|f| natural(&f.to_string_lossy()));
+    let name = if book.is_dir() {
+        book.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        stem(book)
+    };
+    let show = Show {
+        name,
+        book: true,
+        checked: Timestamp::now().as_second(),
+        episodes: files
+            .iter()
+            .map(|file| Episode {
+                id: file.to_string_lossy().into_owned(),
+                title: stem(file),
+                file: file.to_string_lossy().into_owned(),
+                ..Episode::default()
+            })
+            .collect(),
+        ..Show::default()
+    };
+    (format!("{FOLDER}{}", book.display()), show)
+}
+
+/// Whether both are the same audiobook: the same files, or one of them from
+/// `LibriVox` and as long, of one name.
+fn twins(a: (&String, &Show), b: (&String, &Show)) -> bool {
+    let ((a_feed, a), (b_feed, b)) = (a, b);
+    if !a.book || !b.book || a.episodes.len() != b.episodes.len() || a.episodes.is_empty() {
+        return false;
+    }
+    if a_feed.starts_with(FOLDER) && b_feed.starts_with(FOLDER) {
+        let mut pairs = a.episodes.iter().zip(&b.episodes);
+        return pairs.all(|(a, b)| copies::same(Path::new(&a.id), Path::new(&b.id)));
+    }
+    let author = [&a.author, &b.author].map(|n| copies::person(n));
+    copies::plain(&a.name) == copies::plain(&b.name)
+        && (author[0] == author[1] || author.iter().any(String::is_empty))
+}
+
+/// The feeds to list: each audiobook once, of copies the one begun, else the
+/// one on the phone.
+fn once<'a>(shows: &'a Shows, present: &BTreeSet<String>) -> Vec<(&'a String, &'a Show)> {
+    let mut all: Vec<_> = shows
+        .iter()
+        .filter(|(feed, _)| !feed.starts_with(FOLDER) || present.contains(*feed))
+        .collect();
+    all.sort_by_key(|(feed, show)| {
+        let begun = show.episodes.iter().any(|e| e.heard || e.place > 0);
+        (!begun, !feed.starts_with(FOLDER))
+    });
+    let mut once: Vec<(&String, &Show)> = Vec::new();
+    for show in all {
+        if !once.iter().any(|other| twins(*other, show)) {
+            once.push(show);
+        }
+    }
+    once
+}
+
+/// Says no to what is all listed already.
+fn new_here(shows: &Shows, books: &[(String, Show)]) -> Result<(), Fault> {
+    let known = |feed: &String, book: &Show| {
+        shows
+            .iter()
+            .any(|(f, s)| f != feed && twins((f, s), (feed, book)))
+    };
+    if !books.is_empty() && books.iter().all(|(feed, book)| known(feed, book)) {
+        return Err("this audiobook is in Media already".into());
+    }
+    Ok(())
+}
+
 /// The books in `folder`: each folder in it, and each file by itself.
 fn books_in(folder: &Path) -> Vec<(String, Show)> {
     let mut found = Vec::new();
@@ -265,49 +364,55 @@ fn books_in(folder: &Path) -> Vec<(String, Show)> {
             .map(|first| folder.join(first));
         books.entry(of.unwrap_or_default()).or_default().push(file);
     }
-    let stem = |p: &Path| {
-        p.file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
     books
         .into_iter()
-        .map(|(book, mut files)| {
-            files.sort_by_cached_key(|f| natural(&f.to_string_lossy()));
-            let name = if book.is_dir() {
-                book.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            } else {
-                stem(&book)
-            };
-            let show = Show {
-                name,
-                book: true,
-                checked: Timestamp::now().as_second(),
-                episodes: files
-                    .iter()
-                    .map(|file| Episode {
-                        id: file.to_string_lossy().into_owned(),
-                        title: stem(file),
-                        file: file.to_string_lossy().into_owned(),
-                        ..Episode::default()
-                    })
-                    .collect(),
-                ..Show::default()
-            };
-            (format!("{FOLDER}{}", book.display()), show)
-        })
+        .map(|(book, files)| book_of(&book, files))
         .collect()
 }
 
-/// Takes in the audiobooks in the owner's folder, and lets go of those that
-/// are not there any more.
-fn take_books(shows: &mut Shows, folder: &Path) {
-    let books = books_in(folder);
-    shows.retain(|feed, _| !feed.starts_with(FOLDER) || books.iter().any(|(f, _)| f == feed));
+/// The books at a place the owner added: a file, a folder with a book's files
+/// in it, or a folder of books. What is in `own` is listed anyway.
+fn books_at(place: &Path, own: &Path) -> Vec<(String, Show)> {
+    let mut found = Vec::new();
+    if place.is_file() {
+        found.push(place.to_owned());
+    } else {
+        service::find(place, 0, is_chapter, &mut found);
+        if found.is_empty() {
+            let mut books = books_in(place);
+            books.retain(|(_, show)| {
+                let mut files = show.episodes.iter();
+                !files.any(|e| Path::new(&e.id).starts_with(own))
+            });
+            return books;
+        }
+        found.clear();
+        service::find(place, 4, is_sound, &mut found);
+        found.retain(|file| !file.starts_with(own));
+    }
+    vec![book_of(place, found)]
+}
+
+/// Takes in the owner's audiobooks, those in `folder` and at the `chosen`
+/// places, and lets go of those that are not there any more. Those that are.
+fn take_books(shows: &mut Shows, folder: &Path, chosen: &[PathBuf]) -> BTreeSet<String> {
+    let mut books = books_in(folder);
+    books.extend(
+        chosen
+            .iter()
+            .filter(|p| p.exists())
+            .flat_map(|p| books_at(p, folder)),
+    );
+    let present: BTreeSet<String> = books.iter().map(|(feed, _)| feed.clone()).collect();
+    // A book on a card that is out keeps its place, but is not shown.
+    let out = |feed: &str| {
+        feed.strip_prefix(FOLDER).is_some_and(|book| {
+            chosen
+                .iter()
+                .any(|p| Path::new(book).starts_with(p) && !p.exists())
+        })
+    };
+    shows.retain(|feed, _| !feed.starts_with(FOLDER) || present.contains(feed) || out(feed));
     for (feed, now) in books {
         let show = shows.entry(feed).or_default();
         // Its files are what it is: `update` would keep those that went.
@@ -315,6 +420,69 @@ fn take_books(shows: &mut Shows, folder: &Path) {
             .retain(|e| now.episodes.iter().any(|n| n.id == e.id));
         show.update(now);
     }
+    present
+}
+
+/// Media sees the folders in `seen` only. A file elsewhere is linked into
+/// its cache, `links`, which takes no room; links no book has any more go.
+fn link_in(shows: &mut Shows, seen: &[PathBuf], links: &Path) {
+    let mut used = BTreeSet::new();
+    let files = shows
+        .iter_mut()
+        .filter(|(feed, _)| feed.starts_with(FOLDER))
+        .flat_map(|(_, show)| &mut show.episodes);
+    for episode in files {
+        let file = Path::new(&episode.id);
+        if seen.iter().any(|folder| file.starts_with(folder)) || !file.exists() {
+            continue;
+        }
+        let ending = file.extension().unwrap_or_default().to_string_lossy();
+        let link = links.join(format!("{}.{ending}", crate::reader::key(&episode.id)));
+        if !same(file, &link) {
+            std::fs::create_dir_all(links).ok();
+            std::fs::remove_file(&link).ok();
+            if let Err(e) = std::fs::hard_link(file, &link) {
+                marathon_rt::log::warn("podcasts", format_args!("{}: {e}", file.display()));
+                continue;
+            }
+        }
+        episode.file = link.to_string_lossy().into_owned();
+        used.insert(link);
+    }
+    for entry in std::fs::read_dir(links).into_iter().flatten().flatten() {
+        if !used.contains(&entry.path()) {
+            std::fs::remove_file(entry.path()).ok();
+        }
+    }
+}
+
+/// Whether both are one file.
+fn same(a: &Path, b: &Path) -> bool {
+    let id = |p: &Path| p.metadata().map(|m| (m.dev(), m.ino())).ok();
+    id(a).is_some_and(|a| Some(a) == id(b))
+}
+
+fn own_folder() -> PathBuf {
+    service::folder("MUSIC", "Music").join("Audiobooks")
+}
+
+fn chosen() -> Chosen {
+    Chosen::load(CHOSEN, vec![own_folder()])
+}
+
+/// The folders Media sees, as the shell's `sandbox.rs` gives them.
+fn seen() -> Vec<PathBuf> {
+    [
+        ("PICTURES", "Pictures"),
+        ("MUSIC", "Music"),
+        ("VIDEOS", "Videos"),
+        ("DOCUMENTS", "Documents"),
+        ("DOWNLOAD", "Downloads"),
+    ]
+    .into_iter()
+    .map(|(key, usual)| service::folder(key, usual))
+    .chain([chosen::cards()])
+    .collect()
 }
 
 /// `LibriVox`'s answer.
@@ -478,9 +646,11 @@ impl Podcasts {
     /// first.
     async fn shows(&self) -> fdo::Result<String> {
         self.with(|shows| {
-            take_books(shows, &service::folder("MUSIC", "Music").join("Audiobooks"));
-            let mut listed: Vec<Listed<'_>> = shows
-                .iter()
+            let present = take_books(shows, &own_folder(), chosen().paths());
+            let links = marathon_rt::dirs::cache().join("marathon-apps/music/audiobooks");
+            link_in(shows, &seen(), &links);
+            let mut listed: Vec<Listed<'_>> = once(shows, &present)
+                .into_iter()
                 .map(|(feed, show)| Listed {
                     feed,
                     name: &show.name,
@@ -497,6 +667,24 @@ impl Podcasts {
             Ok(serde_json::to_string(&listed)?)
         })
         .await
+    }
+
+    /// What is in a folder, to add audiobooks from it; `Chosen::look`.
+    async fn look(&self, path: String) -> fdo::Result<String> {
+        self.with(move |_| chosen().look(&path, is_sound)).await
+    }
+
+    /// Lists a folder's audiobooks too, or one file.
+    async fn add(&self, path: String) -> fdo::Result<()> {
+        self.with(move |shows| {
+            new_here(shows, &books_at(Path::new(&path), &own_folder()))?;
+            chosen().add(&path, is_sound)
+        })
+        .await
+    }
+
+    async fn remove(&self, path: String) -> fdo::Result<()> {
+        self.with(move |_| chosen().remove(&path)).await
     }
 
     /// The episodes of a show, or with "" those of all shows that are not
@@ -582,6 +770,9 @@ impl Podcasts {
             .await
             .map_err(failed)?;
         self.change(move |shows| {
+            let now = [(feed, now)];
+            new_here(shows, &now)?;
+            let [(feed, now)] = now;
             shows.entry(feed).or_default().update(now);
             Ok(())
         })
@@ -845,7 +1036,7 @@ mod tests {
                 marathon_rt::fs::write_private(&dir.join(file), b"x")?;
             }
             let mut shows = Shows::default();
-            take_books(&mut shows, dir);
+            take_books(&mut shows, dir, &[]);
             let told: Vec<_> = shows
                 .values()
                 .map(|s| {
@@ -861,7 +1052,7 @@ mod tests {
             }
             std::fs::remove_file(dir.join("Alone.m4b"))?;
             std::fs::remove_file(dir.join("Whale/10 c.mp3"))?;
-            take_books(&mut shows, dir);
+            take_books(&mut shows, dir, &[]);
             Ok(shows.into_values().map(|s| s.episodes).collect::<Vec<_>>())
         });
         let told = told.unwrap_or_default();
@@ -870,6 +1061,96 @@ mod tests {
             told[0].iter().map(|e| e.heard).collect::<Vec<_>>(),
             [true, false]
         );
+    }
+
+    #[test]
+    fn audiobooks_come_from_other_places_too() {
+        let told = tempfile::tempdir().map_err(Fault::from).and_then(|dir| {
+            let dir = dir.path();
+            for file in [
+                "One/1.mp3",
+                "One/CD 2/2.mp3",
+                "Many/A/1.mp3",
+                "Many/B.m4b",
+                "C.ogg",
+            ] {
+                marathon_rt::fs::write_private(&dir.join(file), b"x")?;
+            }
+            let mut places = ["One", "Many", "C.ogg"].map(|p| dir.join(p)).to_vec();
+            let (own, links) = (dir.join("none"), dir.join("links"));
+            let mut shows = Shows::default();
+            assert_eq!(take_books(&mut shows, &own, &places).len(), 4);
+            let names: Vec<_> = shows.values().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, ["C", "A", "B", "One"]);
+
+            // Media sees Many; the others are linked in, once.
+            let seen = [dir.join("Many")];
+            for _ in 0..2 {
+                link_in(&mut shows, &seen, &links);
+            }
+            assert_eq!(std::fs::read_dir(&links)?.count(), 3);
+            for episode in shows.values().flat_map(|s| &s.episodes) {
+                assert!(same(Path::new(&episode.file), Path::new(&episode.id)));
+                assert_eq!(episode.file == episode.id, episode.id.contains("Many"));
+            }
+
+            // As a card that is taken out, and put in again.
+            for show in shows.values_mut() {
+                show.episodes[0].place = 7;
+            }
+            std::fs::rename(dir.join("One"), dir.join("away"))?;
+            assert_eq!(take_books(&mut shows, &own, &places).len(), 3);
+            std::fs::rename(dir.join("away"), dir.join("One"))?;
+            assert_eq!(take_books(&mut shows, &own, &places).len(), 4);
+            assert!(shows.values().all(|s| s.episodes[0].place == 7));
+
+            places.clear();
+            take_books(&mut shows, &own, &places);
+            link_in(&mut shows, &seen, &links);
+            assert_eq!(std::fs::read_dir(&links)?.count(), 0);
+            Ok(shows.len())
+        });
+        assert!(told.is_ok_and(|n| n == 0));
+    }
+
+    #[test]
+    fn an_audiobook_is_listed_once() {
+        let told = tempfile::tempdir().map_err(Fault::from).and_then(|dir| {
+            let dir = dir.path();
+            for (file, sound) in [
+                ("own/Whale/1.mp3", "a"),
+                ("own/Whale/2.mp3", "b"),
+                ("Copy of Whale/1.mp3", "a"),
+                ("Copy of Whale/2.mp3", "b"),
+                ("Whale/1.mp3", "a"),
+                ("Whale/2.mp3", "c"),
+            ] {
+                marathon_rt::fs::write_private(&dir.join(file), sound.as_bytes())?;
+            }
+            let own = dir.join("own");
+            let places = ["Copy of Whale", "Whale"].map(|p| dir.join(p));
+            let mut shows = Shows::default();
+            let present = take_books(&mut shows, &own, &places);
+            assert_eq!(present.len(), 3);
+            assert_eq!(once(&shows, &present).len(), 2);
+            assert!(new_here(&shows, &books_at(&places[0], &own)).is_err());
+            assert!(new_here(&shows, &books_at(&own, &places[0])).is_err());
+            // Everything it is in does not list it again.
+            assert!(books_at(dir, &own).iter().all(|(_, s)| s.name != "own"));
+
+            // LibriVox's of that name, with as many chapters.
+            let feed = "https://librivox.org/rss/1".to_owned();
+            let mut book = shows.values().next().cloned().unwrap_or_default();
+            "WHALE".clone_into(&mut book.name);
+            assert!(new_here(&shows, &[(feed.clone(), book.clone())]).is_err());
+            shows.insert(feed.clone(), book.clone());
+            assert_eq!(once(&shows, &present).len(), 2);
+            book.episodes.pop();
+            shows.insert(feed, book);
+            assert_eq!(once(&shows, &present).len(), 3);
+            Ok(())
+        });
+        assert!(told.is_ok());
     }
 
     #[test]

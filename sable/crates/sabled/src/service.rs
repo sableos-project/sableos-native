@@ -217,8 +217,15 @@ pub async fn property(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// The data folder is one for the whole process: one test at a time.
+    pub fn data() -> std::sync::MutexGuard<'static, ()> {
+        static DATA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        DATA.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[test]
     fn reads_the_owners_folders() {

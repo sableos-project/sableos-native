@@ -450,7 +450,7 @@ TestCase {
         });
         app.openRoute("/books");
         compare(page.tab, "books");
-        compare(page.rows.length, 1);
+        compare(page.rows.map(r => r.kind), ["show", "add"]);
         compare(app.center.podcasts.shows.length, 0);
         shot("audiobooks");
         page.open(page.rows[0], 0);
@@ -476,6 +476,49 @@ TestCase {
             keyClick(c);
         tryVerify(() => page.rows.length === 2);
         compare(page.rows.map(r => !!r.item.follow), [false, true]);
+    }
+
+    function test_audiobooksFromAnotherFolder() {
+        const service = podcasts();
+        const row = (name, more) => Object.assign({
+                name: name,
+                path: "/home/user/" + name,
+                folder: true,
+                chosen: false,
+                listed: false
+            }, more);
+        service.answers = Object.assign({}, service.answers, {
+            Look: JSON.stringify({
+                name: "",
+                chosen: false,
+                listed: false,
+                whole: false,
+                rows: [row("user")],
+                added: []
+            })
+        });
+        app.openRoute("/books");
+        tryVerify(() => page.rows.length > 0 && page.rows[page.rows.length - 1].kind === "add");
+        page.open(page.rows[page.rows.length - 1], 0);
+        const top = current("folderPicker");
+        compare(top.rows[0].name, "Phone");
+        service.answers = Object.assign({}, service.answers, {
+            Look: JSON.stringify({
+                name: "Tapes",
+                chosen: false,
+                listed: false,
+                whole: true,
+                rows: [row("Whale"), row("1.mp3", {
+                        folder: false
+                    })],
+                added: []
+            })
+        });
+        keyClick(Qt.Key_Return);
+        tryVerify(() => app.pageStack.currentPage !== top && app.pageStack.currentPage.status === PageStatus.Active);
+        shot("audiobook-folder");
+        keyClick(Qt.Key_A);
+        verify(service.calls.indexOf('"Add" "/home/user/user"') >= 0);
     }
 
     function test_findingAPodcast() {

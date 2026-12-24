@@ -9,7 +9,9 @@
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
 
+mod chosen;
 mod contacts;
+mod copies;
 mod notify;
 mod podcasts;
 mod print;
