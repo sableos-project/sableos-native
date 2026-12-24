@@ -19,6 +19,8 @@ use crate::systemd::SystemdManagerProxy;
 const UNIT: &str = "deckard-session.service";
 /// Its media sessions, as `deckard-bridge` shows them.
 const PLAYERS: &str = "org.mpris.MediaPlayer2.deckard_";
+/// Owned while Android Auto drives a car's screen (`sabled`'s `car`).
+const CAR: &str = "org.sableos.Car";
 const UNUSED: Duration = Duration::from_mins(10);
 const EVERY: Duration = Duration::from_mins(2);
 
@@ -49,9 +51,12 @@ fn kept(settings: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether an Android app plays music or a video.
+/// Whether an Android app plays music or a video, or is on a car's screen.
 async fn playing(bus: &zbus::Connection) -> zbus::Result<bool> {
     let names = fdo::DBusProxy::new(bus).await?.list_names().await?;
+    if names.iter().any(|name| name.as_str() == CAR) {
+        return Ok(true);
+    }
     for name in names.iter().filter(|name| name.starts_with(PLAYERS)) {
         let player = zbus::Proxy::new(
             bus,

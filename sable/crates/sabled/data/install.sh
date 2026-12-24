@@ -2,7 +2,8 @@
 # Puts what starts sabled's services and timers into SYSTEM: a D-Bus file and
 # a user unit for each service, and the units that run at sign-in and hourly.
 # Print To Go's port is opened on Wi-Fi only. Vault's rules for Android apps
-# are put in force by root, when they change and when Android starts.
+# are put in force by root, when they change and when Android starts. Wireless
+# Android Auto runs in an image that has Google's stub for it.
 #
 #   install.sh SYSTEM
 set -eu
@@ -138,6 +139,42 @@ cat >"$system/sable-android-app.service" <<-EOF
 	StateDirectory=sable
 	TimeoutStartSec=1min
 EOF
+cat >"$units/sable-car.service" <<-EOF
+	[Unit]
+	Description=SableOS wireless Android Auto
+	ConditionPathExists=/usr/share/deckard/overlay/system/priv-app/SableAndroidAuto
+	PartOf=graphical-session.target
+	After=graphical-session.target
+
+	[Service]
+	ExecStart=/usr/bin/sabled car
+	# It ends when Bluetooth does.
+	Restart=always
+	RestartSec=15
+EOF
+ln -sf ../sable-car.service "$units/graphical-session.target.wants/sable-car.service"
+cat >"$system/sable-car.socket" <<-EOF
+	[Unit]
+	Description=SableOS way to Android Auto in Android
+
+	[Socket]
+	ListenStream=/run/sable-car
+	SocketUser=user
+	SocketMode=0600
+	Accept=yes
+	MaxConnections=4
+EOF
+cat >"$system/sable-car@.service" <<-EOF
+	[Unit]
+	Description=SableOS Android Auto for a car
+
+	[Service]
+	ExecStart=/usr/bin/sabled car-android
+	StandardInput=socket
+	StandardOutput=journal
+EOF
+mkdir -p "$system/sockets.target.wants"
+ln -sf ../sable-car.socket "$system/sockets.target.wants/sable-car.socket"
 for path in sable-android.path sable-android-app.path; do
 	ln -sf "../$path" "$system/multi-user.target.wants/$path"
 done
