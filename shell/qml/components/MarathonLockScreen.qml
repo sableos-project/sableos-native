@@ -46,7 +46,7 @@ Item {
     property int idleTimeoutMs: (typeof SettingsManagerCpp !== 'undefined' && SettingsManagerCpp.screenTimeout > 0) ? SettingsManagerCpp.screenTimeout : 30000
     // Woken and not unlocked, the screen goes off this long after the wake
     // or the last use of the lock screen.
-    property int glanceMs: 10000
+    property int glanceMs: 30000
     // First-run setup, locked until it ends: the shell's own idle timer covers it.
     property bool inSetup: false
     signal unlockRequested
