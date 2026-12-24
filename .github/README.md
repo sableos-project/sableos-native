@@ -1,44 +1,93 @@
 # SableOS Native
 
-SableOS Native is the Linux edition of SableOS: a BlackBerry 10-style phone OS
-built on [Marathon OS](https://github.com/patrickjquinn/Marathon-Shell), with a
-Qt 6 / QML shell and system services written in Rust. The Android editions of
+SableOS Native is the Linux edition of SableOS: a phone OS in the manner of
+BlackBerry 10, made for phones with a keyboard. It is built on
+[Marathon OS](https://github.com/patrickjquinn/Marathon-Shell), with a Qt 6 shell
+and apps of its own, and services written in Rust. The Android editions of
 SableOS live in their own repositories and are not built from here.
 
-**Status: early development. There is no SableOS Native image to install yet.**
+<p>
+<img src="../sable/docs/images/home-apps.png" width="240" alt="The apps on the home screen">
+<img src="../sable/docs/images/hub.png" width="240" alt="The Hub: messages, mail and calls in one list">
+<img src="../sable/docs/images/lock-screen.png" width="240" alt="The lock screen">
+</p>
 
-| Device | Backend | Status |
+**Version 1.0.0**, for the Zinwa Q25.
+[Release notes](../sable/docs/releases/1.0.0.md) ·
+[User guide](../sable/docs/USER_GUIDE.md) ·
+[Roadmap](../sable/docs/ROADMAP.md) ·
+[Architecture](../sable/docs/ARCHITECTURE.md)
+
+| Phone | Built on | Status |
 |---|---|---|
-| Zinwa Q25 | Marathon's MT6789 platform | First target; base being validated |
-| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | On hold: source-only assessment |
+| Zinwa Q25 | Marathon's MT6789 Linux | Runs 1.0.0 |
+| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | Next; not started |
+| Google Pixel 7 | To be decided | Planned, the first phone without a keyboard |
 
-## What SableOS Native adds to Marathon
+## What is in it
 
-- **Flow:** one continuous gesture to minimise an app, peek at the Hub, and come back.
-- **Hub:** every message, call and notification in one list, with Priority Hub and filters.
-- **Frames:** running apps as live frames, next to the Hub and the app grid.
-- **Keyboard first:** Call, Menu, Back and End keys with their BB10 meanings, list
-  shortcuts (T, B, N, P, Space) and type-anywhere search.
-- **Rust services:** `sable-hubd`, `sable-framesd`, `sable-inputd`, `sable-searchd`,
-  sharing one settings crate, `sable-settings`.
+- **Home:** open apps as live frames, the apps six across, and a row at the
+  bottom for the Hub, home, each page, search and the camera.
+- **Hub:** every message, mail and call in one list. Slide from the bottom bar to
+  peek at it from any app.
+- **Keyboard first:** type anywhere on home to search, hold a letter to open an
+  app, and one-letter keys in every app. The trackpad walks every list.
+- **Its own apps, not Android's:** Phone, Contacts, Messages, Mail, Calendar,
+  Browser, Camera, Media (music, FM, online radio, podcasts, audiobooks), Reader,
+  Notes, Tasks, Files, Clock, Calculator, Weather, Compass, Print To Go, Vault,
+  Spaces, Store and Terminal.
+- **Sable Games:** 27 games, from Sudoku and Ludo to Indian card games and games
+  played by tilting the phone.
+- **Sound:** profiles one press from home; music at its own sample rate;
+  LDAC, aptX HD, aptX and SBC-XQ over Bluetooth.
+- **Android apps** still run, through Marathon's Deckard.
+
+<p>
+<img src="../sable/docs/images/mail.png" width="240" alt="Mail">
+<img src="../sable/docs/images/media-fm.png" width="240" alt="FM radio in Media">
+<img src="../sable/docs/images/reader-page.png" width="240" alt="A book in Reader">
+<img src="../sable/docs/images/compass.png" width="240" alt="Compass">
+<img src="../sable/docs/images/games.png" width="240" alt="Games">
+<img src="../sable/docs/images/game-bitter-melons.png" width="240" alt="Bitter Melons">
+</p>
+
+## Put it on a Zinwa Q25
+
+The phone must already run Marathon OS. On a Linux PC (x86_64) with Podman or
+Docker, and Settings > Developer tools > Remote connection on:
+
+```sh
+git clone https://github.com/sableos-project/sableos-native
+cd sableos-native
+sable/device/zinwa-q25/q25-shell.sh update <phone address>
+```
+
+That builds the whole system from source, installs it next to the one on the
+phone and restarts into it. Files, accounts and settings stay. If it fails to
+start three times, the phone goes back by itself. Details and the other
+commands: [`sable/device/zinwa-q25/`](../sable/device/zinwa-q25/README.md).
 
 ## How this repository is organised
 
-This repository carries Marathon-Shell's full history. Marathon's tree stays as
-close to upstream as possible; SableOS Native work lives under [`sable/`](../sable).
+One repository serves every phone. It carries Marathon-Shell's full history;
+Marathon's tree stays as close to upstream as possible, and SableOS's work lives
+under [`sable/`](../sable) and in each app's `sable/` folder.
 
 | Path | What it is |
 |---|---|
-| `sable/shell/` | Flow engine, Hub, Frames, lock screen, status bar (QML) |
-| `sable/components/` | `Sable.Components`, the BB10 control library |
-| `sable/crates/` | SableOS Native's Rust workspace |
-| `sable/apps/` | SableOS Phone, Messages, Mail, Calendar, Contacts |
-| `sable/device/<device>/` | Per-phone backend: keys, gestures, modem, audio, image |
-| `sable/docs/` | Architecture, sync policy, hooks into Marathon |
+| `sable/shell/` | Home row, Hub, Frames, lock screen, sound profiles (QML) |
+| `sable/apps/ui/` | The controls every SableOS app shares |
+| `apps/<app>/` | The apps; SableOS's pages for one of Marathon's are in `apps/<app>/sable/` |
+| `apps/games/core/` | Sable Games: rules and drawing, in Rust |
+| `sable/crates/` | SableOS's Rust services |
+| `sable/device/<phone>/` | What differs between phones: keys, screen, sound, image |
+| `sable/docs/` | Guide, roadmap, architecture, sync policy, hooks into Marathon |
 | everything else | Marathon OS, merged from `upstream` |
 
-Branches: `main` is SableOS Native. `upstream` mirrors Marathon's
-`main`, which Marathon's OTA releases are built from. See [`sable/docs/SYNC.md`](../sable/docs/SYNC.md).
+Branches: `main` is SableOS Native. `upstream` mirrors Marathon's `main`, which
+Marathon's OTA releases are built from. `q25/26121101-first-slice` is SableOS on
+the Marathon release the Q25 image starts from. See
+[`sable/docs/SYNC.md`](../sable/docs/SYNC.md).
 
 ## Build and check locally (Ubuntu)
 

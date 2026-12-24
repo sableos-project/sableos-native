@@ -23,8 +23,8 @@ New SableOS names use `org.sableos.*` (D-Bus) and `sable-*` (packages, crates).
 | Boot splash and logo | Done on the Q25 (`sable/device/zinwa-q25/image/splash`) |
 | OOBE (setup) welcome text | To do |
 | Settings > About device: product name | Done |
-| OS release file (`/etc/os-release` NAME, ID) | To do |
-| Store and update channel names | To do |
+| OS release file (`/usr/lib/os-release` NAME, PRETTY_NAME) | Done; ID is still Marathon's |
+| Store and update channel names | Store done; the update feed is SableOS's address, with nothing in it |
 | Image and release file names (`sableos-native-*`) | To do |
 | App icon theme name, default wallpaper | To do |
 
@@ -34,5 +34,6 @@ new file under `sable/`, never by renaming Marathon's internals.
 ## Release tags
 
 Marathon's `.github/workflows/release.yml` runs on tags named `v*`. SableOS
-Native release tags use `sableos-native-<marathon build>-<n>` so that they
-never start Marathon's release job.
+Native release tags are `sableos-native-<version>`, such as
+`sableos-native-1.0.0`, with the version of `sable/VERSION`, so that they never
+start Marathon's release job.
