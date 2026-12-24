@@ -17,6 +17,12 @@ FocusScope {
             name: qsTr("Hub")
         },
         {
+            id: "assistant",
+            glyph: "chat-circle",
+            name: qsTr("Ask Cosgrove"),
+            assistant: true
+        },
+        {
             id: "menu",
             glyph: "list",
             name: qsTr("Menu of this app"),
@@ -53,7 +59,7 @@ FocusScope {
             glyph: "lock-simple",
             name: qsTr("Lock")
         }
-    ].filter(e => appOpen || !e.app)
+    ].filter(e => (appOpen || !e.app) && (PilotClient.available || !e.assistant))
 
     signal chosen(string id)
     signal closed

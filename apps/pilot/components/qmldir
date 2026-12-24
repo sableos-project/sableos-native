@@ -7,7 +7,7 @@ Cards 1.0 Cards.qml
 Chip 1.0 Chip.qml
 EdgeGlow 1.0 EdgeGlow.qml
 ClockCard 1.0 ClockCard.qml
-GestureDemo 1.0 GestureDemo.qml
+KeysDemo 1.0 KeysDemo.qml
 Glass 1.0 Glass.qml
 GuideCard 1.0 GuideCard.qml
 MemoryCard 1.0 MemoryCard.qml

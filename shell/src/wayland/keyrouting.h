@@ -111,6 +111,7 @@ namespace KeyRouting {
             case 23 + 8: return QStringLiteral("incognito");     // I
             case 25 + 8: return QStringLiteral("privacyscreen"); // P
             case 37 + 8: return QStringLiteral("keyboard");      // K
+            case 46 + 8: return QStringLiteral("assistant");     // C
             case 47 + 8: return QStringLiteral("clipboard");     // V
             default: return {};
         }

@@ -4,7 +4,7 @@
 // First run, as Silica does a sequence: four dialogs, each accepted with
 // the forward gesture (or the header) and backed out of with the back
 // one. Hello and what to call you; what Pilot can do; how to bring it up
-// from anywhere (holding the bar at the bottom); and where your data is
+// from anywhere (the keys that do it); and where your data is
 // (spec section 10, "Consent"). "Use Pilot" turns on typed questions, and
 // spoken ones where pilotd can listen unless switched off. Pilot answers on
 // the phone, so there is no cloud to keep it from. Backing out of the first
@@ -123,17 +123,17 @@ Dialog {
                             {
                                 icon: "image://theme/icon-m-timer",
                                 say: qsTr("“Timer for 10 minutes”"),
-                                what: qsTr("Timers, alarms and reminders, right away, on the phone")
+                                what: qsTr("Timers, alarms and reminders, on the phone")
                             },
                             {
-                                icon: "image://theme/icon-m-website",
-                                say: qsTr("“Who won the hurling?”"),
-                                what: qsTr("Answers from today's web, with the sources")
+                                icon: "image://theme/icon-m-date",
+                                say: qsTr("“What's on my schedule today?”"),
+                                what: qsTr("From all your calendars, with the work ones marked")
                             },
                             {
-                                icon: "image://theme/icon-m-note",
-                                say: qsTr("“Remember that my partner loves orchids”"),
-                                what: qsTr("I keep what you tell me, on this phone, and use it")
+                                icon: "image://theme/icon-m-message",
+                                say: qsTr("“Text Anna: running late”"),
+                                what: qsTr("I show you the text, and send it after your yes")
                             },
                             {
                                 icon: "image://theme/icon-m-search-on-page",
@@ -141,9 +141,9 @@ Dialog {
                                 what: qsTr("Over a page or an e-mail: I see what you see")
                             },
                             {
-                                icon: "image://theme/icon-m-cloud-download",
-                                say: qsTr("“Find a notes app in Reef and install it”"),
-                                what: qsTr("I act in your apps, and ask before I send, buy or delete")
+                                icon: "image://theme/icon-m-website",
+                                say: qsTr("“Who won the match last night?”"),
+                                what: qsTr("Answers from today's web, with the sources")
                             }
                         ]
                         delegate: Row {
@@ -196,19 +196,21 @@ Dialog {
                     width: parent.width
                     spacing: Theme.paddingLarge
                     DialogHeader {
-                        title: qsTr("Bring me up from anywhere")
+                        title: qsTr("Ask me from any app")
                         acceptText: qsTr("Next")
                         cancelText: qsTr("Back")
                     }
-                    GestureDemo {
+                    KeysDemo {
+                        objectName: "bringUpKeys"
                         anchors.horizontalCenter: parent.horizontalCenter
+                        keys: [qsTr("Alt"), qsTr("Shift"), qsTr("C")]
                     }
                     Label {
                         x: Theme.horizontalPageMargin
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Touch and hold the bar at the bottom of the screen, in any app. A swipe up still goes home.")
+                        text: qsTr("Hold Alt and Shift and press C, in any app. Or choose me in the phone's menu: Alt and the BlackBerry key.")
                         color: Theme.primaryColor
                     }
                     Label {
@@ -216,7 +218,7 @@ Dialog {
                         width: parent.width - 2 * x
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
-                        text: Conversation.voiceAvailable ? qsTr("Over an app, I can see what it shows, so you can say “this”. You can also tap the mic.") : qsTr("Over an app, I can see what it shows, so you can say “this”.")
+                        text: Conversation.voiceAvailable ? qsTr("Over an app, I can see what it shows, so you can say “this”. Hold Space to talk, and press Back to close me.") : qsTr("Over an app, I can see what it shows, so you can say “this”. Press Back to close me.")
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.secondaryColor
                     }
@@ -275,7 +277,7 @@ Dialog {
                         visible: !first.again && Conversation.voiceAvailable
                         checked: first.spoken
                         text: qsTr("Answer spoken questions too")
-                        description: qsTr("Your speech is turned into text on this phone. " + "Only the text is sent, never the audio.") +
+                        description: qsTr("Your speech is turned into text on this phone. " + "The audio never leaves it.") +
                         // Pilot's voice is English; recognition
                         // follows the phone's language.
                         (Qt.locale().name.indexOf("en") === 0 ? "" : " " + qsTr("Pilot speaks its answers in English for now."))
