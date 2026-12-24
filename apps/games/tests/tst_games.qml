@@ -83,6 +83,29 @@ TestCase {
         compare(page.group, "");
     }
 
+    Component {
+        id: frame
+
+        Loader {
+            width: 340
+            height: 280
+        }
+    }
+
+    function test_theFrameShowsTheLastGame() {
+        const app = makeApp();
+        const card = createTemporaryObject(frame, suite, {
+            sourceComponent: app.cover
+        });
+        verify(!findChild(card, "coverName").visible);
+        const game = app.catalog[3];
+        openGame(app, game.id);
+        tryCompare(findChild(card, "coverName"), "text", game.title);
+        verify(findChild(card, "coverName").visible);
+        compare(findChild(card, "coverPicture").game, game.id);
+        picture(card, "games-frame");
+    }
+
     function test_aGameIsPlayedAndLeft() {
         const app = makeApp();
         keyClick(Qt.Key_S);
