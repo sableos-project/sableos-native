@@ -425,7 +425,7 @@ TestCase {
         verify(Display.screenOn);
         tryVerify(() => Display.offReasons.length === 1, 1000);
         compare(Display.offReasons[0], "lock-screen idle timer (100ms)");
-        lockScreen.glanceMs = 10000;
+        lockScreen.glanceMs = 30000;
         SettingsManagerCpp.screenTimeout = 0;
     }
 
@@ -443,7 +443,7 @@ TestCase {
         mouseRelease(lockScreen, 360, 400);
         tryVerify(() => Display.offReasons.length === 1, 1000);
         compare(Display.offReasons[0], "lock-screen idle timer (300ms)");
-        lockScreen.glanceMs = 10000;
+        lockScreen.glanceMs = 30000;
         SettingsManagerCpp.screenTimeout = 0;
     }
 
@@ -461,7 +461,7 @@ TestCase {
         verify(Display.screenOn, "in use at 600 ms, past the first glance");
         tryVerify(() => Display.offReasons.length === 1, 1000);
         compare(Display.offReasons[0], "lock-screen idle timer (500ms)");
-        lockScreen.glanceMs = 10000;
+        lockScreen.glanceMs = 30000;
         SettingsManagerCpp.screenTimeout = 0;
     }
 
@@ -505,7 +505,7 @@ TestCase {
         mouseClick(lockScreen, 360, 400);
         tryVerify(() => Display.offReasons.length === 1, 1000);
         compare(Display.offReasons[0], "lock-screen idle timer (100ms)");
-        lockScreen.glanceMs = 10000;
+        lockScreen.glanceMs = 30000;
         SettingsManagerCpp.screenTimeout = 0;
     }
 

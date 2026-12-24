@@ -997,6 +997,100 @@ TestCase {
         picture(app, "reader-comic-marks");
     }
 
+    function openComic(app, fit) {
+        app.service.paged = true;
+        app.openBook("/b/harbour.cbz");
+        const page = onPage(app, "comicPage");
+        tryCompare(page, "chapter", 0);
+        page.look({
+            fit: fit
+        });
+        tryCompare(page, "chapter", 0);
+        tryCompare(page, "target", null);
+        wait(50);
+        return page;
+    }
+
+    function drag(view, x0, y0, x1, y1) {
+        const touch = touchEvent(view);
+        touch.press(0, view, x0, y0).commit();
+        for (let i = 1; i <= 8; i++) {
+            wait(10);
+            touch.move(0, view, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8).commit();
+        }
+        touch.release(0, view, x1, y1).commit();
+        tryVerify(() => !view.moving);
+        wait(50);
+    }
+
+    // The trackpad, a finger's swipe and a tap turn a comic's pages.
+    function test_swipesTurnAComicsPages() {
+        const app = makeApp();
+        const page = openComic(app, "whole");
+        const paper = findChild(page, "paper");
+        const wheel = by => {
+            for (let i = 0; i < 6; i++)
+                mouseWheel(paper, 300, 300, 0, by);
+            wait(400);
+        };
+        // One page a swipe, however long it is.
+        wheel(-120);
+        compare(page.chapter, 1);
+        wheel(-120);
+        compare(page.chapter, 2);
+        wheel(120);
+        compare(page.chapter, 1);
+        drag(paper, 300, 450, 300, 100);
+        compare(page.chapter, 2);
+        drag(paper, 300, 100, 300, 450);
+        compare(page.chapter, 1);
+        drag(paper, 500, 300, 100, 300);
+        compare(page.chapter, 2);
+        // Not back to the books, which a swipe to the right is elsewhere.
+        drag(paper, 100, 300, 500, 300);
+        compare(page.chapter, 1);
+        const touch = touchEvent(paper);
+        touch.press(0, paper, 690, 300).commit();
+        wait(30);
+        touch.release(0, paper, 690, 300).commit();
+        tryCompare(page, "chapter", 2);
+    }
+
+    function test_swipesScrollAWideComicFirst() {
+        const app = makeApp();
+        const page = openComic(app, "width");
+        const paper = findChild(page, "paper");
+        mouseWheel(paper, 300, 300, 0, -240);
+        tryVerify(() => paper.contentY > 0);
+        compare(page.chapter, 0);
+        paper.contentY = paper.lowest;
+        wait(400);
+        for (let i = 0; i < 6; i++)
+            mouseWheel(paper, 300, 300, 0, -120);
+        compare(page.chapter, 1);
+        tryCompare(page, "target", null);
+        compare(paper.contentY, 0);
+        wait(400);
+        drag(paper, 300, 450, 300, 300);
+        compare(page.chapter, 1);
+        verify(paper.contentY > 0);
+        paper.contentY = paper.lowest;
+        drag(paper, 300, 450, 300, 200);
+        compare(page.chapter, 2);
+    }
+
+    function test_aComicsStripScrolls() {
+        const app = makeApp();
+        const page = openComic(app, "strip");
+        const strip = findChild(page, "strip");
+        tryCompare(strip, "count", 3);
+        mouseWheel(strip, 300, 300, 0, -240);
+        tryVerify(() => strip.contentY > 0);
+        const y = strip.contentY;
+        drag(strip, 300, 450, 300, 200);
+        verify(strip.contentY > y);
+    }
+
     function test_aWordIsLookedUp() {
         const app = makeApp();
         openTale(app);

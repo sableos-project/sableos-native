@@ -24,6 +24,8 @@ SablePage {
     property bool backwards: false
     property real zoom: 1
     property var sizes: ({}) // of the pages seen: { n: [width, height] }
+    // The swipe under way: how far it went, and where on the page it began.
+    property var swipe: null
     property var target: null // where to be on it: { part } or { end }
     readonly property bool strip: fit === "strip"
     readonly property int count: book ? book.sizes.length : 0
@@ -47,6 +49,8 @@ SablePage {
     readonly property int markHere: marks.findIndex(m => m.chapter === chapter)
 
     objectName: "comicPage"
+    // A swipe to the right is a page's turn; at the first one it leaves.
+    backNavigation: strip || chapter <= 0 && !backwards
     Component.onCompleted: app.service.ask("Open", "s", [path], json => {
         const opened = JSON.parse(json);
         try {
@@ -141,6 +145,46 @@ SablePage {
             return turn(by);
         view.contentY = Math.max(view.originY, Math.min(lowest, view.contentY + by * 60 * u));
         return true;
+    }
+
+    // A swipe that starts at the page's end and goes on is to the next page,
+    // and one over its start to the one before; so is one to the side, where
+    // there is nothing at the side to see. One page a swipe.
+    function pull(starts, dx, dy) {
+        if (strip)
+            return;
+        if (starts)
+            swipe = {
+                x: 0,
+                y: 0,
+                low: paper.contentY >= paper.lowest - 2,
+                high: paper.contentY <= 2,
+                wide: paper.contentWidth > paper.width + 1
+            };
+        if (!swipe)
+            return;
+        swipe.x += dx;
+        swipe.y += dy;
+        const far = 60 * u;
+        const x = Math.abs(swipe.x), y = Math.abs(swipe.y);
+        const sideways = x > far && x > 2 * y && !swipe.wide;
+        let by = 0;
+        if (sideways)
+            by = swipe.x > 0 !== backwards ? 1 : -1;
+        else if (y > far && y > x)
+            by = swipe.y > 0 ? (swipe.low ? 1 : 0) : (swipe.high ? -1 : 0);
+        if (by === 0)
+            return;
+        swipe = null;
+        // What is left of the swipe does not run on into the new page.
+        paper.interactive = false;
+        go(chapter + by, by > 0 ? {} : {
+            end: true
+        });
+    }
+    function letGo() {
+        swipe = null;
+        paper.interactive = true;
     }
 
     // Sideways on a page wider than the screen, elsewhere another one.
@@ -358,6 +402,73 @@ SablePage {
         return false;
     }
 
+    // What fingers and the trackpad do beyond scrolling. It lies on what
+    // scrolls, inside the view: the view keeps a press or a swipe from
+    // anything behind it.
+    component Hands: Item {
+        WheelHandler {
+            target: null
+            acceptedDevices: PointerDevice.AllDevices
+            blocking: false
+            // The trackpad's swipes have a beginning and an end; a mouse
+            // wheel's have not, and end with a pause.
+            onWheel: event => {
+                const phased = event.phase !== Qt.NoScrollPhase;
+                if (event.phase === Qt.ScrollEnd) {
+                    pause.stop();
+                    return page.letGo();
+                }
+                page.pull(phased ? event.phase === Qt.ScrollBegin : !pause.running, -(event.pixelDelta.x || event.angleDelta.x / 2), -(event.pixelDelta.y || event.angleDelta.y / 2));
+                pause.restart();
+            }
+        }
+        Timer {
+            id: pause
+
+            interval: 300
+            onTriggered: page.letGo()
+        }
+        PointHandler {
+            property point from
+            property point to
+
+            acceptedDevices: PointerDevice.TouchScreen
+            onPointChanged: if (active)
+                to = point.scenePosition
+            onActiveChanged: {
+                if (active) {
+                    from = to = point.scenePosition;
+                    return page.pull(true, 0, 0);
+                }
+                if (!pinch.active)
+                    page.pull(false, from.x - to.x, from.y - to.y);
+                page.letGo();
+            }
+        }
+        PinchHandler {
+            id: pinch
+
+            property real before: 1
+
+            target: null
+            enabled: !page.strip
+            onActiveChanged: {
+                before = page.zoom;
+                page.swipe = null;
+            }
+            onActiveScaleChanged: if (active)
+                page.magnify(before * activeScale, paper.mapFromItem(null, centroid.scenePosition))
+        }
+        TapHandler {
+            onTapped: point => page.tapped(page.mapFromGlobal(point.globalPosition).x)
+            onDoubleTapped: {
+                if (!page.strip && page.zoom > 1)
+                    page.magnify(1);
+            }
+            onLongPressed: page.openMenu()
+        }
+    }
+
     Flickable {
         id: paper
 
@@ -410,6 +521,10 @@ SablePage {
             asynchronous: true
             mipmap: true
         }
+        Hands {
+            width: Math.max(paper.width, paper.contentWidth)
+            height: Math.max(paper.height, paper.contentHeight)
+        }
     }
     ListView {
         id: list
@@ -441,86 +556,13 @@ SablePage {
             asynchronous: true
             Component.onCompleted: page.picture(index, block => source = block.image ? "file://" + block.image : "")
         }
-    }
-    // Pages turn at their edges too, by a swipe that goes on.
-    PointHandler {
-        property point from
-        property point to
-        property real y0
-        property bool low
-        property bool high
 
-        acceptedDevices: PointerDevice.TouchScreen
-        onPointChanged: if (active)
-            to = point.scenePosition
-        onActiveChanged: {
-            if (active) {
-                from = to = point.scenePosition;
-                low = paper.contentY >= paper.lowest - 2;
-                high = paper.contentY <= 2;
-                return;
-            }
-            if (page.strip || pinch.active || page.zoom > 1 && paper.contentWidth > paper.width)
-                return;
-            const x = to.x - from.x;
-            const y = to.y - from.y;
-            const far = 60 * page.u;
-            if (Math.abs(x) > far && Math.abs(x) > 2 * Math.abs(y))
-                page.side(x < 0 ? 1 : -1);
-            else if (y < -far && low)
-                page.go(page.chapter + 1);
-            else if (y > far && high)
-                page.go(page.chapter - 1, {
-                    end: true
-                });
+        Hands {
+            y: list.originY
+            z: 1
+            width: list.width
+            height: Math.max(list.height, list.contentHeight)
         }
-    }
-    PinchHandler {
-        id: pinch
-
-        property real before: 1
-
-        target: null
-        enabled: !page.strip
-        onActiveChanged: before = page.zoom
-        onActiveScaleChanged: if (active)
-            page.magnify(before * activeScale, paper.mapFromItem(null, centroid.scenePosition))
-    }
-    TapHandler {
-        onTapped: point => page.tapped(page.mapFromGlobal(point.globalPosition).x)
-        onDoubleTapped: point => {
-            if (!page.strip && page.zoom > 1)
-                page.magnify(1);
-        }
-        onLongPressed: page.openMenu()
-    }
-    WheelHandler {
-        property real far: 0
-
-        target: null
-        acceptedDevices: PointerDevice.AllDevices
-        blocking: false
-        enabled: !page.strip
-        onWheel: event => {
-            const by = -(event.pixelDelta.y || event.angleDelta.y / 2);
-            if (event.phase === Qt.ScrollBegin || !rest.running)
-                far = 0;
-            const edge = by > 0 ? paper.contentY >= paper.lowest - 2 : paper.contentY <= 2;
-            far = edge ? far + by : 0;
-            rest.restart();
-            if (Math.abs(far) < 60 * page.u)
-                return;
-            page.go(page.chapter + (far > 0 ? 1 : -1), far > 0 ? {} : {
-                end: true
-            });
-            // One page a swipe.
-            far = -Infinity;
-        }
-    }
-    Timer {
-        id: rest
-
-        interval: 300
     }
     Timer {
         id: later
