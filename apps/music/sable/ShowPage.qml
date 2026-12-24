@@ -120,14 +120,7 @@ SablePage {
                 key: "I",
                 act: () => notes(episode)
             }] : [];
-        menu.show(episode ? episode.title : name, items.concat([
-            {
-                icon: "speed",
-                name: qsTr("Speed: %1×").arg(podcasts.speed),
-                key: "S",
-                act: () => podcasts.stepSpeed(podcasts.speed >= 2 ? -5 : 1)
-            },
-            book ? null : {
+        menu.show(episode ? episode.title : name, items.concat(podcasts.menuItems(menu, feed), [book ? null : {
                 icon: "refresh",
                 name: qsTr("Look for new episodes"),
                 key: "R",
@@ -185,13 +178,16 @@ SablePage {
                 play(current || episodes[book ? upNext() : 0]);
             return true;
         case Qt.Key_Left:
-            podcasts.skip(-15);
+            podcasts.step(false);
             return true;
         case Qt.Key_Right:
-            podcasts.skip(30);
+            podcasts.step(true);
             return true;
         case Qt.Key_S:
-            podcasts.stepSpeed(event.modifiers & Qt.ShiftModifier ? -1 : 1);
+            podcasts.stepSpeed(feed, event.modifiers & Qt.ShiftModifier ? -1 : 1);
+            return true;
+        case Qt.Key_T:
+            podcasts.pickSleep(menu);
             return true;
         case Qt.Key_R:
             if (!book)
@@ -230,7 +226,7 @@ SablePage {
         width: parent.width
         u: page.u
         title: page.name
-        note: page.podcasts.busy ? qsTr("Looking…") : page.podcasts.speed !== 1 ? page.podcasts.speed + "×" : ""
+        note: page.podcasts.busy ? qsTr("Looking…") : page.podcasts.speedOf(page.feed) !== 1 ? page.podcasts.speedOf(page.feed) + "×" : ""
         icon: "menu"
         iconName: qsTr("Menu")
         onIconClicked: page.options(null)

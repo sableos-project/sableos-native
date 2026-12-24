@@ -72,6 +72,50 @@ Page {
         }
     ].filter(t => !t.needsTuner || !radio.loaded || radio.tuner)
 
+    // Which audiobooks are shown, and how they lie.
+    property string shelfOrder: "heard"
+    readonly property var shelfOrders: [
+        {
+            id: "heard",
+            icon: "history",
+            name: qsTr("Heard last")
+        },
+        {
+            id: "begun",
+            icon: "headphones",
+            name: qsTr("Begun")
+        },
+        {
+            id: "title",
+            icon: "sort",
+            name: qsTr("By title")
+        },
+        {
+            id: "author",
+            icon: "person",
+            name: qsTr("By author")
+        },
+        {
+            id: "finished",
+            icon: "check",
+            name: qsTr("Finished")
+        }
+    ]
+
+    function openShelfMenu() {
+        sideMenu.show(qsTr("Audiobooks"), shelfOrders.map(o => ({
+                    icon: o.id === shelfOrder ? "check" : o.icon,
+                    name: o.name,
+                    act: () => shelfOrder = o.id
+                })).concat(center.podcasts.track ? center.podcasts.menuItems(sideMenu, center.podcasts.track.podcast.feed) : [], [
+            {
+                icon: "equalizer",
+                name: qsTr("Sound"),
+                act: openSound
+            }
+        ]));
+    }
+
     objectName: "mediaPage"
     allowedOrientations: Orientation.All
     // The Dial button is the way back; the arrow would lie over the title.
@@ -119,7 +163,7 @@ Page {
         case "podcasts":
             return _wrap("show", query.trim().length > 1 ? _found : _shows());
         case "books":
-            return query.trim().length > 1 ? _wrap("show", _found) : _wrap("show", center.podcasts.books).concat(center.podcasts.loaded ? _wrap("add", [
+            return query.trim().length > 1 ? _wrap("show", _found) : _wrap("show", Media.shelf(center.podcasts.books, shelfOrder)).concat(center.podcasts.loaded && shelfOrder !== "finished" ? _wrap("add", [
                 {
                     name: qsTr("Add from another folder")
                 }
@@ -293,7 +337,7 @@ Page {
             {
                 id: "previous",
                 icon: "previous",
-                name: skips ? qsTr("Back 15") : qsTr("Previous"),
+                name: skips ? center.podcasts.backName : qsTr("Previous"),
                 off: idle
             },
             {
@@ -306,7 +350,7 @@ Page {
             {
                 id: "next",
                 icon: "next",
-                name: skips ? qsTr("On 30") : qsTr("Next"),
+                name: skips ? center.podcasts.onwardName : qsTr("Next"),
                 off: idle
             }
         ];
@@ -381,9 +425,9 @@ Page {
         case "books":
             return list.concat([search,
                 {
-                    id: "songs",
-                    icon: "song",
-                    name: qsTr("Songs")
+                    id: "shelf",
+                    icon: "playlist",
+                    name: shelfOrders.find(o => o.id === shelfOrder).name
                 }
             ]);
         case "recordings":
@@ -445,6 +489,8 @@ Page {
             return center.podcasts.refresh(true);
         case "record":
             return center.toggleRecording();
+        case "shelf":
+            return openShelfMenu();
         }
         show(id);
     }
@@ -487,7 +533,10 @@ Page {
             act("toggle");
             return true;
         case Qt.Key_Menu:
-            openSound();
+            if (tab === "books")
+                openShelfMenu();
+            else
+                openSound();
             return true;
         }
         if (searchable) {
@@ -558,7 +607,7 @@ Page {
         case "podcasts":
             return qsTr("Type to find a show · Enter open · Space pause");
         case "books":
-            return qsTr("Type to find a book · Enter open · Space pause");
+            return qsTr("Type to find a book · Enter open · Space pause · Menu order, sleep");
         case "lists":
             return qsTr("Enter open · N new list · F star · D delete");
         case "starred":
@@ -884,6 +933,8 @@ Page {
                     if (!page.music.loaded || page.music.scanning)
                         return [qsTr("Looking for music…"), ""];
                     return [qsTr("No music yet"), qsTr("Copy MP3, FLAC or other audio files into the Music folder. They show up here by themselves.")];
+                case "books":
+                    return [page.shelfOrder === "finished" ? qsTr("Nothing finished yet") : qsTr("Nothing begun"), ""];
                 case "lists":
                     return [qsTr("No lists yet"), qsTr("Press N, or New list below.")];
                 case "starred":
@@ -976,5 +1027,11 @@ Page {
         u: page.u
         actions: page.actions
         onPicked: id => page.act(id)
+    }
+    SideMenu {
+        id: sideMenu
+
+        objectName: "sideMenu"
+        u: page.u
     }
 }

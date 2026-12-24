@@ -359,6 +359,12 @@ TestCase {
         app.center.podcasts.speedStore = createTemporaryObject(storeStub, suite, {
             value: "1"
         });
+        app.center.podcasts.bookSpeeds = createTemporaryObject(storeStub, suite, {
+            value: "{}"
+        });
+        app.center.podcasts.skipStore = createTemporaryObject(storeStub, suite, {
+            value: "15,30"
+        });
         return service;
     }
 
@@ -393,13 +399,25 @@ TestCase {
         keyClick(Qt.Key_Right);
         compare(app.player.position, 730000);
         keyClick(Qt.Key_S);
-        tryVerify(() => Math.abs(app.player.media.playbackRate - 1.2) < 0.01);
+        tryVerify(() => Math.abs(app.player.media.playbackRate - 1.1) < 0.01);
         keyClick(Qt.Key_Space);
         verify(service.calls.some(c => c === '"Keep" "https://pod.example/f" "e1" 730 2720 false'));
         keyClick(Qt.Key_M);
         verify(show.menu.open);
         shot("episode-menu");
         keyClick(Qt.Key_M);
+        // How far a step goes is the owner's choice.
+        app.center.podcasts.skipStore.value = "10,60";
+        const at = app.player.position;
+        keyClick(Qt.Key_Right);
+        compare(app.player.position, at + 60000);
+        keyClick(Qt.Key_Left);
+        compare(app.player.position, at + 50000);
+        compare(app.center.podcasts.onwardName, "On 60");
+        keyClick(Qt.Key_T);
+        verify(show.menu.open);
+        shot("sleep-timer");
+        keyClick(Qt.Key_Escape);
         keyClick(Qt.Key_I);
         current("notesPage");
         shot("notes");
@@ -462,6 +480,15 @@ TestCase {
         verify(!service.calls.some(c => c.startsWith('"DropFile"')));
         keyClick(Qt.Key_Return);
         compare(app.center.now.title, "Chapter 2");
+        // Its speed is its own; podcasts keep theirs.
+        const player = app.center.podcasts;
+        player.stepSpeed(feed, 1);
+        compare(player.speedOf(feed), 1.1);
+        compare(player.speedOf("https://pod.example/f"), 1);
+        tryVerify(() => Math.abs(app.player.media.playbackRate - 1.1) < 0.01);
+        for (let i = 0; i < 20; i++)
+            player.stepSpeed(feed, 1);
+        compare(player.speed, 3);
         app.player.shuffle = true;
         app.player.repeatMode = "one";
         app.player.media.mediaStatus = MediaPlayer.EndOfMedia;
@@ -470,12 +497,55 @@ TestCase {
         app.player.media.mediaStatus = MediaPlayer.EndOfMedia;
         compare(app.center.now.title, "Chapter 3");
         verify(!app.player.playing);
+        // It stops at the chapter's end, or after some minutes.
+        player.chapter(-1);
+        player.sleepAtEnd = true;
+        app.player.media.mediaStatus = MediaPlayer.LoadedMedia;
+        app.player.media.mediaStatus = MediaPlayer.EndOfMedia;
+        compare(app.center.now.title, "Chapter 2");
+        verify(!player.sleepAtEnd);
+        player.chapter(1);
+        verify(app.player.playing);
+        player.sleep(10);
+        compare(player.sleepLeft, 10);
+        player.sleepAt = Date.now();
+        tryVerify(() => !app.player.playing);
+        compare(player.sleepAt, 0);
         app.pageStack.pop();
         current("mediaPage");
         for (const c of "whale")
             keyClick(c);
         tryVerify(() => page.rows.length === 2);
         compare(page.rows.map(r => !!r.item.follow), [false, true]);
+    }
+
+    function test_audiobooksInOrder() {
+        const book = (name, author, used, part) => ({
+                    name: name,
+                    author: author,
+                    used: used,
+                    part: part,
+                    new: part === 1 ? 0 : 2,
+                    all: 2
+                });
+        const books = [book("B", "Z", 5, 0.2), book("D", "", 0, 0), book("A", "Y", 9, 1), book("C", "X", 7, 0.5)];
+        const names = order => Media.shelf(books, order).map(b => b.name).join("");
+        compare(names("heard"), "CBDA");
+        compare(names("begun"), "CB");
+        compare(names("title"), "ABCD");
+        compare(names("author"), "CABD");
+        compare(names("finished"), "A");
+        podcasts();
+        app.openRoute("/books");
+        keyClick(Qt.Key_Menu);
+        const menu = findChild(page, "sideMenu");
+        verify(menu.open);
+        shot("audiobooks-menu");
+        for (let i = 0; i < 4; i++)
+            keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(page.shelfOrder, "finished");
+        compare(page.rows.length, 0);
     }
 
     function test_audiobooksFromAnotherFolder() {

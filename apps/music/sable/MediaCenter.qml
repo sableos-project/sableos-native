@@ -187,7 +187,7 @@ Item {
         else if (source === "radio")
             forward ? radio.next() : radio.previous();
         else if (track && track.podcast)
-            podcasts.skip(forward ? 30 : -15);
+            podcasts.step(forward);
         else
             forward ? music.player.next() : music.player.previous();
     }

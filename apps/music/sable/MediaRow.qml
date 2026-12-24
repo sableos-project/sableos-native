@@ -71,7 +71,7 @@ M.ListItem {
             return Media.duration(item.track.duration);
         case "show":
             if (item.book && !item.follow)
-                return item.new === 0 ? qsTr("Heard") : item.new === item.all ? "" : qsTr("%1 of %2").arg(item.all - item.new).arg(item.all);
+                return item.new === 0 ? qsTr("Heard") : item.part > 0 ? Math.max(1, Math.round(item.part * 100)) + "%" : "";
             return item.follow ? item.book ? qsTr("Add") : qsTr("Follow") : item.new > 0 ? qsTr("%1 new").arg(item.new) : "";
         case "album":
         case "artist":
