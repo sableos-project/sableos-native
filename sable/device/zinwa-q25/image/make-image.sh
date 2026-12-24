@@ -80,6 +80,31 @@ while read -r link; do
 	echo "   ${link#.} -> $target"
 done <"$tmp/links"
 
+# debugfs leaves a folder's time as it was, and fontconfig then takes its old
+# list for the folder's: every font added would be missing. All font folders get
+# one time, and the list is made anew.
+fonts=/usr/share/fonts
+mkdir -p "$tmp/fonts/usr/share" "$tmp/fonts/etc/fonts" "$tmp/fonts/var/cache/fontconfig"
+debugfs -R "rdump $fonts $tmp/fonts/usr/share" "$root" >/dev/null 2>&1
+now=$(date -u +%Y%m%d%H%M%S)
+(cd "$tmp/fonts" && find ".$fonts" -type d) >"$tmp/folders"
+while read -r dir; do
+	printf 'set_inode_field %s mtime %s\nset_inode_field %s mtime_extra 0\n' "${dir#.}" "$now" "${dir#.}"
+	touch -d "$(echo "$now" | sed 's/\(....\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1-\2-\3 \4:\5:\6 UTC/')" "$tmp/fonts/${dir#./}"
+done <"$tmp/folders" >"$tmp/times"
+debugfs -w -f "$tmp/times" "$root" >/dev/null 2>&1
+cat >"$tmp/fonts/etc/fonts/fonts.conf" <<-EOF
+	<?xml version="1.0"?>
+	<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+	<fontconfig><dir>$fonts</dir><cachedir>/var/cache/fontconfig</cachedir></fontconfig>
+EOF
+fc-cache -s -f --sysroot "$tmp/fonts"
+for list in "$tmp/fonts/var/cache/fontconfig"/*le64*; do
+	grep -qa NotoSansGujarati-Regular "$list" && listed=yes
+	put "$list" "/var/cache/fontconfig/${list##*/}" 644
+done
+[ "${listed:-}" = yes ] || die "the fonts of India are not in the list of fonts"
+
 # The screen's DPI, for the shell and native apps.
 for file in q25-shell-session.gpu q25-shell-session.software; do
 	get "/usr/libexec/marathon/$file"

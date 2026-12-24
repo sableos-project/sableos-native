@@ -116,7 +116,8 @@ build() {
                 # Mail'"'"'s Outlook sign-in; public, as in any app for a phone.
                 MARATHON_DEFAULT_MICROSOFT_CLIENT_ID=$(cat /sable/sable/device/zinwa-q25/microsoft-client-id 2>/dev/null || true)
                 export MARATHON_DEFAULT_MICROSOFT_CLIENT_ID
-                cmake --build /work/build --target marathon-app-runner marathon-radiod_cargo marathon-maild_cargo
+                cmake --build /work/build --target marathon-app-runner marathonsilicaplugin \
+                    marathon-radiod_cargo marathon-maild_cargo
                 cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
                     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \
@@ -129,6 +130,8 @@ build() {
                 for app in $apps; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
+                # The apps'"'"' controls: they pass the trackpad'"'"'s steps on.
+                DESTDIR=/work/system cmake --install /work/build/marathon-silica >/dev/null
                 # The browser: its plugin has the pages compiled in, so it is
                 # built whenever they change. The engine stays the image'"'"'s.
                 (cd /src && CARGO_TARGET_DIR=/work/build-pacific QMAKE=/usr/lib/qt6/bin/qmake \
