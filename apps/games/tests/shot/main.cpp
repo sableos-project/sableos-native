@@ -50,8 +50,8 @@ int main(int argc, char **argv) {
             for (qreal left = step.mid(1).toDouble(); left > 0; left -= 1 / 60.0)
                 sg_tick(game, 1 / 60.0f);
         } else {
-            const bool hold    = step.startsWith(QLatin1Char('+')),
-                       lift    = step.startsWith(QLatin1Char('-'));
+            const bool    hold = step.startsWith(QLatin1Char('+')),
+                          lift = step.startsWith(QLatin1Char('-'));
             const QString name = hold || lift ? step.mid(1) : step;
             const int     code = keys.value(name, name.at(0).toUpper().unicode());
             if (!lift)
