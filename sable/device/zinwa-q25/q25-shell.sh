@@ -20,6 +20,10 @@
 #                                   dim the screen with the PWM, for deeper
 #                                   blacks. "try" restarts the phone with it
 #                                   for one start; "keep" makes it stay
+#   q25-shell.sh android-auto on|off
+#                                   put Google's Android Auto stub, which it
+#                                   downloads, into the images made from now
+#                                   on (off unless asked for)
 #
 # <phone> is its address, such as 192.168.1.20, with Remote connection on.
 # ssh and sudo ask for the phone's password; it is not stored.
@@ -241,6 +245,7 @@ make_image() {
         mv "$images/$base.part" "$images/$base"
     fi
     build release
+    [ ! -e "$work/android-auto" ] || sh "$here/image/android-auto/add.sh" "$work/system" "$work/downloads"
 
     # Newer than Marathon's, and than the images made today.
     while version=$(date +%y%m%d)$(printf %02d "$n") &&
@@ -294,10 +299,29 @@ backlight() {
     esac
 }
 
+android_auto() {
+    case $1 in
+    on)
+        mkdir -p "$work"
+        touch "$work/android-auto"
+        echo "Images made from now on have Google's Android Auto stub."
+        ;;
+    off)
+        rm -f "$work/android-auto"
+        echo "Images made from now on have nothing of Google's Android Auto."
+        ;;
+    *) usage; exit 2 ;;
+    esac
+}
+
 case "${1:-}" in
 build) build dev-fast ;;
 image) make_image ;;
 check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;;
+android-auto)
+    [ $# -eq 2 ] || { usage; exit 2; }
+    android_auto "$2"
+    ;;
 backlight)
     [ $# -eq 3 ] || { usage; exit 2; }
     backlight "$2" "$3"
