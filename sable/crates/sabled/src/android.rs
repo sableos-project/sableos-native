@@ -49,7 +49,7 @@ struct Wanted {
     asleep: BTreeSet<String>,
 }
 
-fn is_package(name: &str) -> bool {
+pub fn is_package(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name
             .chars()
@@ -164,7 +164,7 @@ fn output(program: &str, args: &[&str]) -> Result<String, Fault> {
     Err(format!("{program}: {}, {}", done.status, said.trim()).into())
 }
 
-fn in_android(words: &[&str]) -> Result<String, Fault> {
+pub fn run(words: &[&str]) -> Result<String, Fault> {
     let mut args = vec!["20", "lxc-attach", "-P", "/var/lib/deckard/lxc"];
     args.extend(["-n", "deckard", "--clear-env", "--"]);
     args.extend(words);
@@ -172,7 +172,7 @@ fn in_android(words: &[&str]) -> Result<String, Fault> {
 }
 
 /// Android's first process, while it runs.
-fn android() -> Option<u32> {
+pub fn pid() -> Option<u32> {
     let args = ["-P", "/var/lib/deckard/lxc", "-n", "deckard", "-pH"];
     output("lxc-info", &args).ok()?.trim().parse().ok()
 }
@@ -221,7 +221,7 @@ pub fn guard() -> Result<(), Fault> {
     let mut offline = None;
     loop {
         let wanted = wanted(Path::new(RULES))?;
-        let Some(pid) = android() else {
+        let Some(pid) = pid() else {
             if !just_started() {
                 return Ok(());
             }
@@ -237,7 +237,7 @@ pub fn guard() -> Result<(), Fault> {
                 Err(e) => return Err(e),
             }
         }
-        let up = in_android(&["/system/bin/getprop", "sys.boot_completed"])
+        let up = run(&["/system/bin/getprop", "sys.boot_completed"])
             .is_ok_and(|said| said.trim() == "1");
         if offline.is_none() || !up {
             if !just_started() {
@@ -253,7 +253,7 @@ pub fn guard() -> Result<(), Fault> {
         for words in commands(&wanted, &applied) {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             // One app that is gone must not keep the rest from their rules.
-            if let Err(e) = in_android(&words) {
+            if let Err(e) = run(&words) {
                 marathon_rt::log::warn("android", format_args!("{}: {e}", words.join(" ")));
             }
         }

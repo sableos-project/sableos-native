@@ -1389,6 +1389,7 @@ dependencies = [
  "marathon-rt",
  "mdns-sd",
  "rars",
+ "ring",
  "roxmltree",
  "serde",
  "serde_json",

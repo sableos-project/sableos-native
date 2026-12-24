@@ -314,6 +314,11 @@ pauses the apps you choose until you turn it off. Student mode pauses every app
 you have not allowed, on its days and between its times. A paused app does not
 open, and its notifications wait silently in the Hub.
 
+For an Android app, **App security** in its menu shows where the app came from and who
+signed it, what it may use, what it leaves open to other apps, which known trackers
+are in it, and what an update changed since you first looked. It only shows; the
+rules are in the same menu.
+
 ### Spaces
 
 <p>

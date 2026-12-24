@@ -38,6 +38,7 @@ service Work "Work space"
 service Contacts "contact files"
 service Sound "sound outputs and equalizer"
 service Podcasts "podcasts"
+service Apps "what Android apps can do"
 
 cat >"$units/sable-arm.service" <<-EOF
 	[Unit]
@@ -119,4 +120,24 @@ cat >"$system/sable-android.service" <<-EOF
 	StateDirectory=sable
 	TimeoutStartSec=5min
 EOF
-ln -sf ../sable-android.path "$system/multi-user.target.wants/sable-android.path"
+cat >"$system/sable-android-app.path" <<-EOF
+	[Unit]
+	Description=SableOS questions about an Android app
+
+	[Path]
+	PathChanged=/run/user/1000/sable-android-app
+EOF
+cat >"$system/sable-android-app.service" <<-EOF
+	[Unit]
+	Description=SableOS look at an Android app
+	StartLimitIntervalSec=0
+
+	[Service]
+	Type=oneshot
+	ExecStart=/usr/bin/sabled android-app
+	StateDirectory=sable
+	TimeoutStartSec=1min
+EOF
+for path in sable-android.path sable-android-app.path; do
+	ln -sf "../$path" "$system/multi-user.target.wants/$path"
+done

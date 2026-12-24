@@ -71,7 +71,14 @@ SablePage {
                 name: a.frozen ? qsTr("Bring back") : qsTr("Put away"),
                 act: () => app.set(a, "frozen", !a.frozen)
             },
-            modesItem, lockItem];
+            a.id.startsWith("deckard.") ? {
+                icon: "document",
+                name: qsTr("App security"),
+                act: () => pageStack.push(Qt.resolvedUrl("SecurityPage.qml"), {
+                        app: app,
+                        entry: a
+                    })
+            } : null, modesItem, lockItem];
     }
     readonly property var modesItem: ({
             icon: "pause",

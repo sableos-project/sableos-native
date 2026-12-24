@@ -39,6 +39,10 @@ ApplicationWindow {
         path: "/org/marathonos/Shell/Vault"
         iface: "org.marathonos.Shell.Vault1"
     }
+    // Looks into Android apps (sable/crates/sabled/src/inspect.rs).
+    property var inspector: Service {
+        name: "Apps"
+    }
 
     function refresh() {
         service.ask("State", "", [], json => {
