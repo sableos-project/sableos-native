@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use super::style::{self, Sheet, Style};
+
 /// How a block is set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -25,7 +27,9 @@ pub enum Kind {
 #[serde(default)]
 pub struct Block {
     pub kind: Kind,
-    /// `StyledText`: escaped, with only b, i, sub, sup and br tags.
+    /// Escaped, with only the tags b, i, u, s, sub, sup, br, a, whose
+    /// address is what [`chapter`] was given for it, and span, for small
+    /// capitals.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// A picture's address in the book; its file once taken out.
@@ -38,6 +42,12 @@ pub struct Block {
     /// What the contents and notes point at.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<String>,
+    /// How the book itself sets it: "left", "right", "center", "justify", or
+    /// "" where it does not say; and its first line's indent, in em.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub align: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent: Option<f32>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
@@ -232,12 +242,54 @@ fn attributes(mut rest: &str) -> Vec<(String, String)> {
     }
 }
 
+/// A tag that is open, and what its style opened with it.
+struct Frame {
+    name: String,
+    opened: Vec<&'static str>,
+    align: Option<&'static str>,
+    indent: Option<f32>,
+}
+
+const SMALL_CAPS: &str = "span style=\"font-variant:small-caps\"";
+
+/// Tags whose style is looked up; the others hold no text of their own.
+fn has_style(name: &str) -> bool {
+    matches!(
+        name,
+        "body"
+            | "section"
+            | "article"
+            | "div"
+            | "p"
+            | "span"
+            | "center"
+            | "blockquote"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+/// Of `<b>` or `<a href="…">`, the word after the <.
+fn tag_name(tag: &str) -> &str {
+    tag.split(' ').next().unwrap_or_default()
+}
+
+type Lead<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
 #[derive(Default)]
-struct Reader {
+struct Reader<'a> {
+    sheet: Option<&'a Sheet>,
+    /// Where a link leads, as the Reader is to have it, or `None`.
+    link: Option<&'a Lead<'a>>,
     blocks: Vec<Block>,
     now: Block,
-    /// Inline tags open: b, i, sub, sup.
-    open: Vec<&'static str>,
+    frames: Vec<Frame>,
+    /// Inline tags open, as they were opened.
+    open: Vec<String>,
     quotes: usize,
     code: usize,
     /// Each open list's number so far; 0 for one without numbers.
@@ -245,7 +297,7 @@ struct Reader {
     space: bool,
 }
 
-impl Reader {
+impl Reader<'_> {
     fn kind(&self) -> Kind {
         if self.code > 0 {
             Kind::Code
@@ -256,13 +308,24 @@ impl Reader {
         }
     }
 
+    fn align(&self) -> String {
+        let said = self.frames.iter().rev().find_map(|f| f.align);
+        said.unwrap_or_default().to_owned()
+    }
+
+    fn indent(&self) -> Option<f32> {
+        self.frames.iter().rev().find_map(|f| f.indent)
+    }
+
     /// Ends the block being read; the next is a `kind`.
     fn start(&mut self, kind: Kind) {
         for tag in self.open.iter().rev() {
-            write!(self.now.text, "</{tag}>").ok();
+            write!(self.now.text, "</{}>", tag_name(tag)).ok();
         }
         let kept = Block {
             kind,
+            align: self.align(),
+            indent: self.indent(),
             ..Block::default()
         };
         let mut done = std::mem::replace(&mut self.now, kept);
@@ -331,13 +394,14 @@ impl Reader {
             || plain(&self.now.text).is_empty()
     }
 
-    fn inline(&mut self, tag: &'static str, closing: bool) {
+    /// Opens `tag`, with what it says, or closes the last of its name.
+    fn inline(&mut self, tag: &str, closing: bool) {
         if closing {
             // Tags that cross are closed and opened again.
-            if let Some(at) = self.open.iter().rposition(|t| *t == tag) {
+            if let Some(at) = self.open.iter().rposition(|t| tag_name(t) == tag) {
                 let above = self.open.split_off(at + 1);
                 for t in above.iter().rev() {
-                    write!(self.now.text, "</{t}>").ok();
+                    write!(self.now.text, "</{}>", tag_name(t)).ok();
                 }
                 write!(self.now.text, "</{tag}>").ok();
                 self.open.pop();
@@ -352,17 +416,98 @@ impl Reader {
                 self.space = false;
             }
             write!(self.now.text, "<{tag}>").ok();
-            self.open.push(tag);
+            self.open.push(tag.to_owned());
         }
     }
 
-    fn tag(&mut self, name: &str, closing: bool, attrs: &[(String, String)]) {
+    /// Closes what the style of the innermost open `name` opened.
+    fn leave(&mut self, name: &str) {
+        let Some(at) = self.frames.iter().rposition(|f| f.name == name) else {
+            return;
+        };
+        for frame in self.frames.split_off(at).into_iter().rev() {
+            for tag in frame.opened.into_iter().rev() {
+                self.inline(tag, true);
+            }
+        }
+    }
+
+    fn enter(&mut self, name: &str, attr: &dyn Fn(&str) -> Option<String>) {
+        let mut style = self.sheet.map_or_else(Style::default, |s| {
+            s.of(name, &attr("class").unwrap_or_default())
+        });
+        if name == "center" {
+            style.align = Some("center");
+        }
+        if let Some(align) = attr("align") {
+            style.align = style::aligned(&align.to_ascii_lowercase()).or(style.align);
+        }
+        let own = attr("style").map_or_else(Style::default, |s| style::declared(&s));
+        let mut frame = Frame {
+            name: name.to_owned(),
+            opened: Vec::new(),
+            align: own.align.or(style.align),
+            indent: own.indent.or(style.indent),
+        };
+        let heading = name.starts_with('h');
+        for (on, tag, open) in [
+            (own.bold.or(style.bold), "b", "b"),
+            (own.italic.or(style.italic), "i", "i"),
+            (own.small_caps.or(style.small_caps), "span", SMALL_CAPS),
+        ] {
+            // Headings are bold as it is.
+            if on == Some(true) && !(heading && tag == "b") {
+                self.inline(open, false);
+                frame.opened.push(tag);
+            }
+        }
+        self.frames.push(frame);
+        if plain(&self.now.text).is_empty() {
+            (self.now.align, self.now.indent) = (self.align(), self.indent());
+        }
+    }
+
+    fn link(&mut self, attr: &dyn Fn(&str) -> Option<String>) {
+        let to = attr("href").and_then(|href| self.link.and_then(|link| link(&href)));
+        let Some(to) = to else { return };
+        let note = attr("epub:type").is_some_and(|t| t.contains("noteref"))
+            || attr("role").is_some_and(|r| r == "doc-noteref");
+        let to = to.replace(['"', '<', '>'], "");
+        self.inline(
+            &format!("a href=\"{}{to}\"", if note { "note:" } else { "" }),
+            false,
+        );
+    }
+
+    fn tag(&mut self, name: &str, closing: bool, alone: bool, attrs: &[(String, String)]) {
+        let attr = |n: &str| attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+        // A paragraph ends where the next begins, whether it says so or not.
+        let next = name == "p" && self.frames.last().is_some_and(|f| f.name == "p");
+        if closing || next {
+            self.leave(name);
+        }
+        self.set(name, closing, attrs);
+        if !closing && !alone && has_style(name) {
+            self.enter(name, &|n| attr(n).map(str::to_owned));
+        }
+    }
+
+    fn set(&mut self, name: &str, closing: bool, attrs: &[(String, String)]) {
         let attr = |n: &str| attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
         match name {
             "b" | "strong" => self.inline("b", closing),
             "i" | "em" | "cite" | "dfn" | "var" => self.inline("i", closing),
             "sub" => self.inline("sub", closing),
             "sup" => self.inline("sup", closing),
+            "u" | "ins" => self.inline("u", closing),
+            "s" | "strike" | "del" => self.inline("s", closing),
+            "a" => {
+                // One link does not stand in another.
+                self.inline("a", true);
+                if !closing {
+                    self.link(&|n| attr(n).map(str::to_owned));
+                }
+            }
             "br" => {
                 if !self.empty() {
                     self.now.text.push_str("<br>");
@@ -454,9 +599,49 @@ impl Reader {
     }
 }
 
-/// The blocks of a chapter.
+/// The blocks of a page, without its links.
 pub fn blocks(html: &str) -> Vec<Block> {
-    let mut reader = Reader::default();
+    read(html, Reader::default())
+}
+
+/// The blocks of a chapter, by the book's style sheets; `link` says what
+/// becomes of an address.
+pub fn chapter(html: &str, sheet: &Sheet, link: &dyn Fn(&str) -> Option<String>) -> Vec<Block> {
+    let reader = Reader {
+        sheet: Some(sheet),
+        link: Some(link),
+        ..Reader::default()
+    };
+    read(html, reader)
+}
+
+/// The style sheets a chapter names, and those written into it.
+pub fn sheets(html: &str) -> (Vec<String>, String) {
+    let lower = html.to_ascii_lowercase();
+    let head = lower.find("<body").unwrap_or(html.len());
+    let (mut named, mut own) = (Vec::new(), String::new());
+    let mut at = 0;
+    while let Some(open) = lower[at..head].find('<') {
+        at += open;
+        let end = at + tag_end(&html[at..]);
+        if lower[at..].starts_with("<link") {
+            let attrs = attributes(&html[(at + 5).min(end)..end]);
+            let of = |n: &str| attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v);
+            if of("rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet")) {
+                named.extend(of("href").cloned());
+            }
+        } else if lower[at..].starts_with("<style") {
+            let close = lower[end..].find("</style").map_or(head, |c| end + c);
+            own += html.get(end + 1..close).unwrap_or_default();
+        }
+        at = end.max(at + 1).min(head);
+    }
+    (named, own)
+}
+
+fn read(html: &str, mut reader: Reader<'_>) -> Vec<Block> {
+    // The tag of a part that is not for books, and how many of it are open.
+    let mut skipped: Option<(String, usize)> = None;
     // What stands before the body is not the book's text.
     let lower = html.to_ascii_lowercase();
     let mut at = lower.find("<body").unwrap_or(0);
@@ -511,7 +696,26 @@ pub fn blocks(html: &str) -> Vec<Block> {
             continue;
         }
         let attributes = attributes(&inner[name_end..]);
-        reader.tag(name, closing, &attributes);
+        let empty = rest[..end].ends_with('/') || VOID.contains(&name);
+        if let Some((tag, open)) = &mut skipped {
+            if tag == name && !empty {
+                *open = if closing { *open - 1 } else { *open + 1 };
+            }
+            if *open == 0 {
+                skipped = None;
+            }
+            // Up to the next tag.
+            at += html[at..]
+                .find('<')
+                .map_or(0, |to| if skipped.is_some() { to } else { 0 });
+            continue;
+        }
+        if !closing && !empty && not_for_books(&attributes) {
+            skipped = Some((name.to_owned(), 1));
+            at += html[at..].find('<').unwrap_or(0);
+            continue;
+        }
+        reader.tag(name, closing, rest[..end].ends_with('/'), &attributes);
         // Where the printed book's pages turned.
         let page_number = attributes
             .iter()
@@ -522,6 +726,20 @@ pub fn blocks(html: &str) -> Vec<Block> {
     }
     reader.start(Kind::Text);
     reader.blocks
+}
+
+const VOID: [&str; 12] = [
+    "br", "img", "hr", "input", "link", "meta", "wbr", "area", "base", "col", "embed", "source",
+];
+
+/// What Wikisource marks so in its pages: the way to other pages, and such.
+fn not_for_books(attributes: &[(String, String)]) -> bool {
+    let class = attributes.iter().find(|(k, _)| k == "class");
+    class.is_some_and(|(_, names)| {
+        names
+            .split_whitespace()
+            .any(|n| matches!(n, "ws-noexport" | "navbox" | "mw-editsection"))
+    })
 }
 
 /// Where the tag `rest` starts with ends: a > outside its quotes.
@@ -612,6 +830,46 @@ mod tests {
         ] {
             blocks(junk);
         }
+    }
+
+    #[test]
+    fn a_book_sets_its_own_paragraphs() {
+        let html = "<head><LINK rel='stylesheet' href='a.css'/><style>.i{font-style:italic}</style></head>\
+            <body><p class='c'>One<p>Two <span class='i'>three</span> four</p><div style='text-align:right'><p>Five</p></div>\
+            <p class='i'>Six<br/>seven</p><p>Eight</p></body>";
+        let (named, own) = super::sheets(html);
+        assert_eq!(named, ["a.css"]);
+        let mut sheet = super::Sheet::default();
+        sheet.read("p { text-indent: 2em } .c { text-align: center; text-indent: 0 }");
+        sheet.read(&own);
+        let set: Vec<_> = super::chapter(html, &sheet, &|_| None)
+            .into_iter()
+            .map(|b| (b.text, b.align, b.indent))
+            .collect();
+        let of =
+            |text: &str, align: &str, indent| (text.to_owned(), align.to_owned(), Some(indent));
+        assert_eq!(
+            set,
+            [
+                of("One", "center", 0.0),
+                of("Two <i>three</i> four", "", 2.0),
+                of("Five", "right", 2.0),
+                of("<i>Six<br>seven</i>", "", 2.0),
+                of("Eight", "", 2.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn links_lead_where_the_reader_goes() {
+        let html = "<p>See <a href='two.x'>there</a><a epub:type='noteref' href='#n'>1</a>, <a href='no'>not</a> <a id='x'>here</a>.</p>";
+        let link = |to: &str| (to != "no").then(|| format!("to:{to}"));
+        let blocks = super::chapter(html, &super::Sheet::default(), &link);
+        assert_eq!(
+            blocks[0].text,
+            "See <a href=\"to:two.x\">there</a><a href=\"note:to:#n\">1</a>, not here."
+        );
+        assert_eq!(plain(&blocks[0].text), "See there1, not here.");
     }
 
     #[test]

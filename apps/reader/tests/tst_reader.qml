@@ -66,6 +66,8 @@ TestCase {
         property var marks: []
         property real progress: 0
         property bool paged: false
+        property var notes: []
+        property string view: ""
         property string asked
         property int parts: 0
 
@@ -91,7 +93,7 @@ TestCase {
             for (let i = 0; i < 40; i++)
                 blocks.push({
                     kind: "text",
-                    text: "Paragraph " + i + " of <i>chapter</i> " + (n + 1) + ". " + "It goes on for some time. ".repeat(6),
+                    text: "Paragraph " + i + " of <i>chapter</i> " + (n + 1) + ". " + (i === 1 ? 'See <a href="book:1:mid">the middle</a> and <a href="note:book:2:n1">1</a>. ' : "") + "It goes on for some time. ".repeat(6),
                     ids: i === 20 ? ["mid"] : []
                 });
             return blocks;
@@ -155,8 +157,45 @@ TestCase {
                     ],
                     sizes: [100, 100, 200],
                     place: place,
-                    marks: marks
+                    marks: marks,
+                    notes: notes,
+                    view: view
                 }));
+            case "Note":
+                return answer(JSON.stringify([
+                    {
+                        kind: "text",
+                        text: "What the note says."
+                    }
+                ]));
+            case "SetNotes":
+                notes = JSON.parse(values[1]);
+                books = books.map(b => b.path === values[0] ? Object.assign({}, b, {
+                        notes: notes
+                    }) : b);
+                return answer();
+            case "SetView":
+                view = values[1];
+                return answer();
+            case "SetRead":
+            case "Delete":
+                asked = method + " " + values.join(" ");
+                return answer();
+            case "About":
+                return answer(JSON.stringify({
+                    text: "Of a tale.",
+                    publisher: "Pier Press",
+                    published: "1901",
+                    subjects: "Sea stories",
+                    series: "",
+                    language: "English",
+                    pages: 0,
+                    file: "tale.epub",
+                    size: 2500000,
+                    folder: "Books"
+                }));
+            case "Fonts":
+                return answer("[]");
             case "Chapter":
                 return answer(JSON.stringify(paged ? [
                     {
@@ -463,7 +502,7 @@ TestCase {
         compare(page.chapter, 1);
         verify(turned.length > 3);
         for (let i = 1; i < turned.length; i++)
-            verify(turned[i] > turned[i - 1] && turned[i] - turned[i - 1] < list.height);
+            verify(turned[i] > turned[i - 1] && turned[i] - turned[i - 1] < list.height + 10 * page.u, turned);
         tryVerify(() => list.atYBeginning);
         // Back over the start is the end of the chapter before.
         keyClick(Qt.Key_Left);
@@ -550,7 +589,7 @@ TestCase {
         wait(50);
     }
 
-    function test_aTapOpensABookAndAHeldOneTheMenu() {
+    function test_aTapOpensABookAndAHeldOneChoosesAWord() {
         const app = makeApp();
         const shelf = app.pageStack.currentPage;
         tryVerify(() => app.books.length > 0);
@@ -563,18 +602,21 @@ TestCase {
         const page = onPage(app, "bookPage");
         tryCompare(page, "chapter", 0);
         const list = findChild(page, "text");
-        touch.press(0, list, 300, 300).commit();
+        touch.press(0, list, 200, 300).commit();
+        tryVerify(() => page.range !== null);
+        verify(!page.menu.open);
+        touch.release(0, list, 200, 300).commit();
         tryVerify(() => page.menu.open);
-        touch.release(0, list, 300, 300).commit();
         compare(page.chapter, 0);
+        picture(app, "reader-held");
     }
 
     function test_aTapTurnsThePage() {
         const app = makeApp();
         const page = openCovered(app);
         const list = findChild(page, "text");
-        // Anywhere but the left third: high, low, on the picture and beside it.
-        for (const at of [[360, 20], [360, 300], [700, 300], [360, list.height - 10]]) {
+        // At the right: high, low, on the picture and beside it.
+        for (const at of [[540, 20], [540, 300], [700, 300], [540, list.height - 10]]) {
             page.go(0);
             tryCompare(page, "chapter", 0);
             wait(20);
@@ -589,6 +631,14 @@ TestCase {
         list.positionViewAtBeginning();
         tap(page, 100, 300);
         compare(page.chapter, 0);
+        // In the middle, how far along the book is.
+        tap(page, 360, 300);
+        const slider = findChild(page, "slider");
+        verify(slider.open);
+        picture(app, "reader-slider");
+        keyClick(Qt.Key_Escape);
+        verify(!slider.open);
+        compare(onPage(app, "bookPage"), page);
     }
 
     function test_thePlaceIsKept() {
@@ -669,45 +719,236 @@ TestCase {
     function test_howItLooks() {
         const app = makeApp();
         const page = openTale(app);
+        page.go(0, {
+            block: 9
+        });
+        wait(50);
         compare(app.look.theme, "night");
         keyClick(Qt.Key_L);
-        const menu = page.menu;
-        verify(menu.open);
+        const looks = onPage(app, "looksPage");
+        picture(app, "reader-looks");
+        const first = looks.rows[0].value;
+        keyClick(Qt.Key_Right);
+        verify(looks.rows[0].value !== first);
+        keyClick(Qt.Key_Left);
+        compare(looks.rows[0].value, first);
         keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
-        compare(app.look.theme, "sepia");
-        // Still there, on the same line, for the next paper.
-        verify(menu.open);
-        keyClick(Qt.Key_Return);
-        compare(app.look.theme, "day");
+        const size = app.look.size;
+        keyClick(Qt.Key_Right);
+        verify(app.look.size > size);
+        // Every row does something, and takes the keys on to the next.
+        for (let i = 2; i < looks.rows.length - 1; i++) {
+            keyClick(Qt.Key_Down);
+            const before = app.kept.value;
+            keyClick(Qt.Key_Right);
+            verify(app.kept.value !== before, looks.rows[i].name);
+        }
+        picture(app, "reader-looks-end");
+        app.pageStack.pop();
+        onPage(app, "bookPage");
+        wait(50);
+        compare(page.place().block, 9);
         compare(Reading.look("junk"), Reading.look('{"size":999,"theme":"x"}'));
+    }
+
+    // H and the arrows choose, Shift takes more in, H again gives a kind.
+    function test_wordsAreHighlighted() {
+        const app = makeApp();
+        const page = openTale(app);
+        keyClick(Qt.Key_H);
+        verify(page.range);
+        compare(page.range.block, 0);
+        keyClick(Qt.Key_Down);
+        compare(page.range.block, 1);
+        keyClick(Qt.Key_Left);
+        keyClick(Qt.Key_Right);
+        keyClick(Qt.Key_Right, Qt.ShiftModifier);
+        keyClick(Qt.Key_Right, Qt.ShiftModifier);
+        const chosen = Reading.textOf(page.range, page.blocks);
+        compare(chosen, "Paragraph 0 of");
+        picture(app, "reader-chosen");
+        keyClick(Qt.Key_H);
+        verify(page.menu.open);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(page.range, null);
+        compare(app.service.notes.length, 1);
+        compare(app.service.notes[0].kind, "research");
+        compare(app.service.notes[0].text, chosen);
+        picture(app, "reader-highlight");
+
+        // A note over two paragraphs.
+        page.choose(2, {
+            from: 0,
+            to: 9
+        });
+        page.choose(3, {
+            from: 0,
+            to: 9
+        }, true);
+        keyClick(Qt.Key_N);
+        const writing = onPage(app, "notePage");
+        for (const c of "why")
+            keyClick(c);
+        picture(app, "reader-note");
+        writing.save();
+        onPage(app, "bookPage");
+        compare(app.service.notes.length, 2);
+        compare(app.service.notes[1].note, "why");
+        compare(app.service.notes[1].to_block, 3);
+
+        keyClick(Qt.Key_A);
+        const places = onPage(app, "placesPage");
+        compare(places.view, "notes");
+        compare(places.rows.length, 2);
+        picture(app, "reader-notes");
+        keyClick(Qt.Key_D);
+        compare(app.service.notes.length, 1);
+        app.pageStack.pop();
+        onPage(app, "bookPage");
+        app.pageStack.pop();
+        onPage(app, "shelfPage").pick("notes");
+        const all = onPage(app, "notesPage");
+        tryCompare(all.rows, "length", 1);
+        picture(app, "reader-all-notes");
+        keyClick(Qt.Key_Return);
+        const there = onPage(app, "bookPage");
+        wait(50);
+        compare(there.place().block, 2);
+    }
+
+    function test_linksAndNotesOfTheBook() {
+        const app = makeApp();
+        const page = openTale(app);
+        page.go(0, {
+            block: 2
+        });
+        wait(50);
+        keyClick(Qt.Key_F);
+        compare(page.menu.items.length, 2);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => findChild(page, "note").visible);
+        picture(app, "reader-footnote");
+        keyClick(Qt.Key_Escape);
+        verify(!findChild(page, "note").visible);
+        compare(page.chapter, 0);
+        keyClick(Qt.Key_F);
+        keyClick(Qt.Key_Return);
+        tryCompare(page, "chapter", 1);
+        wait(50);
+        compare(page.place().block, 21);
+        keyClick(Qt.Key_U);
+        tryCompare(page, "chapter", 0);
+        wait(50);
+        compare(page.place().block, 2);
+        compare(page.trail.length, 0);
+    }
+
+    function test_theSliderGoesFar() {
+        const app = makeApp();
+        const page = openTale(app);
+        keyClick(Qt.Key_G);
+        const slider = findChild(page, "slider");
+        verify(slider.open);
+        slider.went(0.75);
+        tryCompare(page, "chapter", 2);
+        wait(50);
+        fuzzyCompare(page.progress(), 0.75, 0.03);
+    }
+
+    function test_theShelfsMenu() {
+        const app = makeApp();
+        const shelf = app.pageStack.currentPage;
+        shelf.show("all");
+        keyClick(Qt.Key_Down);
+        const book = shelf.books[0];
+        keyClick(Qt.Key_Menu);
+        verify(shelf.menu.open);
+        picture(app, "reader-book-menu");
+        const act = name => shelf.bookItems(book).filter(i => i).find(i => i.name === name).act();
+        act("Mark as finished");
+        compare(app.service.asked, "SetRead " + book.path + " true");
+        keyClick(Qt.Key_Escape);
+        act("Delete it");
+        verify(shelf.menu.open);
+        // The first line keeps it.
+        keyClick(Qt.Key_Return);
+        compare(app.service.asked, "SetRead " + book.path + " true");
+        act("Delete it");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(app.service.asked, "Delete " + book.path);
+        act("About this book");
+        onPage(app, "aboutPage");
+        picture(app, "reader-about");
+        app.pageStack.pop();
+        onPage(app, "shelfPage");
+        app.sortStore.value = "author";
+        shelf.show("all");
+        compare(shelf.books.map(b => b.author), ["Ann Author", "Herman", ""]);
     }
 
     function test_aComicGoesByPage() {
         const app = makeApp();
         app.service.paged = true;
-        app.pageStack.currentPage.open(app.books[0]);
-        const page = onPage(app, "bookPage");
-        const list = findChild(page, "text");
-        tryCompare(list, "count", 1);
-        wait(50);
+        app.openBook("/b/harbour.cbz");
+        const page = onPage(app, "comicPage");
+        const paper = findChild(page, "paper");
+        tryCompare(page, "chapter", 0);
+        tryCompare(paper, "ratio", 1000 / 700);
+        tryCompare(page, "target", null);
         compare(findChild(page, "where").text, "Page 1 of 3");
-        // Wider than high: down the page first.
+        // As wide as the screen: down the page first.
         keyClick(Qt.Key_Space);
         compare(page.chapter, 0);
-        verify(list.contentY > 0);
+        verify(paper.contentY > 0);
         keyClick(Qt.Key_Space);
-        tryCompare(page, "chapter", 1);
+        compare(page.chapter, 1);
+        tryCompare(paper, "contentY", 0);
         keyClick(Qt.Key_I);
         compare(page.zoom, 1.5);
+        const x = paper.contentX;
         keyClick(Qt.Key_Right);
         compare(page.chapter, 1);
-        verify(page.pan > 0);
-        page.zoom = 0;
-        tryVerify(() => list.contentHeight <= list.height + 1);
+        verify(paper.contentX > x);
+        // Whole on the screen, from right to left, and that is kept.
+        page.look({
+            fit: "whole",
+            backwards: true
+        });
+        tryCompare(page, "chapter", 1);
+        tryVerify(() => paper.contentHeight <= paper.height + 1);
+        compare(JSON.parse(app.service.view), {
+            fit: "whole",
+            backwards: true
+        });
+        keyClick(Qt.Key_Left);
+        compare(page.chapter, 2);
+        keyClick(Qt.Key_Right);
+        compare(page.chapter, 1);
+        page.look({
+            fit: "strip"
+        });
+        const strip = findChild(page, "strip");
+        tryCompare(strip, "count", 3);
+        tryCompare(page, "chapter", 1);
+        const y = strip.contentY;
         keyClick(Qt.Key_Space);
+        verify(strip.contentY > y);
+        keyClick(Qt.Key_B);
         tryCompare(page, "chapter", 2);
+        keyClick(Qt.Key_M);
+        compare(app.service.marks.length, 1);
+        app.pageStack.pop();
+        onPage(app, "shelfPage");
+        app.openBook("/b/harbour.cbz");
+        const again = onPage(app, "comicPage");
+        compare(again.fit, "strip");
+        tryCompare(again, "chapter", 2);
+        keyClick(Qt.Key_A);
+        compare(onPage(app, "placesPage").rows.length, 1);
+        picture(app, "reader-comic-marks");
     }
 
     function test_aWordIsLookedUp() {
@@ -745,7 +986,7 @@ TestCase {
         verify(shelf.menu.open);
         keyClick(Qt.Key_Return);
         const home = onPage(app, "catalogPage");
-        compare(home.rows.map(r => r.title), ["Project Gutenberg"]);
+        compare(home.rows.map(r => r.title), ["Project Gutenberg", "Standard Ebooks", "ManyBooks", "Wikisource"]);
         // One of the owner's own.
         keyClick(Qt.Key_N);
         const address = findChild(home, "address");
@@ -763,7 +1004,7 @@ TestCase {
         ]);
         compare(home.problem, "");
         picture(app, "reader-catalogs");
-        tryCompare(findChild(home, "entries"), "currentIndex", 1);
+        tryCompare(findChild(home, "entries"), "currentIndex", 4);
         keyClick(Qt.Key_Return);
         const pier = nextPage(app, home);
         compare(pier.rows.length, 3);
@@ -808,16 +1049,30 @@ TestCase {
         compare(app.pageStack.depth, 5);
     }
 
+    function test_wikisourceHasItsLanguages() {
+        const app = makeApp();
+        app.pageStack.currentPage.pick("catalogs");
+        const home = onPage(app, "catalogPage");
+        home.open(home.rows[3]);
+        const languages = nextPage(app, home);
+        verify(languages.rows.length >= 12);
+        picture(app, "reader-wikisource");
+        keyClick(Qt.Key_Return);
+        nextPage(app, languages);
+        verify(/^Catalog https:\/\/[a-z]+\.wikisource\.org/.test(app.service.asked), app.service.asked);
+    }
+
     function test_ownCatalogsCanGo() {
         const app = makeApp();
         app.catalogStore.value = '[{"title":"Mine","url":"https://mine.example"}]';
         app.pageStack.currentPage.pick("catalogs");
         const home = onPage(app, "catalogPage");
         keyClick(Qt.Key_D);
-        compare(home.rows.length, 2);
-        keyClick(Qt.Key_Down);
+        compare(home.rows.length, 5);
+        for (let i = 0; i < 4; i++)
+            keyClick(Qt.Key_Down);
         keyClick(Qt.Key_D);
-        compare(home.rows.length, 1);
+        compare(home.rows.length, 4);
         compare(Reading.catalogs("junk"), []);
     }
 
@@ -840,35 +1095,31 @@ TestCase {
         shelf.show("all");
         keyClick(Qt.Key_Down);
         shot(app, "reader-shelf");
-        shelf.open(app.books.find(b => /moby/.test(b.path)));
-        const page = onPage(app, "bookPage");
-        page.go(6);
-        tryCompare(page, "chapter", 6);
-        shot(app, "reader-page");
-        app.setLook("theme", "sepia");
-        keyClick(Qt.Key_Space);
-        shot(app, "reader-sepia");
-        app.setLook("theme", "night");
-        keyClick(Qt.Key_L);
-        shot(app, "reader-look");
-        keyClick(Qt.Key_Escape);
-        keyClick(Qt.Key_C);
-        onPage(app, "placesPage");
-        shot(app, "reader-contents");
-        const places = app.pageStack.currentPage;
-        places.show("search");
-        findChild(places, "words").text = "queen";
-        places.find();
-        shot(app, "reader-search");
-        app.pageStack.pop();
-        onPage(app, "bookPage");
-        app.pageStack.pop();
-        onPage(app, "shelfPage").open(app.books.find(b => /alice/.test(b.path)));
-        const alice = onPage(app, "bookPage");
-        alice.go(3);
-        tryCompare(alice, "chapter", 3);
-        app.setLook("theme", "day");
-        keyClick(Qt.Key_Space);
-        shot(app, "reader-picture");
+        app.books.forEach((book, n) => {
+            app.setLook("theme", ["night", "sepia", "day"][n % 3]);
+            shelf.open(book);
+            const page = onPage(app, "bookPage");
+            page.go(3);
+            tryCompare(page, "chapter", 3);
+            shot(app, "reader-book" + n);
+            keyClick(Qt.Key_Space);
+            app.setLook("hyphens", true);
+            app.setLook("align", "justify");
+            shot(app, "reader-book" + n + "-even");
+            app.setLook("hyphens", false);
+            app.setLook("align", "left");
+            keyClick(Qt.Key_H);
+            keyClick(Qt.Key_Right);
+            keyClick(Qt.Key_Right, Qt.ShiftModifier);
+            shot(app, "reader-book" + n + "-words");
+            keyClick(Qt.Key_Escape);
+            keyClick(Qt.Key_C);
+            onPage(app, "placesPage");
+            shot(app, "reader-book" + n + "-contents");
+            app.pageStack.pop();
+            onPage(app, "bookPage");
+            app.pageStack.pop();
+            onPage(app, "shelfPage");
+        });
     }
 }

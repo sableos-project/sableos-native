@@ -17,10 +17,12 @@ const TEXT: u64 = 32 << 20;
 pub const GONE: &str = "it is not there any more";
 
 fn agent(whole: Option<Duration>) -> ureq::Agent {
+    // A file can be made when it is asked for, as Wikisource's books are.
+    let answer = if whole.is_some() { 30 } else { 240 };
     ureq::Agent::config_builder()
         .user_agent(AGENT)
         .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(answer)))
         .timeout_global(whole)
         .build()
         .into()

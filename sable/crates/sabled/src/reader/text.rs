@@ -39,8 +39,49 @@ pub fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// "Chapter" in the languages of India.
+const INDIAN: [&str; 24] = [
+    "अध्याय",
+    "भाग",
+    "खंड",
+    "खण्ड",
+    "प्रकरण",
+    "परिच्छेद",
+    "सर्ग",
+    "अध्यायः",
+    "सर्गः",
+    "অধ্যায়",
+    "পরিচ্ছেদ",
+    "খণ্ড",
+    "অধ্যায়",
+    "અધ્યાય",
+    "પ્રકરણ",
+    "ਅਧਿਆਇ",
+    "ਕਾਂਡ",
+    "அத்தியாயம்",
+    "பாகம்",
+    "అధ్యాయం",
+    "అధ్యాయము",
+    "ಅಧ್ಯಾಯ",
+    "അദ്ധ്യായം",
+    "ଅଧ୍ୟାୟ",
+];
+
 /// A line that names a chapter.
 fn names_chapter(text: &str) -> bool {
+    // "अध्याय 1", "पहला अध्याय".
+    let bare: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_end_matches(['.', ':', '-', '–', '।']))
+        .collect();
+    match bare.as_slice() {
+        [first, number, ..] if INDIAN.contains(first) => {
+            return text.chars().count() < 70
+                && (bare.len() == 2 || number.chars().all(char::is_numeric));
+        }
+        [_, last] if INDIAN.contains(last) => return true,
+        _ => {}
+    }
     let mut words = text.split_whitespace();
     let first = words
         .next()
@@ -168,6 +209,9 @@ mod tests {
         let found = chapters(&"A line of its own that is a paragraph.\n".repeat(900));
         assert_eq!(found.len(), 3);
         assert_eq!(chapters("").len(), 0);
+        let hindi = "अध्याय १\n\nएक दिन।\n\nदूसरा अध्याय\n\nभाग लेने वाले लोग आए।";
+        let names: Vec<_> = chapters(hindi).into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["अध्याय १", "दूसरा अध्याय"]);
         // "Part of" names nothing.
         assert_eq!(chapters("Part of it\n\nBook lovers\n\nx").len(), 1);
     }

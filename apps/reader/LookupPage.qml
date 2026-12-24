@@ -13,6 +13,7 @@ SablePage {
     id: page
 
     property var app
+    property string word // looked up at once, when it is given
     property var near: [] // the words on the page being read
     property string suggested // what `words` are suggestions for
     property var words: []
@@ -35,7 +36,9 @@ SablePage {
     }
 
     objectName: "lookupPage"
-    onStatusChanged: if (status === PageStatus.Active && !entry)
+    Component.onCompleted: if (word !== "")
+        look(word)
+    onStatusChanged: if (status === PageStatus.Active && !entry && word === "")
         field.forceActiveFocus()
 
     function suggest() {
@@ -203,7 +206,7 @@ SablePage {
 
                     Line {
                         objectName: "meaning"
-                        text: "<i>" + (sense.modelData.kind || "") + "</i> &nbsp;" + Reading.plain(sense.modelData.meaning || "") // i18n: literal
+                        text: "<i>" + (sense.modelData.kind || "") + "</i> &nbsp;" + Reading.plain(sense.modelData.meaning || "").replace(/\n/g, "<br>") // i18n: literal
                         size: 17
                         color: Look.ink
                     }
@@ -215,6 +218,12 @@ SablePage {
 
                             text: "“" + Reading.plain(modelData) + "”"
                         }
+                    }
+                    Line {
+                        objectName: "from"
+                        visible: text !== ""
+                        text: Reading.plain(sense.modelData.from || "")
+                        size: 13
                     }
                     Line {
                         readonly property var same: sense.modelData.same || []
@@ -246,7 +255,7 @@ SablePage {
         height: 24 * page.u
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        text: page.entry ? qsTr("Type for another word · WordNet 3.1, Princeton University") : qsTr("Enter looks it up")
+        text: page.entry ? qsTr("Type for another word · WordNet 3.1, Princeton University") : qsTr("Your own dictionaries go in Documents/Dictionaries")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * page.u

@@ -16,7 +16,7 @@ SablePage {
     readonly property bool reading: app.books.some(b => b.opened > 0 && b.progress < 0.995)
     // Until chosen: what is being read, if anything is.
     readonly property string shown: view !== "" ? view : reading ? "reading" : "all"
-    readonly property var books: Reading.shelf(app.books, shown, search.text)
+    readonly property var books: Reading.shelf(app.books, shown, search.text, app.sortStore.value)
 
     objectName: "shelfPage"
     onStatusChanged: if (status === PageStatus.Active)
@@ -39,10 +39,74 @@ SablePage {
             ]);
             return;
         }
-        pageStack.push(Qt.resolvedUrl("BookPage.qml"), {
-            app: app,
-            path: book.path
-        });
+        app.openBook(book.path);
+    }
+
+    // What can be done with one book.
+    function bookItems(book) {
+        const done = Reading.finished(book);
+        const read = on => () => app.service.ask("SetRead", ["s", "b"], [book.path, on], () => app.refresh());
+        return [
+            {
+                icon: "open-book",
+                name: qsTr("Read"),
+                act: () => open(book)
+            },
+            {
+                icon: "document",
+                name: qsTr("About this book"),
+                act: () => pageStack.push(Qt.resolvedUrl("AboutPage.qml"), {
+                        app: app,
+                        book: book
+                    })
+            },
+            done ? null : {
+                icon: "check",
+                name: qsTr("Mark as finished"),
+                act: read(true)
+            }, done || book.opened > 0 ? {
+                icon: "undo",
+                name: qsTr("Mark as not begun"),
+                act: read(false)
+            } : null,
+            {
+                icon: "delete",
+                name: qsTr("Delete it"),
+                act: () => sure(book)
+            }
+        ];
+    }
+
+    function sure(book) {
+        menu.show(qsTr("Delete %1 from the phone?").arg(book.title), [
+            {
+                icon: "close",
+                name: qsTr("No, keep it"),
+                act: () => {}
+            },
+            {
+                icon: "delete",
+                name: qsTr("Delete the file"),
+                act: () => app.service.ask("Delete", "s", [book.path], () => app.refresh(), (name, words) => menu.show(String(words || name), [
+                            {
+                                icon: "close",
+                                name: qsTr("Close"),
+                                act: () => {}
+                            }
+                        ]))
+            }
+        ]);
+    }
+
+    function openSorts() {
+        menu.show(qsTr("All books by"), Reading.sorts.map(id => ({
+                    icon: app.sortStore.value === id ? "check" : "sort",
+                    name: Reading.sortNames[id],
+                    act: () => {
+                        app.sortStore.value = id;
+                        show("all");
+                    }
+                })));
     }
 
     function openPage(name) {
@@ -68,6 +132,8 @@ SablePage {
                     act: () => pick("addAudio")
                 }
             ]);
+        case "notes":
+            return openPage("NotesPage.qml");
         case "addAudio":
             return pageStack.push(Qt.resolvedUrl("sable/ui/FolderPicker.qml"), {
                 service: app.audiobooks,
@@ -91,7 +157,8 @@ SablePage {
     }
 
     function openMenu() {
-        menu.show(qsTr("Reader"), [
+        const on = list.activeFocus && list.currentIndex >= 0 ? books[list.currentIndex] : null;
+        menu.show(on ? on.title : qsTr("Reader"), (on ? bookItems(on) : []).concat([
             {
                 icon: "world",
                 name: qsTr("Get books from a catalog"),
@@ -111,8 +178,28 @@ SablePage {
                 icon: "dictionary",
                 name: qsTr("Dictionary"),
                 act: () => openPage("LookupPage.qml")
+            },
+            {
+                icon: "tag",
+                name: qsTr("Highlights in all books"),
+                act: () => pick("notes")
+            },
+            {
+                icon: "sort",
+                name: qsTr("Sort: %1").arg(Reading.sortNames[app.sortStore.value] || Reading.sortNames.title),
+                act: openSorts
+            },
+            {
+                icon: "check",
+                name: qsTr("Finished books"),
+                act: () => show("finished")
+            },
+            {
+                icon: "text-size",
+                name: qsTr("How books look"),
+                act: () => openPage("LooksPage.qml")
             }
-        ]);
+        ]));
     }
 
     function focusList() {
@@ -153,7 +240,7 @@ SablePage {
 
         width: parent.width
         u: page.u
-        title: search.text !== "" ? qsTr("Books") : page.shown === "all" ? qsTr("All books") : qsTr("Reading")
+        title: search.text !== "" ? qsTr("Books") : page.shown === "all" ? qsTr("All books") : page.shown === "finished" ? qsTr("Finished") : qsTr("Reading")
         icon: "menu"
         iconName: qsTr("Menu")
         onIconClicked: page.openMenu()
@@ -202,6 +289,7 @@ SablePage {
                 trailing: Reading.begun(modelData)
                 trailingColor: modelData.fault ? Look.alert : Look.accent
                 onClicked: page.open(modelData)
+                onMenuRequested: page.menu.show(modelData.title, page.bookItems(modelData))
 
                 BookCover {
                     x: 12 * page.u
@@ -225,7 +313,7 @@ SablePage {
         EmptyNote {
             u: page.u
             visible: page.app.loaded && list.count === 0
-            title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
+            title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : page.shown === "finished" ? qsTr("Nothing finished yet") : qsTr("Nothing begun")
             text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ, CBR or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Add for another folder, or audiobooks, or Get books for free ones.") : qsTr("The book you are in shows here.")
         }
     }

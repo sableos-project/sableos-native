@@ -1,6 +1,7 @@
 //! One book file: EPUB, comic archive (CBZ, CBR), PDF or plain text.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read as _};
 use std::path::Path;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
 use super::markup::{self, Block, Kind};
+use super::style::Sheet;
 use super::text;
 use crate::Fault;
 
@@ -23,6 +25,9 @@ const TEXT_LIMIT: u64 = 32 << 20;
 const IMAGE_LIMIT: u64 = 64 << 20;
 const PDF_LIMIT: u64 = 256 << 20;
 const RAR_MEMORY: u64 = 320 << 20;
+/// Blocks of a note that are shown, and letters.
+const NOTE_BLOCKS: usize = 6;
+const NOTE: usize = 3000;
 /// A PDF's page is drawn this wide, two and a half screens, so that it can be
 /// made larger; its cover as wide as the shelf shows it.
 const PAGE: f32 = 1800.0;
@@ -39,8 +44,12 @@ pub struct Entry {
 }
 
 enum Body {
-    /// Its chapters' files.
-    Epub(ZipArchive<BufReader<File>>, Vec<String>),
+    /// Its chapters' files, and the style sheets read so far.
+    Epub(
+        ZipArchive<BufReader<File>>,
+        Vec<String>,
+        HashMap<String, String>,
+    ),
     /// Its pages' files.
     Comic(ZipArchive<BufReader<File>>, Vec<String>),
     /// The same in a RAR, its pages by their place in it.
@@ -49,9 +58,22 @@ enum Body {
     Pdf(Box<Pdf>),
 }
 
+/// What a book says of itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct About {
+    pub text: String,
+    pub publisher: String,
+    pub published: String,
+    pub subjects: String,
+    pub series: String,
+}
+
 pub struct Book {
     pub title: String,
     pub author: String,
+    /// As it names it, "hi" or "en-GB", or "".
+    pub language: String,
+    pub about: About,
     pub contents: Vec<Entry>,
     /// How long each chapter is, to tell how far along a place is.
     pub sizes: Vec<u64>,
@@ -143,7 +165,7 @@ pub fn resolve(base: &str, href: &str) -> (String, String) {
     (parts.join("/"), percent(id))
 }
 
-fn percent(text: &str) -> String {
+pub fn percent(text: &str) -> String {
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, after @ ..] = rest {
@@ -192,13 +214,27 @@ fn is_image(name: &str) -> bool {
             .any(|e| name.ends_with(e))
 }
 
+/// What a digit is, in the scripts of India too.
+fn digit(c: char) -> Option<char> {
+    const ZEROS: [u32; 11] = [
+        0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+    ];
+    if c.is_ascii_digit() {
+        return Some(c);
+    }
+    let zero = ZEROS
+        .iter()
+        .find(|z| (**z..**z + 10).contains(&u32::from(c)))?;
+    char::from_digit(u32::from(c) - zero, 10)
+}
+
 /// "page 10" after "page 9".
 pub fn natural(name: &str) -> Vec<(String, u64)> {
     let mut parts = Vec::new();
     let (mut word, mut number) = (String::new(), String::new());
     for c in name.to_lowercase().chars() {
-        if c.is_ascii_digit() {
-            number.push(c);
+        if let Some(digit) = digit(c) {
+            number.push(digit);
         } else {
             if !number.is_empty() {
                 parts.push((
@@ -256,6 +292,8 @@ impl Book {
         Ok(Self {
             title: String::new(),
             author: String::new(),
+            language: String::new(),
+            about: About::default(),
             contents,
             sizes: chapters
                 .iter()
@@ -292,6 +330,8 @@ impl Book {
         Ok(Self {
             title: of(&pdf.metadata().title),
             author: of(&pdf.metadata().author),
+            language: String::new(),
+            about: About::default(),
             contents: Vec::new(),
             sizes: vec![1; pdf.pages().len()],
             cover: Some("cover.png".into()),
@@ -315,6 +355,8 @@ impl Book {
         Ok(Self {
             title: String::new(),
             author: String::new(),
+            language: String::new(),
+            about: About::default(),
             contents: Vec::new(),
             sizes: vec![1; pages.len()],
             cover: pages.first().cloned(),
@@ -341,6 +383,8 @@ impl Book {
         Ok(Self {
             title: String::new(),
             author: String::new(),
+            language: String::new(),
+            about: About::default(),
             contents: Vec::new(),
             sizes: vec![1; pages.len()],
             cover: pages.first().map(|(name, _)| name.clone()),
@@ -455,6 +499,36 @@ impl Book {
                 })
                 .collect();
         }
+        let named_meta = |name: &str| {
+            named(root, "meta")
+                .find(|n| n.attribute("name") == Some(name))
+                .and_then(|n| n.attribute("content"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let about = About {
+            text: markup::blocks(&first("description"))
+                .iter()
+                .map(|b| markup::plain(&b.text))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            publisher: first("publisher"),
+            published: first("date").chars().take(10).collect(),
+            subjects: named(root, "subject")
+                .map(said)
+                .filter(|t| !t.is_empty())
+                .take(8)
+                .collect::<Vec<_>>()
+                .join(", "),
+            series: match (
+                named_meta("calibre:series"),
+                named_meta("calibre:series_index"),
+            ) {
+                (series, n) if series.is_empty() || n.is_empty() => series,
+                (series, n) => format!("{series} {}", n.trim_end_matches(".0")),
+            },
+        };
+        let language = first("language");
         let sizes = chapters
             .iter()
             .map(|file| zip.by_name(file).map_or(0, |f| f.size()))
@@ -462,10 +536,12 @@ impl Book {
         Ok(Self {
             title,
             author,
+            language,
+            about,
             contents,
             sizes,
             cover,
-            body: Body::Epub(zip, chapters),
+            body: Body::Epub(zip, chapters, HashMap::new()),
         })
     }
 
@@ -495,16 +571,58 @@ impl Book {
                 ..Block::default()
             }]),
             Body::Pdf(_) => Err("no such page".into()),
-            Body::Epub(zip, chapters) => {
+            Body::Epub(zip, chapters, styles) => {
                 let file = chapters.get(n).ok_or("no such chapter")?;
                 let html = text::decode(&read(zip, file, TEXT_LIMIT)?);
-                let mut blocks = markup::blocks(&html);
+                let (named, own) = markup::sheets(&html);
+                let mut sheet = Sheet::default();
+                for href in named {
+                    let name = resolve(file, &href).0;
+                    let css = styles.entry(name.clone()).or_insert_with(|| {
+                        read(zip, &name, TEXT_LIMIT)
+                            .map_or_else(|_| String::new(), |css| text::decode(&css))
+                    });
+                    sheet.read(css);
+                }
+                sheet.read(&own);
+                let link = |href: &str| {
+                    let href = href.trim();
+                    if href.starts_with("http://") || href.starts_with("https://") {
+                        return Some(href.to_owned());
+                    }
+                    let (path, id) = resolve(file, href);
+                    let chapter = chapters.iter().position(|c| *c == path)?;
+                    Some(format!("book:{chapter}:{}", crate::web::query(&id)))
+                };
+                let mut blocks = markup::chapter(&html, &sheet, &link);
                 for block in blocks.iter_mut().filter(|b| b.kind == Kind::Image) {
                     block.image = resolve(file, &block.image).0;
                 }
                 Ok(blocks)
             }
         }
+    }
+
+    /// What stands at `id` of chapter `n`: a note, up to where the next begins.
+    pub fn note(&mut self, n: usize, id: &str) -> Result<Vec<Block>, Fault> {
+        let blocks = self.chapter(n)?;
+        let at = blocks
+            .iter()
+            .position(|b| b.ids.iter().any(|i| i == id))
+            .ok_or("this note is not there")?;
+        let mut long = 0;
+        Ok(blocks
+            .into_iter()
+            .skip(at)
+            .enumerate()
+            .take_while(|(i, block)| {
+                let begun = long;
+                long += block.text.len();
+                let more = block.ids.is_empty() && begun < NOTE && *i < NOTE_BLOCKS;
+                *i == 0 || (more && !matches!(block.kind, Kind::Title | Kind::Heading))
+            })
+            .map(|(_, block)| block)
+            .collect())
     }
 
     pub fn cover(&mut self) -> Option<(String, Vec<u8>)> {
@@ -532,7 +650,7 @@ impl Book {
                     .read_to_end(&mut bytes)?;
                 Ok(bytes)
             }
-            Body::Comic(zip, _) | Body::Epub(zip, _) => read(zip, name, IMAGE_LIMIT),
+            Body::Comic(zip, _) | Body::Epub(zip, ..) => read(zip, name, IMAGE_LIMIT),
         }
     }
 }
@@ -602,7 +720,7 @@ pub mod tests {
 
     const CONTAINER: &str = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
     const OPF: &str = r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>A
-        Tale</dc:title><dc:creator>Ann Author</dc:creator><meta name="cover" content="pic"/></metadata>
+        Tale</dc:title><dc:creator>Ann Author</dc:creator><dc:language>hi</dc:language><meta name="cover" content="pic"/></metadata>
         <manifest><item id="pic" href="img/c.jpg" media-type="image/jpeg"/><item id="a" href="text/one.xhtml" media-type="application/xhtml+xml"/>
         <item id="b" href="text/two%20b.xhtml" media-type="application/xhtml+xml"/><item id="n" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest>
         <spine toc="n"><itemref idref="a"/><itemref idref="b"/><itemref idref="gone"/></spine></package>"#;
@@ -621,7 +739,7 @@ pub mod tests {
             ),
             (
                 "OPS/text/two b.xhtml",
-                "<body><p>Two</p><p id='mid'>A second whale.</p></body>",
+                "<body><p>Two <a href='one.xhtml#x'>*</a></p><p id='mid'>A second whale.</p></body>",
             ),
         ];
         files.extend(more);
@@ -653,6 +771,10 @@ pub mod tests {
         assert_eq!(one[2].image, "OPS/img/c.jpg");
         assert_eq!(book.chapter(1).unwrap()[1].ids, ["mid"]);
         assert!(book.chapter(2).is_err());
+        assert!(book.chapter(1).unwrap()[0].text.contains("book:0:"));
+        assert_eq!(book.note(1, "mid").unwrap()[0].text, "A second whale.");
+        assert!(book.note(1, "none").is_err());
+        assert_eq!(book.language, "hi");
     }
 
     #[test]

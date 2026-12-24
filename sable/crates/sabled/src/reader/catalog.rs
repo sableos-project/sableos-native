@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use roxmltree::Node;
 use serde::Serialize;
 
-use super::markup;
+use super::{markup, shops, wikibook};
 use crate::{service, web, Fault};
 
 /// The largest book taken, in bytes.
@@ -16,31 +16,31 @@ const LARGEST: u64 = 1 << 30;
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Page {
-    title: String,
+    pub title: String,
     /// What a search is put in; "" when it has none.
-    search: String,
+    pub search: String,
     /// The page after this one, or "".
-    next: String,
-    entries: Vec<Entry>,
+    pub next: String,
+    pub entries: Vec<Entry>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
-struct Entry {
-    title: String,
-    author: String,
-    about: String,
-    cover: String,
+pub struct Entry {
+    pub title: String,
+    pub author: String,
+    pub about: String,
+    pub cover: String,
     /// Another page of the catalog, or "".
-    page: String,
+    pub page: String,
     /// The best first.
-    files: Vec<Offer>,
+    pub files: Vec<Offer>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
-struct Offer {
-    url: String,
+pub struct Offer {
+    pub url: String,
     /// The file's ending.
-    kind: &'static str,
+    pub kind: &'static str,
 }
 
 /// The kinds the Reader reads, the best first.
@@ -168,6 +168,9 @@ fn read(feed: &str, base: &str) -> Result<Page, Fault> {
 }
 
 pub fn page(url: &str) -> Result<Page, Fault> {
+    if let Some(page) = shops::page(url) {
+        return page;
+    }
     read(&web::text(url)?, url)
 }
 
@@ -215,11 +218,40 @@ pub fn get(folder: &Path, url: String, title: &str, kind: &str) -> Result<String
         return Ok(told);
     }
     std::thread::spawn(move || {
-        let whole = web::size(&url);
-        let got = web::download(&url, &to, LARGEST, |done| {
-            service::used();
-            coming(&to, Some(Ok(web::percent(done, whole))));
-            false
+        let take = |url: &str| {
+            // Wikisource makes the book when asked, and does not know yet.
+            let whole = if url.contains("ws-export.") {
+                0
+            } else {
+                web::size(url)
+            };
+            web::download(url, &to, LARGEST, |done| {
+                service::used();
+                coming(&to, Some(Ok(web::percent(done, whole))));
+                false
+            })
+        };
+        // Where only the export can be reached, or it has all, it makes it.
+        let made = url.contains("ws-export.")
+            && wikibook::make(&url, &to, |done, whole| {
+                service::used();
+                coming(&to, Some(Ok(web::percent(done, whole))));
+            })
+            .unwrap_or(false);
+        let got = if made { Ok(()) } else { take(&url) }.and_then(|()| {
+            // Some sites answer with a page that sends the browser on.
+            if !shops::is_page(&to) || to.extension().is_some_and(|e| e == "txt") {
+                return Ok(());
+            }
+            let page = std::fs::read(&to).unwrap_or_default();
+            std::fs::remove_file(&to)?;
+            let sent = shops::sent_on(&String::from_utf8_lossy(&page), &url);
+            take(&sent.ok_or("the site did not send the book")?)?;
+            if shops::is_page(&to) {
+                std::fs::remove_file(&to)?;
+                return Err("the site did not send the book".into());
+            }
+            Ok(())
         });
         coming(&to, got.err().map(|e| Err(e.to_string())));
     });

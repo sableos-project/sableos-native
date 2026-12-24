@@ -31,6 +31,18 @@ ApplicationWindow {
         key: "/apps/reader/catalogs"
         defaultValue: "[]"
     }
+    property QtObject sortStore: ConfigurationValue {
+        key: "/apps/reader/sort"
+        defaultValue: "title"
+    }
+    // The owner's own fonts: [{ name, file }], and the one that is chosen.
+    property var fonts: []
+    readonly property string ownFont: ownLoader.status === FontLoader.Ready ? ownLoader.name : ""
+    property FontLoader ownLoader: FontLoader {
+        readonly property var font: root.fonts.find(f => f.name === root.look.font)
+
+        source: font ? "file://" + font.file : ""
+    }
     readonly property var catalogs: Reading.catalogs(catalogStore.value)
     readonly property var look: Reading.look(kept.value)
 
@@ -44,8 +56,29 @@ ApplicationWindow {
             root.problem = qsTr("The books could not be listed.");
         });
     }
+    function loadFonts() {
+        service.ask("Fonts", "", [], json => {
+            const found = JSON.parse(json);
+            if (JSON.stringify(found) !== JSON.stringify(root.fonts))
+                root.fonts = found;
+        });
+    }
     function setLook(key, value) {
         kept.value = Reading.changed(look, key, value);
+    }
+
+    // A book, where it was left or at `start`; `instead` of the page shown.
+    function openBook(path, start, instead) {
+        const page = Qt.resolvedUrl(Reading.isPages(path) ? "ComicPage.qml" : "BookPage.qml");
+        const values = {
+            app: root,
+            path: path,
+            start: start || null
+        };
+        if (instead)
+            pageStack.replace(page, values);
+        else
+            pageStack.push(page, values);
     }
 
     // Audiobooks play in Media, with the headphones' keys and the lock screen.
@@ -61,7 +94,7 @@ ApplicationWindow {
         if (!path)
             return;
         pageStack.pop(pageStack.find(p => p.objectName === "shelfPage"), PageStackAction.Immediate);
-        pageStack.push(Qt.resolvedUrl("BookPage.qml"), {
+        pageStack.push(Qt.resolvedUrl(Reading.isPages(path) ? "ComicPage.qml" : "BookPage.qml"), {
             app: root,
             path: path
         }, PageStackAction.Immediate);
@@ -70,6 +103,8 @@ ApplicationWindow {
     appId: "reader"
     Component.onCompleted: {
         refresh();
+        if (!Reading.fonts.includes(look.font))
+            loadFonts();
         openRoute(route, routeParams);
     }
 

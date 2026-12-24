@@ -17,14 +17,18 @@ SablePage {
     property string name
     // Looked for here rather than all there is at `url`.
     property string sought
+    // The entries of a page that is no catalog's: Wikisource's languages.
+    property var fixed: null
     property string searchAt
     property string next
     property var entries: []
     property bool busy: false
     property bool adding: false
     property string problem
-    readonly property bool home: url === "" && sought === ""
+    readonly property bool home: url === "" && sought === "" && !fixed
     readonly property var rows: {
+        if (fixed)
+            return fixed;
         if (!home)
             return next === "" ? entries : entries.concat([
                 {
@@ -34,7 +38,13 @@ SablePage {
             ]);
         return [Object.assign({
                 about: qsTr("Over 70,000 free classics")
-            }, Reading.GUTENBERG)].concat(app.catalogs.map(c => Object.assign({
+            }, Reading.GUTENBERG), Reading.STANDARD, Reading.MANYBOOKS,
+            {
+                title: qsTr("Wikisource"),
+                about: qsTr("Books in Hindi, Gujarati, Tamil and nine more languages of India"),
+                fixed: Reading.wikisources()
+            }
+        ].concat(app.catalogs.map(c => Object.assign({
                 about: c.url,
                 own: true
             }, c)));
@@ -103,7 +113,8 @@ SablePage {
         else
             pageStack.push(Qt.resolvedUrl("CatalogPage.qml"), {
                 app: app,
-                url: entry.page || entry.url,
+                url: entry.page || entry.url || "",
+                fixed: entry.fixed || null,
                 name: entry.title,
                 searchAt: entry.search || searchAt
             });
@@ -111,7 +122,7 @@ SablePage {
 
     // A page that is all about one book gives way to that book.
     function goOn() {
-        if (status === PageStatus.Active && !home && next === "" && entries.length === 1 && entries[0].files.length > 0)
+        if (status === PageStatus.Active && !home && !fixed && next === "" && entries.length === 1 && entries[0].files.length > 0)
             pageStack.replace(Qt.resolvedUrl("OfferPage.qml"), {
                 app: app,
                 book: entries[0]
@@ -297,7 +308,7 @@ SablePage {
         }
         EmptyNote {
             u: page.u
-            visible: page.problem !== "" || (!page.home && !page.busy && list.count === 0)
+            visible: page.problem !== "" || (!page.home && !page.fixed && !page.busy && list.count === 0)
             title: page.problem !== "" ? qsTr("The catalog did not answer") : qsTr("Nothing found")
             text: page.problem
         }

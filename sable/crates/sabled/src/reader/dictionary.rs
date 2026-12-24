@@ -12,7 +12,7 @@ use crate::Fault;
 
 pub const FOLDER: &str = "/usr/share/sable/dictionary";
 /// Words told that begin alike.
-const LIKE: usize = 40;
+pub const LIKE: usize = 40;
 
 const KINDS: [(&str, &str); 4] = [
     ("noun", "noun"),
@@ -69,20 +69,23 @@ understood understand|was be|went go|were be|wept weep|woke wake|woken wake|won 
 worn wear|wove weave|woven weave|written write|wrote write|better good|best good|worse bad|worst bad|\
 men man|women woman|oxen ox|wives wife|knives knife|lives life|leaves leaf|wolves wolf";
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Sense {
-    kind: &'static str,
-    meaning: String,
-    examples: Vec<String>,
+    pub kind: &'static str,
+    pub meaning: String,
+    pub examples: Vec<String>,
     /// Others for the same.
-    same: Vec<String>,
+    pub same: Vec<String>,
+    /// The dictionary it is from; "" for `WordNet`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Entry {
     /// The word as the dictionary has it, or "".
-    word: String,
-    senses: Vec<Sense>,
+    pub word: String,
+    pub senses: Vec<Sense>,
 }
 
 /// The first line of the sorted `text` not before `word`.
@@ -172,6 +175,7 @@ fn sense(entry: &str, word: &str, kind: &'static str) -> Option<Sense> {
             .map(str::to_owned)
             .collect(),
         same,
+        from: String::new(),
     })
 }
 
