@@ -1166,7 +1166,7 @@ async fn listening_without_pilot_voice_fails_at_once() {
         now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
     })
     .unwrap();
-    let r = pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline).await;
+    let r = pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline, false).await;
     assert_eq!(r.error, Some(pilotd::pipeline::ErrorCode::VoiceUnavailable));
     assert!(log.all().is_empty(), "{:?}", log.all());
 }
@@ -1196,7 +1196,7 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
         now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
     })
     .unwrap();
-    let listen = || pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline);
+    let listen = || pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline, false);
 
     // Voice cloud consent is off by default: a timer still works locally.
     let r = listen().await;
@@ -1224,9 +1224,10 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
     let chat = srv.seen("/v1/llm/chat/completions");
     let system = chat.last().unwrap().body["messages"][0]["content"].to_string();
     assert!(system.contains("speech recognition heard"), "{system}");
-    // The first press with no speech model: it is being fetched.
+    // The first press with no speech model: the person is asked for it.
     let r = listen().await;
     assert_eq!(r.route, "voice-model");
+    assert_eq!(r.error, Some(pilotd::pipeline::ErrorCode::VoiceModel));
     assert!(text_of(&r.cards[0]).contains("one-time download"));
 
     // The privacy switch closes the microphone: pilot-voice is not asked.
@@ -1250,7 +1251,7 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
             "say Spoken questions stay on this phone. To ask anything else by voice, turn on spoken questions in Settings.",
             "say Helsinki.",
             "say I didn't hear anything.",
-            "say Getting speech recognition ready: a one-time download of about 78 MB. Try the microphone again in a minute."
+            "say It is a one-time download of about 60 MB. After that your speech is turned into text on this phone, and no recording leaves it."
         ]
     );
     assert!(log.all().contains(&"speech stopped".to_owned()));

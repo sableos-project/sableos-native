@@ -404,6 +404,10 @@ Item {
                             text = ""
                         EnterKey.iconSource: "image://theme/icon-m-enter-accept"
                         EnterKey.onClicked: overlay.send(text)
+                        HoldToTalk {
+                            editor: input._editor
+                            text: input.text
+                        }
                         Keys.onUpPressed: function (event) {
                             event.accepted = text === "" && Conversation.lastQuestion() !== "";
                             if (event.accepted)
@@ -438,6 +442,8 @@ Item {
                         mode: Conversation.listening && !Conversation.transcribing ? "listening" : Pilot.busy ? "thinking" : "idle"
                         level: Conversation.level
                         onClicked: overlay.listen()
+                        onHeld: Conversation.listen(true)
+                        onLetGo: Conversation.release()
                     }
                 }
             }

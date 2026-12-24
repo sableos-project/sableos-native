@@ -31,6 +31,8 @@ QtObject {
     // A spoken turn: listening (the microphone is open), then the words
     // being recognised; `level` is the voice, 0 to 1.
     property bool listening: false
+    // The microphone is open while something is held.
+    property bool held: false
     property bool transcribing: false
     property real level: 0
     // Text another app shared ("Ask Pilot about this"): it goes with the
@@ -107,6 +109,7 @@ QtObject {
 
     function addCards(result) {
         listening = false;
+        held = false;
         transcribing = false;
         level = 0;
         if (result.transcript !== undefined && result.transcript.length > 0)
@@ -214,13 +217,31 @@ QtObject {
         }
     }
 
-    function listen() {
+    // `byHand`: for as long as a key or the microphone is held, until
+    // `release`; else until the speaker pauses.
+    function listen(byHand) {
         if (Pilot.busy || !voiceAvailable)
             return;
         listening = true;
+        held = byHand === true;
         markGuide("voice");
         Pilot.warm();
-        Pilot.listen();
+        if (held)
+            Pilot.listenHeld();
+        else
+            Pilot.listen();
+    }
+
+    function release() {
+        if (!held)
+            return;
+        held = false;
+        Pilot.finishListening();
+    }
+
+    function fetchVoice() {
+        Notices.show(qsTr("Downloading speech recognition"), Notice.Short);
+        Pilot.downloadVoiceModel();
     }
 
     // A new conversation: on screen, and as context for Pilot's next answer.
@@ -240,6 +261,9 @@ QtObject {
             conversation.partial = "";
             conversation.addCards(JSON.parse(json));
             conversation.askQueued();
+        }
+        function onVoiceModelFetched(error) {
+            Notices.show(error.length ? qsTr("Speech recognition could not be downloaded") : qsTr("Ready. Hold Space and talk."), Notice.Long);
         }
         function onWiped() {
             conversation.model.clear();

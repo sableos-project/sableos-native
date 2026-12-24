@@ -225,6 +225,8 @@ pub enum ErrorCode {
     /// The person has not allowed what the request needs.
     ConsentNeeded,
     VoiceUnavailable,
+    /// Speech recognition is there, its model is not downloaded.
+    VoiceModel,
     Internal,
 }
 

@@ -42,7 +42,7 @@ Item {
     readonly property bool failed: !mine && (kind === "offline" || kind === "error")
     readonly property bool pointsToSettings: failed && code === "consent-needed"
     readonly property bool offersRetry: failed && !answered && ["offline", "model-loading", "timeout", "internal", ""].indexOf(code) >= 0
-    readonly property bool offersDownload: failed && code === "model-unavailable"
+    readonly property bool offersDownload: failed && ["model-unavailable", "voice-model"].indexOf(code) >= 0
 
     function headline() {
         switch (code) {
@@ -56,6 +56,8 @@ Item {
             return qsTr("That took too long");
         case "consent-needed":
             return qsTr("Pilot needs your permission");
+        case "voice-model":
+            return qsTr("Speaking needs a download first");
         case "voice-unavailable":
             return qsTr("Speaking isn't available on this phone");
         default:
@@ -142,7 +144,7 @@ Item {
                 objectName: "downloadButton"
                 visible: card.offersDownload
                 preferredWidth: Theme.buttonWidthSmall
-                text: qsTr("Download model")
+                text: card.code === "voice-model" ? qsTr("Download") : qsTr("Download model")
                 onClicked: card.download()
             }
             Button {

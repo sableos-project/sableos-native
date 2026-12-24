@@ -22,6 +22,9 @@ Item {
     // A mic drawn on the core, for the small orb in the bar.
     property bool glyph: false
     signal clicked
+    // Pressed for a while, and let go after that.
+    signal held
+    signal letGo
 
     implicitWidth: Theme.itemSizeMedium
     implicitHeight: implicitWidth
@@ -299,7 +302,19 @@ Item {
     MouseArea {
         anchors.fill: parent
         enabled: orb.enabled
+        property bool holding: false
         onClicked: orb.clicked()
+        onPressAndHold: {
+            holding = true;
+            orb.held();
+        }
+        onReleased: end()
+        onCanceled: end()
+        function end() {
+            if (holding)
+                orb.letGo();
+            holding = false;
+        }
     }
 
     FocusFrame {

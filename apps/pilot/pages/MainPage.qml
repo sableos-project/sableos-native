@@ -335,7 +335,7 @@ Page {
             }
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: page.transcribing ? qsTr("Working out what you said, on this phone") : qsTr("Speak now. Pilot stops when you pause.")
+                text: page.transcribing ? qsTr("Working out what you said, on this phone") : Conversation.held ? qsTr("Speak now, and let go when you have finished.") : qsTr("Speak now. Pilot stops when you pause.")
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryColor
             }
@@ -404,6 +404,10 @@ Page {
                         page.send(text);
                         text = "";
                     }
+                    HoldToTalk {
+                        editor: input._editor
+                        text: input.text
+                    }
                     // Up in an empty field brings back the last question.
                     Keys.onUpPressed: function (event) {
                         event.accepted = text === "" && Conversation.lastQuestion() !== "";
@@ -433,7 +437,7 @@ Page {
                     anchors.bottom: input.bottom
                     onClicked: Pilot.stop()
                 }
-                // Tap to talk.
+                // Tap or hold to talk.
                 Orb {
                     id: mic
                     objectName: "micButton"
@@ -446,6 +450,8 @@ Page {
                     mode: page.listening && !page.transcribing ? "listening" : Pilot.busy ? "thinking" : "idle"
                     level: Conversation.level
                     onClicked: page.listen()
+                    onHeld: Conversation.listen(true)
+                    onLetGo: Conversation.release()
                 }
             }
         }
