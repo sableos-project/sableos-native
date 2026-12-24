@@ -64,7 +64,7 @@ fn plain_name(id: &str) -> Option<&'static str> {
     match id {
         "shipwright-pacific" => Some("Browser"),
         "shipwright-reef" => Some("Store"),
-        "shoal-pilot" => Some("Assistant"),
+        "shoal-pilot" => Some("Cosgrove"),
         _ => None,
     }
 }
