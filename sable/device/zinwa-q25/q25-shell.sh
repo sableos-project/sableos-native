@@ -142,6 +142,10 @@ build() {
                 install -D -m 644 /src/apps/pacific/manifest.json "$browser/manifest.json"
                 mkdir -p "$browser/ui"
                 cp -rL /src/apps/pacific/ui/qml "$browser/ui/qml"
+                # The Store'"'"'s pages, for the program the image has.
+                mkdir -p /work/system/usr/share/shipwright-reef /work/system/usr/share/applications
+                cp -rL /src/apps/reef/ui /work/system/usr/share/shipwright-reef/qml
+                install -m 644 /src/apps/reef/shipwright-reef.desktop /work/system/usr/share/applications/
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
                 for daemon in marathon-radiod marathon-maild; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Reef
+Name=Store
+Keywords=Reef;Apps;
 Comment=Apps for your phone
 Icon=shipwright-reef
 Exec=/usr/bin/shipwright-reef

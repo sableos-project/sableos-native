@@ -24,7 +24,7 @@ if(BUILD_TESTING)
         set(ENV{KEEL_QML} ${SABLE_SILICA_QMLDIR})
         add_subdirectory(silica/tests)
         # SableOS's own apps.
-        foreach(_app compass contacts printtogo reader spaces tasks vault weather)
+        foreach(_app compass contacts printtogo reader reef spaces tasks vault weather)
             add_test(NAME Sable_App_${_app} COMMAND sh ${CMAKE_SOURCE_DIR}/apps/${_app}/tests/run.sh)
             set_tests_properties(Sable_App_${_app} PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         endforeach()

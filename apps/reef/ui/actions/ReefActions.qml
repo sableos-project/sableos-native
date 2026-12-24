@@ -281,7 +281,14 @@ Item {
             return;
         if (stack.depth > 1)
             stack.pop(null, PageStackAction.Immediate);
-        stack.push(Qt.resolvedUrl("../pages/" + file), properties || {});
+        const own = actions.window.sable ? {
+            "PackagePage.qml": "AppPage.qml",
+            "SettingsPage.qml": "StoreSettings.qml"
+        }[file] : undefined;
+        if (actions.window.sable && file === "InstalledPage.qml")
+            stack.currentPage.show("installed");
+        else
+            stack.push(Qt.resolvedUrl(own ? "../sable/" + own : "../pages/" + file), properties || {});
     }
 
     KeelPage {
