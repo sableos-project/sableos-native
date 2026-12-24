@@ -646,7 +646,11 @@ impl cxx_qt::Initialize for qobject::Reef {
                 .cache_path
                 .as_deref()
                 .and_then(|p| std::fs::read(p).ok())
-                .and_then(|b| Catalogue::parse(&b, &arch).ok());
+                .and_then(|b| Catalogue::parse(&b, &arch).ok())
+                .map(|mut c| {
+                    jobs::own_apps_only(&mut c);
+                    c
+                });
             r.core.store_url = store_url;
             r.core.arch = arch;
             r.core.settings_path = settings_path;

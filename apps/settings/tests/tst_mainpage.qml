@@ -3,6 +3,7 @@ import QtTest
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
+import MarathonOS.Settings 1.0
 import "../SettingsLogic.js" as Logic
 import ".."
 
@@ -54,6 +55,20 @@ TestCase {
     function test_listsEveryCategory() {
         const app = makeApp();
         ["wifi", "bluetooth", "cellular", "display", "ambience", "sound", "notifications", "datetime", "battery", "storage", "keyboard", "security", "accounts", "appmanager", "hiddenapps", "appsort", "quicksettings", "updates", "about", "terminal"].forEach(name => entry(app, name));
+    }
+
+    function test_sableOSHasNoOnlineUpdates() {
+        const before = SettingsController.osVersion;
+        SettingsController.osVersion = "SableOS Native 1.0.0";
+        const app = makeApp();
+        entry(app, "about");
+        compare(findChild(app.pageStack.currentPage, "entry-updates"), null);
+        const field = findChild(app.pageStack.currentPage, "searchField");
+        field.text = "software update";
+        compare(findChild(app.pageStack.currentPage, "entry-updates"), null);
+        verify(app.openPage("updates", PageStackAction.Immediate));
+        verify(findChild(app.pageStack.currentPage, "versionItem") !== null);
+        SettingsController.osVersion = before;
     }
 
     function test_summariesFollowServices() {
