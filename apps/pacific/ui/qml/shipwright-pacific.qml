@@ -78,12 +78,23 @@ ApplicationWindow {
         browserState.thawed();
     }
 
-    // A page search offers (manifest deepLinks).
-    function openRoute(route: var): void {
+    // A page search offers (manifest deepLinks), an address to "open" or
+    // words to "search" for.
+    function openRoute(route: var, params: var): void {
         if (route === "new-tab")
             browserState.newTab(false);
         else if (route === "private")
             browserState.newTab(true);
+        else if (route === "open" && params.url)
+            browserState.navigate(String(params.url), {
+                newTab: true,
+                private: false
+            });
+        else if (route === "search" && params.query)
+            browserState.open(Pacific.searchUrl(String(params.query)), {
+                newTab: true,
+                private: false
+            });
         else if (route === "bookmarks" || route === "history" || route === "downloads")
             pageStack.push(Qt.resolvedUrl("pages/" + route.charAt(0).toUpperCase() + route.slice(1) + "Page.qml"), {
                 browser: browserState
@@ -116,7 +127,7 @@ ApplicationWindow {
             });
         // qmllint disable unqualified
         if (typeof MARATHON_APP_ROUTE !== "undefined" && MARATHON_APP_ROUTE !== "")
-            openRoute(MARATHON_APP_ROUTE);
+            openRoute(MARATHON_APP_ROUTE, JSON.parse(MARATHON_APP_ROUTE_PARAMS || "{}"));
         // qmllint enable unqualified
     }
 
@@ -161,7 +172,7 @@ ApplicationWindow {
         function onDeepLinkRequested(appId, route, params) {
             if (appId === window.appId) {
                 window.activate();
-                window.openRoute(route);
+                window.openRoute(route, params || {});
             }
         }
     }

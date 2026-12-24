@@ -39,6 +39,8 @@ ApplicationWindow {
     property string pendingMoveKind: ""
     // Kind of the open folder (inbox, sent, outbox…) for its empty state.
     property string folderKind: "inbox"
+    property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
+    property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
 
     function commitPendingMove() {
         if (pendingMoveId === "")
@@ -134,6 +136,22 @@ ApplicationWindow {
         });
     }
 
+    // "compose" with a to and a subject. A draft being written is saved first.
+    function openRoute(name, paramsJson) {
+        if (name === "compose") {
+            let given = {};
+            try {
+                given = JSON.parse(paramsJson || "{}");
+            } catch (e) {}
+            saveDraft();
+            return compose({
+                defaultTo: String(given.to || ""),
+                defaultSubject: String(given.subject || "")
+            });
+        }
+        return null;
+    }
+
     function saveDraft() {
         const page = pageStack.currentPage;
         if (page && page.edited === true)
@@ -212,6 +230,7 @@ ApplicationWindow {
         if (hasAccount)
             Qt.callLater(mail.refresh);
         updateLatest();
+        openRoute(route, routeParams);
     }
     Component.onDestruction: commitPendingMove()
 
@@ -226,6 +245,18 @@ ApplicationWindow {
         }
         function onCurrentFolderChanged() {
             app.folderKind = "inbox";
+        }
+    }
+
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route, params) {
+            if (appId === app.appId) {
+                app.activate();
+                app.openRoute(route, JSON.stringify(params || {}));
+            }
         }
     }
 

@@ -21,6 +21,8 @@ SablePage {
     // For a new one: the folder it goes into and what it starts with.
     property string folder
     property string start
+    // A start someone typed is worth keeping as it is.
+    property bool keepsStart: false
     property bool discarded: false
     readonly property var note: store.notes.find(n => n.id === noteId)
     readonly property alias editor: body
@@ -30,10 +32,10 @@ SablePage {
 
     function commit() {
         autosave.stop();
-        if (discarded || body.text === _loaded)
+        if (discarded || (body.text === _loaded && (note || !keepsStart)))
             return;
         const text = Lines.stored(body.text);
-        if (Store.titleOf(text) === "" || (!note && body.text.trim() === start.trim()))
+        if (Store.titleOf(text) === "" || (!note && !keepsStart && body.text.trim() === start.trim()))
             return;
         if (!note) {
             let next = Store.create(store.notes, text, Date.now(), store.nextId);

@@ -347,6 +347,19 @@ TestCase {
         compare(MailService.called("moveToArchive")[0].args, ["1"]);
     }
 
+    // From Command: "email ana lunch".
+    function test_routeComposes() {
+        withMessages();
+        const app = makeApp();
+        app.openRoute("compose", JSON.stringify({
+            to: "ana@example.com",
+            subject: "lunch"
+        }));
+        const compose = pushed(app, 2);
+        compare(findChild(compose, "subjectField").text, "lunch");
+        compare(compose.defaultTo, "ana@example.com");
+    }
+
     function test_deleteFromMessagePage() {
         withMessages();
         const app = makeApp();

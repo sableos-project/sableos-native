@@ -101,6 +101,25 @@ ApplicationWindow {
         });
     }
 
+    // "/new" with a title: SableOS's form, that filled in.
+    function openRoute(name, paramsJson) {
+        if (name !== "/new" || !sable)
+            return;
+        let title = "";
+        try {
+            title = String(JSON.parse(paramsJson || "{}").title || "").trim();
+        } catch (e) {}
+        const start = new Date();
+        start.setHours(start.getHours() + 1, 0, 0, 0);
+        pageStack.push(Qt.resolvedUrl("sable/EventForm.qml"), {
+            app: root,
+            depthHere: pageStack.depth + 1,
+            date: start,
+            start: start.getHours() * 60,
+            named: title
+        }, PageStackAction.Immediate);
+    }
+
     function newEvent(date) {
         const start = new Date();
         start.setHours(start.getHours() + 1, 0, 0, 0);
@@ -161,6 +180,23 @@ ApplicationWindow {
             app: root
         }
     }
+    Component.onCompleted: {
+        if (typeof MARATHON_APP_ROUTE !== "undefined")
+            openRoute(MARATHON_APP_ROUTE, MARATHON_APP_ROUTE_PARAMS);
+    }
+
+    Connections {
+        target: typeof NavigationRouter !== "undefined" ? NavigationRouter : null
+        ignoreUnknownSignals: true
+
+        function onDeepLinkRequested(appId, route, params) {
+            if (appId !== root.appId)
+                return;
+            root.activate();
+            root.openRoute(route, JSON.stringify(params || {}));
+        }
+    }
+
     Component {
         id: marathonMonth
 

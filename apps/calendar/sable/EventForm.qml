@@ -18,6 +18,8 @@ SablePage {
     property int start: 12 * 60
     property int length: 60
     property bool allDay: false
+    // What a new one is called to begin with.
+    property string named
     property string recurring: "none"
     property int reminder: 0
     property bool dropped: false
@@ -32,6 +34,7 @@ SablePage {
     }
     property int depthHere: 0
     Component.onCompleted: {
+        titleField.text = named;
         if (!original)
             return;
         const t = Logic.parseTime(original.time);

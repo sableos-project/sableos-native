@@ -2,6 +2,7 @@
 //! apps on the grid and the deep links their manifests declare, and the
 //! recent searches (Settings' `search/recent`).
 
+use crate::commands::{self, Act, Command, Only};
 use crate::i18n::fl;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,8 +37,8 @@ pub mod qobject {
         )]
         type Search = super::SearchRust;
 
-        /// Results, best first: type ("app", "deeplink"), id, appId, title,
-        /// subtitle, icon, data and score.
+        /// Results, best first: type ("app", "deeplink", SableOS's "command"
+        /// and "switch"), id, appId, title, subtitle, icon, data and score.
         #[qinvokable]
         fn search(self: &Search, query: &QString) -> QList_QVariant;
         #[qinvokable]
@@ -59,6 +60,8 @@ use qobject::Search;
 
 type Map = QMap<QMapPair_QString_QVariant>;
 
+/// Above any app's score.
+const COMMAND: i64 = 20_000;
 const MAX_RECENT: usize = 10;
 const RECENT_KEY: &str = "search/recent";
 
@@ -202,6 +205,47 @@ fn fuzzy_from_word_start(text: &str, query: &str, fuzzy: &SkimMatcherV2) -> i64 
     }
 }
 
+/// A command as a result, with the picture of the app it opens.
+fn command(c: Command) -> Item {
+    let (kind, app, section, route, params) = match &c.act {
+        Act::Route(app, route, params) => {
+            let params = params
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.as_str().into()))
+                .collect::<serde_json::Map<_, _>>();
+            let params = serde_json::Value::Object(params).to_string();
+            ("command", *app, fl!("command-section"), *route, params)
+        }
+        Act::System(id) => (
+            "switch",
+            "settings",
+            fl!("command-switches"),
+            *id,
+            String::new(),
+        ),
+    };
+    let icon = crate::apps::all()
+        .into_iter()
+        .find(|a| a.id == app)
+        .map_or_default(|a| a.icon.clone());
+    Item {
+        kind,
+        id: route.to_owned(),
+        app_id: app.to_owned(),
+        title: c.title,
+        subtitle: c.subtitle,
+        icon,
+        keywords: Vec::new(),
+        text: String::new(),
+        data: vec![
+            ("appId", app.to_owned()),
+            ("appName", section),
+            ("route", route.to_owned()),
+            ("params", params),
+        ],
+    }
+}
+
 fn text(s: &str) -> QVariant {
     QVariant::from(&QString::from(s))
 }
@@ -240,19 +284,32 @@ impl cxx_qt::Initialize for Search {
 impl Search {
     #[allow(clippy::unused_self, reason = "a QML invokable")]
     fn search(&self, query: &QString) -> QList<QVariant> {
-        let query = query.to_string().trim().to_lowercase();
         let mut out = QList::<QVariant>::default();
-        if query.is_empty() {
+        if query.trimmed().is_empty() {
             return out;
         }
+        let typed = commands::typed(&query.to_string(), &crate::contacts::people());
+        let query = typed.rest.to_lowercase();
+        let mut found = items();
+        found.retain(|i| match typed.only {
+            None => true,
+            Some(Only::Apps) => i.kind == "app",
+            Some(Only::App(id)) => i.id == id || i.app_id == id,
+            Some(Only::Commands) => false,
+        });
         let fuzzy = SkimMatcherV2::default();
-        let mut ranked: Vec<(i64, Item)> = items()
+        let mut ranked: Vec<(i64, Item)> = found
             .into_iter()
-            .map(|i| (score(&i, &query, &fuzzy), i))
+            // A prefix alone lists all of its kind.
+            .map(|i| match query.as_str() {
+                "" => (1, i),
+                q => (score(&i, q, &fuzzy), i),
+            })
             .filter(|(s, _)| *s > 0)
             .collect();
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-        for (score, item) in ranked {
+        let commands = typed.commands.into_iter().map(|c| (COMMAND, command(c)));
+        for (score, item) in commands.chain(ranked) {
             let mut data = Map::default();
             for (k, v) in &item.data {
                 data.insert(QString::from(*k), text(v));
@@ -331,6 +388,17 @@ impl Search {
             "deeplink" => {
                 crate::links::deep_link(get(&data, "appId"), get(&data, "route"), Map::default());
             }
+            "command" => {
+                let mut params = Map::default();
+                let given = serde_json::from_str::<serde_json::Map<_, _>>(&get(&data, "params"));
+                for (k, v) in given.unwrap_or_default() {
+                    if let Some(v) = v.as_str() {
+                        params.insert(QString::from(&k), text(v));
+                    }
+                }
+                crate::links::deep_link(get(&data, "appId"), get(&data, "route"), params);
+            }
+            // A "switch" is the shell's QML's own.
             "setting" => {
                 crate::links::deep_link("settings".into(), get(result, "id"), Map::default());
             }
