@@ -336,16 +336,17 @@ async fn the_shell_names_a_marathon_apps_process() {
 
     let client = bus.connect().await.unwrap();
     let calls: Calls = Arc::default();
-    let shell = bus.connect().await.unwrap();
-    shell
-        .object_server()
-        .at(
+    // The builder waits until the object answers; `object_server().at()` does
+    // not, and a call that comes sooner gets no reply.
+    let _shell = zbus::connection::Builder::address(bus.address.as_str())
+        .serve_at(
             "/org/marathonos/Shell/Navigation",
             Navigation(Arc::clone(&calls), app.id()),
         )
+        .name(marathon::SHELL)
+        .build()
         .await
         .unwrap();
-    shell.request_name(marathon::SHELL).await.unwrap();
 
     let found = marathon::app_for_pid(&client, app.id()).await.unwrap();
     assert_eq!(
@@ -398,17 +399,18 @@ async fn the_shell_names_the_android_app_in_front() {
         return;
     };
     let client = bus.connect().await.unwrap();
-    let shell = bus.connect().await.unwrap();
     let front = Arc::new(Mutex::new("deckard.org.example.chat".to_owned()));
-    shell
-        .object_server()
-        .at(
+    // The builder waits until the object answers; `object_server().at()` does
+    // not, and a call that comes sooner gets no reply.
+    let _shell = zbus::connection::Builder::address(bus.address.as_str())
+        .serve_at(
             "/org/marathonos/Shell/Navigation",
             Foreground(Arc::clone(&front)),
         )
+        .name(marathon::SHELL)
+        .build()
         .await
         .unwrap();
-    shell.request_name(marathon::SHELL).await.unwrap();
 
     let found = marathon::android_in_front(&client, data.path())
         .await
