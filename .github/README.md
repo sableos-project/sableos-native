@@ -15,6 +15,7 @@ SableOS live in their own repositories and are not built from here.
 **Version 1.0.0**, for the Zinwa Q25.
 [Release notes](../sable/docs/releases/1.0.0.md) ·
 [User guide](../sable/docs/USER_GUIDE.md) ·
+[Screenshots](../sable/docs/SCREENSHOTS.md) ·
 [Roadmap](../sable/docs/ROADMAP.md) ·
 [Architecture](../sable/docs/ARCHITECTURE.md)
 
@@ -43,6 +44,9 @@ SableOS live in their own repositories and are not built from here.
 - **Android apps** still run, through Marathon's Deckard.
 
 <p>
+<img src="../sable/docs/images/cosgrove-schedule.png" width="240" alt="Cosgrove, the assistant">
+<img src="../sable/docs/images/calendar.png" width="240" alt="Calendar">
+<img src="../sable/docs/images/phone.png" width="240" alt="Phone">
 <img src="../sable/docs/images/mail.png" width="240" alt="Mail">
 <img src="../sable/docs/images/media-fm.png" width="240" alt="FM radio in Media">
 <img src="../sable/docs/images/reader-page.png" width="240" alt="A book in Reader">

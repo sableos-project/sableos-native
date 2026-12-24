@@ -1,7 +1,7 @@
 # SableOS Native user guide
 
 For version 1.0.0 on the Zinwa Q25. The pictures show the real screens with
-made-up people and messages.
+made-up people and messages. [Every picture on one page](SCREENSHOTS.md).
 
 - [Getting around](#getting-around)
 - [Keys that work everywhere](#keys-that-work-everywhere)
@@ -17,7 +17,7 @@ made-up people and messages.
 <p>
 <img src="images/home-apps.png" width="240" alt="The apps">
 <img src="images/hub.png" width="240" alt="The Hub">
-<img src="images/hub-peek.png" width="240" alt="Peeking at the Hub">
+<img src="images/hub-accounts.png" width="240" alt="The Hub's groups">
 </p>
 
 The row at the bottom of home is, from the left: **Hub**, **home**, a number for
@@ -114,6 +114,7 @@ and you confirm there.
 <p>
 <img src="images/lock-screen.png" width="240" alt="The lock screen">
 <img src="images/sound-profiles.png" width="240" alt="Sound profiles">
+<img src="images/quick-settings.png" width="240" alt="Quick settings">
 </p>
 
 Type the PIN straight away; there is no need to swipe first. The counts show what
@@ -152,6 +153,7 @@ On a person: **E** edit, **T** write a message, **F** favourite, **B** block.
 
 <p>
 <img src="images/messages.png" width="240" alt="A conversation">
+<img src="images/messages-chats.png" width="240" alt="The chats">
 </p>
 
 Enter sends, Shift Enter starts a new line. Hold a message to copy, forward or
@@ -161,6 +163,7 @@ delete it, or to open a link in it.
 
 <p>
 <img src="images/mail.png" width="240" alt="The inbox">
+<img src="images/mail-message.png" width="240" alt="A message">
 </p>
 
 Mail works with Gmail, Yahoo, iCloud, Fastmail and any IMAP or POP3 address.
@@ -176,6 +179,7 @@ the next and the one before, and **I** shows the pictures.
 
 <p>
 <img src="images/calendar.png" width="240" alt="A month">
+<img src="images/calendar-agenda.png" width="240" alt="The agenda">
 </p>
 
 **M** month, **W** week, **D** day, **A** agenda, **T** today, **G** go to a date,
@@ -193,6 +197,7 @@ calendar with your own Google account from a computer, and mark it Work here.
 
 <p>
 <img src="images/browser.png" width="240" alt="A new tab">
+<img src="images/browser-page.png" width="240" alt="A page">
 </p>
 
 The address bar is at the bottom. Type an address or words to search for.
@@ -203,6 +208,7 @@ The address bar is at the bottom. Type an address or words to search for.
 
 <p>
 <img src="images/camera-keys.png" width="240" alt="The camera's keys">
+<img src="images/camera-menu.png" width="240" alt="The camera's menu">
 </p>
 
 Space or a press on the trackpad takes the photo. **H** shows all the keys.
@@ -232,6 +238,7 @@ folder, at the end of the list. The picture is the one in the sound files, or a
 <p>
 <img src="images/reader.png" width="240" alt="The shelf">
 <img src="images/reader-page.png" width="240" alt="A page">
+<img src="images/reader-hindi.png" width="240" alt="A book in Hindi">
 </p>
 
 Reader opens EPUB books, PDF files and comics (`.cbz`, `.cbr`), and gets free
@@ -255,7 +262,7 @@ Audiobooks are in Media.
 ### Notes and Tasks
 
 <p>
-<img src="images/notes.png" width="240" alt="The tasks in Notes">
+<img src="images/notes.png" width="240" alt="The notes">
 <img src="images/tasks.png" width="240" alt="Tasks">
 </p>
 
@@ -338,6 +345,12 @@ under a PIN of its own. Pausing it closes them and locks the files. The Work PIN
 cannot be recovered.
 
 ### Cosgrove
+
+<p>
+<img src="images/cosgrove-schedule.png" width="240" alt="Today, from every calendar">
+<img src="images/cosgrove-text.png" width="240" alt="A text, shown before it is sent">
+<img src="images/cosgrove-answer.png" width="240" alt="An answer from the phone">
+</p>
 
 Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
 and answers short questions, with a model that runs on the phone. It is about
