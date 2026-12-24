@@ -239,12 +239,10 @@ impl Navigation1 {
             launched("gallery", "gallery", ok);
             return Ok(());
         }
-        // SableOS: a book or a PDF, to Reader.
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ["epub", "pdf", "cbz"].contains(&e.to_ascii_lowercase().as_str()))
-        {
+        // SableOS: a book, a comic or a PDF, to Reader.
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["epub", "pdf", "cbz", "cbr"].contains(&e.to_ascii_lowercase().as_str())
+        }) {
             let params = serde_json::json!({ "path": path }).to_string();
             let ok = ipc::on_gui(&self.qt, move |obj| {
                 obj.launch_app_with_route(&q("reader"), &q("/book"), &q(&params))

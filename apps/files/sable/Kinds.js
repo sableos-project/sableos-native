@@ -20,10 +20,10 @@ function icon(entry) {
         return "music";
     if (mime === "application/pdf")
         return "pdf";
+    if (/epub|mobi|comicbook|x-cb[rz]/.test(mime))
+        return "book";
     if (/zip|x-tar|gzip|7z|rar/.test(mime))
         return "zip";
-    if (/epub|mobi/.test(mime))
-        return "book";
     return isText(mime) || /document|msword|sheet|excel|presentation|powerpoint/.test(mime) ? "document" : "file";
 }
 
