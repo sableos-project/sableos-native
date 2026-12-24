@@ -637,11 +637,12 @@ impl Apps {
     fn replace(mut self: Pin<&mut Self>, apps: Vec<App>) {
         *CATALOGUE.write().unwrap_or_else(|_| std::process::abort()) =
             apps.iter().map(|a| (a.id.clone(), a.clone())).collect();
-        let shown: Vec<App> = apps
+        let mut shown: Vec<App> = apps
             .iter()
             .filter(|a| !crate::app_rules::hidden(&a.id))
             .cloned()
             .collect();
+        shown.sort_by_cached_key(by_name);
         self.as_mut().rust_mut().every = apps;
         self.show(shown);
     }
@@ -668,6 +669,11 @@ impl Apps {
         self.as_mut().end_reset_model();
         self.count_changed();
     }
+}
+
+/// The grid goes from A to Z, Android's apps among the rest.
+fn by_name(app: &App) -> (String, String) {
+    (app.name.to_lowercase(), app.id.clone())
 }
 
 #[cfg(test)]
