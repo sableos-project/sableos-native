@@ -39,11 +39,24 @@ const QUIETEST: f32 = 0.004;
 const WHISPER: &str = "/usr/lib/sable-whisper";
 
 const MODELS: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
-/// Both are 57 MiB.
-const ENGLISH: &str = "ggml-base.en-q5_1.bin";
-const MANY: &str = "ggml-base-q5_1.bin";
-const SMALLEST: u64 = 50 << 20;
-const LARGEST: u64 = 80 << 20;
+
+/// A model by its file, how large it is and its SHA-256.
+struct Model {
+    name: &'static str,
+    size: u64,
+    sum: &'static str,
+}
+
+const ENGLISH: Model = Model {
+    name: "ggml-base.en-q5_1.bin",
+    size: 59_721_011,
+    sum: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+};
+const MANY: Model = Model {
+    name: "ggml-base-q5_1.bin",
+    size: 59_707_625,
+    sum: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+};
 
 const GO_ON: u8 = 0;
 const FINISH: u8 = 1;
@@ -60,11 +73,11 @@ fn language() -> String {
         .unwrap_or_else(|| "en".into())
 }
 
-fn model_name(language: &str) -> &'static str {
+fn model_for(language: &str) -> &'static Model {
     if language == "en" {
-        ENGLISH
+        &ENGLISH
     } else {
-        MANY
+        &MANY
     }
 }
 
@@ -73,7 +86,7 @@ fn model_name(language: &str) -> &'static str {
 fn model() -> PathBuf {
     marathon_rt::dirs::data()
         .join("shoal-pilot/models")
-        .join(model_name(&language()))
+        .join(model_for(&language()).name)
 }
 
 /// How loud a piece is, 0 to 1.
@@ -215,7 +228,7 @@ fn fast_cores() -> usize {
 /// How much of its 30 seconds the model looks at: what was said and a
 /// little more, which is most of the time it takes.
 fn window(samples: usize) -> usize {
-    (samples * 50 / RATE + 128).clamp(512, 1500)
+    (samples * 50 / RATE + 256).clamp(1024, 1500)
 }
 
 /// `[BLANK_AUDIO]`, `(wind blowing)` and the like are not words.
@@ -242,7 +255,9 @@ impl Drop for Recording {
     }
 }
 
-fn read(sound: &[i16], model: &Path, language: &str) -> Result<String, Fault> {
+/// `names`: people the speaker may name, which the model would else hear as
+/// other words.
+fn read(sound: &[i16], model: &Path, language: &str, names: &str) -> Result<String, Fault> {
     // In memory, never on the disk.
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no XDG_RUNTIME_DIR")?;
     let file = Recording(PathBuf::from(runtime).join("sable-said.wav"));
@@ -255,6 +270,9 @@ fn read(sound: &[i16], model: &Path, language: &str) -> Result<String, Fault> {
     let out = Command::new(program)
         .env("LD_LIBRARY_PATH", libraries)
         .args(["--no-prints", "--no-timestamps", "--suppress-nst"])
+        // Once: trying again hotter only makes things up, slowly.
+        .arg("--no-fallback")
+        .args(["--prompt", names])
         .args(["--language", language])
         .args(["--threads", &fast_cores().to_string()])
         .args(["--audio-ctx", &window(sound.len()).to_string()])
@@ -275,6 +293,8 @@ fn read(sound: &[i16], model: &Path, language: &str) -> Result<String, Fault> {
 struct Voice {
     until: Arc<AtomicU8>,
     state: Mutex<&'static str>,
+    /// People who may be named.
+    names: Mutex<Vec<String>>,
     /// Percent of the model fetched, while it is being fetched.
     fetching: Mutex<Option<u64>>,
 }
@@ -319,7 +339,12 @@ impl Voice {
         };
         self.become_("transcribing", e).await;
         let language = language();
-        blocking::unblock(move || read(&sound, &model, &language)).await
+        let names = self
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .join(", ");
+        blocking::unblock(move || read(&sound, &model, &language, &names)).await
     }
 }
 
@@ -336,6 +361,11 @@ impl Voice {
         #[zbus(signal_emitter)] e: SignalEmitter<'_>,
     ) -> fdo::Result<String> {
         self.answer(true, &e).await
+    }
+
+    /// Names that may be said, for what is heard from now on.
+    fn expect(&self, names: Vec<String>) {
+        *self.names.lock().unwrap_or_else(PoisonError::into_inner) = names;
     }
 
     fn finish(&self) {
@@ -355,7 +385,7 @@ impl Voice {
         self.set_fetched(Some(0));
         self.model_changed(&e).await.ok();
         let (told, tells) = async_channel::bounded(1);
-        let fetch = blocking::unblock(move || fetch(&to, &told));
+        let fetch = blocking::unblock(move || fetch(model_for(&language()), &to, &told));
         while let Ok(percent) = tells.recv().await {
             service::used();
             if self.fetched() != Some(percent) {
@@ -404,31 +434,37 @@ impl Voice {
     }
 }
 
-fn fetch(to: &Path, told: &async_channel::Sender<u64>) -> Result<(), Fault> {
-    let name = to
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("no model name")?;
-    let url = format!("{MODELS}{name}");
-    let whole = web::size(&url).max(SMALLEST);
-    web::download(&url, to, LARGEST, |done| {
-        told.try_send((done * 100 / whole).min(99)).ok();
-        false
-    })?;
-    // whisper.cpp's own mark, and not a page about why there is no model.
-    let mut mark = [0; 4];
-    fs::File::open(to)?.read_exact(&mut mark)?;
-    if &mark != b"lmgg" || fs::metadata(to)?.len() < SMALLEST {
-        fs::remove_file(to)?;
-        return Err("what came is not a speech model".into());
+fn fetch(model: &Model, to: &Path, told: &async_channel::Sender<u64>) -> Result<(), Fault> {
+    // Under another name until it is known to be what it should.
+    let new = to.with_extension("new");
+    web::download(
+        &format!("{MODELS}{}", model.name),
+        &new,
+        model.size,
+        |done| {
+            told.try_send((done * 100 / model.size).min(99)).ok();
+            false
+        },
+    )?;
+    if sum(&fs::read(&new)?) != model.sum {
+        fs::remove_file(&new)?;
+        return Err("the download is damaged".into());
     }
-    Ok(())
+    Ok(fs::rename(&new, to)?)
+}
+
+fn sum(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"))
 }
 
 pub async fn serve() -> Result<(), Fault> {
     let voice = Voice {
         until: Arc::default(),
         state: Mutex::new("idle"),
+        names: Mutex::default(),
         fetching: Mutex::new(None),
     };
     service::serve_as(NAME, PATH, voice).await
@@ -491,11 +527,12 @@ mod tests {
 
     #[test]
     fn the_model_looks_at_what_was_said() {
-        assert_eq!(window(RATE), 512);
-        assert_eq!(window(RATE * 10), 628);
+        assert_eq!(window(RATE), 1024);
+        assert_eq!(window(RATE * 20), 1256);
         assert_eq!(window(RATE * 60), 1500);
-        assert_eq!(model_name("en"), ENGLISH);
-        assert_eq!(model_name("hi"), MANY);
+        assert_eq!(model_for("en").name, ENGLISH.name);
+        assert_eq!(model_for("hi").name, MANY.name);
+        assert!(sum(b"").starts_with("e3b0c44298fc1c14"));
         assert!((2..=4).contains(&fast_cores()));
     }
 
@@ -517,7 +554,7 @@ mod tests {
             .iter()
             .map(|b| i16::from_le_bytes(*b))
             .collect();
-        let said = read(&sound, Path::new(&model), "en").unwrap();
+        let said = read(&sound, Path::new(&model), "en", "Anna, Raj.").unwrap();
         assert!(said.to_lowercase().contains("country"), "{said}");
     }
 }

@@ -220,6 +220,10 @@ pub trait VoiceControl: Send + Sync {
     ) -> Result<String, AdapterError> {
         self.listen_reporting(report).await
     }
+    /// People who may be named in what is said next.
+    async fn expect(&self, _names: &[String]) -> Result<(), AdapterError> {
+        Ok(())
+    }
     /// The key was let go: what was said is read now.
     async fn finish(&self) -> Result<(), AdapterError> {
         Ok(())
