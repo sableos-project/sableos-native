@@ -27,7 +27,7 @@ use zbus::OwnedVariant as OwnedValue;
 use crate::ipc::{self, State};
 use crate::qsettings::{Ini, Value};
 use crate::sound_profiles::{Kept, Sounds};
-use crate::{app_ids, gate, io, log, permissions};
+use crate::{app_ids, device, gate, io, log, permissions};
 
 #[cxx_qt::bridge(namespace = "marathon")]
 pub mod qobject {
@@ -1346,6 +1346,20 @@ fn drop_old_screen_timeout(ini: &mut Ini) -> bool {
     true
 }
 
+/// Once only, on a phone whose keys go back and home: the navigation bar goes,
+/// as a pull down on it kept opening Quick Settings over apps. Settings has
+/// the switch to bring it back.
+fn hide_navigation_bar(ini: &mut Ini, keys_navigate: bool) -> bool {
+    let done = "sable/navigationBarHidden";
+    if !keys_navigate || ini.0.contains_key(done) {
+        return false;
+    }
+    ini.0
+        .insert("ui/showNavigationBar".into(), Value::Bool(false));
+    ini.0.insert(done.into(), Value::Bool(true));
+    true
+}
+
 fn migrate(ini: &mut Ini) -> bool {
     let mut changed = false;
     let flag = |ini: &Ini, key: &str| ini.0.get(key).and_then(Value::as_bool).unwrap_or(false);
@@ -1409,6 +1423,7 @@ fn migrate(ini: &mut Ini) -> bool {
             .insert("ui/navigationBarShownByDefault".into(), Value::Bool(true));
         changed = true;
     }
+    changed |= hide_navigation_bar(ini, device::is_one_of(&device::KEYS_NAVIGATE));
     // Once only: speed keys shipped after the list was saved are added
     // where the person has none of their own.
     if !flag(ini, "keys/speedKeysAdded") {
@@ -1712,7 +1727,8 @@ impl Settings1 {
 #[cfg(test)]
 mod tests {
     use super::{
-        migrate, nightshade_due, sound_name, state, within, Field, Ini, SettingsRust, Value,
+        hide_navigation_bar, migrate, nightshade_due, sound_name, state, within, Field, Ini,
+        SettingsRust, Value,
     };
     use cxx_qt_lib::QString;
 
@@ -1874,6 +1890,20 @@ mod tests {
             shown("[ui]\nshowNavigationBar=false\nnavigationBarShownByDefault=true\n"),
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_navigation_bar_goes_once_where_keys_navigate() {
+        let shown = |ini: &Ini| ini.0.get("ui/showNavigationBar").and_then(Value::as_bool);
+        let mut ini = Ini::parse("[ui]\nshowNavigationBar=true\n");
+        assert!(!hide_navigation_bar(&mut ini, false));
+        assert_eq!(shown(&ini), Some(true));
+        assert!(hide_navigation_bar(&mut ini, true));
+        assert_eq!(shown(&ini), Some(false));
+        ini.0
+            .insert("ui/showNavigationBar".into(), Value::Bool(true));
+        assert!(!hide_navigation_bar(&mut ini, true), "the person's choice");
+        assert_eq!(shown(&ini), Some(true));
     }
 
     #[test]

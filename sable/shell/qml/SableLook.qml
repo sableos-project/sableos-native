@@ -51,7 +51,7 @@ QtObject {
 
     // The app grid: six across on the square Q25, four on a tall phone.
     readonly property int gridColumns: Constants.isSquareScreen ? 6 : 4
-    readonly property int gridRows: Math.max(3, Math.floor((Constants.screenHeight - Constants.statusBarHeight - Constants.navBarHeight - Constants.bottomBarHeight) / dp(84)))
+    readonly property int gridRows: Math.max(3, Math.floor((Constants.screenHeight - Constants.statusBarHeight - Constants.safeAreaBottom - Constants.bottomBarHeight) / dp(84)))
     readonly property real launcherIconSize: dp(34)
     readonly property real labelSize: dp(13)
 

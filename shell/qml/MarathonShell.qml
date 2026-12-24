@@ -2210,7 +2210,7 @@ Item {
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
         z: Constants.zIndexPeekGesture
-        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
+        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen && Constants.navBarShown)
         onPressed: mouse => {
             startX = mouse.x;
             lastX = mouse.x;

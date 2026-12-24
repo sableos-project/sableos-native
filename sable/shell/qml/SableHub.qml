@@ -1073,7 +1073,7 @@ Rectangle {
 
                 objectName: "hubBar"
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: root.peeking ? Constants.navBarHeight : 0
+                anchors.bottomMargin: root.peeking ? Constants.safeAreaBottom : 0
                 width: parent.width
                 height: SableLook.dp(Constants.isSquareScreen ? 56 : 66)
                 color: SableLook.raised

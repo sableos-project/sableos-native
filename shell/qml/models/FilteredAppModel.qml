@@ -20,7 +20,8 @@ Item {
     // The browser slot holds whichever browser is the default.
     readonly property string browserId: SettingsManagerCpp.defaultApps.browser || "shipwright-pacific"
     property var pinnedAppIds: ["phone", "messages", "email", browserId, "shipwright-reef", "music", "camera", "gallery", "maps", "calendar", "clock", "calculator", "notes", "settings"]
-    property bool pinnedMode: true
+    // SableOS: every app from A to Z.
+    property bool pinnedMode: !SableLook.on
 
     signal dataChanged
 
