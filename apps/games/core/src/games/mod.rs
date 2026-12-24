@@ -1,12 +1,23 @@
 //! The games themselves, a file each.
 
 pub mod blocks;
+pub mod bluff;
+pub mod boards;
 pub mod bricks;
 pub mod bricks_levels;
+pub mod cards;
+pub mod donkey;
+pub mod gulam;
+pub mod ladders;
+pub mod ludo;
+pub mod melds;
 pub mod mines;
+pub mod rummy;
 pub mod snake;
 pub mod solitaire;
 pub mod sudoku;
+pub mod teenpatti;
+pub mod tricks;
 pub mod words;
 
 use crate::canvas::{fade, text, Canvas, Rect, WHITE};
