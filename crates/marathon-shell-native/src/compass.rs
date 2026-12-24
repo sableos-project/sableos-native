@@ -3,14 +3,17 @@
 //! holds it (`Sensor1.StartCompass`) and the screen is on. The calibration
 //! is learnt from the readings whenever the phone moves, kept in
 //! `$XDG_STATE_HOME/marathon/compass.json`, and replaced once the field
-//! stops fitting it, as when a magnet comes close.
+//! stops fitting it, as when a magnet comes close. Where a magnet in the phone
+//! swamps two of the axes, the gyroscope makes up for them (`turned`).
 
 mod fit;
+mod turned;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use async_io::Timer;
@@ -19,9 +22,15 @@ use futures_lite::{future, StreamExt};
 use crate::io::{self, read};
 use crate::{ipc, log, stored};
 use fit::{Calibration, Learner, Range, Vector, UNITS};
+use turned::{Frame, Magnet, Motion, North};
 
 const PERIOD: Duration = Duration::from_millis(100);
 const STATE: &str = "compass.json";
+const MAGNET: &str = "compass-magnet.json";
+/// How often the gyroscope is read while it is needed.
+const SPIN: Duration = Duration::from_millis(10);
+/// Gauss along x, from which an MMC5603's other axes no longer answer.
+const SWAMPED: f64 = 5.0;
 /// The calibrated field may miss its radius by this share, on average,
 /// before the calibration is taken as stale.
 const STALE: f64 = 0.15;
@@ -81,6 +90,18 @@ impl Axes {
         }
         Some(self.matrix.map(|row| (0..3).map(|i| row[i] * raw[i]).sum()))
     }
+
+    /// The first axis on its own, as the sensor has it.
+    fn first(&self) -> Option<f64> {
+        Some((read::<f64>(&self.files[0])? + self.offset) * self.scale)
+    }
+
+    fn is(&self, chip: &str) -> bool {
+        self.files[0]
+            .parent()
+            .and_then(|dir| std::fs::read_to_string(dir.join("name")).ok())
+            .is_some_and(|name| name.trim().starts_with(chip))
+    }
 }
 
 /// An IIO `mount_matrix`: "a, b, c; d, e, f; g, h, i", rows first.
@@ -99,6 +120,12 @@ pub(crate) fn start(root: &Path) {
     let (Some(field), Some(gravity)) = (Axes::find(root, "magn"), Axes::find(root, "accel")) else {
         return;
     };
+    let sensors = Sensors {
+        may_swamp: field.is("mmc56"),
+        spin: Axes::find(root, "anglvel"),
+        field,
+        gravity,
+    };
     let (tx, rx) = async_channel::bounded(16);
     if ASKS.set(tx).is_err() {
         return;
@@ -107,7 +134,7 @@ pub(crate) fn start(root: &Path) {
     io::each_session_bus(move |session| crate::location::follow_left(session, left.clone()));
     io::spawn(async move {
         let asks = rx.or(gone.map(Ask::Left));
-        run(field, gravity, asks).await;
+        run(sensors, asks).await;
     });
 }
 
@@ -131,6 +158,77 @@ fn same(a: f64, b: f64) -> bool {
     (a - b).abs() < f64::EPSILON
 }
 
+struct Sensors {
+    field: Axes,
+    gravity: Axes,
+    spin: Option<Axes>,
+    may_swamp: bool,
+}
+
+/// Follows how the phone turns, on a thread of its own: a turn missed is a
+/// turn lost. It ends when this is dropped.
+struct Follower {
+    motion: Arc<Mutex<Motion>>,
+    done: Arc<AtomicBool>,
+}
+
+impl Follower {
+    fn new(sensors: &Arc<Sensors>) -> Self {
+        let motion = Arc::new(Mutex::new(Motion::default()));
+        let done = Arc::new(AtomicBool::new(false));
+        let (sensors, follows, stop) = (Arc::clone(sensors), Arc::clone(&motion), Arc::clone(&done));
+        let thread = std::thread::Builder::new().name("compass".into());
+        let started = thread.spawn(move || {
+            let mut last = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(SPIN);
+                let spin = sensors.spin.as_ref().and_then(Axes::read);
+                let (Some(spin), Some(gravity)) = (spin, sensors.gravity.read()) else {
+                    continue;
+                };
+                let now = Instant::now();
+                // After a pause what was missed is not known.
+                let seconds = (now - last).as_secs_f64().min(0.1);
+                last = now;
+                let mut motion = follows.lock().unwrap_or_else(PoisonError::into_inner);
+                motion.step(seconds, spin, gravity);
+            }
+        });
+        if let Err(e) = started {
+            log::warn("compass", format_args!("{e}"));
+        }
+        Self { motion, done }
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What x reads, and how the phone lay while it did.
+fn first_axis(sensors: &Sensors, motion: &Mutex<Motion>) -> Option<(f64, Frame)> {
+    let frame = || {
+        motion
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .frame()
+    };
+    let before = frame()?;
+    let x = sensors.field.first()?;
+    let after = frame()?;
+    let half = |a: Vector, b: Vector| [0, 1, 2].map(|i| f64::midpoint(a[i], b[i]));
+    Some((
+        x,
+        Frame {
+            up: half(before.up, after.up),
+            east: half(before.east, after.east),
+            north: half(before.north, after.north),
+        },
+    ))
+}
+
 enum Event {
     Ask(Ask),
     Tick,
@@ -149,9 +247,13 @@ struct Reading {
     /// The smoothed direction away from the ground, and what was sent of it.
     up: Option<Vector>,
     sent_up: Option<[i32; 3]>,
+    /// For a swamped sensor: what follows the phone, and what it has learnt.
+    follower: Option<Follower>,
+    north: North,
+    magnet: Option<Magnet>,
 }
 
-async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = Ask>) {
+async fn run(sensors: Sensors, asks: impl futures_lite::Stream<Item = Ask>) {
     let mut asks = std::pin::pin!(asks);
     let mut holders: HashSet<String> = HashSet::new();
     let mut screen_on = true;
@@ -164,8 +266,11 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
         sent: None,
         up: None,
         sent_up: None,
+        follower: None,
+        north: North::default(),
+        magnet: stored::load(MAGNET),
     };
-    let sensors = std::sync::Arc::new((field, gravity));
+    let sensors = Arc::new(sensors);
     loop {
         let reading = !holders.is_empty() && screen_on;
         let event = if reading {
@@ -190,15 +295,31 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
             }
             Some(Event::Ask(Ask::Screen(on))) => screen_on = on,
             Some(Event::Tick) => {
-                let sensors = std::sync::Arc::clone(&sensors);
+                let read = Arc::clone(&sensors);
+                if let Some(follower) = &state.follower {
+                    let motion = Arc::clone(&follower.motion);
+                    let sample = blocking::unblock(move || first_axis(&read, &motion));
+                    if let Some((x, frame)) = sample.await {
+                        state.turned(x, &frame);
+                    }
+                    continue;
+                }
                 let sample =
-                    blocking::unblock(move || Some((sensors.0.read()?, sensors.1.read()?)));
+                    blocking::unblock(move || Some((read.field.read()?, read.gravity.read()?)));
                 if let Some((raw, up)) = sample.await {
-                    state.take(raw, up);
+                    let swamped = sensors.may_swamp && raw[0].abs() > SWAMPED;
+                    if swamped && sensors.spin.is_some() {
+                        state.north = North::new(state.magnet);
+                        state.follower = Some(Follower::new(&sensors));
+                    } else {
+                        state.take(raw, up);
+                    }
                 }
             }
         }
         if (holders.is_empty() || !screen_on) && reading {
+            state.keep_magnet();
+            state.follower = None;
             state.smoothed = None;
             state.sent = None;
             state.up = None;
@@ -258,6 +379,34 @@ impl Reading {
             return;
         };
         self.show(degrees, fresh);
+    }
+
+    /// The same for a swamped sensor, from its one axis and the turns.
+    fn turned(&mut self, x: f64, frame: &Frame) {
+        self.level(frame.up);
+        if x.abs() < SWAMPED {
+            // The magnet is gone, and the other axes are back.
+            self.follower = None;
+            return;
+        }
+        self.north.add(x, frame);
+        match self.north.bearing(frame) {
+            Some(bearing) => {
+                if bearing.sure {
+                    self.magnet = self.north.magnet();
+                }
+                self.show(bearing.degrees, bearing.sure);
+            }
+            None => self.send(-1.0, false),
+        }
+    }
+
+    fn keep_magnet(&self) {
+        if let (Some(_), Some(magnet)) = (&self.follower, &self.magnet) {
+            if let Err(e) = stored::save(MAGNET, magnet) {
+                log::warn("compass", format_args!("{e}"));
+            }
+        }
     }
 
     fn show(&mut self, degrees: f64, fresh: bool) {
