@@ -56,6 +56,27 @@ SablePage {
         case "catalogs":
             return openPage("CatalogPage.qml");
         case "add":
+            return menu.show(qsTr("Add from another folder"), [
+                {
+                    icon: "open-book",
+                    name: qsTr("Books and comics"),
+                    act: () => pick("addBooks")
+                },
+                {
+                    icon: "headphones",
+                    name: qsTr("Audiobooks"),
+                    act: () => pick("addAudio")
+                }
+            ]);
+        case "addAudio":
+            return pageStack.push(Qt.resolvedUrl("sable/ui/FolderPicker.qml"), {
+                service: app.audiobooks,
+                heading: qsTr("Add audiobooks"),
+                about: qsTr("Choose a book's folder, or a folder of books. They play in Media: press Listen. The files stay where they are, and copies are shown once."),
+                none: qsTr("No sound files are in this folder."),
+                icon: "headphones"
+            });
+        case "addBooks":
             return pageStack.push(Qt.resolvedUrl("sable/ui/FolderPicker.qml"), {
                 service: app.service,
                 heading: qsTr("Add books"),
@@ -205,7 +226,7 @@ SablePage {
             u: page.u
             visible: page.app.loaded && list.count === 0
             title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
-            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ, CBR or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Add to choose another folder, or Get books for free ones.") : qsTr("The book you are in shows here.")
+            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ, CBR or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Add for another folder, or audiobooks, or Get books for free ones.") : qsTr("The book you are in shows here.")
         }
     }
     ActionBar {

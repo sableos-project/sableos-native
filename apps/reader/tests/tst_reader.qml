@@ -69,7 +69,19 @@ TestCase {
         property string asked
         property int parts: 0
 
+        // The first chapter is a cover, as in most shops' books.
+        property bool covered: false
+
         function text(n) {
+            if (covered && n === 0)
+                return [
+                    {
+                        kind: "image",
+                        image: "/no/such/cover.jpg",
+                        width: 1482,
+                        height: 2304
+                    }
+                ];
             const blocks = [
                 {
                     kind: "title",
@@ -289,6 +301,7 @@ TestCase {
                 property var value: "[]"
             }
             service: Shelf {}
+            audiobooks: Shelf {}
         }
     }
     Component {
@@ -364,6 +377,8 @@ TestCase {
         const app = makeApp();
         const shelf = app.pageStack.currentPage;
         shelf.pick("add");
+        verify(shelf.menu.open);
+        keyClick(Qt.Key_Return);
         const top = onPage(app, "folderPicker");
         compare(top.rows.map(r => r.name), ["Phone", "CARD"]);
         verify(!top.canAdd);
@@ -397,6 +412,23 @@ TestCase {
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_D);
         compare(app.service.chosen, []);
+    }
+
+    // They go to Media's service, which plays them.
+    function test_audiobooksAreAddedHereToo() {
+        const app = makeApp();
+        const shelf = app.pageStack.currentPage;
+        shelf.pick("add");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        const top = onPage(app, "folderPicker");
+        compare(top.heading, "Add audiobooks");
+        keyClick(Qt.Key_Return);
+        const home = nextPage(app, top);
+        home.toggle(home.rows[0]);
+        compare(app.audiobooks.chosen, ["/home/user/Comics"]);
+        compare(app.service.chosen, []);
+        picture(app, "reader-add-audiobooks");
     }
 
     function test_aBookOfOnesOwnIsNotTakenAgain() {
@@ -444,6 +476,119 @@ TestCase {
         compare(page.chapter, 2);
         keyClick(Qt.Key_B);
         tryCompare(findChild(page, "progress"), "text", "100%");
+    }
+
+    function openCovered(app) {
+        app.service.covered = true;
+        app.pageStack.currentPage.open(app.books[0]);
+        const page = onPage(app, "bookPage");
+        tryCompare(page, "chapter", 0);
+        wait(50);
+        return page;
+    }
+
+    // The trackpad scrolls and does no more: past the cover too.
+    function test_scrollingOnLeavesTheCover() {
+        const app = makeApp();
+        const page = openCovered(app);
+        const list = findChild(page, "text");
+        // Whole on the screen: nothing of it is below.
+        verify(list.contentHeight <= list.height, list.contentHeight + " in " + list.height);
+        for (let i = 0; i < 4 && page.chapter === 0; i++)
+            mouseWheel(list, 300, 300, 0, -120);
+        compare(page.chapter, 1);
+        wait(50);
+        // The same swipe stops there; the next one scrolls the text.
+        mouseWheel(list, 300, 300, 0, -120);
+        verify(list.atYBeginning);
+        wait(400);
+        mouseWheel(list, 300, 300, 0, -120);
+        tryVerify(() => !list.atYBeginning);
+        compare(page.chapter, 1);
+        // Up again is the text's start, and in another swipe the cover.
+        list.positionViewAtBeginning();
+        wait(400);
+        for (let i = 0; i < 4 && page.chapter === 1; i++)
+            mouseWheel(list, 300, 300, 0, 120);
+        compare(page.chapter, 0);
+    }
+
+    function swipe(page, from, to) {
+        const list = findChild(page, "text");
+        const touch = touchEvent(list);
+        touch.press(0, list, 100, from).commit();
+        for (let i = 1; i <= 8; i++) {
+            wait(10);
+            touch.move(0, list, 100, from + (to - from) * i / 8).commit();
+        }
+        touch.release(0, list, 100, to).commit();
+        wait(50);
+    }
+
+    function test_aFingerLeavesTheCover() {
+        const app = makeApp();
+        const page = openCovered(app);
+        swipe(page, 450, 100);
+        compare(page.chapter, 1);
+        const list = findChild(page, "text");
+        verify(list.atYBeginning);
+        swipe(page, 450, 300);
+        tryVerify(() => !list.moving);
+        compare(page.chapter, 1);
+        verify(!list.atYBeginning);
+        list.positionViewAtBeginning();
+        swipe(page, 100, 450);
+        compare(page.chapter, 0);
+    }
+
+    function tap(page, x, y) {
+        const list = findChild(page, "text");
+        const touch = touchEvent(list);
+        touch.press(0, list, x, y).commit();
+        wait(30);
+        touch.release(0, list, x, y).commit();
+        wait(50);
+    }
+
+    function test_aTapOpensABookAndAHeldOneTheMenu() {
+        const app = makeApp();
+        const shelf = app.pageStack.currentPage;
+        tryVerify(() => app.books.length > 0);
+        const row = findChild(shelf, "bookRow");
+        verify(row);
+        const touch = touchEvent(row);
+        touch.press(0, row).commit();
+        wait(30);
+        touch.release(0, row).commit();
+        const page = onPage(app, "bookPage");
+        tryCompare(page, "chapter", 0);
+        const list = findChild(page, "text");
+        touch.press(0, list, 300, 300).commit();
+        tryVerify(() => page.menu.open);
+        touch.release(0, list, 300, 300).commit();
+        compare(page.chapter, 0);
+    }
+
+    function test_aTapTurnsThePage() {
+        const app = makeApp();
+        const page = openCovered(app);
+        const list = findChild(page, "text");
+        // Anywhere but the left third: high, low, on the picture and beside it.
+        for (const at of [[360, 20], [360, 300], [700, 300], [360, list.height - 10]]) {
+            page.go(0);
+            tryCompare(page, "chapter", 0);
+            wait(20);
+            tap(page, at[0], at[1]);
+            compare(page.chapter, 1, at);
+        }
+        for (const y of [20, 300, list.height - 10]) {
+            const before = list.contentY;
+            tap(page, 600, y);
+            verify(list.contentY > before, y);
+        }
+        list.positionViewAtBeginning();
+        tap(page, 100, 300);
+        compare(page.chapter, 0);
     }
 
     function test_thePlaceIsKept() {

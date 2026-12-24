@@ -23,6 +23,8 @@ SablePage {
     // Where to be once the chapter is there: { block, part }, { id } or { end }.
     property var target: null
     property var lastPlace: ({})
+    // The swipe under way: how far it went, and where in the chapter it began.
+    property var swipe: null
     readonly property var colors: Reading.themes[app.look.theme]
     readonly property bool paged: book !== null && book.paged === true
     // A picture page: 1 as wide as the screen, 0 whole on it, more for a part.
@@ -163,6 +165,34 @@ SablePage {
             return turn(by);
         const to = list.contentY + by * 60 * u;
         return moveTo(by < 0 && to < list.originY + 60 * u ? list.originY : lineTop(to));
+    }
+
+    // A swipe that starts at the chapter's end and goes on is into the next,
+    // and one over its start into the one before; one chapter a swipe.
+    function pull(starts, by) {
+        if (starts)
+            swipe = {
+                far: 0,
+                end: list.atYEnd,
+                start: list.atYBeginning
+            };
+        if (!swipe)
+            return;
+        swipe.far += by;
+        const on = swipe.far > 60 * u && swipe.end;
+        if (on || (swipe.far < -60 * u && swipe.start)) {
+            swipe = null;
+            // What is left of the swipe does not run on into the new page.
+            list.interactive = false;
+            go(chapter + (on ? 1 : -1), on ? {} : {
+                end: true
+            });
+        }
+    }
+
+    function letGo() {
+        swipe = null;
+        list.interactive = true;
     }
 
     function restyle(key, value) {
@@ -431,6 +461,7 @@ SablePage {
                 look: page.app.look
                 colors: page.colors
                 found: index === page.foundBlock
+                tall: list.height - 40 * page.u
             }
         }
         Component {
@@ -451,12 +482,49 @@ SablePage {
                 asynchronous: true
             }
         }
-        MouseArea {
-            anchors.fill: parent
-            z: -1
+        // The trackpad, whose swipes have a beginning and an end; a mouse
+        // wheel's have not, and end with a pause.
+        WheelHandler {
+            target: null
+            acceptedDevices: PointerDevice.AllDevices
+            blocking: false
+            onWheel: event => {
+                const phased = event.phase !== Qt.NoScrollPhase;
+                if (event.phase === Qt.ScrollEnd) {
+                    pause.stop();
+                    return page.letGo();
+                }
+                page.pull(phased ? event.phase === Qt.ScrollBegin : !pause.running, -(event.pixelDelta.y || event.angleDelta.y / 2));
+                pause.restart();
+            }
+        }
+        Timer {
+            id: pause
+
+            interval: 300
+            onTriggered: page.letGo()
+        }
+        // A finger.
+        PointHandler {
+            property real y0
+            property real y1
+
+            acceptedDevices: PointerDevice.TouchScreen
+            onPointChanged: if (active)
+                y1 = point.scenePosition.y
+            onActiveChanged: {
+                if (active) {
+                    y0 = y1 = point.scenePosition.y;
+                    return page.pull(true, 0);
+                }
+                page.pull(false, y0 - y1);
+                page.letGo();
+            }
+        }
+        TapHandler {
             // The left third back, the rest on; held, the menu.
-            onClicked: mouse => page.turn(mouse.x < width / 3 ? -1 : 1)
-            onPressAndHold: page.openMenu()
+            onTapped: point => page.turn(list.mapFromGlobal(point.globalPosition).x < list.width / 3 ? -1 : 1)
+            onLongPressed: page.openMenu()
         }
     }
     // A line that does not fit is left for the next page.
