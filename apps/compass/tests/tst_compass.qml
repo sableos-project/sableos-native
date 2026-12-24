@@ -134,7 +134,8 @@ TestCase {
         ];
     }
 
-    // Never from straight above, where it is only a circle, nor edge on.
+    // It floats: further over the further the phone is raised, and never from
+    // straight above, where it is only a circle.
     function test_dialIsSolid(data) {
         const app = makeApp();
         app.up = {
@@ -143,8 +144,9 @@ TestCase {
             z: data.up[2]
         };
         const lean = findChild(app.pageStack.currentPage, "dial").lean;
-        verify(lean.angle >= 45 && lean.angle <= 62);
-        verify(lean.y > 0.8);
+        const raised = Math.acos(Math.min(1, Math.abs(data.up[2]))) * 2 / Math.PI;
+        fuzzyCompare(lean.angle, 32 + 42 * raised, 1);
+        verify(lean.y > 0.75);
         compare(Math.sign(lean.x), Math.sign(data.up[0]));
         shot(app, "solid-" + data.tag.replace(/ /g, "-"));
     }

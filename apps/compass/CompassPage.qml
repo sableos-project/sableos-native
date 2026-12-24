@@ -46,7 +46,7 @@ SablePage {
         if (!app.available)
             return qsTr("This phone gives no compass reading.");
         if (!known)
-            return qsTr("Move the phone in a figure 8 so it can find north.");
+            return qsTr("Turn the phone slowly all the way round so it can find north.");
         if (held)
             return qsTr("Held. Press H to go on.");
         if (app.trueNorth.value && !knownNorth)
