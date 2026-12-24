@@ -127,8 +127,9 @@ QtObject {
         }
     ]
     // The PIN pad before /home is unlocked has no settings.
-    // SableProfiles shows them all.
-    signal profilesRequested
+    // Counts up to have SableProfiles show them all. Not a signal: what calls
+    // one of another file's is compiled with the wrong index.
+    property int profilesAsked: 0
 
     readonly property var soundProfile: soundProfiles.find(p => !Constants.noSession && p.id === SettingsManagerCpp.audioProfile) || soundProfiles[0]
 

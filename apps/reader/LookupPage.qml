@@ -203,7 +203,7 @@ SablePage {
 
                     Line {
                         objectName: "meaning"
-                        text: "<i>" + (sense.modelData.kind || "") + "</i> &nbsp;" + Reading.plain(sense.modelData.meaning || "")
+                        text: "<i>" + (sense.modelData.kind || "") + "</i> &nbsp;" + Reading.plain(sense.modelData.meaning || "") // i18n: literal
                         size: 17
                         color: Look.ink
                     }

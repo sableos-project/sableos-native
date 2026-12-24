@@ -1,6 +1,7 @@
 import QtQuick
 import Sailfish.Silica 1.0
 import Sailfish.Share 1.0
+import Marathon.Silica 1.0
 import MarathonOS.Files 1.0
 import "Kinds.js" as Kinds
 

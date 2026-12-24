@@ -68,7 +68,9 @@ TestCase {
                 }));
         const noon = new Date();
         noon.setHours(12, 0, 0, 0);
-        const ago = (days, minutes) => Math.floor((noon - days * 86400000 - minutes * 60000) / 1000);
+        const midnight = new Date().setHours(0, 0, 0, 0);
+        // Today's are of this day, and never still to come, also before noon.
+        const ago = (days, minutes) => Math.floor((days > 0 ? noon - days * 86400000 - minutes * 60000 : Math.max(midnight, Math.min(noon, Date.now()) - minutes * 60000)) / 1000);
         const call = (id, number, type, at, duration) => ({
                     id: id,
                     number: number,
