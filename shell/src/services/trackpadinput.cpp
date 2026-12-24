@@ -21,9 +21,10 @@ namespace {
     constexpr qreal kSlowGain  = 0.7;
     constexpr qreal kGainSlope = 0.35;
     constexpr qreal kMaxSpeed  = 10.0;
-    // Gesture: px of scroll per count, and counts per caret step.
-    constexpr qreal kScrollGain = 4.0;
-    constexpr qreal kCaretStep  = 10.0;
+    // Gesture: counts per caret step (scrolling is TrackpadGesture's).
+    constexpr qreal kCaretStep = 10.0;
+    // A flick moves on with the display.
+    constexpr int kFrameMs = 16;
     // How long after its last report the trackpad still counts as in use.
     constexpr int kActiveMs = 500;
     // Counts along one axis that make a stroke, and the pause that ends one:
@@ -58,7 +59,42 @@ TrackpadInput::TrackpadInput(QObject *parent)
         m_active = false;
         emit activeChanged();
     });
+    m_frame = new QTimer(this);
+    m_frame->setInterval(kFrameMs);
+    m_frame->setTimerType(Qt::PreciseTimer);
+    connect(m_frame, &QTimer::timeout, this, &TrackpadInput::frame);
+    applySpeed();
     open();
+}
+
+// Settings > Trackpad's speed scales how far a swipe goes, how soon a
+// selection or the caret steps and how far the pointer moves, around the
+// built-in tuning.
+void TrackpadInput::applySpeed() {
+    static const double kSpeedScale[] = {0.6, 0.8, 1.0, 1.25, 1.55};
+    const double        scale         = kSpeedScale[qBound(1, m_speed, 5) - 1];
+    m_scale                           = scale;
+    TrackpadGesture::Tuning tuning;
+    tuning.slowGain *= scale;
+    tuning.gainSlope *= scale;
+    tuning.stepCounts /= scale;
+    tuning.fastStepCounts /= scale;
+    m_gesture.tuning() = tuning;
+}
+
+void TrackpadInput::setSpeed(int speed) {
+    speed = qBound(1, speed, 5);
+    if (m_speed == speed)
+        return;
+    m_speed = speed;
+    applySpeed();
+    emit speedChanged();
+}
+
+// A swipe under way ends where it is: its scroll stops.
+void TrackpadInput::stopGestures() {
+    scroll(m_gesture.stop());
+    m_frame->stop();
 }
 
 TrackpadInput::~TrackpadInput() {
@@ -73,6 +109,7 @@ void TrackpadInput::setMode(const QString &mode) {
         return;
     m_mode  = mode;
     m_carry = m_steps = QPointF();
+    stopGestures();
     emit modeChanged();
 }
 
@@ -198,7 +235,7 @@ void TrackpadInput::moveMouse(int dx, int dy, qint64 dtMs) {
     const qreal ms    = dtMs > 100 ? 8.0 : qMax<qreal>(dtMs, 4.0);
     const qreal speed = std::hypot(dx, dy) * 8.0 / ms;
     const qreal gain  = kSlowGain + kGainSlope * qBound<qreal>(0.0, speed - 1.0, kMaxSpeed);
-    m_carry += QPointF(dx, dy) * gain;
+    m_carry += QPointF(dx, dy) * gain * m_scale;
     const QPointF step(std::trunc(m_carry.x()), std::trunc(m_carry.y()));
     m_carry -= step;
     if (step.isNull())
@@ -230,26 +267,55 @@ void TrackpadInput::gesture(int dx, int dy) {
     if (!w)
         return;
     if (typing()) {
+        stopGestures();
+        const qreal caretStep = kCaretStep / m_scale;
         m_steps += QPointF(dx, dy);
-        while (qMax(std::abs(m_steps.x()), std::abs(m_steps.y())) >= kCaretStep) {
+        while (qMax(std::abs(m_steps.x()), std::abs(m_steps.y())) >= caretStep) {
             if (std::abs(m_steps.x()) >= std::abs(m_steps.y())) {
                 const bool right = m_steps.x() > 0;
                 key(right ? Qt::Key_Right : Qt::Key_Left, right ? KEY_RIGHT : KEY_LEFT);
-                m_steps.rx() -= right ? kCaretStep : -kCaretStep;
+                m_steps.rx() -= right ? caretStep : -caretStep;
             } else {
                 const bool down = m_steps.y() > 0;
                 key(down ? Qt::Key_Down : Qt::Key_Up, down ? KEY_DOWN : KEY_UP);
-                m_steps.ry() -= down ? kCaretStep : -kCaretStep;
+                m_steps.ry() -= down ? caretStep : -caretStep;
             }
         }
         return;
     }
-    m_steps            = QPointF();
-    const qreal   gain = m_naturalScroll ? kScrollGain : -kScrollGain;
-    const QPoint  pixels(qRound(dx * gain), qRound(dy * gain));
+    m_steps = QPointF();
+    scroll(m_gesture.scroll(dx, dy, m_clock.elapsed()));
+    if (!m_frame->isActive())
+        m_frame->start();
+}
+
+// Between reports: a swipe's end, a flick's next move.
+void TrackpadInput::frame() {
+    const qint64 now = m_clock.elapsed();
+    scroll(m_gesture.tick(now));
+    if (!m_gesture.busy())
+        m_frame->stop();
+}
+
+// As a touchpad scrolls, in phases, so a list follows the swipe exactly and
+// settles where it ends; the flick's moves are more of the same swipe.
+void TrackpadInput::scroll(const std::vector<TrackpadGesture::Scroll> &scrolls) {
+    QWindow *w = window();
+    if (!w)
+        return;
     const QPointF centre(w->width() / 2.0, w->height() / 2.0);
-    QWindowSystemInterface::handleWheelEvent(w, ulong(m_clock.elapsed()), m_device, centre,
-                                             w->mapToGlobal(centre), pixels, pixels * 12);
+    const qreal   sign = m_naturalScroll ? 1 : -1;
+    for (const TrackpadGesture::Scroll &s : scrolls) {
+        const QPoint    pixels(qRound(s.dx * sign), qRound(s.dy * sign));
+        Qt::ScrollPhase phase = Qt::ScrollUpdate;
+        if (s.phase == TrackpadGesture::Phase::Begin)
+            phase = Qt::ScrollBegin;
+        else if (s.phase == TrackpadGesture::Phase::End)
+            phase = Qt::ScrollEnd;
+        QWindowSystemInterface::handleWheelEvent(
+            w, ulong(m_clock.elapsed()), m_device, centre, w->mapToGlobal(centre), pixels,
+            pixels * 12, Qt::NoModifier, phase, Qt::MouseEventSynthesizedBySystem);
+    }
 }
 
 void TrackpadInput::button(bool pressed) {
@@ -262,8 +328,10 @@ void TrackpadInput::button(bool pressed) {
     if (!w)
         return;
     if (m_mode != QLatin1String("mouse")) {
-        if (pressed)
+        if (pressed) {
+            stopGestures();
             key(Qt::Key_Return, KEY_ENTER);
+        }
         return;
     }
     m_buttons.setFlag(Qt::LeftButton, pressed);

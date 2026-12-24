@@ -201,8 +201,18 @@ Item {
 
     // A hardware home key does nothing on the lock screen.
     function handleHomeKeyPress() {
-        if (!SessionStore.isLocked)
-            handleHomeKey();
+        if (SessionStore.isLocked)
+            return;
+        // Over whatever is open on top, not under it.
+        if (SableLook.on) {
+            soundProfiles.close();
+            UIStore.closeSearch();
+            UIStore.closeClipboardManager();
+            UIStore.closeQuickSettings();
+            if (peekFlow.peekProgress > 0)
+                peekFlow.closePeek();
+        }
+        handleHomeKey();
     }
 
     // Opens an app, through the PIN first while locked.
@@ -4090,6 +4100,11 @@ Item {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
         property: "naturalScroll"
         value: SettingsManagerCpp.trackpadNaturalScroll
+    }
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "speed"
+        value: SettingsManagerCpp.trackpadSpeed
     }
 
     // The trackpad combination: strokes while locked unlock as the PIN does,

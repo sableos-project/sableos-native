@@ -34,6 +34,19 @@ Page {
                     onClicked: Settings.trackpadMode = modelData.id
                 }
             }
+            Slider {
+                objectName: "trackpadSpeed"
+                width: parent.width
+                label: qsTr("Speed")
+                minimumValue: 1
+                maximumValue: 5
+                stepSize: 1
+                value: Settings.trackpadSpeed
+                valueText: value <= 2 ? qsTr("Slower") : value >= 4 ? qsTr("Faster") : qsTr("Normal")
+                // Five steps: each one takes effect as the slider reaches it.
+                onValueChanged: if (value !== Settings.trackpadSpeed)
+                    Settings.trackpadSpeed = value
+            }
             SectionHeader {
                 visible: naturalScroll.visible
                 text: qsTr("Scrolling")

@@ -1,6 +1,8 @@
 #ifndef TRACKPADINPUT_H
 #define TRACKPADINPUT_H
 
+#include "trackpadgesture.h"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointF>
@@ -30,6 +32,8 @@ class TrackpadInput : public QObject {
     // Swipes become strokes ("U", "D", "L", "R") and the press a submit, for
     // the lock screen's combination: nothing reaches a window meanwhile.
     Q_PROPERTY(bool strokes READ strokes WRITE setStrokes NOTIFY strokesChanged)
+    // How far a swipe goes, 1 to 5 (Settings > Trackpad); 3 is the tuning as is.
+    Q_PROPERTY(int speed READ speed WRITE setSpeed NOTIFY speedChanged)
     // The shell's compositor: whether the focused app takes text.
     Q_PROPERTY(QObject *compositor READ compositor WRITE setCompositor NOTIFY compositorChanged)
 
@@ -50,7 +54,11 @@ class TrackpadInput : public QObject {
     bool strokes() const {
         return m_strokes;
     }
-    void     setStrokes(bool on);
+    void setStrokes(bool on);
+    int  speed() const {
+        return m_speed;
+    }
+    void     setSpeed(int speed);
     QObject *compositor() const {
         return m_compositor;
     }
@@ -62,6 +70,7 @@ class TrackpadInput : public QObject {
     void availableChanged();
     void activeChanged();
     void strokesChanged();
+    void speedChanged();
     void stroke(const QString &direction);
     void strokeSubmit();
     void compositorChanged();
@@ -73,14 +82,22 @@ class TrackpadInput : public QObject {
     void              button(bool pressed);
     void              moveMouse(int dx, int dy, qint64 dtMs);
     void              gesture(int dx, int dy);
+    void              applySpeed();
+    void              stopGestures();
+    void              frame();
+    void              scroll(const std::vector<TrackpadGesture::Scroll> &scrolls);
     void              strokeMotion(int dx, int dy, qint64 dtMs);
     bool              typing() const;
     void              key(int qtKey, int evdevCode);
     QWindow          *window() const;
 
-    int               m_fd            = -1;
-    QSocketNotifier  *m_notifier      = nullptr;
-    QTimer           *m_idle          = nullptr;
+    int               m_fd       = -1;
+    QSocketNotifier  *m_notifier = nullptr;
+    QTimer           *m_idle     = nullptr;
+    QTimer           *m_frame    = nullptr;
+    TrackpadGesture   m_gesture;
+    int               m_speed         = 3;
+    qreal             m_scale         = 1;
     bool              m_active        = false;
     bool              m_naturalScroll = true;
     bool              m_strokes       = false;
