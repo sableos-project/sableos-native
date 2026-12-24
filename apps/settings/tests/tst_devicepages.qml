@@ -600,8 +600,9 @@ TestCase {
         speed.value = 2;
         compare(Settings.trackpadSpeed, 2);
         compare(speed.valueText, "Slower");
+        // The pointer's speed too.
         Settings.trackpadMode = "mouse";
-        verify(!speed.visible);
+        verify(speed.visible);
         Settings.trackpadMode = "gesture";
         Settings.trackpadSpeed = 3;
     }

@@ -128,6 +128,7 @@ class TrackpadInput : public QObject {
     bool              m_navigation    = false;
     bool              m_androidArrows = true;
     int               m_speed         = 3;
+    qreal             m_scale         = 1;
     bool              m_active        = false;
     bool              m_naturalScroll = true;
     bool              m_strokes       = false;

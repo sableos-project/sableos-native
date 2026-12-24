@@ -35,14 +35,9 @@ Page {
                     onClicked: Settings.trackpadMode = modelData.id
                 }
             }
-            SectionHeader {
-                visible: naturalScroll.visible
-                text: qsTr("Scrolling")
-            }
             Slider {
                 objectName: "trackpadSpeed"
                 width: parent.width
-                visible: Settings.trackpadMode === "gesture"
                 label: qsTr("Speed")
                 minimumValue: 1
                 maximumValue: 5
@@ -52,6 +47,10 @@ Page {
                 // Five steps: each one takes effect as the slider reaches it.
                 onValueChanged: if (value !== Settings.trackpadSpeed)
                     Settings.trackpadSpeed = value
+            }
+            SectionHeader {
+                visible: naturalScroll.visible
+                text: qsTr("Scrolling")
             }
             TextSwitch {
                 id: naturalScroll
