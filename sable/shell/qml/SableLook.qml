@@ -160,7 +160,8 @@ QtObject {
             "reader": "book-open",
             "printtogo": "printer",
             "vault": "vault",
-            "spaces": "briefcase"
+            "spaces": "briefcase",
+            "games": "game-controller"
         })
 
     // The app's glyph name, or "" for an app that keeps its own icon. A copy
