@@ -1,4 +1,4 @@
-//! One book file: EPUB, comic archive (CBZ), PDF or plain text.
+//! One book file: EPUB, comic archive (CBZ, CBR), PDF or plain text.
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -22,6 +22,7 @@ use crate::Fault;
 const TEXT_LIMIT: u64 = 32 << 20;
 const IMAGE_LIMIT: u64 = 64 << 20;
 const PDF_LIMIT: u64 = 256 << 20;
+const RAR_MEMORY: u64 = 320 << 20;
 /// A PDF's page is drawn this wide, two and a half screens, so that it can be
 /// made larger; its cover as wide as the shelf shows it.
 const PAGE: f32 = 1800.0;
@@ -42,6 +43,8 @@ enum Body {
     Epub(ZipArchive<BufReader<File>>, Vec<String>),
     /// Its pages' files.
     Comic(ZipArchive<BufReader<File>>, Vec<String>),
+    /// The same in a RAR, its pages by their place in it.
+    Rar(Box<rars::Archive>, Vec<(String, usize)>),
     Text(Vec<(String, Vec<Block>)>),
     Pdf(Box<Pdf>),
 }
@@ -77,6 +80,14 @@ fn read(zip: &mut ZipArchive<BufReader<File>>, name: &str, limit: u64) -> Result
         return Err(format!("{name} is too large").into());
     }
     Ok(bytes)
+}
+
+/// How much a RAR may ask for: a page's size, and the memory to unpack it.
+fn unpacking() -> rars::ArchiveReadOptions<'static> {
+    let mut options = rars::ArchiveReadOptions::default();
+    options.max_member_output_bytes = Some(IMAGE_LIMIT);
+    options.max_reader_workspace_bytes = Some(RAR_MEMORY);
+    options
 }
 
 fn xml(text: &str) -> Result<Document<'_>, Fault> {
@@ -217,7 +228,7 @@ impl Book {
             .to_lowercase();
         let mut book = match extension.as_str() {
             "epub" => Self::epub(path)?,
-            "cbz" => Self::comic(path)?,
+            "cbz" | "cbr" => Self::comic(path)?,
             "pdf" => Self::pdf(path)?,
             _ => Self::text(path)?,
         };
@@ -289,6 +300,12 @@ impl Book {
     }
 
     fn comic(path: &Path) -> Result<Self, Fault> {
+        // What it is, not what it is called: many a .cbr is a ZIP.
+        let mut start = Vec::new();
+        File::open(path)?.take(4).read_to_end(&mut start)?;
+        if start == b"Rar!" {
+            return Self::rar(path);
+        }
         let zip = ZipArchive::new(BufReader::new(File::open(path)?))?;
         let mut pages: Vec<String> = names(&zip).filter(|n| is_image(n)).collect();
         pages.sort_by_cached_key(|n| natural(n));
@@ -302,6 +319,32 @@ impl Book {
             sizes: vec![1; pages.len()],
             cover: pages.first().cloned(),
             body: Body::Comic(zip, pages),
+        })
+    }
+
+    fn rar(path: &Path) -> Result<Self, Fault> {
+        let rar = rars::ArchiveReader::read_reader(File::open(path)?)?;
+        let mut pages: Vec<(String, usize)> = rar
+            .member_refs()
+            .enumerate()
+            .filter(|(_, member)| member.has_payload())
+            .map(|(place, member)| {
+                let name = String::from_utf8_lossy(member.name_bytes()).into_owned();
+                (name.replace('\\', "/"), place)
+            })
+            .filter(|(name, _)| is_image(name))
+            .collect();
+        pages.sort_by_cached_key(|(name, _)| natural(name));
+        if pages.is_empty() {
+            return Err("this archive has no pictures".into());
+        }
+        Ok(Self {
+            title: String::new(),
+            author: String::new(),
+            contents: Vec::new(),
+            sizes: vec![1; pages.len()],
+            cover: pages.first().map(|(name, _)| name.clone()),
+            body: Body::Rar(Box::new(rar), pages),
         })
     }
 
@@ -428,7 +471,7 @@ impl Book {
 
     /// Its chapters are pages, each a picture.
     pub fn paged(&self) -> bool {
-        matches!(self.body, Body::Comic(..) | Body::Pdf(_))
+        matches!(self.body, Body::Comic(..) | Body::Rar(..) | Body::Pdf(_))
     }
 
     /// The blocks of chapter `n`; a comic's is its page. Pictures have their
@@ -439,6 +482,11 @@ impl Book {
             Body::Comic(_, pages) => Ok(vec![Block {
                 kind: Kind::Image,
                 image: pages.get(n).ok_or("no such page")?.clone(),
+                ..Block::default()
+            }]),
+            Body::Rar(_, pages) => Ok(vec![Block {
+                kind: Kind::Image,
+                image: pages.get(n).ok_or("no such page")?.0.clone(),
                 ..Block::default()
             }]),
             Body::Pdf(pdf) if n < pdf.pages().len() => Ok(vec![Block {
@@ -473,6 +521,16 @@ impl Book {
                     n => (n.parse()?, PAGE),
                 };
                 draw(pdf, n, wide)
+            }
+            Body::Rar(rar, pages) => {
+                let (_, place) = pages
+                    .iter()
+                    .find(|(page, _)| page == name)
+                    .ok_or_else(|| format!("{name} is missing"))?;
+                let mut bytes = Vec::new();
+                rar.open_member(*place, unpacking())?
+                    .read_to_end(&mut bytes)?;
+                Ok(bytes)
             }
             Body::Comic(zip, _) | Body::Epub(zip, _) => read(zip, name, IMAGE_LIMIT),
         }
@@ -637,6 +695,44 @@ pub mod tests {
             .map(|n| book.chapter(n).unwrap()[0].image.clone())
             .collect();
         assert_eq!(pages, ["p1.PNG", "p9.jpg", "p10.jpg"]);
+    }
+
+    #[test]
+    fn a_rar_comic_reads_whichever_page_is_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        for (format, solid) in [
+            (rars::ArchiveVersion::Rar20, true),
+            (rars::ArchiveVersion::Rar29, true),
+            (rars::ArchiveVersion::Rar29, false),
+            (rars::ArchiveVersion::Rar50, true),
+        ] {
+            let path = dir.path().join("My_comic.cbr");
+            let page = |n: &str| format!("page {n} ").repeat(500).into_bytes();
+            let mut rar = rars::Builder::new(format).solid(solid);
+            for name in ["c/p10.jpg", "c/p9.jpg", "c/p1.PNG", "c/info.xml"] {
+                rar.add_bytes(name.into(), page(name), None, None).unwrap();
+            }
+            std::fs::write(&path, rar.to_bytes().unwrap()).unwrap();
+            let mut book = Book::open(&path).unwrap();
+            assert_eq!(book.title, "My comic");
+            assert!(book.paged());
+            assert_eq!(book.sizes.len(), 3);
+            assert_eq!(book.cover().unwrap().1, page("c/p1.PNG"));
+            for (n, name) in [(2, "c/p10.jpg"), (0, "c/p1.PNG"), (1, "c/p9.jpg")] {
+                assert_eq!(book.chapter(n).unwrap()[0].image, name);
+                assert_eq!(book.image(name).unwrap(), page(name));
+            }
+        }
+    }
+
+    #[test]
+    fn a_zip_named_cbr_and_a_broken_rar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.cbr");
+        archive(&path, &[("p1.jpg", "x")]);
+        assert_eq!(Book::open(&path).unwrap().image("p1.jpg").unwrap(), b"x");
+        std::fs::write(&path, b"Rar!\x1a\x07\x01\0nothing").unwrap();
+        assert!(Book::open(&path).is_err());
     }
 
     #[test]

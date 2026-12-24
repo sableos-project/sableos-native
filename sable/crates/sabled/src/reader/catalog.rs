@@ -49,6 +49,7 @@ fn kind(mime: &str) -> Option<&'static str> {
         "application/epub+zip" => "epub",
         "application/pdf" => "pdf",
         "application/vnd.comicbook+zip" | "application/x-cbz" => "cbz",
+        "application/vnd.comicbook-rar" | "application/x-cbr" => "cbr",
         "text/plain" => "txt",
         _ => return None,
     })
@@ -114,7 +115,7 @@ fn entry(node: Node<'_, '_>, base: &str) -> Entry {
     if !small.is_empty() {
         entry.cover = small;
     }
-    let order = ["epub", "pdf", "cbz", "txt"];
+    let order = ["epub", "pdf", "cbz", "cbr", "txt"];
     entry
         .files
         .sort_by_key(|f| order.iter().position(|k| *k == f.kind));
@@ -200,7 +201,7 @@ static COMING: Mutex<BTreeMap<PathBuf, Result<i32, String>>> = Mutex::new(BTreeM
 
 /// Begins to take the book at `url` into `folder`. Its file.
 pub fn get(folder: &Path, url: String, title: &str, kind: &str) -> Result<String, Fault> {
-    let kind = ["epub", "pdf", "cbz", "txt"]
+    let kind = ["epub", "pdf", "cbz", "cbr", "txt"]
         .into_iter()
         .find(|k| *k == kind)
         .ok_or("the Reader does not read this kind of file")?;

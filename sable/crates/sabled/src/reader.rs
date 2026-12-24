@@ -98,9 +98,9 @@ struct Shelf {
 }
 
 fn is_book(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ["epub", "pdf", "cbz", "txt"].contains(&e.to_ascii_lowercase().as_str()))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["epub", "pdf", "cbz", "cbr", "txt"].contains(&e.to_ascii_lowercase().as_str())
+    })
 }
 
 fn key(text: &str) -> String {
