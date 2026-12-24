@@ -36,6 +36,7 @@ pub mod schema;
 pub mod settings;
 pub mod store;
 pub mod system_tools;
+pub mod texts;
 pub mod tools;
 pub mod triage;
 pub mod voice_models;

@@ -593,11 +593,7 @@ impl qobject::Pilot {
 
     pub fn check_server(self: Pin<&mut Self>) {
         self.background(
-            |client| {
-                client
-                    .check_server()
-                    .map_err(|f| err_code_json(f.code))
-            },
+            |client| client.check_server().map_err(|f| err_code_json(f.code)),
             |o, r| {
                 o.server_checked(q(&r.unwrap_or_else(|e| e)));
             },

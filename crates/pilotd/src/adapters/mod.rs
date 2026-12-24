@@ -147,11 +147,24 @@ pub trait Contacts: Send + Sync {
     fn lookup(&self, query: &str, limit: usize) -> Result<Vec<Contact>, AdapterError>;
 }
 
+/// A text message on the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextMessage {
+    pub from_me: bool,
+    pub text: String,
+    /// Unix seconds.
+    pub at: i64,
+}
+
 /// Calls and SMS.
 #[async_trait]
 pub trait Telephony: Send + Sync {
     async fn dial(&self, number: &str) -> Result<(), AdapterError>;
     async fn send_sms(&self, to: &str, text: &str) -> Result<(), AdapterError>;
+    /// The texts to and from `number`.
+    async fn texts(&self, _number: &str) -> Result<Vec<TextMessage>, AdapterError> {
+        Err(AdapterError::Unavailable("text messages".into()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

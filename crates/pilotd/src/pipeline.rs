@@ -1290,6 +1290,7 @@ pub struct Pipeline {
     offline: Offline,
     max_rounds: u32,
     now: fn() -> LocalNow,
+    adapters: Arc<crate::adapters::Adapters>,
     /// The person's own server, when set up.
     cosgrove: Mutex<Option<Arc<Cosgrove>>>,
     pending: Mutex<HashMap<String, PendingCall>>,
@@ -1339,6 +1340,7 @@ pub struct PipelineParts {
     pub offline: Offline,
     pub max_rounds: u32,
     pub now: fn() -> LocalNow,
+    pub adapters: Arc<crate::adapters::Adapters>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1690,6 +1692,7 @@ impl Pipeline {
             offline: p.offline,
             max_rounds: p.max_rounds,
             now: p.now,
+            adapters: p.adapters,
             cosgrove: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             clarifying: Mutex::new(None),
@@ -2576,6 +2579,12 @@ impl Pipeline {
                     .await,
             );
         }
+        // Texts by name: read, looked up and confirmed here, with no model.
+        if let Some(cmd) = crate::texts::command(text) {
+            if let Some(card) = self.texts_card(turn, cmd).await {
+                return mk("handler", vec![card]);
+            }
+        }
         // What Pilot remembers is the phone's business: handled here, with
         // no model, online or not.
         if let Some(cmd) = intents::memory_command(text) {
@@ -3338,6 +3347,96 @@ impl Pipeline {
             }
         }
         Some(self.confirm_card(turn, entry, args, None, &HashMap::new(), None))
+    }
+
+    /// Who `name` is in the contacts; Err with what to say when it is
+    /// nobody there with a number, or several.
+    fn text_partner(&self, name: &str) -> Result<crate::adapters::Contact, Option<String>> {
+        let hits = self.adapters.contacts.lookup(name, 20).map_err(|e| {
+            log::warn!("contacts: {e}");
+            None
+        })?;
+        let mut found = crate::texts::called(name, hits);
+        found.retain(|c| !c.phones.is_empty());
+        match found.len() {
+            0 => Err(None),
+            1 => Ok(found.remove(0)),
+            _ => {
+                let names: Vec<String> = found.iter().take(5).map(|c| c.name.clone()).collect();
+                Err(Some(format!(
+                    "There are several: {}. Ask again with the full name.",
+                    list_and(&names)
+                )))
+            }
+        }
+    }
+
+    /// The card for a request about texts; None leaves it to the model
+    /// (nobody by that name, no contacts here).
+    async fn texts_card(&self, turn: &str, cmd: crate::texts::Command) -> Option<Card> {
+        use crate::texts::{self, Command};
+        let say = |text: String| {
+            self.outcome(turn, "done");
+            Some(Card::Response {
+                text,
+                source: "device".into(),
+            })
+        };
+        let (name, last, about) = match cmd {
+            Command::OtherApp { app } => {
+                return say(format!(
+                "I can send ordinary texts, but not {app} messages yet. Open {app} for that one."
+            ))
+            }
+            Command::Send { rest } => {
+                for (name, body) in texts::divisions(&rest) {
+                    let (to, shown) = match crate::adapters::telephony::dialable(&name)
+                        .filter(|n| n.len() >= 3)
+                    {
+                        Some(number) => (number, None),
+                        None => match self.text_partner(&name) {
+                            Ok(c) => {
+                                let number = c.phones[0].clone();
+                                let number =
+                                    crate::adapters::telephony::dialable(&number).unwrap_or(number);
+                                (number, Some(c.name))
+                            }
+                            Err(Some(several)) => return say(several),
+                            Err(None) => continue,
+                        },
+                    };
+                    let registry = self.registry();
+                    let entry = registry.get("messages.send")?;
+                    let mut args = json!({"to": to, "text": body});
+                    if let Some(n) = shown {
+                        args["name"] = n.into();
+                    }
+                    return Some(self.confirm_card(turn, entry, args, None, &HashMap::new(), None));
+                }
+                return None;
+            }
+            Command::Last { name, from_me } => (name, Some(from_me), None),
+            Command::Said { name, about } => (name, None, about),
+        };
+        let who = match self.text_partner(&name) {
+            Ok(c) => c,
+            Err(several) => return several.and_then(say),
+        };
+        let mut found = Vec::new();
+        for number in &who.phones {
+            match self.adapters.telephony.texts(number).await {
+                Ok(t) => found.extend(t),
+                Err(e) => {
+                    log::warn!("texts: {e}");
+                    return None;
+                }
+            }
+        }
+        let (now, at) = ((self.now)(), crate::localtime::at);
+        say(match last {
+            Some(from_me) => texts::last_answer(&who.name, from_me, &found, &now, at),
+            None => texts::said_answer(&who.name, about.as_deref(), &found, &now, at),
+        })
     }
 
     fn memory_card(&self, cmd: intents::MemoryCommand) -> Card {

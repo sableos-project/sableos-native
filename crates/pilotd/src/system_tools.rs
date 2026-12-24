@@ -145,6 +145,7 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Send an SMS to a phone number or contact.",
                 &json!({"type": "object", "properties": {
                     "to": {"type": "string", "minLength": 1, "maxLength": 100},
+                    "name": {"type": "string", "maxLength": 100},
                     "text": {"type": "string", "minLength": 1, "maxLength": 1600}},
                     "required": ["to", "text"], "additionalProperties": false}),
                 Confirm::Always,
@@ -687,7 +688,11 @@ impl ToolExecutor for SystemTools {
                     private: false,
                     untrusted: false,
                     answers: false,
-                    summary: format!("Message sent to {to}."),
+                    // Handed to the modem: Messages says when it has gone.
+                    summary: format!(
+                        "Sending it to {}. It is in Messages.",
+                        arg(args, "name").unwrap_or(to)
+                    ),
                     data: json!({}),
                 })
             }
@@ -809,7 +814,10 @@ impl ToolExecutor for SystemTools {
 pub fn card_detail(tool: &str, args: &Value) -> String {
     let s = |k: &str| arg(args, k).unwrap_or("?").to_owned();
     match tool {
-        "messages.send" => format!("To {}: \u{201c}{}\u{201d}", s("to"), s("text")),
+        "messages.send" => {
+            let to = arg(args, "name").map_or_else(|| s("to"), |n| format!("{n} ({})", s("to")));
+            format!("To {to}: \u{201c}{}\u{201d}", s("text"))
+        }
         "call.dial" => format!("Call {}", s("number")),
         "calendar.add" => format!("{} at {}", s("title"), s("start")),
         "device.toggle" => format!(

@@ -532,6 +532,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         offline: offline.clone(),
         max_rounds: cfg.max_tool_rounds.max(1),
         now,
+        adapters: Arc::clone(&adapters),
     }));
     let server = cosgrove.to(&settings_file.current.cosgrove).ok();
     pipeline.set_cosgrove(server.map(Arc::new));
