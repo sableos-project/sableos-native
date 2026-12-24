@@ -13,6 +13,15 @@ grep -v '^#\|^$' "$here/extras.txt" | while read -r package; do
 		usr/share/fonts/noto/*UI-*) continue ;;
 		usr/share/fonts/noto/*-Regular.ttf | usr/share/fonts/noto/*-Bold.ttf) ;;
 		usr/share/fonts/noto/*.ttf) continue ;;
+		usr/share/fonts/eb-garamond/EBGaramond12-[RI]*) ;;
+		usr/share/fonts/eb-garamond/*.otf) continue ;;
+		usr/share/fonts/linux-libertine/LinLibertine_R*) case $file in *_R*Z* | *.otf) continue ;; esac ;;
+		usr/share/fonts/linux-libertine/*) continue ;;
+		usr/share/fonts/liberation/LiberationSerif-*) ;;
+		usr/share/fonts/liberation/*.ttf) continue ;;
+		usr/share/fonts/*/*-Regular.[ot]tf | usr/share/fonts/*/*-Bold.[ot]tf) ;;
+		usr/share/fonts/*/*-Italic.[ot]tf | usr/share/fonts/*/*-BoldItalic.[ot]tf) ;;
+		usr/share/fonts/*.[ot]tf) continue ;;
 		# git runs its own commands without these links and front ends.
 		usr/libexec/git-core/mergetools/* | *.sample | */git-gui--askyesno) continue ;;
 		usr/libexec/git-core/git-remote-http*) ;;
@@ -28,4 +37,6 @@ done
 mkdir -p "$system/usr/share/sable"
 cp -r "$tree/usr/share/sable/dictionary" "$system/usr/share/sable/"
 echo "WordNet 3.1: WordNet" >>"$system/usr/share/sable/packages.txt"
+echo "Atkinson Hyperlegible, Lexend, Literata: OFL-1.1" >>"$system/usr/share/sable/packages.txt"
+echo "OpenDyslexic: CC-BY-3.0 AND Bitstream-Vera" >>"$system/usr/share/sable/packages.txt"
 cp -r "$here/files/." "$system/"

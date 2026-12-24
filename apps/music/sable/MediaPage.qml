@@ -117,6 +117,10 @@ Page {
     }
 
     objectName: "mediaPage"
+    // The lists take the trackpad themselves; the radio has none.
+    TrackpadSteps {
+        active: page.status === PageStatus.Active && page.tab === "fm" && !page.stationsShown
+    }
     allowedOrientations: Orientation.All
     // The Dial button is the way back; the arrow would lie over the title.
     showNavigationIndicator: false
@@ -255,10 +259,11 @@ Page {
                 center.playOnline(item, rows.filter(r => r.kind === "station" && !Media.isFm(r.item)).map(r => r.item));
             return;
         case "show":
+            const go = item.book ? _playBook : _openShow;
             if (item.follow)
-                center.podcasts.follow(item.feed, () => _openShow(item));
+                center.podcasts.follow(item.feed, () => go(item));
             else
-                _openShow(item);
+                go(item);
             return;
         case "add":
             pageStack.push(Qt.resolvedUrl("ui/FolderPicker.qml"), {
@@ -288,6 +293,18 @@ Page {
                 });
             return;
         }
+    }
+
+    // A book plays at once, with its controls; its chapters are a key away.
+    function _playBook(show) {
+        center.podcasts.playBook(show.feed, plays => {
+            if (status !== PageStatus.Active)
+                return;
+            if (plays)
+                openNow();
+            else
+                _openShow(show);
+        });
     }
 
     function _openShow(show) {
@@ -607,7 +624,7 @@ Page {
         case "podcasts":
             return qsTr("Type to find a show · Enter open · Space pause");
         case "books":
-            return qsTr("Type to find a book · Enter open · Space pause · Menu order, sleep");
+            return qsTr("Type to find a book · Enter play · Space pause · Menu order, sleep");
         case "lists":
             return qsTr("Enter open · N new list · F star · D delete");
         case "starred":

@@ -130,10 +130,37 @@ ApplicationWindow {
         (strength > 0.45 ? strong : weak).play();
     }
 
+    // The game last opened, by its picture and its name.
     cover: Component {
         CoverBackground {
+            id: cover
+
+            readonly property var game: root.find(root.recent[0] || "")
+
+            Column {
+                visible: cover.game !== null
+                anchors.centerIn: parent
+                width: parent.width - 2 * Theme.paddingMedium
+                spacing: Theme.paddingMedium
+
+                GameIcon {
+                    objectName: "coverPicture"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, cover.height * 0.6)
+                    height: width
+                    game: cover.game ? cover.game.id : ""
+                }
+                Label {
+                    objectName: "coverName"
+                    width: parent.width
+                    text: cover.game ? cover.game.title : ""
+                    horizontalAlignment: Text.AlignHCenter
+                    truncationMode: TruncationMode.Fade
+                }
+            }
             CoverPlaceholder {
-                text: root.playing ? root.playing.game.title : qsTr("Games")
+                visible: cover.game === null
+                text: qsTr("Games")
                 icon.source: "image://theme/icon-l-game"
             }
         }

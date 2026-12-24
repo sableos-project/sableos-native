@@ -17,6 +17,7 @@ SablePage {
     readonly property alias item: shown.item
 
     objectName: "clockPage"
+    steps: true
 
     function show(name) {
         view = name;

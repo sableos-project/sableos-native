@@ -341,7 +341,6 @@ TestCase {
                 property var value: "[]"
             }
             service: Shelf {}
-            audiobooks: Shelf {}
         }
     }
     Component {
@@ -401,7 +400,7 @@ TestCase {
         compare(page.shown, "reading");
         compare(page.books.map(b => b.title), ["The Whale"]);
         keyClick(Qt.Key_Right);
-        compare(page.books.map(b => b.title), ["Broken", "A Tale", "The Whale"]);
+        compare(page.books.map(b => b.title), ["The Whale", "Broken", "A Tale"]);
         keyClick(Qt.Key_Left);
         for (const c of "ann")
             keyClick(c);
@@ -417,8 +416,6 @@ TestCase {
         const app = makeApp();
         const shelf = app.pageStack.currentPage;
         shelf.pick("add");
-        verify(shelf.menu.open);
-        keyClick(Qt.Key_Return);
         const top = onPage(app, "folderPicker");
         compare(top.rows.map(r => r.name), ["Phone", "CARD"]);
         verify(!top.canAdd);
@@ -454,27 +451,67 @@ TestCase {
         compare(app.service.chosen, []);
     }
 
-    // They go to Media's service, which plays them.
-    function test_audiobooksAreAddedHereToo() {
+    function test_comicsAreListedByThemselves() {
         const app = makeApp();
-        const shelf = app.pageStack.currentPage;
-        shelf.pick("add");
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
-        const top = onPage(app, "folderPicker");
-        compare(top.heading, "Add audiobooks");
-        keyClick(Qt.Key_Return);
-        const home = nextPage(app, top);
-        home.toggle(home.rows[0]);
-        compare(app.audiobooks.chosen, ["/home/user/Comics"]);
-        compare(app.service.chosen, []);
-        picture(app, "reader-add-audiobooks");
+        const page = app.pageStack.currentPage;
+        const comic = (n, opened) => ({
+                    path: "/b/Harbour " + n + ".cbz",
+                    title: "Harbour " + n,
+                    author: "",
+                    cover: "",
+                    fault: "",
+                    progress: opened > 0 ? 0.5 : 0,
+                    opened: opened,
+                    added: n
+                });
+        app.books = app.books.concat([comic(1, 0), comic(2, 60), comic(3, 90), comic(4, 0)]);
+        compare(page.shown, "reading");
+        compare(page.books.map(b => b.title), ["The Whale"]);
+        keyClick(Qt.Key_Right);
+        verify(!page.books.some(b => /Harbour/.test(b.title)));
+        keyClick(Qt.Key_Right);
+        compare(page.shown, "comics");
+        // The last opened first, then the newest.
+        compare(page.books.map(b => b.title), ["Harbour 3", "Harbour 2", "Harbour 4", "Harbour 1"]);
+        picture(app, "reader-comics");
+        for (const c of "2")
+            keyClick(c);
+        compare(page.books.map(b => b.title), ["Harbour 2"]);
     }
 
-    function test_listenOpensTheAudiobooksInMedia() {
+    function test_theBookLastOpenedIsOnTop() {
         const app = makeApp();
-        app.pageStack.currentPage.pick("listen");
-        compare(Navigation.opened, [["music", "/books", "{}"]]);
+        const page = app.pageStack.currentPage;
+        const book = (n, opened) => ({
+                    path: "/b/" + n + ".epub",
+                    title: "Book " + n,
+                    author: "",
+                    cover: "",
+                    fault: "",
+                    progress: 0.5,
+                    opened: opened
+                });
+        app.service.books = Array.from({
+            length: 20
+        }, (_, i) => book(i, 100 - i));
+        app.refresh();
+        const list = findChild(page, "books");
+        tryCompare(list, "count", 20);
+        for (let i = 0; i < 12; i++)
+            keyClick(Qt.Key_Down);
+        tryVerify(() => list.contentY > 0);
+        const title = page.books[list.currentIndex].title;
+        keyClick(Qt.Key_Return);
+        onPage(app, "bookPage");
+        app.service.books = app.service.books.map(b => b.title === title ? Object.assign({}, b, {
+                opened: 500
+            }) : b);
+        app.pageStack.pop();
+        onPage(app, "shelfPage");
+        compare(page.books[0].title, title);
+        tryCompare(list, "currentIndex", 0);
+        tryVerify(() => list.atYBeginning);
+        verify(list.currentItem.activeFocus);
     }
 
     function test_aBookOfOnesOwnIsNotTakenAgain() {
@@ -493,6 +530,9 @@ TestCase {
         compare(offer("Moby Dick; or, the Whale", ""), null);
         compare(offer("Moby Dick; or, the Whale", "Ann"), null);
         compare(offer("Typee", "Melville, Herman"), null);
+        // Taken from there, whoever the file says wrote it.
+        books[0].path = "/home/user/Books/Omoo.epub";
+        compare(offer("Omoo", "").path, "/home/user/Books/Omoo.epub");
     }
 
     function test_pagesTurnThroughTheBook() {
@@ -891,9 +931,8 @@ TestCase {
         picture(app, "reader-about");
         app.pageStack.pop();
         onPage(app, "shelfPage");
-        app.sortStore.value = "author";
-        shelf.show("all");
-        compare(shelf.books.map(b => b.author), ["Ann Author", "Herman", ""]);
+        // Not through the setting, which has nowhere to be kept in CI.
+        compare(Reading.shelf(app.books, "all", "", "author").map(b => b.author), ["Ann Author", "Herman", ""]);
     }
 
     function test_aComicGoesByPage() {
@@ -956,6 +995,100 @@ TestCase {
         keyClick(Qt.Key_A);
         compare(onPage(app, "placesPage").rows.length, 1);
         picture(app, "reader-comic-marks");
+    }
+
+    function openComic(app, fit) {
+        app.service.paged = true;
+        app.openBook("/b/harbour.cbz");
+        const page = onPage(app, "comicPage");
+        tryCompare(page, "chapter", 0);
+        page.look({
+            fit: fit
+        });
+        tryCompare(page, "chapter", 0);
+        tryCompare(page, "target", null);
+        wait(50);
+        return page;
+    }
+
+    function drag(view, x0, y0, x1, y1) {
+        const touch = touchEvent(view);
+        touch.press(0, view, x0, y0).commit();
+        for (let i = 1; i <= 8; i++) {
+            wait(10);
+            touch.move(0, view, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8).commit();
+        }
+        touch.release(0, view, x1, y1).commit();
+        tryVerify(() => !view.moving);
+        wait(50);
+    }
+
+    // The trackpad, a finger's swipe and a tap turn a comic's pages.
+    function test_swipesTurnAComicsPages() {
+        const app = makeApp();
+        const page = openComic(app, "whole");
+        const paper = findChild(page, "paper");
+        const wheel = by => {
+            for (let i = 0; i < 6; i++)
+                mouseWheel(paper, 300, 300, 0, by);
+            wait(400);
+        };
+        // One page a swipe, however long it is.
+        wheel(-120);
+        compare(page.chapter, 1);
+        wheel(-120);
+        compare(page.chapter, 2);
+        wheel(120);
+        compare(page.chapter, 1);
+        drag(paper, 300, 450, 300, 100);
+        compare(page.chapter, 2);
+        drag(paper, 300, 100, 300, 450);
+        compare(page.chapter, 1);
+        drag(paper, 500, 300, 100, 300);
+        compare(page.chapter, 2);
+        // Not back to the books, which a swipe to the right is elsewhere.
+        drag(paper, 100, 300, 500, 300);
+        compare(page.chapter, 1);
+        const touch = touchEvent(paper);
+        touch.press(0, paper, 690, 300).commit();
+        wait(30);
+        touch.release(0, paper, 690, 300).commit();
+        tryCompare(page, "chapter", 2);
+    }
+
+    function test_swipesScrollAWideComicFirst() {
+        const app = makeApp();
+        const page = openComic(app, "width");
+        const paper = findChild(page, "paper");
+        mouseWheel(paper, 300, 300, 0, -240);
+        tryVerify(() => paper.contentY > 0);
+        compare(page.chapter, 0);
+        paper.contentY = paper.lowest;
+        wait(400);
+        for (let i = 0; i < 6; i++)
+            mouseWheel(paper, 300, 300, 0, -120);
+        compare(page.chapter, 1);
+        tryCompare(page, "target", null);
+        compare(paper.contentY, 0);
+        wait(400);
+        drag(paper, 300, 450, 300, 300);
+        compare(page.chapter, 1);
+        verify(paper.contentY > 0);
+        paper.contentY = paper.lowest;
+        drag(paper, 300, 450, 300, 200);
+        compare(page.chapter, 2);
+    }
+
+    function test_aComicsStripScrolls() {
+        const app = makeApp();
+        const page = openComic(app, "strip");
+        const strip = findChild(page, "strip");
+        tryCompare(strip, "count", 3);
+        mouseWheel(strip, 300, 300, 0, -240);
+        tryVerify(() => strip.contentY > 0);
+        const y = strip.contentY;
+        drag(strip, 300, 450, 300, 200);
+        verify(strip.contentY > y);
     }
 
     function test_aWordIsLookedUp() {
@@ -1032,6 +1165,25 @@ TestCase {
         compare(offer.got, 50);
         tryVerify(() => offer.ready);
         keyClick(Qt.Key_Return);
+        compare(onPage(app, "bookPage").path, "/home/user/Books/The Keeper.epub");
+        // The catalog knows it now, and opens it.
+        app.pageStack.pop(found);
+        tryCompare(found, "status", PageStatus.Active);
+        app.books = app.books.concat([
+            {
+                path: "/home/user/Books/The Keeper.epub",
+                title: "The Keeper",
+                author: "",
+                fault: "",
+                progress: 0,
+                opened: 0
+            }
+        ]);
+        const list = findChild(found, "entries");
+        compare(list.itemAtIndex(1).mark, "books");
+        compare(list.itemAtIndex(0).mark, "");
+        picture(app, "reader-catalog-owned");
+        found.open(found.rows[1]);
         compare(onPage(app, "bookPage").path, "/home/user/Books/The Keeper.epub");
     }
 

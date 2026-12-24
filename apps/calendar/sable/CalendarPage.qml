@@ -34,6 +34,7 @@ SablePage {
     }
 
     objectName: "calendarPage"
+    steps: true
 
     function goToday() {
         today = new Date();

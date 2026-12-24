@@ -22,6 +22,7 @@ SablePage {
     }
 
     objectName: "gamesPage"
+    steps: true
     onStatusChanged: if (status === PageStatus.Active)
         grid.forceActiveFocus()
     keyed: event => {

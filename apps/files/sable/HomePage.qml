@@ -40,6 +40,7 @@ SablePage {
                 })))
 
     objectName: "filesPage"
+    steps: true
 
     function load() {
         places = files.places();

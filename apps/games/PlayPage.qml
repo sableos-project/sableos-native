@@ -127,6 +127,10 @@ Page {
         onMenuAsked: page.shown = "title"
         onFelt: strength => page.app.feel(strength)
     }
+    // The trackpad plays as the arrow keys do, and moves in the menus.
+    TrackpadSteps {
+        active: page.status === PageStatus.Active
+    }
     FrameAnimation {
         running: page.running && view.live
         onTriggered: view.tick(Math.min(frameTime, 0.05))

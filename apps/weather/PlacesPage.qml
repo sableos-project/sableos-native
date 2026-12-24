@@ -26,6 +26,7 @@ SablePage {
     ].concat(app.places)
 
     objectName: "placesPage"
+    steps: true
 
     function look() {
         const text = search.text.trim();

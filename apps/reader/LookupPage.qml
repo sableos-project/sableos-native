@@ -36,6 +36,7 @@ SablePage {
     }
 
     objectName: "lookupPage"
+    steps: true
     Component.onCompleted: if (word !== "")
         look(word)
     onStatusChanged: if (status === PageStatus.Active && !entry && word === "")

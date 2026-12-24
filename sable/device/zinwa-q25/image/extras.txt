@@ -38,3 +38,12 @@ font-noto-oriya
 font-noto-tamil
 font-noto-telugu
 font-noto-nastaliq-urdu
+# And more letters to read in, by the names in apps/reader/Reading.js.
+font-merriweather
+font-eb-garamond
+font-vollkorn
+font-linux-libertine
+font-liberation
+font-andika
+font-lato
+font-opensans

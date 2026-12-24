@@ -28,12 +28,13 @@ const FILE: &str = "podcasts.json";
 /// Folders and files with audiobooks that the owner added.
 const CHOSEN: &str = "audiobook-folders.json";
 const DIRECTORY: &str = "https://itunes.apple.com/search?media=podcast&limit=40&term=";
-const LIBRIVOX: &str = "https://librivox.org/api/feed/audiobooks/?format=json&limit=30&";
+const LIBRIVOX: &str = "https://librivox.org/api/feed/audiobooks/?format=json&coverart=1&limit=30&";
 /// What an audiobook in a folder has for a feed, before the folder.
 const FOLDER: &str = "folder:";
 const SOUNDS: [&str; 9] = [
     "mp3", "m4a", "m4b", "aac", "ogg", "opus", "mp4", "flac", "wav",
 ];
+const PICTURES: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 /// Episodes kept of a show, the newest.
 const KEPT: usize = 300;
 /// The longest episode saved, in bytes.
@@ -65,6 +66,7 @@ struct Episode {
 struct Show {
     name: String,
     author: String,
+    /// Its picture: an address, or a file on the phone.
     art: String,
     about: String,
     checked: i64,
@@ -85,7 +87,9 @@ struct Listed<'a> {
     feed: &'a str,
     name: &'a str,
     author: &'a str,
-    art: &'a str,
+    art: String,
+    /// The first file of the owner's own book, which may have a picture in it.
+    file: &'a str,
     fault: &'a str,
     book: bool,
     /// Episodes not heard.
@@ -101,7 +105,7 @@ struct Listed<'a> {
 struct Told<'a> {
     feed: &'a str,
     show: &'a str,
-    art: &'a str,
+    art: String,
     /// How much of it has come in, in percent; -1 when it is not being saved.
     saving: i32,
     #[serde(flatten)]
@@ -287,8 +291,75 @@ fn show_at(feed: &str) -> Result<Show, Fault> {
         {
             show.episodes.reverse();
         }
+        if show.art.is_empty() {
+            show.art = show
+                .episodes
+                .iter()
+                .find_map(|e| archived(&e.url))
+                .unwrap_or_default();
+        }
     }
     Ok(show)
+}
+
+/// `LibriVox` keeps its books at the Internet Archive, which has a picture of
+/// each.
+fn archived(url: &str) -> Option<String> {
+    let book = url
+        .split_once("archive.org/download/")?
+        .1
+        .split('/')
+        .next()?;
+    (!book.is_empty()).then(|| format!("https://archive.org/services/img/{book}"))
+}
+
+/// The names a picture of a book's cover goes by.
+const COVERS: [&str; 4] = ["cover", "folder", "front", "albumart"];
+
+/// The picture that lies beside a book's files: one named for it, or else in
+/// a folder of the book's own the largest.
+fn cover_of(book: &Path, files: &[PathBuf]) -> Option<PathBuf> {
+    let own = book.is_dir();
+    let folder = if own { book } else { book.parent()? };
+    let mut folders = vec![folder.to_owned()];
+    folders.extend(files.first().and_then(|f| f.parent()).map(Path::to_owned));
+    let mut found: Vec<(bool, u64, PathBuf)> = folders
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| PICTURES.contains(&e.to_ascii_lowercase().as_str()))
+        })
+        .filter_map(|path| {
+            let name = stem(&path).to_lowercase();
+            let named = if own {
+                COVERS.iter().any(|c| name.starts_with(c))
+            } else {
+                name == stem(book).to_lowercase()
+            };
+            let size = path.metadata().ok()?.len();
+            (named || own).then_some((named, size, path))
+        })
+        .collect();
+    found.sort();
+    found.pop().map(|(.., path)| path)
+}
+
+/// `art` as an address, which a file's path is not yet.
+fn address(art: &str) -> String {
+    if !art.starts_with('/') {
+        return art.to_owned();
+    }
+    art.bytes().fold("file://".to_owned(), |mut url, b| {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            url.extend(format!("%{b:02X}").chars());
+        }
+        url
+    })
 }
 
 fn is_sound(path: &Path) -> bool {
@@ -325,6 +396,7 @@ fn book_of(book: &Path, mut files: Vec<PathBuf>) -> (String, Show) {
     };
     let show = Show {
         name,
+        art: cover_of(book, &files).map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
         book: true,
         checked: Timestamp::now().as_second(),
         episodes: files
@@ -466,27 +538,37 @@ fn take_books(shows: &mut Shows, folder: &Path, chosen: &[PathBuf]) -> BTreeSet<
 /// its cache, `links`, which takes no room; links no book has any more go.
 fn link_in(shows: &mut Shows, seen: &[PathBuf], links: &Path) {
     let mut used = BTreeSet::new();
-    let files = shows
-        .iter_mut()
-        .filter(|(feed, _)| feed.starts_with(FOLDER))
-        .flat_map(|(_, show)| &mut show.episodes);
-    for episode in files {
-        let file = Path::new(&episode.id);
+    let mut link = |name: &str| {
+        let file = Path::new(name);
         if seen.iter().any(|folder| file.starts_with(folder)) || !file.exists() {
-            continue;
+            return None;
         }
         let ending = file.extension().unwrap_or_default().to_string_lossy();
-        let link = links.join(format!("{}.{ending}", crate::reader::key(&episode.id)));
+        let link = links.join(format!("{}.{ending}", crate::reader::key(name)));
         if !same(file, &link) {
             std::fs::create_dir_all(links).ok();
             std::fs::remove_file(&link).ok();
             if let Err(e) = std::fs::hard_link(file, &link) {
                 marathon_rt::log::warn("podcasts", format_args!("{}: {e}", file.display()));
-                continue;
+                return None;
             }
         }
-        episode.file = link.to_string_lossy().into_owned();
+        let told = link.to_string_lossy().into_owned();
         used.insert(link);
+        Some(told)
+    };
+    for (_, show) in shows
+        .iter_mut()
+        .filter(|(feed, _)| feed.starts_with(FOLDER))
+    {
+        for episode in &mut show.episodes {
+            if let Some(file) = link(&episode.id) {
+                episode.file = file;
+            }
+        }
+        if let Some(art) = link(&show.art) {
+            show.art = art;
+        }
     }
     for entry in std::fs::read_dir(links).into_iter().flatten().flatten() {
         if !used.contains(&entry.path()) {
@@ -542,7 +624,7 @@ fn volumes(json: &str) -> Result<Vec<Found>, Fault> {
                 .map(|a| format!("{} {}", text(a, "first_name"), text(a, "last_name")))
                 .collect::<Vec<_>>()
                 .join(", "),
-            art: String::new(),
+            art: text(book, "coverart_thumbnail"),
         })
         .filter(|f| !f.feed.is_empty())
         .collect())
@@ -694,7 +776,12 @@ impl Podcasts {
                     feed,
                     name: &show.name,
                     author: &show.author,
-                    art: &show.art,
+                    art: address(&show.art),
+                    file: if feed.starts_with(FOLDER) {
+                        show.episodes.first().map_or("", |e| &e.file)
+                    } else {
+                        ""
+                    },
                     fault: &show.fault,
                     book: show.book,
                     new: show.episodes.iter().filter(|e| !e.heard).count(),
@@ -751,7 +838,7 @@ impl Podcasts {
                     show.episodes.iter().map(move |episode| Told {
                         feed,
                         show: &show.name,
-                        art: &show.art,
+                        art: address(&show.art),
                         saving: saving
                             .get(&(feed.clone(), episode.id.clone()))
                             .copied()
@@ -851,8 +938,14 @@ impl Podcasts {
                 Ok(shows
                     .iter()
                     .filter(|(feed, _)| !feed.starts_with(FOLDER))
-                    // A book does not change.
-                    .filter(|(_, s)| !s.book && (all || s.checked < before))
+                    // A book does not change; those from before had no picture.
+                    .filter(|(_, s)| {
+                        if s.book {
+                            s.art.is_empty()
+                        } else {
+                            all || s.checked < before
+                        }
+                    })
                     .map(|(feed, _)| feed.clone())
                     .collect::<Vec<_>>())
             })
@@ -1223,9 +1316,70 @@ mod tests {
     fn reads_librivox() {
         let books = volumes(
             r#"{"books":[{"title":"Moby Dick","url_rss":"https://librivox.org/rss/1",
+            "coverart_thumbnail":"https://archive.org/download/moby/thumb.jpg",
             "authors":[{"first_name":"Herman","last_name":"Melville"}]}]}"#,
         );
-        assert!(books.is_ok_and(|b| b[0].author == "Herman Melville" && b.len() == 1));
+        assert!(books.is_ok_and(|b| b[0].author == "Herman Melville"
+            && b[0].art.ends_with("thumb.jpg")
+            && b.len() == 1));
+        assert_eq!(
+            archived("https://www.archive.org/download/moby/1_64kb.mp3").as_deref(),
+            Some("https://archive.org/services/img/moby")
+        );
+        assert_eq!(archived("https://pod.example/1.mp3"), None);
+    }
+
+    #[test]
+    fn a_book_has_the_picture_beside_it() {
+        let told = tempfile::tempdir().map_err(Fault::from).and_then(|dir| {
+            let dir = dir.path();
+            for (file, long) in [
+                ("One/1.mp3", 1),
+                ("One/back page.JPG", 9),
+                ("One/Cover 1.jpg", 2),
+                ("Two/CD 1/1.mp3", 1),
+                ("Two/scan.png", 3),
+                ("Three/1.mp3", 1),
+                ("Four.m4b", 1),
+                ("Four.jpg", 1),
+                ("Five.m4b", 1),
+            ] {
+                marathon_rt::fs::write_private(&dir.join(file), &vec![b'x'; long])?;
+            }
+            let mut shows = Shows::default();
+            take_books(&mut shows, dir, &[]);
+            let pictures = |shows: &Shows| {
+                shows
+                    .values()
+                    .map(|s| {
+                        let name = Path::new(&s.art).file_name().unwrap_or_default();
+                        format!("{}: {}", s.name, name.to_string_lossy())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                pictures(&shows),
+                [
+                    "Five: ",
+                    "Four: Four.jpg",
+                    "One: Cover 1.jpg",
+                    "Three: ",
+                    "Two: scan.png"
+                ]
+            );
+            // Media cannot see this folder: the pictures are linked in too.
+            link_in(&mut shows, &[], &dir.join("links"));
+            assert!(shows
+                .values()
+                .all(|s| s.art.is_empty() || Path::new(&s.art).starts_with(dir.join("links"))));
+            Ok(())
+        });
+        assert!(told.is_ok());
+        assert_eq!(address("/a b/é.jpg"), "file:///a%20b/%C3%A9.jpg");
+        assert_eq!(
+            address("https://pod.example/a b"),
+            "https://pod.example/a b"
+        );
     }
 
     #[test]

@@ -1187,7 +1187,7 @@ Item {
     // to 30 s; if the user is past the lock screen and the device sits idle
     // for that long, blank the panel and re-lock. Once locked, the lock
     // screen's own idleTimer takes over: a wake that isn't followed by an
-    // unlock goes back off after its 10 s glance.
+    // unlock goes back off after its 30 s glance.
     //
     // Reset triggers (cursorTracker.onPositionChanged + onPressed) fire on
     // ANY touch / pointer activity inside the shell's coordinate space — the
@@ -1261,7 +1261,7 @@ Item {
     // warning that the screen is about to blank, and saves continuous
     // backlight power even before the full screen-off engages — the L5
     // panel at 255/255 draws ~0.5 W; at 64/255 it's ~0.2 W. A third of
-    // the timeout, at most 30 s: 10 s before the default 30 s blank.
+    // the timeout, at most 10 s: a dark panel reads as one that is off.
     //
     // On any user activity, dimRestore() returns the backlight to its
     // pre-dim level and re-arms idleScreenTimer. The dim is purely
@@ -1274,7 +1274,7 @@ Item {
         property bool dimmed: false
 
         readonly property real dimFraction: 0.25
-        readonly property int dimAdvanceMs: Math.min(30000, idleScreenTimer.effectiveInterval / 3)
+        readonly property int dimAdvanceMs: Math.min(10000, idleScreenTimer.effectiveInterval / 3)
 
         function dim() {
             if (dimmed || !SystemControlStore || !Display.screenOn)

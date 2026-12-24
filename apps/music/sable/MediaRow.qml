@@ -154,7 +154,7 @@ M.ListItem {
                 if (row.station)
                     return /^https?:/.test(row.item.favicon || "") ? row.item.favicon : "";
                 if (row.kind === "show")
-                    return row.item.art || "";
+                    return row.item.art || (row.item.file ? Native.Artwork.art(row.item.file) : "");
                 if (row.kind === "song")
                     return Native.Artwork.art(row.item.path);
                 if (row.kind === "album") {

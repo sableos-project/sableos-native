@@ -157,7 +157,11 @@ and **P** change the song, **F** adds a star, **E** opens the sound page with th
 equalizer. In FM, **J** and **K** go through the stations, 1 to 9 are the presets,
 **S** scans and **R** records.
 
-Audiobooks can also be added from any folder, in the audiobook tab's menu.
+A press on an audiobook plays it from where you left it, with its controls on the
+screen: Space pauses, **N** and **P** change the chapter, **C** lists the
+chapters, **S** the speed, **T** a sleep timer. Audiobooks can be added from any
+folder, at the end of the list. The picture is the one in the sound files, or a
+`cover.jpg` beside them.
 
 ### Reader
 
@@ -173,7 +177,16 @@ takes books from any folder; one that is already there is not added twice.
 Tap the right or left of a page to turn it, or use Space, the trackpad or the
 arrows. **C** contents, **S** search, **M** bookmark, **H** highlight, **A** your
 notes, **D** look a word up, **I** and **O** larger and smaller text, **L** the
-look of the page, **G** go anywhere in the book. **Listen** finds the audiobook.
+look of the page, **G** go anywhere in the book.
+
+The book you opened last is on top. **Comics** have a list of their own; Left and
+Right go through Reading, All books and Comics. In a catalog, a book you have
+already is marked with books and **Open**, and a press opens it. A comic turns its
+pages by the trackpad, a swipe or a tap at the side. How books look
+(in the menu) has fourteen kinds of letters, Andika, Atkinson Hyperlegible, Lexend and
+OpenDyslexic among them for easier reading, and your own from a folder called
+Fonts.
+Audiobooks are in Media.
 
 ### Notes and Tasks
 

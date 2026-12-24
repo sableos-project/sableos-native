@@ -51,6 +51,7 @@ SablePage {
     }
 
     objectName: "catalogPage"
+    steps: true
     Component.onCompleted: {
         if (sought !== "")
             ask("SearchCatalog", "ss", [searchAt, sought]);
@@ -105,7 +106,10 @@ SablePage {
                 ask("Catalog", "s", [next]);
             return;
         }
-        if (entry.files && entry.files.length > 0)
+        const mine = owned(entry);
+        if (mine)
+            app.openBook(mine.path);
+        else if (entry.files && entry.files.length > 0)
             pageStack.push(Qt.resolvedUrl("OfferPage.qml"), {
                 app: app,
                 book: entry
@@ -118,6 +122,11 @@ SablePage {
                 name: entry.title,
                 searchAt: entry.search || searchAt
             });
+    }
+
+    // The shelf's copy of a catalog's book, or null.
+    function owned(entry) {
+        return entry.files && entry.files.length > 0 ? Reading.owned(app.books, entry) : null;
     }
 
     // A page that is all about one book gives way to that book.
@@ -281,6 +290,7 @@ SablePage {
                 required property var modelData
                 required property int index
                 readonly property bool book: !!modelData.files && modelData.files.length > 0
+                readonly property bool mine: page.owned(modelData) !== null
 
                 objectName: "entryRow"
                 width: list.width
@@ -290,6 +300,9 @@ SablePage {
                 title: modelData.title
                 titleColor: modelData.more ? Look.accent : Look.ink
                 detail: modelData.author || (modelData.about || "").split("\n")[0]
+                mark: mine ? "books" : ""
+                trailing: mine ? qsTr("Open") : ""
+                trailingColor: Look.accent
                 onClicked: {
                     list.currentIndex = index;
                     page.open(modelData);

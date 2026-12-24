@@ -529,6 +529,9 @@ if(TARGET Qt6::InputSupportPrivate AND TARGET Qt6::GuiPrivate)
     target_sources(marathon-shell PRIVATE src/services/touchdevices.h src/services/touchdevices.cpp
         src/services/touchretire.h src/services/touchretire.cpp)
     target_link_libraries(marathon-shell PRIVATE Qt6::InputSupportPrivate)
+    # A static library: Alpine's carries GCC's LTO bytecode beside its code, and
+    # a newer GCC than the one it was built with refuses to read that.
+    target_link_options(marathon-shell PRIVATE -fno-lto)
     target_compile_definitions(marathon-shell PRIVATE MARATHON_HAVE_INPUT_SUPPORT)
     message(STATUS "Qt6::InputSupportPrivate found - touch readers de-duplicated by device node")
 elseif(MARATHON_REQUIRE_INPUT_SUPPORT)
