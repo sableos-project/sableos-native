@@ -931,9 +931,8 @@ TestCase {
         picture(app, "reader-about");
         app.pageStack.pop();
         onPage(app, "shelfPage");
-        app.sortStore.value = "author";
-        shelf.show("all");
-        compare(shelf.books.map(b => b.author), ["Ann Author", "Herman", ""]);
+        // Not through the setting, which has nowhere to be kept in CI.
+        compare(Reading.shelf(app.books, "all", "", "author").map(b => b.author), ["Ann Author", "Herman", ""]);
     }
 
     function test_aComicGoesByPage() {

@@ -24,6 +24,9 @@ FocusScope {
     signal menuAsked
     signal felt(real strength)
 
+    // As the real one: while a game is played its arrows go nowhere else.
+    Keys.onPressed: event => event.accepted = playing && event.key >= Qt.Key_Left && event.key <= Qt.Key_Down
+
     function entry(id, title, group, choice) {
         return {
             id: id,
