@@ -18,31 +18,49 @@ Item {
         })
     property color north: Look.accent
     readonly property var lean: Heading.lean(up)
+    // The lean on its way there: the phone says ten times a second.
+    property real leanX: lean.x
+    property real leanY: lean.y
+    property real angle: lean.angle
     property real _turn: 0
-    readonly property real thick: width * 0.09
+    readonly property real thick: width * 0.075
 
     onHeadingChanged: _turn = Heading.near(_turn, heading)
+
+    Behavior on leanX {
+        Settle {}
+    }
+    Behavior on leanY {
+        Settle {}
+    }
+    Behavior on angle {
+        Settle {}
+    }
+
+    component Settle: NumberAnimation {
+        duration: 140
+    }
 
     // A plane `depth` below the card, leaning with it.
     component Plane: Item {
         id: plane
 
         property real depth: 0
-        readonly property real _out: Math.sin(dial.lean.angle * Math.PI / 180) * depth
+        readonly property real _out: Math.sin(dial.angle * Math.PI / 180) * depth
 
         anchors.fill: parent
         transform: [
             Rotation {
                 origin.x: plane.width / 2
                 origin.y: plane.height / 2
-                axis.x: dial.lean.y
-                axis.y: dial.lean.x
+                axis.x: dial.leanY
+                axis.y: dial.leanX
                 axis.z: 0
-                angle: dial.lean.angle
+                angle: dial.angle
             },
             Translate {
-                x: -dial.lean.x * plane._out
-                y: dial.lean.y * plane._out
+                x: -dial.leanX * plane._out
+                y: dial.leanY * plane._out
             }
         ]
     }

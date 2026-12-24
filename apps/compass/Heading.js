@@ -23,16 +23,18 @@ function near(from, to) {
 }
 
 // How the dial leans for the way up `up` (x right, y to the screen's top, z out
-// of it), in degrees about the screen's x and y axes. It is always looked at from
-// the front, so that it stands as a body however the phone lies, flat on a table
-// too; it leans further back as the phone is raised, and to the side with it.
+// of it), in degrees about the screen's x and y axes: as a card that floats in a
+// liquid compass does, nearly round with the phone flat and almost edge-on with
+// it upright. Flat it still leans a little, so that it always stands as a body.
 function lean(up) {
-    const least = 48, most = 62;
-    const side = 0.7 * Math.max(-1, Math.min(1, up.x));
-    const length = Math.sqrt(side * side + 1);
+    const least = 32, most = 74;
+    const length = Math.sqrt(up.x * up.x + up.y * up.y + up.z * up.z) || 1;
+    const tilt = Math.acos(Math.min(1, Math.abs(up.z) / length)) * 2 / Math.PI;
+    const side = 0.8 * Math.max(-1, Math.min(1, up.x / length));
+    const across = Math.sqrt(side * side + 1);
     return {
-        x: side / length,
-        y: 1 / length,
-        angle: least + (most - least) * Math.min(1, Math.abs(up.y))
+        x: side / across,
+        y: 1 / across,
+        angle: least + (most - least) * tilt
     };
 }

@@ -18,7 +18,7 @@ use futures_lite::{future, StreamExt};
 
 use crate::io::{self, read};
 use crate::{ipc, log, stored};
-use fit::{Calibration, Learner, Vector};
+use fit::{Calibration, Learner, Range, Vector, UNITS};
 
 const PERIOD: Duration = Duration::from_millis(100);
 const STATE: &str = "compass.json";
@@ -127,6 +127,10 @@ pub(crate) fn screen(on: bool) {
     }
 }
 
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() < f64::EPSILON
+}
+
 enum Event {
     Ask(Ask),
     Tick,
@@ -134,7 +138,9 @@ enum Event {
 
 struct Reading {
     calibration: Option<Calibration>,
-    learner: Learner,
+    /// One for each unit the driver may be giving; only the right one fits.
+    learners: [Learner; UNITS.len()],
+    range: Range,
     /// The calibrated field's average miss.
     miss: f64,
     /// The smoothed heading as a unit vector, east and north.
@@ -151,7 +157,8 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
     let mut screen_on = true;
     let mut state = Reading {
         calibration: stored::load(STATE),
-        learner: Learner::default(),
+        learners: Default::default(),
+        range: Range::default(),
         miss: 0.0,
         smoothed: None,
         sent: None,
@@ -203,39 +210,57 @@ async fn run(field: Axes, gravity: Axes, asks: impl futures_lite::Stream<Item = 
 impl Reading {
     fn take(&mut self, raw: Vector, up: Vector) {
         self.level(up);
-        if self.learner.add(raw) {
-            if let Some(better) = self.learner.fit(self.calibration.as_ref()) {
-                // Dips about 67° down in Ireland: a frame that dips up has the
-                // magnetometer's mount matrix wrong.
-                log::warn(
-                    "compass",
-                    format_args!(
-                        "calibrated: {:.2} G, dipping {:.0}° down, offset {:?}",
-                        better.radius,
-                        fit::dip(up, better.apply(raw)),
-                        better.centre
-                    ),
-                );
-                self.calibration = Some(better);
-                self.miss = 0.0;
-                if let Err(e) = stored::save(STATE, &better) {
-                    log::warn("compass", format_args!("{e}"));
-                }
+        for (learner, unit) in self.learners.iter_mut().zip(UNITS) {
+            let reading = raw.map(|v| v * unit);
+            if !learner.add(reading) {
+                continue;
+            }
+            let current = self.calibration.filter(|c| same(c.unit, unit));
+            let Some(mut better) = learner.fit(current.as_ref()) else {
+                continue;
+            };
+            better.unit = unit;
+            // Dips about 67° down in Ireland: a frame that dips up has the
+            // magnetometer's mount matrix wrong.
+            log::warn(
+                "compass",
+                format_args!(
+                    "calibrated: {:.2} G, dipping {:.0}° down, offset {:?}",
+                    better.radius,
+                    fit::dip(up, better.apply(reading)),
+                    better.centre
+                ),
+            );
+            self.calibration = Some(better);
+            self.miss = 0.0;
+            if let Err(e) = stored::save(STATE, &better) {
+                log::warn("compass", format_args!("{e}"));
             }
         }
         let Some(calibration) = self.calibration else {
-            return self.send(-1.0, false);
+            // Roughly, from one turn of the phone, until enough is known.
+            self.range.add(raw);
+            match self.range.field(raw).and_then(|f| fit::heading(up, f)) {
+                Some(degrees) => self.show(degrees, false),
+                None => self.send(-1.0, false),
+            }
+            return;
         };
+        let raw = raw.map(|v| v * calibration.unit);
         let was_fresh = self.miss < STALE;
         self.miss += AVERAGING * (calibration.error(raw).abs() - self.miss);
         let fresh = self.miss < STALE;
         // The field changed under the old readings too.
         if was_fresh && !fresh {
-            self.learner.clear();
+            self.learners.iter_mut().for_each(Learner::clear);
         }
         let Some(degrees) = fit::heading(up, calibration.apply(raw)) else {
             return;
         };
+        self.show(degrees, fresh);
+    }
+
+    fn show(&mut self, degrees: f64, fresh: bool) {
         let (e, n) = degrees.to_radians().sin_cos();
         let (se, sn) = self.smoothed.map_or((e, n), |(se, sn)| {
             (se + SMOOTHING * (e - se), sn + SMOOTHING * (n - sn))

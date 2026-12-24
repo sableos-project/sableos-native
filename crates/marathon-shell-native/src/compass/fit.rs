@@ -17,7 +17,8 @@ const KEPT: usize = 96;
 const FITTED_FROM: usize = 16;
 /// The earth's field is 0.22–0.67 G everywhere.
 const RADII: std::ops::RangeInclusive<f64> = 0.15..=1.0;
-const STRETCH: std::ops::RangeInclusive<f64> = 0.6..=1.6;
+/// A strong magnet beside the sensor makes it far less sensitive one way.
+const STRETCH: std::ops::RangeInclusive<f64> = 0.4..=2.5;
 /// Relative RMS distance from the fitted sphere.
 const WORST_FIT: f64 = 0.06;
 /// How far the kept readings' directions spread along every axis, of 2: a
@@ -31,6 +32,46 @@ pub struct Calibration {
     pub scale: Vector,
     /// The field's strength here, in gauss.
     pub radius: f64,
+    /// What turns the sensor's own numbers into gauss.
+    #[serde(default = "gauss")]
+    pub unit: f64,
+}
+
+/// IIO's unit is the gauss, but drivers also give microtesla and milligauss.
+pub const UNITS: [f64; 3] = [1.0, 0.01, 0.001];
+
+fn gauss() -> f64 {
+    1.0
+}
+
+/// The least and the most each axis has read: enough for a rough offset once
+/// the phone has been turned round, before a calibration fits.
+#[derive(Default)]
+pub struct Range {
+    seen: Option<(Vector, Vector)>,
+}
+
+impl Range {
+    pub fn add(&mut self, raw: Vector) {
+        let (low, high) = self.seen.unwrap_or((raw, raw));
+        self.seen = Some((
+            [0, 1, 2].map(|i| low[i].min(raw[i])),
+            [0, 1, 2].map(|i| high[i].max(raw[i])),
+        ));
+    }
+
+    /// The reading without the offset, once two axes have swept through as
+    /// much as the earth's field gives.
+    pub fn field(&self, raw: Vector) -> Option<Vector> {
+        let (low, high) = self.seen?;
+        let mut spans = [0, 1, 2].map(|i| high[i] - low[i]);
+        spans.sort_by(f64::total_cmp);
+        let swept = spans[1] > spans[2] * 0.6
+            && UNITS
+                .iter()
+                .any(|unit| (0.25..=1.4).contains(&(spans[1] * unit)));
+        swept.then(|| [0, 1, 2].map(|i| raw[i] - f64::midpoint(low[i], high[i])))
+    }
 }
 
 impl Calibration {
@@ -136,6 +177,7 @@ fn ellipsoid(samples: &VecDeque<Vector>) -> Option<Calibration> {
         centre: [0, 1, 2].map(|i| mean[i] - linear[i] / (2.0 * square[i])),
         scale,
         radius,
+        unit: 1.0,
     })
 }
 
@@ -164,18 +206,20 @@ fn solve(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
 }
 
 /// Degrees clockwise from magnetic north that the phone points: its top
-/// while it lies flat or tilts, its back camera once it stands more than
-/// 60° up. `gravity` is the accelerometer's reading (up, at rest) and both
-/// are in the device frame: x right, y to the top, z out of the screen.
+/// while it lies flat or tilts, its back camera once it stands, and from one
+/// smoothly to the other as it is raised past about 60°. `gravity` is the
+/// accelerometer's reading (up, at rest) and both are in the device frame: x
+/// right, y to the top, z out of the screen.
 pub fn heading(gravity: Vector, field: Vector) -> Option<f64> {
     let up = normalised(gravity)?;
     let east = normalised(cross(field, up))?;
     let north = cross(up, east);
-    let (e, n) = if up[2].abs() < 0.5 {
-        (-east[2], -north[2])
-    } else {
-        (east[1], north[1])
-    };
+    let top = ((up[2].abs() - 0.35) / 0.3).clamp(0.0, 1.0);
+    let ahead = |a: Vector| top * a[1] - (1.0 - top) * a[2];
+    let (e, n) = (ahead(east), ahead(north));
+    if e.hypot(n) < 0.2 {
+        return None;
+    }
     Some(e.atan2(n).to_degrees().rem_euclid(360.0))
 }
 
@@ -218,7 +262,7 @@ fn normalised(a: Vector) -> Option<Vector> {
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests")]
 mod tests {
-    use super::{heading, Calibration, Learner, Vector};
+    use super::{heading, Calibration, Learner, Range, Vector};
 
     /// Dublin's field: 0.49 G, 67° down, in a frame with y north, z up.
     const EARTH: Vector = [0.0, 0.191, -0.451];
@@ -249,6 +293,23 @@ mod tests {
     fn close(a: f64, b: f64, within: f64) -> bool {
         let d = (a - b).rem_euclid(360.0);
         d.min(360.0 - d) <= within
+    }
+
+    #[test]
+    fn one_turn_on_a_table_finds_a_rough_north() {
+        // In microtesla, as some drivers give it, with the phone's magnet.
+        let read = |yaw| reading(yaw, 0.0, 0.0).map(|v| v * 100.0);
+        let mut range = Range::default();
+        range.add(read(0.0));
+        assert_eq!(range.field(read(0.0)), None);
+        for yaw in 0..36 {
+            range.add(read(f64::from(yaw) * 10.0));
+        }
+        for yaw in [20.0, 145.0, 300.0] {
+            let field = range.field(read(yaw)).expect("the phone was turned");
+            let h = heading(up(yaw, 0.0, 0.0), field);
+            assert!(h.is_some_and(|h| close(h, yaw, 6.0)), "{yaw}: {h:?}");
+        }
     }
 
     #[test]
