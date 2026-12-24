@@ -7,6 +7,13 @@
 //! The Vault app shows and changes these through `Vault1`; the shell keeps
 //! them, because the shell is what starts apps.
 //!
+//! What an Android app does unopened, Android alone can stop: `sabled android`
+//! puts these rules in force there, and "asleep", which keeps an app from
+//! running in the background.
+//!
+//! Focus mode pauses the apps chosen for it, Student mode all but the allowed
+//! ones at its times. A paused app is listed, does not start and stays silent.
+//!
 //! A Work app is a second copy of an app, `work-<id>`, that `sabled work`
 //! installs. Its data and its folders are in the Work space, an encrypted
 //! folder that `sabled work` opens with its own PIN.
@@ -16,18 +23,23 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
+use async_io::Timer;
 use cxx_qt_lib::QString;
+use marathon_rt::io;
 use serde::{Deserialize, Serialize};
 use zbus::fdo;
 use zbus::message::Header;
 
 use crate::tasks::{qobject::Tasks, Qt};
-use crate::{apps, ipc, log, security};
+use crate::{app_ids, apps, clock, ipc, log, security};
 
 const VAULT: &str = "vault";
 const SPACES: &str = "spaces";
 const WORK: &str = "work-";
+/// How late Student mode may begin or end.
+const EVERY: Duration = Duration::from_secs(30);
 
 /// The phone could not be used or set up without these.
 const CORE: [&str; 7] = [
@@ -39,6 +51,7 @@ enum Rule {
     Private,
     Offline,
     Frozen,
+    Asleep,
 }
 
 impl Rule {
@@ -47,8 +60,69 @@ impl Rule {
             "private" => Some(Self::Private),
             "offline" => Some(Self::Offline),
             "frozen" => Some(Self::Frozen),
+            "asleep" => Some(Self::Asleep),
             _ => None,
         }
+    }
+}
+
+/// Pauses `apps` while it is on.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+struct Focus {
+    on: bool,
+    apps: BTreeSet<String>,
+}
+
+/// Pauses every app but `allowed` between two times of its days.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+struct Student {
+    on: bool,
+    /// Days of the week, Sunday 0.
+    days: BTreeSet<i32>,
+    /// Minutes after midnight; an end before the start is the next day's.
+    from: i32,
+    to: i32,
+    allowed: BTreeSet<String>,
+}
+
+impl Default for Student {
+    fn default() -> Self {
+        Self {
+            on: false,
+            days: (1..=5).collect(),
+            from: 8 * 60,
+            to: 17 * 60,
+            allowed: BTreeSet::new(),
+        }
+    }
+}
+
+impl Student {
+    fn is_sound(&self) -> bool {
+        self.days.iter().all(|day| (0..7).contains(day))
+            && [self.from, self.to]
+                .iter()
+                .all(|at| (0..24 * 60).contains(at))
+    }
+
+    /// Whether it pauses apps at `minute` of `day`.
+    fn at(&self, day: i32, minute: i32) -> bool {
+        let today = self.days.contains(&day);
+        let yesterday = self.days.contains(&((day + 6) % 7));
+        self.on
+            && if self.from < self.to {
+                today && (self.from..self.to).contains(&minute)
+            } else {
+                (today && minute >= self.from) || (yesterday && minute < self.to)
+            }
+    }
+
+    fn now(&self) -> bool {
+        self.on
+            && clock::local(clock::now())
+                .is_some_and(|tm| self.at(tm.tm_wday, tm.tm_hour * 60 + tm.tm_min))
     }
 }
 
@@ -58,6 +132,11 @@ struct Rules {
     private: BTreeSet<String>,
     offline: BTreeSet<String>,
     frozen: BTreeSet<String>,
+    asleep: BTreeSet<String>,
+    focus: Focus,
+    student: Student,
+    /// The apps Focus and Student mode pause now, for `sabled android`.
+    paused: BTreeSet<String>,
 }
 
 impl Rules {
@@ -66,6 +145,7 @@ impl Rules {
             Rule::Private => &mut self.private,
             Rule::Offline => &mut self.offline,
             Rule::Frozen => &mut self.frozen,
+            Rule::Asleep => &mut self.asleep,
         }
     }
 
@@ -73,11 +153,21 @@ impl Rules {
         self.private.contains(id) || self.frozen.contains(id)
     }
 
+    /// Whether Focus, or Student mode where it is its `time`, pauses the app.
+    fn pauses(&self, id: &str, time: bool) -> bool {
+        let of = work_original(id).unwrap_or(id);
+        !CORE.contains(&of)
+            && ((self.focus.on && self.focus.apps.contains(id))
+                || (time && !self.student.allowed.contains(id)))
+    }
+
     fn refusal(&self, id: &str, open: bool, work: bool) -> Option<Refusal> {
         if self.frozen.contains(id) {
             Some(Refusal::Frozen)
         } else if self.private.contains(id) && !open {
             Some(Refusal::Private)
+        } else if self.pauses(id, self.student.now()) {
+            Some(Refusal::Paused)
         } else if id.starts_with(WORK) && !work {
             Some(Refusal::WorkOff)
         } else {
@@ -91,6 +181,7 @@ impl Rules {
 pub enum Refusal {
     Frozen,
     Private,
+    Paused,
     WorkOff,
 }
 
@@ -99,7 +190,7 @@ impl Refusal {
     pub fn opens(self) -> &'static str {
         match self {
             Self::WorkOff => SPACES,
-            Self::Frozen | Self::Private => VAULT,
+            Self::Frozen | Self::Private | Self::Paused => VAULT,
         }
     }
 }
@@ -138,6 +229,12 @@ pub fn hidden(id: &str) -> bool {
 /// A private app whose notifications may not say what they are about.
 pub fn private(id: &str) -> bool {
     rules().private.contains(id)
+}
+
+/// Paused by Focus or Student mode: its notifications wait in the Hub.
+pub fn paused(id: &str) -> bool {
+    let rules = rules();
+    rules.pauses(id, rules.student.now())
 }
 
 pub fn offline(id: &str) -> bool {
@@ -185,8 +282,54 @@ fn close() {
     ipc::signal("Vault", "Closed", ());
 }
 
+/// Brings `paused` up to now and closes the apps that are new in it.
+fn pause(qt: &Qt) -> std::io::Result<()> {
+    let closing: Vec<String> = {
+        let mut rules = rules();
+        let time = rules.student.now();
+        let paused: BTreeSet<String> = apps::every()
+            .into_iter()
+            .map(|app| app.id)
+            .filter(|id| rules.pauses(id, time))
+            .collect();
+        if paused == rules.paused {
+            return Ok(());
+        }
+        let closing = &paused - &rules.paused;
+        rules.paused = paused;
+        save(&rules)?;
+        closing.into_iter().collect()
+    };
+    qt.queue(move |mut obj| {
+        for id in &closing {
+            obj.as_mut().close_app(&QString::from(id), false);
+        }
+    })
+    .ok();
+    Ok(())
+}
+
+/// Keeps Student mode's times, and pauses apps installed meanwhile.
+fn keep_time(qt: Qt) {
+    io::spawn(async move {
+        loop {
+            Timer::after(EVERY).await;
+            let on = {
+                let rules = rules();
+                rules.student.on || rules.focus.on || !rules.paused.is_empty()
+            };
+            if on {
+                if let Err(e) = pause(&qt) {
+                    log::warn("vault", format_args!("pausing apps: {e}"));
+                }
+            }
+        }
+    });
+}
+
 pub fn export(qt: Qt) {
     QT.set(qt.clone()).ok();
+    keep_time(qt.clone());
     ipc::export("Vault", Vault1 { qt });
 }
 
@@ -202,6 +345,10 @@ struct Shown {
     private: bool,
     frozen: bool,
     offline: bool,
+    asleep: bool,
+    /// Whether it could run in the background, and be put to sleep.
+    sleeps: bool,
+    paused: bool,
     /// Whether it uses the network at all, and the shell can keep it off.
     network: bool,
 }
@@ -211,15 +358,26 @@ struct State {
     open: bool,
     /// A PIN opens it, not the password.
     pin: bool,
-    /// Only while open.
+    /// Student mode pauses apps now.
+    studying: bool,
+    /// These only while open.
+    focus: Focus,
+    student: Student,
     apps: Vec<Shown>,
+}
+
+fn is_android(id: &str) -> bool {
+    app_ids::android_package(id).is_some()
 }
 
 fn state() -> State {
     let open = OPEN.load(Ordering::Relaxed);
     let mut listed: Vec<Shown> = Vec::new();
+    let mut modes = (Focus::default(), Student::default());
+    let studying = rules().student.now();
     if open {
         let rules = rules();
+        modes = (rules.focus.clone(), rules.student.clone());
         listed = apps::every()
             .into_iter()
             .filter(|a| !CORE.contains(&a.id.as_str()))
@@ -227,7 +385,11 @@ fn state() -> State {
                 private: rules.private.contains(&a.id),
                 frozen: rules.frozen.contains(&a.id),
                 offline: rules.offline.contains(&a.id),
-                network: a.kind == "marathon" && a.permissions.iter().any(|p| p == "network"),
+                asleep: rules.asleep.contains(&a.id),
+                sleeps: is_android(&a.id),
+                paused: rules.pauses(&a.id, studying),
+                network: is_android(&a.id)
+                    || (a.kind == "marathon" && a.permissions.iter().any(|p| p == "network")),
                 id: a.id,
                 name: a.name,
                 icon: a.icon,
@@ -238,6 +400,9 @@ fn state() -> State {
     State {
         open,
         pin: security::has_pin(),
+        studying,
+        focus: modes.0,
+        student: modes.1,
         apps: listed,
     }
 }
@@ -290,7 +455,7 @@ impl Vault1 {
         Ok(())
     }
 
-    /// Makes `app_id` "private", "offline" or "frozen", or no longer.
+    /// Makes `app_id` "private", "offline", "frozen" or "asleep", or no longer.
     async fn set(
         &self,
         app_id: String,
@@ -324,6 +489,30 @@ impl Vault1 {
         Ok(())
     }
 
+    /// Focus mode and Student mode, as `State` gives them.
+    async fn set_modes(
+        &self,
+        focus: String,
+        student: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        opened(&h).await?;
+        let wrong = |e: serde_json::Error| fdo::Error::InvalidArgs(e.to_string());
+        let focus: Focus = serde_json::from_str(&focus).map_err(wrong)?;
+        let student: Student = serde_json::from_str(&student).map_err(wrong)?;
+        if !student.is_sound() {
+            return Err(fdo::Error::InvalidArgs("No such days or times".into()));
+        }
+        let failed = |e: std::io::Error| fdo::Error::Failed(e.to_string());
+        {
+            let mut rules = rules();
+            rules.focus = focus;
+            rules.student = student;
+            save(&rules).map_err(failed)?;
+        }
+        pause(&self.qt).map_err(failed)
+    }
+
     /// Starts a private app.
     async fn launch(&self, app_id: String, #[zbus(header)] h: Header<'_>) -> fdo::Result<bool> {
         opened(&h).await?;
@@ -355,6 +544,36 @@ mod tests {
         assert_eq!(Refusal::WorkOff.opens(), SPACES);
         assert_eq!(work_original("work-notes"), Some("notes"));
         assert_eq!(work_original("notes"), None);
+    }
+
+    #[test]
+    fn focus_pauses_the_chosen_and_student_mode_the_rest() {
+        let mut rules = Rules::default();
+        rules.focus.apps.insert("games".into());
+        assert!(!rules.pauses("games", false));
+        rules.focus.on = true;
+        assert!(rules.pauses("games", false) && !rules.pauses("reader", false));
+        assert_eq!(rules.refusal("games", true, true), Some(Refusal::Paused));
+        assert_eq!(Refusal::Paused.opens(), VAULT);
+        rules.student.allowed.insert("reader".into());
+        assert!(rules.pauses("deckard.org.a", true) && !rules.pauses("reader", true));
+        // The phone still calls, and Vault still ends it.
+        assert!(!rules.pauses("phone", true) && !rules.pauses("vault", true));
+    }
+
+    #[test]
+    fn student_mode_keeps_its_times() {
+        let mut student = Student::default();
+        assert!(!student.at(1, 9 * 60));
+        student.on = true;
+        assert!(student.at(1, 8 * 60) && student.at(5, 16 * 60 + 59));
+        assert!(!student.at(1, 17 * 60) && !student.at(0, 9 * 60));
+        // Friday night ends on Saturday morning.
+        (student.from, student.to) = (22 * 60, 6 * 60);
+        assert!(student.at(5, 23 * 60) && student.at(6, 5 * 60));
+        assert!(!student.at(6, 23 * 60) && !student.at(1, 5 * 60));
+        student.days.insert(7);
+        assert!(!student.is_sound());
     }
 
     #[test]

@@ -1135,7 +1135,7 @@ impl Notifications {
         rows.insert(0, row.clone());
         self.as_mut().set_rows(rows);
         // Progress is for the Hub; it doesn't call for attention.
-        if !ongoing {
+        if !ongoing && !crate::app_rules::paused(&row.app_id) {
             self.as_mut().announce(&row, priority);
         }
         u32::try_from(id).unwrap_or_default()

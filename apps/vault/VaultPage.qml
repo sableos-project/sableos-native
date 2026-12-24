@@ -20,20 +20,34 @@ SablePage {
 
     function _rows(apps, text) {
         const words = text.toLowerCase();
-        const rank = a => a.private ? 0 : a.frozen ? 1 : a.offline ? 2 : 3;
-        const names = [qsTr("Private"), qsTr("Put away"), qsTr("Offline"), qsTr("Other apps")];
+        const rank = a => a.private ? 0 : a.frozen ? 1 : a.asleep ? 2 : a.offline ? 3 : 4;
+        const names = [qsTr("Private"), qsTr("Put away"), qsTr("Asleep"), qsTr("Offline"), qsTr("Other apps")];
         return apps.filter(a => a.name.toLowerCase().split(" ").some(w => w.startsWith(words)) || a.name.toLowerCase().startsWith(words)).map(a => Object.assign({
                 group: names[rank(a)],
                 rank: rank(a)
             }, a)).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
     }
 
+    function modes() {
+        pageStack.push(Qt.resolvedUrl("ModesPage.qml"), {
+            app: app
+        });
+    }
+
+    Connections {
+        target: page.app
+
+        function onKept(app) {
+            page.menu.show(app.name, page.choices(app));
+        }
+    }
+
     function detail(a) {
-        return [a.private ? qsTr("Private") : "", a.frozen ? qsTr("Put away") : "", a.offline ? qsTr("Offline") : ""].filter(t => t).join(", ");
+        return [a.private ? qsTr("Private") : "", a.frozen ? qsTr("Put away") : "", a.paused ? qsTr("Paused") : "", a.asleep ? qsTr("Asleep") : "", a.offline ? qsTr("Offline") : ""].filter(t => t).join(", ");
     }
 
     function choices(a) {
-        return [a.private && !a.frozen ? {
+        return [a.private && !a.frozen && !a.paused ? {
                 icon: "open-book",
                 name: qsTr("Open"),
                 act: () => app.start(a)
@@ -47,14 +61,23 @@ SablePage {
                 icon: a.offline ? "network" : "offline",
                 name: a.offline ? qsTr("Allow the network") : qsTr("Keep offline"),
                 act: () => app.set(a, "offline", !a.offline)
+            } : null, a.sleeps ? {
+                icon: a.asleep ? "sun" : "moon",
+                name: a.asleep ? qsTr("Let it run in the background") : qsTr("Put to sleep"),
+                act: () => app.set(a, "asleep", !a.asleep)
             } : null,
             {
                 icon: a.frozen ? "apps" : "frozen",
                 name: a.frozen ? qsTr("Bring back") : qsTr("Put away"),
                 act: () => app.set(a, "frozen", !a.frozen)
             },
-            lockItem];
+            modesItem, lockItem];
     }
+    readonly property var modesItem: ({
+            icon: "pause",
+            name: qsTr("Focus and Student mode"),
+            act: () => modes()
+        })
     readonly property var lockItem: ({
             icon: "lock",
             name: qsTr("Lock Vault"),
@@ -90,7 +113,7 @@ SablePage {
             return false;
         const row = list.activeFocus ? rows[list.currentIndex] : null;
         if (event.key === Qt.Key_Menu) {
-            page.menu.show(row ? row.name : "", row ? choices(row) : [lockItem]);
+            page.menu.show(row ? row.name : "", row ? choices(row) : [modesItem, lockItem]);
             return true;
         }
         if (/^[a-z0-9]$/i.test(event.text) && !(event.modifiers & Qt.ControlModifier)) {
@@ -133,6 +156,9 @@ SablePage {
             icon: "lock"
             iconName: qsTr("Lock Vault")
             onIconClicked: page.app.lock()
+            icon2: "pause"
+            icon2Name: qsTr("Focus and Student mode")
+            onIcon2Clicked: page.modes()
         }
         SearchBar {
             id: search
@@ -179,7 +205,7 @@ SablePage {
                 detail: page.detail(modelData)
                 detailColor: Look.accent
                 onClicked: {
-                    if (modelData.private && !modelData.frozen)
+                    if (modelData.private && !modelData.frozen && !modelData.paused)
                         page.app.start(modelData);
                     else
                         page.menu.show(modelData.name, page.choices(modelData));
