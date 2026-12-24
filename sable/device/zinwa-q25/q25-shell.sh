@@ -4,6 +4,7 @@
 # Nothing is flashed.
 #
 #   q25-shell.sh check              what CI runs: Marathon's build and all tests
+#   q25-shell.sh container          only the container image the rest builds in
 #   q25-shell.sh build              the shell for the phone (arm64, cross-compiled)
 #   q25-shell.sh deploy <phone>     copy it over ssh and switch to it
 #   q25-shell.sh revert <phone>     back to the installed shell
@@ -20,6 +21,12 @@
 #                                   dim the screen with the PWM, for deeper
 #                                   blacks. "try" restarts the phone with it
 #                                   for one start; "keep" makes it stay
+#   q25-shell.sh screenshots <phone> [folder] [app...]
+#                                   open every app and its tabs on the phone,
+#                                   take a picture of each and copy them to
+#                                   the folder (default ~/sable-screenshots).
+#                                   It closes the open apps. With names, such
+#                                   as "calendar settings", only those
 #   q25-shell.sh android-auto on|off
 #                                   put Google's Android Auto stub, which it
 #                                   downloads, into the images made from now
@@ -70,6 +77,13 @@ else
     exit 2
 fi
 
+# The cross-compiler and Qt's tools in the container are x86_64 programs.
+tag=(-t "$image")
+if [ "$(uname -m)" != x86_64 ]; then
+    tag+=(--platform linux/amd64)
+    as_user+=(--platform linux/amd64)
+fi
+
 usage() {
     sed -n '2,/^set -Eeuo/p' "$0" | sed '$d; s/^# \{0,1\}//'
 }
@@ -78,11 +92,8 @@ apkbuild() {
     sed -n "s/^$1=//p" "$work/src/packaging/packages/marathon-shell/APKBUILD"
 }
 
-# $1 is the Rust profile: dev-fast, or release for an image, which takes
-# longer to build, is smaller and faster, and has the apps, sabled and the
-# packages of image/extras.txt too, installed into $work/system.
-build() {
-    local profile=$1
+# The source to build, in $work/src, and the container image to build it in.
+prepare() {
     mkdir -p "$work/build" "$work/cargo"
     if [ -e "$work/src/.git" ]; then
         # Its own copy, where the names below are written over.
@@ -99,8 +110,16 @@ build() {
     cp "$here/shell/"* "$here/image/extras.txt" "$work/src/scripts/ci/build-and-test.sh" \
         "$work/src/packaging/packages/marathon-shell/APKBUILD" "$context/"
     echo "== Container image $image (the first time downloads the packages)"
-    "$engine" build -t "$image" -f "$context/Containerfile" "$context"
+    "$engine" build "${tag[@]}" -f "$context/Containerfile" "$context"
     rm -rf "$context"
+}
+
+# $1 is the Rust profile: dev-fast, or release for an image, which takes
+# longer to build, is smaller and faster, and has the apps, sabled and the
+# packages of image/extras.txt too, installed into $work/system.
+build() {
+    local profile=$1
+    prepare
 
     echo "== Building marathon-shell-bin for arm64"
     local start version
@@ -314,6 +333,22 @@ backlight() {
     esac
 }
 
+screenshots() {
+    local phone_address=$1 folder=${2:-$HOME/sable-screenshots} there
+    shift $(($# > 1 ? 2 : 1))
+    [[ "$*" =~ ^[a-z\ -]*$ ]] || { usage; exit 2; }
+    folder=$folder/$(date +%Y-%m-%d-%H%M)
+    connect "$phone_address"
+    there=$(on_phone 'mktemp -d /tmp/sable-screenshots.XXXXXX')
+    on_phone "cat >$there.sh" <"$here/shell/screenshots.sh"
+    echo "== Unlock the phone, plug it in and leave it alone. This takes several minutes."
+    ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh $there.sh $there '$*'"
+    mkdir -p "$folder"
+    on_phone "tar -C $there -c ." | tar -x -C "$folder"
+    echo "== $(find "$folder" -name '*.png' | wc -l) pictures in $folder"
+    echo "   private/ shows your own messages, people and places. Look at share/ too before you post it."
+}
+
 android_auto() {
     case $1 in
     on)
@@ -348,6 +383,10 @@ print(app["client_id"], app["client_secret"], sep="\n")' "$1" >"$work/google-cli
 }
 
 case "${1:-}" in
+container)
+    prepare
+    "$engine" image ls "$image"
+    ;;
 build) build dev-fast ;;
 image) make_image ;;
 check) SABLE_CACHE=$work/ci-cache exec "$root/sable/scripts/build-marathon.sh" ;;
@@ -362,6 +401,11 @@ android-auto)
 backlight)
     [ $# -eq 3 ] || { usage; exit 2; }
     backlight "$2" "$3"
+    ;;
+screenshots)
+    [ $# -ge 2 ] || { usage; exit 2; }
+    shift
+    screenshots "$@"
     ;;
 update | update-pulled)
     [ $# -eq 2 ] || { usage; exit 2; }
