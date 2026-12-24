@@ -312,6 +312,27 @@ pub struct RefreshOutput {
     pub errors: Vec<String>,
 }
 
+/// `SableOS` has apps of its own under the names of Marathon's, which are not
+/// newer versions of them: leaves Marathon's out of the catalogue there, and
+/// so out of the cached one the store handler updates apps from.
+pub fn own_apps_only(catalogue: &mut Catalogue) {
+    if std::fs::read_to_string("/etc/os-release").is_ok_and(|text| is_sableos(&text)) {
+        drop_marathons(catalogue);
+    }
+}
+
+fn is_sableos(os_release: &str) -> bool {
+    os_release
+        .lines()
+        .any(|l| l.trim().replace('"', "") == "VARIANT_ID=sableos")
+}
+
+fn drop_marathons(catalogue: &mut Catalogue) {
+    catalogue
+        .packages
+        .retain(|p| !matches!(p.install, Some(Install::Marathon { .. })));
+}
+
 /// With a cache: the catalogue's details (every app's when there are
 /// few, so each page and the install plans then work offline; else the
 /// featured apps', the rest when their page opens), then the catalogue
@@ -358,6 +379,7 @@ pub fn refresh(input: &RefreshInput) -> RefreshOutput {
             .and_then(|()| Catalogue::parse(&f.body, &input.arch).map_err(|e| e.to_string()))
         {
             Ok(mut c) => {
+                own_apps_only(&mut c);
                 cache_catalogue(input, base, &mut c);
                 out.catalogue = Some(c);
             }
@@ -893,6 +915,26 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sableos_leaves_marathons_apps_out() {
+        assert!(is_sableos("NAME=\"SableOS\"\nVARIANT_ID=\"sableos\"\n"));
+        assert!(!is_sableos("VARIANT_ID=marathon\n"));
+        let mut c = Catalogue::parse(
+            br#"{"schema":1,"release":"full","arch":"aarch64","packages":[
+                {"name":"calculator","version":"2.0","title":"Calculator","summary":"s","tested_on":[],
+                 "licence":{"model":"free"},"install":{"kind":"marathon","app_id":"calculator",
+                 "url":"https://example.org/c.marathon","sha256":"9cfadd2b2824fc79bb3d9c274de81ae984783653b36ed34fa80c4cc3f337066d","min_image":"1"}},
+                {"name":"other","version":"1.0","title":"Other","summary":"s","tested_on":[],
+                 "licence":{"model":"free"}}]}"#,
+            "aarch64",
+        )
+        .unwrap();
+        assert_eq!(c.packages.len(), 2);
+        drop_marathons(&mut c);
+        assert_eq!(c.packages.len(), 1);
+        assert_eq!(c.packages[0].name, "other");
     }
 
     #[test]

@@ -196,6 +196,19 @@ pub fn running_image() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// Whether the OS is `SableOS`, whose apps are its own: a newer copy from
+/// Marathon's store is Marathon's app, and never runs in place of it.
+fn keeps_its_apps() -> bool {
+    fs::read_to_string(paths::os_release()).is_ok_and(|text| is_sableos(&text))
+}
+
+fn is_sableos(os_release: &str) -> bool {
+    os_release
+        .lines()
+        .filter_map(|l| l.strip_prefix("VARIANT_ID="))
+        .any(|v| v.trim().trim_matches(['"', '\'']) == "sableos")
+}
+
 /// Whether the user's copy of an OS app runs instead of the OS's: a system
 /// key signed it, it is newer, and this image has the libraries it was built
 /// against. An OS update that brings the app's newer version wins again.
@@ -220,7 +233,8 @@ pub fn find(app_id: &str) -> Option<App> {
     }
     if paths::system_app(app_id).join("manifest.json").exists() {
         let system = system(app_id).filter(|a| a.id == app_id)?;
-        Some(choose(system, user(app_id), running_image().as_deref()))
+        let copy = if keeps_its_apps() { None } else { user(app_id) };
+        Some(choose(system, copy, running_image().as_deref()))
     } else {
         user(app_id)
     }
@@ -243,11 +257,12 @@ fn ids(dir: &Path) -> Vec<String> {
 /// Every app, the OS's first, each the copy [`find`] picks.
 pub fn scan() -> Vec<App> {
     let image = running_image();
+    let own = keeps_its_apps();
     let mut apps: Vec<App> = ids(&paths::system_apps())
         .iter()
         .filter_map(|id| system(id))
         .map(|system| {
-            let user = user(&system.id);
+            let user = if own { None } else { user(&system.id) };
             choose(system, user, image.as_deref())
         })
         .collect();
@@ -358,6 +373,13 @@ mod tests {
             &updated_os,
             None
         ));
+    }
+
+    #[test]
+    fn sableos_keeps_its_own_apps() {
+        assert!(is_sableos("ID=postmarketos\nVARIANT_ID=sableos\n"));
+        assert!(is_sableos("VARIANT_ID=\"sableos\"\n"));
+        assert!(!is_sableos("VARIANT_ID=marathon\nNAME=\"sableos\"\n"));
     }
 
     #[test]

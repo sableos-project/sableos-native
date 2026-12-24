@@ -18,7 +18,10 @@ ApplicationWindow {
     // replace drops whatever was open above the main page, for links from outside the app.
     // fromLink: another app sent the person here, so Back from the page the
     // link landed on goes back to that app.
+    // SableOS has no online updates yet: a link to them opens the version.
     function openPage(name, operation, replace, fromLink) {
+        if (name.replace(/^\//, "") === "updates" && SettingsController.osVersion.startsWith("SableOS"))
+            name = "about";
         const file = Logic.pageFile(name);
         if (file === "")
             return false;
