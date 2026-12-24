@@ -26,6 +26,7 @@ SablePage {
         })
 
     objectName: "soundPage"
+    steps: true
     onStatusChanged: if (status === PageStatus.Active)
         page.forceActiveFocus()
 

@@ -15,6 +15,7 @@ SablePage {
     property int band: 0
 
     objectName: "equalizerPage"
+    steps: true
     onStatusChanged: if (status === PageStatus.Active)
         page.forceActiveFocus()
 

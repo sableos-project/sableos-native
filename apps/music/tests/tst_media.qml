@@ -471,7 +471,21 @@ TestCase {
         compare(page.rows.map(r => r.kind), ["show", "add"]);
         compare(app.center.podcasts.shows.length, 0);
         shot("audiobooks");
+        // It plays where it was left, with its controls on the screen.
         page.open(page.rows[0], 0);
+        const playing = current("playingPage");
+        compare(app.center.now.title, "Chapter 2");
+        verify(app.player.playing);
+        shot("audiobook-playing");
+        keyClick(Qt.Key_Space);
+        verify(!app.player.playing);
+        app.pageStack.pop();
+        current("mediaPage");
+        page.open(page.rows[0], 0);
+        current("playingPage");
+        verify(app.player.playing);
+        app.player.toggle();
+        keyClick(Qt.Key_C);
         const show = current("showPage");
         compare(findChild(show, "episodes").currentIndex, 1);
         shot("chapters");
@@ -511,7 +525,7 @@ TestCase {
         player.sleepAt = Date.now();
         tryVerify(() => !app.player.playing);
         compare(player.sleepAt, 0);
-        app.pageStack.pop();
+        app.pageStack.pop(page);
         current("mediaPage");
         for (const c of "whale")
             keyClick(c);
