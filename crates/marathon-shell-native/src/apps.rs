@@ -652,11 +652,12 @@ impl Apps {
         self.as_mut().rust_mut().every = apps.to_vec();
         *CATALOGUE.write().unwrap_or_else(|_| std::process::abort()) =
             apps.iter().map(|a| (a.id.clone(), a.clone())).collect();
-        let apps: Vec<App> = apps
+        let mut apps: Vec<App> = apps
             .iter()
             .filter(|a| !crate::app_rules::hidden(&a.id))
             .cloned()
             .collect();
+        apps.sort_by_cached_key(by_name);
         self.show(&apps);
     }
 
@@ -741,12 +742,17 @@ fn edits(old: &[App], new: &[App]) -> Vec<Edit> {
     edits
 }
 
+/// The grid goes from A to Z, Android's apps among the rest.
+fn by_name(app: &App) -> (String, String) {
+    (app.name.to_lowercase(), app.id.clone())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use cxx_qt_lib::{QMap, QMapPair_QString_QVariant, QString, QVariant};
 
-    use super::{edits, from_desktop, App, Edit};
+    use super::{by_name, edits, from_desktop, App, Edit};
 
     fn app(id: &str, name: &str) -> App {
         App {
@@ -754,6 +760,20 @@ mod tests {
             name: name.to_owned(),
             ..App::default()
         }
+    }
+
+    #[test]
+    fn the_grid_goes_from_a_to_z() {
+        let mut apps = [
+            app("terminal", "Terminal"),
+            app("deckard.org.b", "aurora Store"),
+            app("shipwright-pacific", "Browser"),
+        ];
+        apps.sort_by_cached_key(by_name);
+        assert_eq!(
+            apps.map(|a| a.name),
+            ["aurora Store", "Browser", "Terminal"]
+        );
     }
 
     #[test]

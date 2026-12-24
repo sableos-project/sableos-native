@@ -53,6 +53,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/tasks/dbus.rs` | A book or a PDF opens in Reader; files in Work open in no other app | Reader, Spaces | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/tasks/launch.rs`, `apps.rs`, `notifications.rs`, `session.rs`, `security.rs`, `tasks.rs`, `tasks/lifecycle.rs`, `lib.rs`, `i18n/en/` | Ask `app_rules.rs`: private and frozen apps are on no list and do not start, offline ones start without the network, a private app's notification does not say what it is; `security::check` for Vault's PIN | Vault | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/notifications.rs` | A paused app's notification is stored, not announced (`app_rules::paused`) | Focus and Student mode | The call in `receive` | 2026-12-24 |
+| `crates/marathon-shell-native/src/apps.rs` | The grid is sorted by name, not by id (`by_name`) | An app is found by its name | Yes | 2026-12-24 |
 | `crates/marathon-shell-native/src/sandbox.rs` | `work-<id>`, an app's copy, gets its data and folders from the Work space | Spaces | No | 2026-12-23 |
 | `apps/notes/NotesApp.qml` | Its copy in Work keeps its notes in `WorkStore.qml`, not in the settings all apps share | Spaces | No | 2026-12-23 |
 | `apps/clock/ClockApp.qml`, `CMakeLists.txt`, `tests/tst_clockapp.qml`, `tests/tst_clockactions.qml` | SableOS's pages (`apps/clock/sable/`) unless `sable` is false, as in Marathon's tests | The approved Clock; times typed on the keyboard | No | 2026-12-23 |
