@@ -129,9 +129,10 @@ build() {
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
                 apps="music settings phone contacts messages email camera calendar notes clock calculator files terminal
                     compass weather tasks reader printtogo vault spaces games"
-                cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
+                cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done) \
+                    shoal-pilot shoal-pilotplugin
                 rm -rf /work/system
-                for app in $apps; do
+                for app in $apps pilot; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
                 # The apps'"'"' controls: they pass the trackpad'"'"'s steps on.
@@ -160,6 +161,10 @@ build() {
                 cp -rL /src/apps/reef/ui /work/system/usr/share/shipwright-reef/qml
                 install -m 644 /src/apps/reef/shipwright-reef.desktop /work/system/usr/share/applications/
                 install -D -m 644 /src/apps/radio/manifest.json /work/system/usr/share/marathon-apps/radio/manifest.json
+                # What the assistant answers with, as its package builds it.
+                (cd /src && CARGO_TARGET_DIR=/work/build-pilotd /usr/local/bin/cargo-aarch64 build \
+                    --profile release-unwind --locked --manifest-path crates/Cargo.toml -p pilotd)
+                install -D -m 755 /work/build-pilotd/release-unwind/pilotd /work/system/usr/bin/pilotd
                 for daemon in marathon-radiod marathon-maild; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
                 done

@@ -329,6 +329,12 @@ Work is a second Browser, Files and Notes with files of their own, encrypted
 under a PIN of its own. Pausing it closes them and locks the files. The Work PIN
 cannot be recovered.
 
+### Cosgrove
+
+Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
+and answers short questions, with a model that runs on the phone. It is about
+700 MB, and he downloads it when you ask him to.
+
 ### Store and Terminal
 
 <p>
@@ -379,6 +385,14 @@ size is only used while that app is in front.
 
 **An app you do not trust:** keep it offline, asleep or put away in
 [Vault](#vault).
+
+### Android Auto without a cable
+
+Only in an image built with `q25-shell.sh android-auto on`. Update Android Auto
+in Aurora Store, then pair the phone with the car in Settings > Bluetooth and
+allow contacts and messages if the car asks. When the car connects, Android
+starts, the phone joins the car's Wi-Fi and Android Auto opens on the car's
+screen. Mobile data stays on for maps and music.
 
 ## Files to and from a computer
 
