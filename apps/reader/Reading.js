@@ -29,13 +29,14 @@ const themeOrder = ["night", "sepia", "day"];
 const sizes = [11, 13, 14.5, 16, 18, 20, 23, 26, 30, 36, 42];
 const aligns = ["left", "justify", "book"];
 // Before the owner's own: the phone's usual ones, and those that the image
-// adds (sable/device/*/image/extras.txt), where it has them.
-const fonts = ["serif", "sans", "Merriweather", "EB Garamond", "Vollkorn", "Linux Libertine", "Liberation Serif", "Lato", "Open Sans", "Andika"];
+// adds (sable/device/*/image/extras.txt and files/usr/share/fonts), where it
+// has them. The last four are made to be easy to read.
+const fonts = ["serif", "sans", "Merriweather", "EB Garamond", "Vollkorn", "Linux Libertine", "Liberation Serif", "Literata", "Lato", "Open Sans", "Andika", "Atkinson Hyperlegible", "Lexend", "OpenDyslexic"];
 const fontNames = {
     "serif": qsTr("With serifs"),
     "sans": qsTr("Plain")
 };
-const plainFonts = ["sans", "Lato", "Open Sans", "Andika"];
+const plainFonts = ["sans", "Lato", "Open Sans", "Andika", "Atkinson Hyperlegible", "Lexend", "OpenDyslexic"];
 
 function fontsOf(families) {
     return fonts.filter(f => f in fontNames || families.includes(f));
