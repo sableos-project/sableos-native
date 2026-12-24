@@ -10,6 +10,7 @@ import Sailfish.Silica 1.0
 import Shipwright.Reef 1.0
 import "pages"
 import "actions"
+import "sable"
 
 ApplicationWindow {
     id: app
@@ -19,17 +20,29 @@ ApplicationWindow {
     // and rich text would load remote images and open any link.
     _defaultLabelFormat: Text.PlainText
 
-    initialPage: Component {
-        CataloguePage {}
-    }
+    // SableOS's pages (sable/) in place of Marathon's.
+    property bool sable: true
+
+    initialPage: sable ? sablePage : marathonPage
     cover: Qt.resolvedUrl("cover/CoverPage.qml")
     allowedOrientations: defaultAllowedOrientations
+
+    Component {
+        id: marathonPage
+
+        CataloguePage {}
+    }
+    Component {
+        id: sablePage
+
+        StorePage {}
+    }
 
     // The system back gesture reaches a Keel-hosted app as Escape. On the
     // first page nothing changes, and the shell leaves Reef.
     Shortcut {
         sequence: "Escape"
-        enabled: app.pageStack.depth > 1
+        enabled: app.pageStack.depth > 1 && !(app.pageStack.currentPage?.menu?.open ?? false)
         onActivated: app.pageStack.pop()
     }
 

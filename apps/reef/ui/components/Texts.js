@@ -31,7 +31,7 @@ function messageLine(line) {
     case "no_licence_store": return qsTr("No place to store licences (HOME is not set).")
     case "licence_remove_failed": return qsTr("Could not remove the licence: %1").arg(p[1])
     case "catalogue_missing":
-        return qsTr("Reef has no catalogue for Marathon (%1) yet.").arg(p[1])
+        return qsTr("The store has no list of apps for this phone yet.")
     case "catalogue_download_failed": return qsTr("Could not download the catalogue: %1").arg(p[1])
     case "no_licence_server": return qsTr("No licence service is configured.")
     case "revocations_unsigned": return qsTr("The list of refunded licences is not signed.")
