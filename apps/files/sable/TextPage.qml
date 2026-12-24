@@ -75,7 +75,7 @@ SablePage {
             x: 16 * page.u
             y: 12 * page.u
             width: parent.width - 2 * x
-            text: page.text + (page.truncated ? "\n\n" + qsTr("This is the start of the file.") : "")
+            text: page.text + (page.truncated ? "\n\n" + qsTr("This is the start of the file.") : "") // i18n: literal
             textFormat: Text.PlainText
             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
             color: Look.ink

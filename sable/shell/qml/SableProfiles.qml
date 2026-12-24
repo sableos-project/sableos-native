@@ -42,7 +42,7 @@ FocusScope {
     Connections {
         target: SableLook
 
-        function onProfilesRequested() {
+        function onProfilesAskedChanged() {
             picker.show();
         }
     }

@@ -84,7 +84,7 @@ Item {
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Sound profile, %1").arg(SableLook.soundProfile.name)
         Accessible.onPressAction: sound.clicked(null)
-        onClicked: SableLook.profilesRequested()
+        onClicked: SableLook.profilesAsked++
 
         GlyphIcon {
             objectName: "homeProfileIcon"

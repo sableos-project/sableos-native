@@ -242,7 +242,7 @@ SablePage {
         visible: page.adding
         u: page.u
         label: qsTr("The catalog's address (OPDS)")
-        hint: "books.example.org/opds"
+        hint: "books.example.org/opds" // i18n: literal
         input.inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         onEntered: page.add()
     }

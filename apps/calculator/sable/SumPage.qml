@@ -468,7 +468,8 @@ SablePage {
             },
             {
                 sign: "²",
-                text: "x²",
+                text: "x²" // i18n: literal
+                ,
                 letter: "U"
             },
             {
