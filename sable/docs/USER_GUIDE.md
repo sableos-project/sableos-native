@@ -211,9 +211,10 @@ folder, **O** sort.
   Convert has lengths, weights, temperatures and more.
 - **Weather:** **T** today, **H** by the hour, **P** places, **A** alerts,
   **R** look again. A warning of rain can come by itself.
-- **Compass:** it leans with the phone. **T** true or magnetic north, **H** hold the
-  heading, **C** calibrate: turn the phone once around, flat, and once on its side.
-  Keep it away from magnets, a case with one included.
+- **Compass:** it leans with the phone. The first time, turn the phone slowly all the
+  way round so that it finds north. **T** true or magnetic north, **H** hold the
+  heading, **C** calibrate, by moving the phone in a figure 8. Keep it away from
+  metal, magnets and speakers.
 
 ### Print To Go
 
