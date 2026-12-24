@@ -30,6 +30,8 @@ namespace {
     constexpr int kFrameMs = 16;
     // How long after its last report the trackpad still counts as in use.
     constexpr int kActiveMs = 500;
+    // How often a moving finger counts as use of the phone.
+    constexpr qint64 kUsedEveryMs = 250;
     // Counts along one axis that make a stroke, and the pause that ends one:
     // a long swipe is one stroke; the same direction again needs a pause.
     constexpr qreal  kStrokeCounts  = 40.0;
@@ -224,7 +226,18 @@ void TrackpadInput::strokeMotion(int dx, int dy, qint64 dtMs) {
     emit stroke(QString(direction));
 }
 
+// Steps and scrolls reach what has focus without passing the window as input,
+// where the compositor sees that the phone is in use: the screen went off on
+// someone who only used the trackpad.
+void TrackpadInput::used() {
+    if (!m_compositor || (m_usedAt.isValid() && m_usedAt.elapsed() < kUsedEveryMs))
+        return;
+    m_usedAt.start();
+    QMetaObject::invokeMethod(m_compositor, "userActivity", Qt::DirectConnection);
+}
+
 void TrackpadInput::motion(int dx, int dy, qint64 dtMs) {
+    used();
     if (m_strokes)
         strokeMotion(dx, dy, dtMs);
     else if (m_mode == QLatin1String("mouse"))
@@ -369,6 +382,7 @@ void TrackpadInput::scroll(const std::vector<TrackpadGesture::Scroll> &scrolls) 
 }
 
 void TrackpadInput::button(bool pressed) {
+    used();
     if (m_strokes) {
         if (pressed)
             emit strokeSubmit();

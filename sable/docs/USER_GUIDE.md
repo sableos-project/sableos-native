@@ -234,7 +234,9 @@ look of the page, **G** go anywhere in the book.
 The book you opened last is on top. **Comics** have a list of their own; Left and
 Right go through Reading, All books and Comics. In a catalog, a book you have
 already is marked with books and **Open**, and a press opens it. How books look
-(in the menu) has ten kinds of letters, and your own from a folder called Fonts.
+(in the menu) has fourteen kinds of letters, Andika, Atkinson Hyperlegible, Lexend and
+OpenDyslexic among them for easier reading, and your own from a folder called
+Fonts.
 Audiobooks are in Media.
 
 ### Notes and Tasks
