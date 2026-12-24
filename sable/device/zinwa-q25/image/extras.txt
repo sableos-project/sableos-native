@@ -26,3 +26,15 @@ gst-libav
 gst-plugins-ugly
 a52dec
 pipewire-alsa
+
+# Reader: the scripts of India (Devanagari is in the base image). extras.sh
+# takes the regular and the bold ones.
+font-noto-bengali
+font-noto-gujarati
+font-noto-gurmukhi
+font-noto-kannada
+font-noto-malayalam
+font-noto-oriya
+font-noto-tamil
+font-noto-telugu
+font-noto-nastaliq-urdu

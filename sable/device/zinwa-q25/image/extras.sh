@@ -10,6 +10,9 @@ tree=$1 system=$2
 grep -v '^#\|^$' "$here/extras.txt" | while read -r package; do
 	apk --root "$tree" info -L "$package" | sed -n 's|^\([^ ]*/.*\)|\1|p' | while read -r file; do
 		case $file in
+		usr/share/fonts/noto/*UI-*) continue ;;
+		usr/share/fonts/noto/*-Regular.ttf | usr/share/fonts/noto/*-Bold.ttf) ;;
+		usr/share/fonts/noto/*.ttf) continue ;;
 		# git runs its own commands without these links and front ends.
 		usr/libexec/git-core/mergetools/* | *.sample | */git-gui--askyesno) continue ;;
 		usr/libexec/git-core/git-remote-http*) ;;
