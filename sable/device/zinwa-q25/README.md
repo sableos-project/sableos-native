@@ -83,9 +83,14 @@ phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
 before AAC, unless another codec was chosen for the headphones.
 
 `q25-shell.sh update <phone address>` does it all: newest source, image, install.
-There is no update feed; Settings > Software updates finds nothing.
+The phone never updates itself: the image has no update feed, Settings has no
+page for it, and the Store leaves out Marathon's versions of the phone's own
+apps, which would otherwise replace SableOS's by themselves.
 
 The image takes the version from `sable/VERSION`; its build number is the date.
+It is named after both, `zinwa-q25_sableos_1.0.0_26122501.ext4`, on the PC and on
+the phone, and so is its entry in the start menu. To see what a phone runs,
+`cat /etc/os-release` on it, or Settings > About device.
 
 ## Pictures of every screen
 

@@ -8,8 +8,10 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 base=$1 shell=$2 system=$3 qt=$4 version=$5 dpi=$6 commit=$7 out=$8
-name=zinwa-q25_marathon_edge_$version
 release=${SABLE_RELEASE:?the SableOS release, from sable/VERSION}
+# IMAGE_ID, VARIANT_ID, VERSION_ID and IMAGE_VERSION of its os-release, below:
+# Marathon's updater on the phone finds a system by them.
+name=zinwa-q25_sableos_${release}_$version
 root=$out/$name.ext4
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -172,19 +174,34 @@ mask="/usr/lib/systemd/system/systemd-backlight@backlight:14013000.dsi.0.service
 debugfs -w -R "symlink $mask /dev/null" "$root" >/dev/null 2>&1
 debugfs -R "stat $mask" "$root" 2>/dev/null | grep -q 'Type: symlink' || die "systemd still restores the brightness"
 
-# Updates come from SableOS, so a newer Marathon does not replace it.
-transfer=/usr/lib/sysupdate.d/marathon-10-q25-root.transfer
-get $transfer
-sed -i 's|https://github.com/patrickjquinn/marathon-updates/releases/|https://github.com/sableos-project/sableos-native/releases/|' "$tmp/${transfer##*/}"
-! grep -q patrickjquinn "$tmp/${transfer##*/}" || die "the update feed is not as expected"
-put "$tmp/${transfer##*/}" $transfer 644
+# No updates over the air: a system comes from a computer, with q25-shell.sh.
+# Without a transfer file systemd-sysupdate has nothing to look for.
+transfers=/usr/lib/sysupdate.d
+debugfs -R "ls -p $transfers" "$root" 2>/dev/null | cut -d/ -f6 | grep '\.transfer$' >"$tmp/transfers" ||
+	die "the update feed is not as expected"
+while read -r transfer; do
+	debugfs -w -R "rm $transfers/$transfer" "$root" >/dev/null 2>&1
+done <"$tmp/transfers"
+! debugfs -R "ls -p $transfers" "$root" 2>/dev/null | grep -q '\.transfer/' || die "the image still updates itself"
 
+# What anyone who helps with the phone sees first.
 get /usr/lib/os-release
-sed -i -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"SableOS Native $release\"/" -e 's/^NAME=.*/NAME="SableOS Native"/' \
-	-e "s/^IMAGE_VERSION=.*/IMAGE_VERSION=\"$version\"/" \
+sed -i -e '/^\(NAME\|PRETTY_NAME\|VERSION\|VERSION_ID\|VARIANT\|VARIANT_ID\|IMAGE_VERSION\)=/d' \
+	-e '/^\(HOME_URL\|DOCUMENTATION_URL\|SUPPORT_URL\|BUG_REPORT_URL\)=/d' \
 	-e "s/^\(CONFEXT_LEVEL\|SYSEXT_LEVEL\)=.*/\1=$version/" "$tmp/os-release"
-printf 'SABLE_COMMIT=%s\n' "$commit" >>"$tmp/os-release"
-grep -qx "IMAGE_VERSION=\"$version\"" "$tmp/os-release" || die "os-release has no version"
+cat >>"$tmp/os-release" <<-EOF
+	NAME="SableOS Native"
+	PRETTY_NAME="SableOS Native $release"
+	VERSION="$release ($version)"
+	VERSION_ID=$release
+	VARIANT="SableOS"
+	VARIANT_ID=sableos
+	IMAGE_VERSION="$version"
+	HOME_URL="https://github.com/sableos-project/sableos-native"
+	BUG_REPORT_URL="https://github.com/sableos-project/sableos-native/issues"
+	SABLE_COMMIT=$commit
+EOF
+grep -qx 'IMAGE_ID="\{0,1\}zinwa-q25"\{0,1\}' "$tmp/os-release" || die "os-release is not as expected"
 put "$tmp/os-release" /usr/lib/os-release 644
 
 echo "== Checking the file system"

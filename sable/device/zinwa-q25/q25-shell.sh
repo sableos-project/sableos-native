@@ -283,7 +283,7 @@ make_image() {
 
     # Newer than Marathon's, and than the images made today.
     while version=$(date +%y%m%d)$(printf %02d "$n") &&
-        [ -e "$images/zinwa-q25_marathon_edge_$version.ext4.zst.sha256" ]; do
+        compgen -G "$images/zinwa-q25_*_$version.ext4.zst.sha256" >/dev/null; do
         n=$((n + 1))
     done
     start=$(date +%s)
@@ -292,14 +292,14 @@ make_image() {
         sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin /work/system \
         "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
     # Only the newest is ever installed.
-    find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete
+    find "$images" -name 'zinwa-q25_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete
     echo "== SableOS Native $(cat "$root/sable/VERSION"), build $version, for the Q25, made in $(($(date +%s) - start)) s:"
-    ls -lh "$images/zinwa-q25_marathon_edge_$version.ext4.zst"
+    ls -lh "$images"/zinwa-q25_sableos_*_"$version".ext4.zst
 }
 
 install_image() {
     local file name
-    file=$(find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" 2>/dev/null | sort -V | tail -n 1)
+    file=$(find "$images" -name 'zinwa-q25_sableos_*.ext4.zst' 2>/dev/null | sort -V | tail -n 1)
     [ -n "$file" ] && [ -f "$file.sha256" ] || { echo "There is no image yet: run $0 image" >&2; exit 1; }
     name=$(basename "$file")
     connect "$1"
