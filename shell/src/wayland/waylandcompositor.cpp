@@ -156,6 +156,7 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     const QByteArray socketNameBytes =
         socketNameEnv.isEmpty() ? QByteArrayLiteral("marathon-wayland-0") : socketNameEnv;
     setSocketName(socketNameBytes);
+    m_altShortcuts.requested      = [this](const QString &name) { emit systemShortcut(name); };
     m_symControl.historyRequested = [this] { emit systemShortcut(QStringLiteral("clipboard")); };
     m_symControl.tapped           = [this] { emit systemShortcut(QStringLiteral("emoji")); };
     m_menuHoldTimer.setSingleShot(true);
@@ -3373,6 +3374,8 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                 emit voiceKeyTypedChanged();
             }
         }
+        if (m_altShortcuts.filter(event, defaultSeat()))
+            return true;
         if (m_keyboardModifiers && m_keyboardModifiers->filter(watched, event, defaultSeat()))
             return true;
         if (m_symControl.filter(watched, event, defaultSeat()))

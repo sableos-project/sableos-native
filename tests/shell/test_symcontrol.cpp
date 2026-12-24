@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 
+#include "src/wayland/altshortcuts.h"
 #include "src/wayland/keyboardmodifiers.h"
 #include "src/wayland/sharedclipboard.h"
 #include "src/wayland/symcontrol.h"
@@ -28,6 +29,9 @@
 namespace {
     // Evdev + 8, as the Q25's keyboard reports them.
     constexpr quint32 kSym   = 100 + 8;
+    constexpr quint32 kSpace = 57 + 8;
+    constexpr quint32 kP     = 25 + 8;
+    constexpr quint32 kMenu  = 139 + 8;
     constexpr quint32 kA     = 30 + 8;
     constexpr quint32 kAlt   = 56 + 8;
     constexpr quint32 kC     = 46 + 8;
@@ -43,6 +47,7 @@ namespace {
         SharedClipboard  *clipboard = nullptr;
         KeyboardModifiers modifiers;
         SymControl        symControl;
+        AltShortcuts      altShortcuts;
 
       protected:
         void retainedSelectionReceived(QMimeData *data) override {
@@ -50,7 +55,8 @@ namespace {
         }
 
         bool eventFilter(QObject *watched, QEvent *event) override {
-            return modifiers.filter(watched, event, defaultSeat()) ||
+            return altShortcuts.filter(event, defaultSeat()) ||
+                modifiers.filter(watched, event, defaultSeat()) ||
                 symControl.filter(watched, event, defaultSeat()) ||
                 QWaylandQuickCompositor::eventFilter(watched, event);
         }
@@ -220,6 +226,40 @@ class TestSymControl : public QObject {
         tap(kA);
         QTRY_COMPARE(fieldText(), QStringLiteral("AaAa"));
         QCOMPARE(m_compositor->modifiers.shift(), KeyboardModifiers::Off);
+    }
+
+    // Alt held with one of the shell's keys: no app gets the key, and Alt let
+    // go after it is no tap, so the next letter is a letter.
+    void altHeldAsksForAShortcut() {
+        QStringList asked;
+        m_compositor->altShortcuts.requested = [&asked](const QString &name) { asked << name; };
+        setField(QString());
+        key(QEvent::KeyPress, kAlt);
+        tap(kSpace);
+        key(QEvent::KeyRelease, kAlt);
+        tap(kW);
+        QTRY_COMPARE(fieldText(), QStringLiteral("w"));
+        key(QEvent::KeyPress, kAlt);
+        key(QEvent::KeyPress, kShift);
+        tap(kP);
+        key(QEvent::KeyRelease, kShift);
+        tap(kMenu);
+        key(QEvent::KeyRelease, kAlt);
+        tap(kW);
+        QTRY_COMPARE(fieldText(), QStringLiteral("ww"));
+        QCOMPARE(asked,
+                 QStringList({QStringLiteral("command"), QStringLiteral("privacyscreen"),
+                              QStringLiteral("systemmenu")}));
+        // Tapped or locked, Alt types: a space is a space.
+        tap(kAlt);
+        tap(kAlt);
+        tap(kW);
+        tap(kSpace);
+        tap(kE);
+        tap(kAlt);
+        QTRY_COMPARE(fieldText(), QStringLiteral("ww1 2"));
+        QCOMPARE(asked.size(), 3);
+        m_compositor->altShortcuts.requested = nullptr;
     }
 
     void symACopiesAll() {

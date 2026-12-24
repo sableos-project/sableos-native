@@ -58,6 +58,53 @@ shows it at the right. A letter only acts while no text is being written.
 
 The trackpad's speed is in Settings > Trackpad.
 
+### Held with Alt
+
+| Hold Alt and press | What it does |
+| --- | --- |
+| Space | Search and commands, from any app. On the lock screen, the emergency dialler |
+| The BlackBerry key | The phone's menu: Hub, the app's menu, close or switch app, quick settings, privacy screen, incognito, lock |
+| Shift and R | The next size for the Android app in front |
+| Shift and P | Privacy screen: all but one band goes dark. Drag the band by its grip |
+| Shift and I | Incognito typing: no word is learnt and nothing copied is kept, until you press it again |
+| Shift and V | What you copied before |
+| Shift and K | The on-screen keyboard |
+
+Alt has to be held for these. Tapped, it still types the next key's symbol.
+
+### In the Hub and in a call
+
+In the Hub: **T** top, **B** bottom, **Space** a page down (with Shift, up),
+**R** reply, **U** or **O** mark as read, **Del** dismiss. In a call: **M** mute,
+**S** speaker, **D** keypad. With the keypad open the letters type the digits
+printed on them.
+
+## Commands
+
+Search does more than find. Type one of these first, then press Enter:
+
+| Type | What you get |
+| --- | --- |
+| `-buy milk friday` | A new task, its day understood |
+| `/call the bank` | A new note |
+| `+dentist` | A new event with that title |
+| `call ana` | Calls Ana. A number works too |
+| `text ana on my way` | A message to Ana with that text |
+| `email ana lunch` | An email to Ana about lunch |
+| `remind me to pay rent` | A new task |
+| `note blue paint` | A new note |
+| `map coffee` | A search on the map |
+| `web rust` or `g rust` | A web search |
+| `example.com` | Opens the page; a web search is the second line |
+| `+44 20 7946 0000` | Call first, then text |
+| `!wifi` | Switches only: Wi-Fi, Bluetooth, flashlight, hotspot, screenshot and more |
+| `?cam` | Apps only |
+| `@ana` | People only |
+| `/settings`, `/apps`, `/hub`, `/private`, `/work` | Only that group. Words after it narrow it down |
+
+Nothing is sent or called from search. The app opens with everything filled in,
+and you confirm there.
+
 ## Lock screen, sound and screen
 
 <p>
@@ -299,6 +346,10 @@ no game has money, adverts or an account.
 Android apps from Aurora or F-Droid run as before. Android takes a gigabyte of
 memory or more, so it is closed ten minutes after its last app, unless Settings >
 Android keeps it.
+
+**An app that looks cramped:** open Settings > Android apps, choose the app and
+set **App size** under App compatibility, or press Alt+Shift+R in the app. The
+size is only used while that app is in front.
 
 ## Files to and from a computer
 

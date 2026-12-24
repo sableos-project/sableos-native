@@ -425,6 +425,13 @@ impl Tasks {
         true
     }
 
+    #[allow(clippy::unused_self, reason = "a QML invokable")]
+    pub(super) fn next_android_size(&self, app_id: &QString) {
+        crate::android_size::cycle(&app_id.to_string(), |percent| {
+            crate::tasks::with(move |t| t.android_sized(percent));
+        });
+    }
+
     pub(super) fn handle_system_menu(mut self: Pin<&mut Self>) -> bool {
         let front = self.lifecycle.foreground.clone();
         if front.is_empty() {
