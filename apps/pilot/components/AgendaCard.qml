@@ -75,7 +75,7 @@ Glass {
                 width: parent.width - Theme.itemSizeMedium - Theme.paddingLarge
                 Label {
                     width: parent.width
-                    text: (eventRow.modelData.task ? "\u2610 " : "") + eventRow.modelData.title + (eventRow.modelData.work ? " " + qsTr("(Work)") : "")
+                    text: (eventRow.modelData.task ? "\u2610 " : "") + eventRow.modelData.title + (eventRow.modelData.work ? " " + qsTr("(Work)") : "") // i18n: not user-facing
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     truncationMode: TruncationMode.Fade

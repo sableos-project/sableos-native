@@ -58,6 +58,22 @@ installed from Aurora Store alone is not; the full app from there goes on top of
 the stub and keeps its rights. It is off unless asked for, and
 `image/android-auto/add.sh` downloads it, as nothing of Google's is kept here.
 
+### Google sign-in
+
+Google lets a phone sign in only as an app it knows, so each builder registers
+their own, once and free:
+
+1. In [Google's console](https://console.cloud.google.com/) make a project, and
+   turn on the **Google Calendar API** in it.
+2. Under **Google Auth Platform**, give the app a name, choose **External**, and
+   press **Publish app**. Left in testing, Google signs the phone out every week.
+3. Under **Clients**, create one of type **Desktop app** and download its JSON.
+4. `q25-shell.sh google <that file>` puts it into the images made from then on,
+   and `q25-shell.sh google off` takes it out.
+
+Google has not checked the app, so its page warns at sign-in; go on with
+**Advanced**. The file is kept in the build folder, never in git.
+
 The startup screen shows the SableOS shield (`image/splash/`).
 
 Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the

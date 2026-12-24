@@ -16,6 +16,8 @@ profiles, better Bluetooth sound, the image and its installer.
 | Fixes from daily use | First |
 | Battery life and memory, measured | Overnight and a day's use |
 | Marathon's newer releases | The image starts from 26121101; see [SYNC.md](SYNC.md) |
+| Calendar changes sent back to Google and Apple | Their events can only be read so far |
+| Android 17 for the Android apps | A separate test image, with its own empty Android data |
 | Outlook sign-in in Mail | Needs an app registration with Microsoft; left out for now |
 | Setup screens with SableOS's name | Marathon's texts remain in places |
 | Updates | From the owner's build PC, on purpose; an update feed only if wanted |
