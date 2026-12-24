@@ -124,10 +124,11 @@ function shelf(books, view, words, sort) {
     const plain = b => b.title.replace(/^(the|a|an)\s+/i, "");
     const byTitle = (a, b) => plain(a).localeCompare(plain(b));
     // By the last of their names, as on a shelf.
-    const last = b => (b.author || "\uffff").split(",")[0].trim().split(/\s+/).pop();
+    const last = b => (b.author || "").split(",")[0].trim().split(/\s+/).pop();
     const orders = {
         "title": byTitle,
-        "author": (a, b) => last(a).localeCompare(last(b)) || byTitle(a, b),
+        // Without an author last, wherever the language would put an empty name.
+        "author": (a, b) => !last(a) - !last(b) || last(a).localeCompare(last(b)) || byTitle(a, b),
         "added": (a, b) => (b.added || 0) - (a.added || 0) || byTitle(a, b),
         "progress": (a, b) => b.progress - a.progress || byTitle(a, b)
     };
