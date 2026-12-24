@@ -135,6 +135,7 @@ pub struct Daemon {
     /// Who may call the D-Bus interface: on Marathon, Pilot and the shell.
     pub callers: Arc<crate::callers::Callers>,
     pub models: Arc<crate::models::Models>,
+    pub cosgrove: Arc<crate::cosgrove::Link>,
 }
 
 /// The health URLs of the servers on this machine to warm: the router's
@@ -454,6 +455,10 @@ fn choose_credential(
     Ok(Credential::Direct(Arc::new(d)))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the daemon put together, part by part"
+)]
 pub fn build(opts: Options) -> Result<Daemon, StartError> {
     let Options {
         mut config,
@@ -483,6 +488,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         offline.clone(),
         Duration::from_secs(config.timeout_secs),
     );
+    let cosgrove = crate::cosgrove::Link::new(data_dir.as_deref(), remote.clone())?;
     // The shell may not own its name yet (it restarts): the file that
     // declares pilotd to it says the same thing without a race.
     let marathon = session.as_ref().is_some_and(|c| {
@@ -527,6 +533,8 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         max_rounds: cfg.max_tool_rounds.max(1),
         now,
     }));
+    let server = cosgrove.to(&settings_file.current.cosgrove).ok();
+    pipeline.set_cosgrove(server.map(Arc::new));
     let (triage, events) = proactive(&pipeline, &store, &live, &offline, &adapters, &cfg, now);
     Ok(Daemon {
         events,
@@ -554,6 +562,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
             crate::callers::Policy::Any
         })),
         models,
+        cosgrove: Arc::new(cosgrove),
     })
 }
 
@@ -585,6 +594,7 @@ impl Daemon {
             callers: Arc::clone(&self.callers),
             session: conn.clone(),
             models: Arc::clone(&self.models),
+            cosgrove: Arc::clone(&self.cosgrove),
         }
     }
 

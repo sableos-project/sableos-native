@@ -569,6 +569,51 @@ TestCase {
         compare(Pilot.listens, 1);
     }
 
+    function test_yourOwnServer() {
+        const app = makeApp();
+        push(app, "ServerPage.qml");
+        const page = app.pageStack.currentPage;
+        verify(!findChild(page, "checkButton").visible);
+        page.save({
+            provider: "ollama"
+        });
+        const address = findChild(page, "addressField");
+        verify(address.visible);
+        address.forceActiveFocus();
+        address.text = "192.168.1.20";
+        const button = findChild(page, "checkButton");
+        // What was still being typed is kept before the server is tried.
+        page.check();
+        compare(Pilot.serverChecks, 1);
+        compare(Pilot.settingsValue.cosgrove.address, "192.168.1.20");
+        verify(!button.enabled);
+        Pilot.serverChecked(JSON.stringify({
+            ok: false,
+            models: ["big", "small"],
+            error: "no_model"
+        }));
+        verify(button.enabled);
+        const big = findChild(page, "model_big");
+        verify(big);
+        big.clicked(null);
+        compare(Pilot.settingsValue.cosgrove.model, "big");
+        compare(Pilot.serverChecks, 2);
+        Pilot.serverChecked(JSON.stringify({
+            ok: true,
+            models: ["big", "small"],
+            error: ""
+        }));
+        compare(page.outcome, "ok");
+        verify(findChild(page, "outcomeLabel").text.indexOf("big") >= 0);
+        // A hosted provider has its own address, and none of the last one's.
+        page.save({
+            provider: "groq",
+            model: ""
+        });
+        verify(!address.visible);
+        verify(findChild(page, "keyField").visible);
+    }
+
     function test_backClosesTheOverlayFirst() {
         const app = makeApp();
         push(app, "SettingsPage.qml");

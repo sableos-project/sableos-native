@@ -20,7 +20,7 @@ Glass {
     property string text
     property var sources: []
     property var followups: []
-    property string via: ""            // phone, cloud, web
+    property string via: ""            // phone, cloud, web, server, phone_instead
     property int ms: 0
     // pilotd's steps: [{"kind", "text"}] (memory, screen, page, web, app,
     // cloud), listed as they happened.
@@ -32,7 +32,7 @@ Glass {
 
     function provenance() {
         var t = ms > 0 ? (ms < 1000 ? ms + " ms" : (ms / 1000).toLocaleString(Qt.locale(), "f", 1) + " s") : "";
-        var where = via === "web" ? qsTr("Web search") : via === "cloud" ? qsTr("Pilot cloud") : via === "phone" ? qsTr("On this phone") : "";
+        var where = via === "web" ? qsTr("Web search") : via === "cloud" ? qsTr("Pilot cloud") : via === "server" ? qsTr("Your server") : via === "phone_instead" ? qsTr("On this phone, your server didn't answer") : via === "phone" ? qsTr("On this phone") : "";
         return [where, t].filter(function (s) {
             return s.length > 0;
         }).join(" · ");

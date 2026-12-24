@@ -1699,3 +1699,101 @@ async fn a_question_the_phone_model_cannot_read_is_said_so() {
     );
     assert!(srv.seen("/v1/llm/chat/completions").is_empty());
 }
+
+/// The phone's model and router, with Cosgrove's server at `address`.
+fn with_cosgrove(srv: &FakeHttp, address: &str) -> pilotd::daemon::Daemon {
+    let d = phone_model_daemon(&srv.base, &Arc::new(Log::default()));
+    let server = pilotd::cosgrove::Server {
+        provider: pilotd::cosgrove::Provider::Custom,
+        address: address.to_owned(),
+        model: "big".into(),
+        ..Default::default()
+    };
+    d.pipeline
+        .set_cosgrove(Some(Arc::new(d.cosgrove.to(&server).unwrap())));
+    d
+}
+
+#[tokio::test]
+async fn open_questions_go_to_cosgroves_server_and_nothing_private_with_them() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => {
+            let said = req.body["state"]["utterance"].as_str().unwrap_or("");
+            if said.contains("calendar") {
+                Reply::ok(jev_reply(&[("calendar_query", 0.97)], 0.0, 0.0))
+            } else {
+                Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0))
+            }
+        }
+        "/home/v1/chat/completions" => Reply::ok(chat_text(
+            "<think>A heat pump, then.</think>It moves heat **indoors**.",
+        )),
+        _ => Reply {
+            status: 500,
+            headers: vec![],
+            body: json!({}),
+            delay: Duration::ZERO,
+        },
+    })
+    .await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    // The person's day is the phone's business.
+    let r = d.pipeline.ask("what is on my calendar today?", false).await;
+    assert_eq!(r.via, "phone");
+    let r = d.pipeline.ask("how does a heat pump work?", false).await;
+    assert_eq!((r.route.as_str(), r.via.as_str()), ("cosgrove", "server"));
+    assert_eq!(text_of(&r.cards[0]), "It moves heat indoors.");
+    d.pipeline.ask("and why is that cheap?", false).await;
+    let seen = srv.seen("/home/v1/chat/completions");
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].body["model"], "big");
+    assert_eq!(seen[0].body["messages"].as_array().unwrap().len(), 2);
+    // The turn before goes along, the calendar's does not.
+    let said: Vec<&str> = seen[1].body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "how does a heat pump work?",
+            "It moves heat indoors.",
+            "and why is that cheap?"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_phone_answers_when_cosgroves_server_does_not_and_says_so() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+        "/v1/llm/chat/completions" => Reply::stamped(chat_text("It moves heat indoors."), "device"),
+        _ => Reply::ok(json!({})),
+    })
+    .await;
+    // Nothing listens there.
+    let d = with_cosgrove(&srv, "127.0.0.1:9/v1");
+    for _ in 0..2 {
+        let r = d.pipeline.ask("how does a heat pump work?", false).await;
+        assert_eq!(r.via, "phone_instead");
+        assert_eq!(text_of(&r.cards[0]), "It moves heat indoors.");
+    }
+}
+
+#[tokio::test]
+async fn something_to_do_comes_back_to_the_phone() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+        "/home/v1/chat/completions" => Reply::ok(chat_text("ACTION")),
+        "/v1/llm/chat/completions" => Reply::stamped(chat_text("From the phone."), "device"),
+        _ => Reply::ok(json!({})),
+    })
+    .await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    let r = d.pipeline.ask("do the usual thing", false).await;
+    assert_eq!(r.via, "phone");
+    assert_eq!(text_of(&r.cards[0]), "From the phone.");
+}

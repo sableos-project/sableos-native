@@ -95,6 +95,8 @@ pub struct Settings {
     /// tried ("gesture", "screen", "voice", "action", "how"), and "hidden"
     /// once they put it away.
     pub guide: Vec<String>,
+    /// The person's own server for open questions (`SableOS`).
+    pub cosgrove: crate::cosgrove::Server,
 }
 
 impl Default for Settings {
@@ -105,6 +107,7 @@ impl Default for Settings {
             onboarded: false,
             name: String::new(),
             guide: Vec::new(),
+            cosgrove: crate::cosgrove::Server::default(),
         }
     }
 }
