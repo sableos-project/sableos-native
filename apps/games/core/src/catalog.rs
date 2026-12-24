@@ -4,8 +4,8 @@ use crate::canvas::Color;
 use crate::game::Game;
 use crate::games::cards::Style;
 use crate::games::{
-    blocks, bluff, bricks, circuit, donkey, gridrunner, gulam, ladders, ludo, maze, mines, racer,
-    ramp, rummy, scaffold, skyroll, snake, solitaire, sudoku, teenpatti, tricks, words,
+    blocks, bluff, bricks, circuit, donkey, gridrunner, gulam, ladders, ludo, maze, melons, mines,
+    racer, ramp, rummy, scaffold, skyroll, snake, solitaire, sudoku, teenpatti, tricks, words,
 };
 use crate::rng::Rng;
 
@@ -697,6 +697,46 @@ pub static GAMES: &[Spec] = &[
         }),
         own_p: false,
         make: || Box::new(gridrunner::GridRunner::default()),
+    },
+    Spec {
+        id: "melons",
+        title: "Bitter Melons",
+        short: "Melons",
+        tagline: "Fling angry melons and topple the AI slop.",
+        group: "Arcade",
+        field: 0xFF1C_2331,
+        bar: 0xFF14_1A26,
+        accent: 0xFFFF_D400,
+        muted: MUTED,
+        pages: &[
+            Page {
+                title: "Topple the slop",
+                rules: &[
+                    "Aim the slingshot, set the power and let go. Break every AI bot in the building to clear the level.",
+                    "The small window shows the building and where your melon comes down.",
+                    "Every melon left over is worth 500 points. The score wins one, two or three seeds.",
+                ],
+            },
+            Page {
+                title: "Melons and buildings",
+                rules: &[
+                    "Press Space once in the air: the Bitter Melon bursts into seeds, the Cantaloupe splits, the Honeydew slams down and the Overripe Melon explodes.",
+                    "Red batteries blow up. Glass breaks first, then wood, stone and steel.",
+                    "Golden banners bounce, fans lift, cables snap, drones crash, and a firewall has a gap or a limit.",
+                ],
+            },
+        ],
+        keys: &[
+            ("Aim", "Trackpad up and down, or W and S"),
+            ("Power", "Trackpad left and right, or A and D"),
+            ("Throw, then the melon's trick", "Space, or press the trackpad"),
+            ("Look at the building", "V"),
+            ("Start the level again", "R"),
+            ("With a finger", "Drag to aim, tap to throw"),
+        ],
+        choice: None,
+        own_p: false,
+        make: || Box::new(melons::Melons::default()),
     },
 ];
 

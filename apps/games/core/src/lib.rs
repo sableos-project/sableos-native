@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod game;
 pub mod games;
 pub mod icons;
+pub mod physics;
 pub mod rng;
 pub mod session;
 pub mod store;
