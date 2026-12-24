@@ -205,6 +205,16 @@ Page {
         function toEnd() {
             follow = true;
             Qt.callLater(positionViewAtEnd);
+            settle.restart();
+        }
+        // The menu shows itself for a moment as the page opens. A question
+        // asked right then left the list where the menu had pulled it, above
+        // its cards, with nothing in view.
+        Timer {
+            id: settle
+            interval: 800
+            onTriggered: if (list.follow && !list.moving)
+                list.positionViewAtEnd()
         }
         onCountChanged: toEnd()
         onContentHeightChanged: if (follow)
