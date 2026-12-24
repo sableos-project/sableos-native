@@ -764,11 +764,11 @@ TestCase {
     }
 
     function test_notificationLight() {
-        Settings.set("led/present", false);
+        Settings.set("led/colours", "");
         compare(findChild(open("notifications").page, "light-call"), null);
 
-        Settings.set("led/present", true);
-        const page = open("notifications").page;
+        Settings.set("led/colours", "red,yellow,green,cyan,blue,purple,white");
+        let page = open("notifications").page;
         const calls = child(page, "light-call");
         compare(calls.value, "Blue");
         compare(child(page, "light-charging").value, "Yellow");
@@ -776,5 +776,12 @@ TestCase {
         compare(Settings.get("led/call", ""), "purple");
         tryCompare(calls, "value", "Purple");
         compare(child(page, "light-email").value, "Green");
+
+        // The Q25's: no red, nor what is made with it.
+        Settings.set("led/colours", "green,cyan,blue");
+        page = open("notifications").page;
+        compare(page.colours.map(c => c.id), ["off", "green", "cyan", "blue"]);
+        compare(child(page, "light-low").value, "Cyan");
+        compare(child(page, "light-charging").value, "Cyan");
     }
 }

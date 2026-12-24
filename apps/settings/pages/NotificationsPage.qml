@@ -8,7 +8,10 @@ import MarathonOS.Settings 1.0
 Page {
     id: page
 
-    readonly property bool hasLight: Settings.get("led/present", false) === true
+    // What the phone's LED can show, by the shell; none without one.
+    readonly property var able: String(Settings.get("led/colours", "")).split(",").filter(c => c)
+    readonly property bool hasLight: able.length > 0
+    readonly property bool hasRed: able.indexOf("red") >= 0
     readonly property var colours: [
         {
             id: "off",
@@ -42,7 +45,7 @@ Page {
             id: "white",
             name: qsTr("White")
         }
-    ]
+    ].filter(c => c.id === "off" || able.indexOf(c.id) >= 0)
     readonly property var lights: [
         {
             key: "call",
@@ -67,12 +70,12 @@ Page {
         {
             key: "low",
             name: qsTr("Low battery"),
-            colour: "red"
+            colour: page.hasRed ? "red" : "cyan"
         },
         {
             key: "charging",
             name: qsTr("Charging"),
-            colour: "yellow"
+            colour: page.hasRed ? "yellow" : "cyan"
         }
     ]
 

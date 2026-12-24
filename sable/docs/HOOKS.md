@@ -83,6 +83,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/MarathonShell.qml`, `components/MarathonStatusBar.qml` | What those shortcuts do: `SableSystemMenu`, `SablePrivacyScreen`, incognito's mark | The same | No | 2026-12-24 |
 | `crates/marathon-shell-native/src/clipboard.rs`, `words.rs` | `incognito`: nothing is remembered or learnt | Alt+Shift+I | Yes | 2026-12-24 |
 | `crates/marathon-shell-native/src/tasks.rs`, `tasks/lifecycle.rs`, `apps/settings/pages/AndroidAppDetails.qml`, `apps/settings/tests/` | `android_size.rs`: a density for each Android app, on while it is in front | App compatibility on a square screen | Yes | 2026-12-24 |
+| `crates/marathon-shell-native/src/status_led.rs`, `notifications.rs`, `apps/settings/pages/NotificationsPage.qml` | A colour for each thing the notification light shows; cyan for the battery on the Q25, whose red never lights | The Q25 shows only green, blue and cyan | Yes | 2026-12-24 |
 | `apps/phone/pages/ActiveCallPage.qml` | Keys for mute, speaker and the keypad | Calls without touch | Yes | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):

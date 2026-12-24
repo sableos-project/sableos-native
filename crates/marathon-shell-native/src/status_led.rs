@@ -41,17 +41,33 @@ const SLOW: [u32; 4] = [1600, 510, 1600, 510];
 /// Red, green and blue out of 255.
 type Colour = [u32; 3];
 
-/// The setting for each, and the colour it has without one.
-const CHOICES: [(Show, &str, &str); 6] = [
-    (Show::Call, "led/call", "blue"),
-    (Show::Message, "led/message", "green"),
-    (Show::Email, "led/email", "green"),
-    (Show::Notification, "led/other", "green"),
-    (Show::LowBattery, "led/low", "red"),
-    (Show::Charging, "led/charging", "yellow"),
+/// The setting for each, and the colour it has without one: the second where
+/// the phone has no red.
+const CHOICES: [(Show, &str, [&str; 2]); 6] = [
+    (Show::Call, "led/call", ["blue", "blue"]),
+    (Show::Message, "led/message", ["green", "green"]),
+    (Show::Email, "led/email", ["green", "green"]),
+    (Show::Notification, "led/other", ["green", "green"]),
+    (Show::LowBattery, "led/low", ["red", "cyan"]),
+    (Show::Charging, "led/charging", ["yellow", "cyan"]),
 ];
-/// Set where there is a status LED, for Settings to offer the colours.
-const PRESENT: &str = "led/present";
+/// The colours there are, for Settings to offer: unset without an LED.
+const COLOURS: &str = "led/colours";
+const ALL: &str = "red,yellow,green,cyan,blue,purple,white";
+const NO_RED: &str = "green,cyan,blue";
+/// Phones whose red status LED never lights, by their device tree.
+const WITHOUT_RED: [&str; 1] = ["zinwa,q25"];
+
+static HAS_RED: LazyLock<bool> = LazyLock::new(|| {
+    std::fs::read("/proc/device-tree/compatible").map_or(true, |names| has_red(&names))
+});
+
+/// `compatible`: names, each ended by a NUL.
+fn has_red(compatible: &[u8]) -> bool {
+    !compatible
+        .split(|b| *b == 0)
+        .any(|name| WITHOUT_RED.iter().any(|w| w.as_bytes() == name))
+}
 
 /// Three LEDs that are only on or off still make each of these.
 fn colour(name: &str) -> Option<Colour> {
@@ -69,11 +85,13 @@ fn colour(name: &str) -> Option<Colour> {
 }
 
 /// The colour for each of `CHOICES`, from what `chosen` gives for its key.
-fn colours(chosen: impl Fn(&str) -> Option<String>) -> [Colour; CHOICES.len()] {
+/// Without red, one that needs it is not taken.
+fn colours(red: bool, chosen: impl Fn(&str) -> Option<String>) -> [Colour; CHOICES.len()] {
     CHOICES.map(|(_, key, default)| {
         chosen(key)
             .and_then(|name| colour(&name))
-            .or_else(|| colour(default))
+            .filter(|c| red || c[0] == 0)
+            .or_else(|| colour(default[usize::from(!red)]))
             .unwrap_or_default()
     })
 }
@@ -113,7 +131,7 @@ impl State {
             seen: now,
             unread: Vec::new(),
             battery: Battery::Fine,
-            colours: colours(|_| None),
+            colours: colours(*HAS_RED, |_| None),
             shown: None,
         }
     }
@@ -294,13 +312,16 @@ pub fn screen(on: bool) {
     drop(s);
     // Lit once the colours are read, which may have changed.
     settings::with(|mut settings| {
-        let present = QString::from(PRESENT);
-        let known = settings.get(&present, &QVariant::from(&false));
-        if led().is_some() && known.value::<bool>() != Some(true) {
-            settings.as_mut().set(&present, &QVariant::from(&true));
+        if led().is_some() {
+            let there = QString::from(if *HAS_RED { ALL } else { NO_RED });
+            let known = settings.get(&QString::from(COLOURS), &QVariant::default());
+            if known.value::<QString>().as_ref() != Some(&there) {
+                let there = QVariant::from(&there);
+                settings.as_mut().set(&QString::from(COLOURS), &there);
+            }
         }
         let mut s = state();
-        s.colours = colours(|key| {
+        s.colours = colours(*HAS_RED, |key| {
             let name = settings.get(&QString::from(key), &QVariant::default());
             name.value::<QString>().map(|n| n.to_string())
         });
@@ -330,7 +351,7 @@ pub fn battery(charging: bool, low: bool) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{colour, colours, find, Battery, Kind, Led, Show, State};
+    use super::{colour, colours, find, has_red, Battery, Kind, Led, Show, State};
 
     fn write(led: &Led, show: Show) -> std::io::Result<()> {
         super::write(led, show, State::new(0).colour(show))
@@ -463,7 +484,7 @@ mod tests {
         let mut s = State::new(0);
         s.screen_on = false;
         s.unread = vec![(1, Kind::Call), (1, Kind::Email)];
-        s.colours = colours(|key| match key {
+        s.colours = colours(true, |key| match key {
             "led/call" => Some("off".into()),
             "led/email" => Some("purple".into()),
             "led/low" => Some("no such colour".into()),
@@ -474,5 +495,16 @@ mod tests {
         assert_eq!(s.colour(Show::LowBattery), [255, 0, 0]);
         s.unread = vec![(1, Kind::Call)];
         assert_eq!(s.show(), Show::Off);
+    }
+
+    #[test]
+    fn a_phone_without_red_shows_cyan_for_the_battery() {
+        assert!(!has_red(b"zinwa,q25\0mediatek,mt8781\0"));
+        assert!(has_red(b"jolla,jp2601\0mediatek,mt6858\0"));
+        let mut s = State::new(0);
+        s.colours = colours(false, |key| (key == "led/call").then(|| "purple".into()));
+        assert_eq!(s.colour(Show::Call), [0, 0, 255], "purple needs red");
+        assert_eq!(s.colour(Show::LowBattery), [0, 255, 255]);
+        assert_eq!(s.colour(Show::Charging), [0, 255, 255]);
     }
 }
