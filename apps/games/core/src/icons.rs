@@ -266,6 +266,44 @@ fn picture(id: &str, c: &mut Canvas) {
             back(c, 34.0, 50.0, -12.0);
             card(c, 60.0, 50.0, 10.0, "J", 0);
         }
+        "gridrunner" => {
+            let road = [(34.0, 14.0), (66.0, 14.0), (90.0, 88.0), (10.0, 88.0)];
+            c.poly(&road, 0xFF1C_2545);
+            for (x0, x1) in [(34.0, 10.0), (66.0, 90.0)] {
+                c.line(x0, 14.0, x1, 88.0, 0xFF00_E5FF, round_pen(4.0));
+            }
+            for (y, h) in [(18.0, 9.0), (34.0, 11.0), (72.0, 14.0)] {
+                c.rect(Rect::new(48.5, y, 3.0, h), 0x99FF_FFFF);
+            }
+            c.image(
+                "grid_viper.png",
+                Rect::default(),
+                Rect::new(33.0, 32.0, 34.0, 53.0),
+                1.0,
+            );
+        }
+        "scaffold" => {
+            for (y, from) in [(74.0, 14.0), (48.0, 26.0)] {
+                c.rect(Rect::new(from, y, 60.0, 6.0), 0xFFC9_8F4E);
+            }
+            for x in [62.0, 74.0] {
+                c.line(x, 48.0, x, 74.0, 0xFF9F_B0C4, pen(3.0));
+            }
+            for y in [54.0, 61.0, 68.0] {
+                c.line(62.0, y, 74.0, y, 0xFFC9_D4E2, pen(2.5));
+            }
+            c.arc(
+                Rect::new(28.0, 18.0, 36.0, 36.0),
+                180.0,
+                180.0,
+                true,
+                GOLD,
+                FILL,
+            );
+            c.round(Rect::new(23.0, 34.0, 46.0, 6.0), 3.0, 0xFFE0_A800);
+            c.circle(34.0, 64.0, 9.0, 0xFF7F_8DA1);
+            c.circle(34.0, 64.0, 4.5, 0xFF2A_3150);
+        }
         "ballmaze" => {
             let board = Rect::new(16.0, 16.0, 68.0, 68.0);
             c.image("maze_plastic_round.png", Rect::default(), board, 1.0);
