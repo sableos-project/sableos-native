@@ -34,7 +34,7 @@ Item {
         }
         const now = new Date();
         const time = Agenda.pad(now.getHours()) + ":" + Agenda.pad(now.getMinutes());
-        next = Agenda.forDay(events, now).find(e => !e.allDay && (e.endTime || e.time || "") >= time) || null;
+        next = Agenda.forDay(events.concat(CalendarEventsClient.events), now).find(e => !e.allDay && (e.endTime || e.time || "") >= time) || null;
     }
 
     // "14:00" as the clock writes it.
@@ -56,10 +56,17 @@ Item {
     onVisibleChanged: {
         if (visible) {
             refreshNext();
+            CalendarEventsClient.refresh();
         }
     }
     Component.onCompleted: refreshNext()
 
+    Connections {
+        target: CalendarEventsClient
+        function onEventsChanged() {
+            root.refreshNext();
+        }
+    }
     Connections {
         target: SystemStatusStore
         function onTimeStringChanged() {
