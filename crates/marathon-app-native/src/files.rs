@@ -262,7 +262,7 @@ fn list(folder: &Path, sort: &str) -> Vec<Entry> {
 /// How many files a search answers with.
 const FOUND: usize = 100;
 
-/// SableOS: the files under `roots` with `query` in their name, a folder too;
+/// `SableOS`: the files under `roots` with `query` in their name, a folder too;
 /// without one, the newest files alone.
 fn find(roots: &[PathBuf], query: &str) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
@@ -661,8 +661,7 @@ impl FolderModel {
         usize::try_from(row)
             .ok()
             .and_then(|r| self.entries.get(r))
-            .map(roles_of)
-            .unwrap_or_default()
+            .map_or_default(roles_of)
     }
 
     fn rename(&self, path: &QString, name: &QString) -> QString {
