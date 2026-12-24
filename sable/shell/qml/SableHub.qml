@@ -989,6 +989,20 @@ Rectangle {
                 keyNavigationEnabled: true
                 boundsBehavior: Flickable.DragAndOvershootBounds
                 onMovementStarted: root.pointed = -1
+
+                // The trackpad's row stays the same message.
+                Connections {
+                    target: shown
+
+                    function onRowsInserted(parent, first, last) {
+                        if (root.pointed >= first)
+                            root.pointed += last - first + 1;
+                    }
+                    function onRowsRemoved(parent, first, last) {
+                        if (root.pointed > last)
+                            root.pointed -= last - first + 1;
+                    }
+                }
                 Accessible.role: Accessible.List
 
                 Keys.onPressed: event => {
@@ -1036,10 +1050,11 @@ Rectangle {
 
                     width: ListView.view.width
                     height: today ? 0 : SableLook.dp(30)
-                    visible: !today
                     color: "#0B0B0B"
 
+                    // The list shows and hides the heading itself.
                     Label {
+                        visible: !dayHeading.today
                         x: SableLook.dp(16)
                         anchors.verticalCenter: parent.verticalCenter
                         text: dayHeading.label
@@ -1048,6 +1063,7 @@ Rectangle {
                         font.weight: Font.DemiBold
                     }
                     Line {
+                        visible: !dayHeading.today
                         anchors.bottom: parent.bottom
                     }
                 }
