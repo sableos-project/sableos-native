@@ -104,6 +104,7 @@ class TrackpadInput : public QObject {
   private:
     void              open();
     void              readEvents();
+    void              used();
     void              motion(int dx, int dy, qint64 dtMs);
     void              button(bool pressed);
     void              moveMouse(int dx, int dy, qint64 dtMs);
@@ -141,6 +142,7 @@ class TrackpadInput : public QObject {
     QPointF           m_carry;
     QPointF           m_steps;
     Qt::MouseButtons  m_buttons;
+    QElapsedTimer     m_usedAt;
     QElapsedTimer     m_clock;
     qint64            m_lastFrameMs = 0;
     int               m_frameDx     = 0;
