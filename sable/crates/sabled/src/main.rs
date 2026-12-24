@@ -7,6 +7,7 @@
 //!   `podcasts`, `apps`: a service on the session bus, `org.sableos.<Name>`,
 //!   started when an app calls it. It leaves once nothing has called it for a
 //!   while.
+//! - `listen`: the same for Cosgrove, as `org.shipwright.Pilot.Voice`.
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
 //! - `android`: run as root when Vault's rules change or Android starts.
@@ -23,6 +24,7 @@ mod chosen;
 mod contacts;
 mod copies;
 mod inspect;
+mod listen;
 mod notify;
 mod podcasts;
 mod print;
@@ -53,6 +55,7 @@ async fn run(job: &str) -> Result<(), Fault> {
         "reader" => reader::serve().await,
         "tools" => tools::serve().await,
         "sound" => sound::serve().await,
+        "listen" => listen::serve().await,
         "remind" => tasks::remind().await,
         "morning" => weather::morning().await,
         "rain" => weather::rain().await,

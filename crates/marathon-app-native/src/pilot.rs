@@ -135,6 +135,25 @@ pub mod qobject {
         /// `transcript`) arrives as `turnFinished`.
         #[qinvokable]
         fn listen(self: Pin<&mut Pilot>);
+        /// The same while a key is held, until `finishListening`.
+        #[qinvokable]
+        #[cxx_name = "listenHeld"]
+        fn listen_held(self: Pin<&mut Pilot>);
+        #[qinvokable]
+        #[cxx_name = "finishListening"]
+        fn finish_listening(self: Pin<&mut Pilot>);
+        /// The speech model: "ready", "absent", the percent there is of it,
+        /// or "" when it can't be told.
+        #[qinvokable]
+        #[cxx_name = "voiceModel"]
+        fn voice_model(self: &Pilot) -> QString;
+        /// Downloads it; `voiceModelFetched` says when, with an error or "".
+        #[qinvokable]
+        #[cxx_name = "downloadVoiceModel"]
+        fn download_voice_model(self: Pin<&mut Pilot>);
+        #[qsignal]
+        #[cxx_name = "voiceModelFetched"]
+        fn voice_model_fetched(self: Pin<&mut Pilot>, error: QString);
         /// A camera turn: the photo at `path` (deleted afterwards) and the
         /// question; the result arrives as `turnFinished`.
         #[qinvokable]
@@ -642,6 +661,28 @@ impl qobject::Pilot {
 
     pub fn listen(self: Pin<&mut Self>) {
         self.turn(Client::listen);
+    }
+
+    pub fn listen_held(self: Pin<&mut Self>) {
+        self.turn(Client::listen_held);
+    }
+
+    pub fn finish_listening(self: Pin<&mut Self>) {
+        self.background(Client::finish_listening, |_, r| {
+            if let Err(e) = r {
+                log::warn("pilot", format_args!("FinishListening: {e}"));
+            }
+        });
+    }
+
+    pub fn voice_model(&self) -> QString {
+        q(&self.with(Client::voice_model).unwrap_or_default())
+    }
+
+    pub fn download_voice_model(self: Pin<&mut Self>) {
+        self.background(Client::download_voice_model, |o, r| {
+            o.voice_model_fetched(q(&r.err().unwrap_or_default()));
+        });
     }
 
     pub fn look(self: Pin<&mut Self>, question: &QString, path: &QString) {

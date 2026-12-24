@@ -234,6 +234,29 @@ impl Client {
         self.turn("Listen", &())
     }
 
+    /// The same for as long as a key is held, until `finish_listening`.
+    pub fn listen_held(&self) -> Result<String, Failure> {
+        self.turn("ListenHeld", &())
+    }
+
+    pub fn finish_listening(&self) -> Result<(), String> {
+        self.call("FinishListening", &())
+    }
+
+    /// The speech model: "ready", "absent" or a percent.
+    pub fn voice_model(&self) -> Result<String, String> {
+        self.call("VoiceModel", &())
+    }
+
+    /// Downloads it, on the connection that waits long.
+    pub fn download_voice_model(&self) -> Result<(), String> {
+        zbus::block_on(async {
+            let proxy = Proxy::new(&self.turns, BUS_NAME, PATH, INTERFACE).await?;
+            proxy.call("DownloadVoiceModel", &()).await
+        })
+        .map_err(|e| err(&e))
+    }
+
     /// Whether pilot-voice is installed; false from a pilotd that does not
     /// say.
     pub fn voice_available(&self) -> bool {

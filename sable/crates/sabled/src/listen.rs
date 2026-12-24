@@ -1,0 +1,523 @@
+//! Cosgrove's ears: the microphone and `whisper-cli`, all on the phone.
+//!
+//! pilotd asks for the words of one thing said (`org.shipwright.Pilot.Voice`,
+//! the name of Shipwright's own speech service). The microphone is open from
+//! that call until the key is let go, or, when it was only tapped, until the
+//! speaker stops. The recording is gone once it has been read. The model is
+//! fetched only when the owner asks for it.
+
+use std::fs;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use zbus::object_server::SignalEmitter;
+use zbus::{fdo, interface};
+
+use crate::service::{self, failed};
+use crate::{web, Fault};
+
+const NAME: &str = "org.shipwright.Pilot.Voice";
+const PATH: &str = "/org/shipwright/Pilot/Voice";
+
+const RATE: usize = 16_000;
+/// 60 ms: how often the level is told.
+const PIECE: usize = RATE * 60 / 1000;
+/// The longest recording, in pieces: 60 s.
+const LONGEST: usize = 1000;
+/// Tapped, not held: this long without a word ends it, 1.3 s and 7 s.
+const PAUSE: usize = 22;
+const NOBODY: usize = 117;
+/// Speech is this much louder than the quietest moment, and never as quiet
+/// as this (of 1).
+const LOUDER: f32 = 3.0;
+const QUIETEST: f32 = 0.004;
+
+/// Where the image keeps `whisper-cli` and its libraries (extras.sh).
+const WHISPER: &str = "/usr/lib/sable-whisper";
+
+const MODELS: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+/// Both are 57 MiB.
+const ENGLISH: &str = "ggml-base.en-q5_1.bin";
+const MANY: &str = "ggml-base-q5_1.bin";
+const SMALLEST: u64 = 50 << 20;
+const LARGEST: u64 = 80 << 20;
+
+const GO_ON: u8 = 0;
+const FINISH: u8 = 1;
+const CANCEL: u8 = 2;
+
+/// The language spoken: the phone's own, as `whisper-cli` calls it.
+fn language() -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .find(|v| !v.is_empty())
+        .and_then(|v| v.split(['_', '.', '@']).next().map(str::to_lowercase))
+        .filter(|l| (2..=3).contains(&l.len()) && l != "c")
+        .unwrap_or_else(|| "en".into())
+}
+
+fn model_name(language: &str) -> &'static str {
+    if language == "en" {
+        ENGLISH
+    } else {
+        MANY
+    }
+}
+
+/// Where pilotd looks for speech models too, to say how large they are and
+/// to remove them.
+fn model() -> PathBuf {
+    marathon_rt::dirs::data()
+        .join("shoal-pilot/models")
+        .join(model_name(&language()))
+}
+
+/// How loud a piece is, 0 to 1.
+fn loudness(piece: &[i16]) -> f32 {
+    if piece.is_empty() {
+        return 0.0;
+    }
+    let sum: f32 = piece
+        .iter()
+        .map(|s| (f32::from(*s) / f32::from(i16::MAX)).powi(2))
+        .sum();
+    #[allow(clippy::cast_precision_loss, reason = "a piece is 960 samples")]
+    let mean = sum / piece.len() as f32;
+    mean.sqrt()
+}
+
+/// Tells speech from the room, piece by piece.
+#[derive(Default)]
+struct Ear {
+    pieces: usize,
+    quietest: Option<f32>,
+    spoke: bool,
+    silent_for: usize,
+}
+
+impl Ear {
+    fn hear(&mut self, loud: f32) {
+        self.pieces += 1;
+        // The microphone gives nothing at all while it opens.
+        if loud > 0.0 {
+            self.quietest = Some(self.quietest.map_or(loud, |q| q.min(loud)));
+        }
+        let floor = self.quietest.unwrap_or(0.0);
+        if loud > (floor * LOUDER).max(QUIETEST) {
+            self.spoke = true;
+            self.silent_for = 0;
+        } else {
+            self.silent_for += 1;
+        }
+    }
+
+    /// A tapped question is over.
+    fn over(&self) -> bool {
+        if self.spoke {
+            self.silent_for >= PAUSE
+        } else {
+            self.pieces >= NOBODY
+        }
+    }
+}
+
+/// Closes the microphone however the recording ends.
+struct Microphone(Child);
+
+impl Drop for Microphone {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+/// Records until `until` says so; None when nobody spoke or it was cancelled.
+fn record(
+    held: bool,
+    until: &AtomicU8,
+    level: &async_channel::Sender<f64>,
+) -> Result<Option<Vec<i16>>, Fault> {
+    let mut microphone = Microphone(
+        Command::new("pw-cat")
+            .args(["--record", "--raw", "--format", "s16", "--channels", "1"])
+            .args(["--rate", "16000", "--latency", "40ms"])
+            .args(["--media-role", "Communication", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?,
+    );
+    let mut sound = microphone.0.stdout.take().ok_or("no microphone")?;
+    let mut heard: Vec<i16> = Vec::with_capacity(RATE * 10);
+    let mut ear = Ear::default();
+    let mut bytes = vec![0; PIECE * 2];
+    while ear.pieces < LONGEST {
+        match until.load(Ordering::Relaxed) {
+            CANCEL => return Ok(None),
+            FINISH => break,
+            _ => {}
+        }
+        if !held && ear.over() {
+            break;
+        }
+        sound
+            .read_exact(&mut bytes)
+            .map_err(|e| format!("the microphone gave nothing: {e}"))?;
+        let from = heard.len();
+        heard.extend(bytes.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)));
+        let loud = loudness(&heard[from..]);
+        ear.hear(loud);
+        // Louder by the ear, not by the number.
+        level.try_send(f64::from(loud.sqrt().min(1.0))).ok();
+    }
+    Ok(ear.spoke.then_some(heard))
+}
+
+/// `sound` as a WAV file.
+fn wav(sound: &[i16]) -> Vec<u8> {
+    let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+    let bytes = sound.len() * 2;
+    let mut file = Vec::with_capacity(44 + bytes);
+    file.extend(b"RIFF");
+    file.extend(number(36 + bytes));
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    file.extend(number(RATE));
+    file.extend(number(RATE * 2));
+    file.extend(b"\x02\0\x10\0data");
+    file.extend(number(bytes));
+    file.extend(sound.iter().flat_map(|s| s.to_le_bytes()));
+    file
+}
+
+/// The fast cores, which do the work alone: the slow ones would hold them
+/// up at each step.
+fn fast_cores() -> usize {
+    let speeds: Vec<u32> = (0..64)
+        .map_while(|n| {
+            let file = format!("/sys/devices/system/cpu/cpu{n}/cpu_capacity");
+            fs::read_to_string(file).ok()?.trim().parse().ok()
+        })
+        .collect();
+    let fastest = speeds.iter().max().copied().unwrap_or(0);
+    let fast = speeds.iter().filter(|s| **s == fastest).count();
+    if fast == 0 {
+        std::thread::available_parallelism().map_or(2, usize::from)
+    } else {
+        fast
+    }
+    .clamp(2, 4)
+}
+
+/// How much of its 30 seconds the model looks at: what was said and a
+/// little more, which is most of the time it takes.
+fn window(samples: usize) -> usize {
+    (samples * 50 / RATE + 128).clamp(512, 1500)
+}
+
+/// `[BLANK_AUDIO]`, `(wind blowing)` and the like are not words.
+fn words(printed: &str) -> String {
+    let mut said = String::new();
+    let mut inside = 0_usize;
+    for c in printed.chars() {
+        match c {
+            '[' | '(' => inside += 1,
+            ']' | ')' => inside = inside.saturating_sub(1),
+            c if inside == 0 => said.push(c),
+            _ => {}
+        }
+    }
+    said.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Removes the recording however reading it ends.
+struct Recording(PathBuf);
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        fs::remove_file(&self.0).ok();
+    }
+}
+
+fn read(sound: &[i16], model: &Path, language: &str) -> Result<String, Fault> {
+    // In memory, never on the disk.
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no XDG_RUNTIME_DIR")?;
+    let file = Recording(PathBuf::from(runtime).join("sable-said.wav"));
+    marathon_rt::fs::write_private(&file.0, &wav(sound))?;
+    let (program, libraries) = if Path::new(WHISPER).is_dir() {
+        (format!("{WHISPER}/whisper-cli"), WHISPER)
+    } else {
+        ("whisper-cli".into(), "")
+    };
+    let out = Command::new(program)
+        .env("LD_LIBRARY_PATH", libraries)
+        .args(["--no-prints", "--no-timestamps", "--suppress-nst"])
+        .args(["--language", language])
+        .args(["--threads", &fast_cores().to_string()])
+        .args(["--audio-ctx", &window(sound.len()).to_string()])
+        .arg("--model")
+        .arg(model)
+        .arg("--file")
+        .arg(&file.0)
+        .stdin(Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let last = why.lines().last().unwrap_or("no reason given");
+        return Err(format!("whisper-cli: {last}").into());
+    }
+    Ok(words(&String::from_utf8_lossy(&out.stdout)))
+}
+
+struct Voice {
+    until: Arc<AtomicU8>,
+    state: Mutex<&'static str>,
+    /// Percent of the model fetched, while it is being fetched.
+    fetching: Mutex<Option<u64>>,
+}
+
+impl Voice {
+    fn now(&self) -> &'static str {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn become_(&self, state: &'static str, e: &SignalEmitter<'_>) {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
+        self.state_changed(e).await.ok();
+    }
+
+    fn fetched(&self) -> Option<u64> {
+        *self.fetching.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_fetched(&self, percent: Option<u64>) {
+        *self.fetching.lock().unwrap_or_else(PoisonError::into_inner) = percent;
+    }
+
+    async fn hear(&self, held: bool, e: &SignalEmitter<'_>) -> Result<String, Fault> {
+        let model = model();
+        if !model.is_file() {
+            return Err("NoModel: speech recognition is not downloaded".into());
+        }
+        if self.now() != "idle" {
+            return Err("already listening".into());
+        }
+        self.until.store(GO_ON, Ordering::Relaxed);
+        self.become_("listening", e).await;
+        let (level, levels) = async_channel::bounded(8);
+        let until = Arc::clone(&self.until);
+        let recording = blocking::unblock(move || record(held, &until, &level));
+        while let Ok(loud) = levels.recv().await {
+            service::used();
+            Self::level(e, loud).await.ok();
+        }
+        let Some(sound) = recording.await? else {
+            return Ok(String::new());
+        };
+        self.become_("transcribing", e).await;
+        let language = language();
+        blocking::unblock(move || read(&sound, &model, &language)).await
+    }
+}
+
+#[interface(name = "org.shipwright.Pilot.Voice1")]
+impl Voice {
+    /// The words of one thing said, `{"text"}`, until the speaker stops.
+    async fn listen(&self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<String> {
+        self.answer(false, &e).await
+    }
+
+    /// The same for as long as the key is held: `Finish` ends it.
+    async fn listen_held(
+        &self,
+        #[zbus(signal_emitter)] e: SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        self.answer(true, &e).await
+    }
+
+    fn finish(&self) {
+        self.until.store(FINISH, Ordering::Relaxed);
+    }
+
+    fn cancel(&self) {
+        self.until.store(CANCEL, Ordering::Relaxed);
+    }
+
+    /// Fetches the model, for as long as that takes; `Model` tells how far.
+    async fn download(&self, #[zbus(signal_emitter)] e: SignalEmitter<'_>) -> fdo::Result<()> {
+        let to = model();
+        if to.is_file() || self.fetched().is_some() {
+            return Ok(());
+        }
+        self.set_fetched(Some(0));
+        self.model_changed(&e).await.ok();
+        let (told, tells) = async_channel::bounded(1);
+        let fetch = blocking::unblock(move || fetch(&to, &told));
+        while let Ok(percent) = tells.recv().await {
+            service::used();
+            if self.fetched() != Some(percent) {
+                self.set_fetched(Some(percent));
+                self.model_changed(&e).await.ok();
+            }
+        }
+        let done = fetch.await;
+        self.set_fetched(None);
+        self.model_changed(&e).await.ok();
+        done.map_err(failed)
+    }
+
+    /// `idle`, `listening` or `transcribing`.
+    #[zbus(property)]
+    fn state(&self) -> String {
+        self.now().into()
+    }
+
+    /// `ready`, `absent`, or the percent of it there is.
+    #[zbus(property)]
+    fn model(&self) -> String {
+        match self.fetched() {
+            Some(percent) => percent.to_string(),
+            None if model().is_file() => "ready".into(),
+            None => "absent".into(),
+        }
+    }
+
+    /// How loud it is, 0 to 1.
+    #[zbus(signal)]
+    async fn level(emitter: &SignalEmitter<'_>, level: f64) -> zbus::Result<()>;
+}
+
+impl Voice {
+    async fn answer(&self, held: bool, e: &SignalEmitter<'_>) -> fdo::Result<String> {
+        service::used();
+        let busy = self.now() != "idle";
+        let said = self.hear(held, e).await;
+        if !busy {
+            self.become_("idle", e).await;
+        }
+        service::used();
+        let said = said.map_err(failed)?;
+        Ok(serde_json::json!({ "text": said }).to_string())
+    }
+}
+
+fn fetch(to: &Path, told: &async_channel::Sender<u64>) -> Result<(), Fault> {
+    let name = to
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("no model name")?;
+    let url = format!("{MODELS}{name}");
+    let whole = web::size(&url).max(SMALLEST);
+    web::download(&url, to, LARGEST, |done| {
+        told.try_send((done * 100 / whole).min(99)).ok();
+        false
+    })?;
+    // whisper.cpp's own mark, and not a page about why there is no model.
+    let mut mark = [0; 4];
+    fs::File::open(to)?.read_exact(&mut mark)?;
+    if &mark != b"lmgg" || fs::metadata(to)?.len() < SMALLEST {
+        fs::remove_file(to)?;
+        return Err("what came is not a speech model".into());
+    }
+    Ok(())
+}
+
+pub async fn serve() -> Result<(), Fault> {
+    let voice = Voice {
+        until: Arc::default(),
+        state: Mutex::new("idle"),
+        fetching: Mutex::new(None),
+    };
+    service::serve_as(NAME, PATH, voice).await
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tapped_question_ends_when_the_speaker_does() {
+        let mut ear = Ear::default();
+        for _ in 0..10 {
+            ear.hear(0.002);
+        }
+        assert!(!ear.spoke && !ear.over());
+        for _ in 0..20 {
+            ear.hear(0.1);
+        }
+        // A breath between words.
+        for _ in 0..PAUSE - 1 {
+            ear.hear(0.002);
+        }
+        assert!(ear.spoke && !ear.over());
+        ear.hear(0.002);
+        assert!(ear.over());
+        // Nobody spoke, in a room with a fan.
+        let mut ear = Ear::default();
+        for n in 0..NOBODY {
+            assert!(!ear.over(), "{n}");
+            ear.hear(if n % 2 == 0 { 0.01 } else { 0.012 });
+        }
+        assert!(ear.over() && !ear.spoke);
+    }
+
+    #[test]
+    fn sound_as_a_file() {
+        let file = wav(&[1, -1]);
+        assert_eq!(file.len(), 48);
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(file[4], 40);
+        assert_eq!(&file[36..40], b"data");
+        assert_eq!(&file[44..], [1, 0, 255, 255]);
+        assert!((loudness(&[i16::MAX, -i16::MAX]) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn only_words() {
+        assert_eq!(
+            words(" Text Anna,\n I'm running late.\n"),
+            "Text Anna, I'm running late."
+        );
+        assert_eq!(words("[BLANK_AUDIO]"), "");
+        assert_eq!(
+            words(" (wind blowing) What time is it?"),
+            "What time is it?"
+        );
+    }
+
+    #[test]
+    fn the_model_looks_at_what_was_said() {
+        assert_eq!(window(RATE), 512);
+        assert_eq!(window(RATE * 10), 628);
+        assert_eq!(window(RATE * 60), 1500);
+        assert_eq!(model_name("en"), ENGLISH);
+        assert_eq!(model_name("hi"), MANY);
+        assert!((2..=4).contains(&fast_cores()));
+    }
+
+    /// Reads a recording of words when there is a model for it:
+    /// `SABLE_WHISPER_MODEL` and `SABLE_WHISPER_WAV` (16 kHz, one channel).
+    #[test]
+    fn a_real_recording() {
+        let (Some(model), Some(sound)) = (
+            std::env::var_os("SABLE_WHISPER_MODEL"),
+            std::env::var_os("SABLE_WHISPER_WAV"),
+        ) else {
+            return;
+        };
+        let file = fs::read(sound).unwrap();
+        let at = file.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let sound: Vec<i16> = file[at..]
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect();
+        let said = read(&sound, Path::new(&model), "en").unwrap();
+        assert!(said.to_lowercase().contains("country"), "{said}");
+    }
+}

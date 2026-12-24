@@ -141,7 +141,7 @@ DelegateChooser {
             }
             onOpenSettings: cards.openSettings()
             onRetry: Conversation.retry(index)
-            onDownload: Pilot.downloadModels(false)
+            onDownload: code === "voice-model" ? Conversation.fetchVoice() : Pilot.downloadModels(false)
         }
     }
 }

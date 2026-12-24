@@ -594,6 +594,52 @@ TestCase {
         compare(Pilot.listens, 1);
     }
 
+    function test_holdSpaceToTalk() {
+        const app = makeApp();
+        const main = app.findMainPage();
+        Pilot.voiceAvailable = true;
+        main.focusField();
+        const input = findChild(main, "input");
+        tryVerify(() => input._editor.activeFocus);
+        // A tap is nothing, and leaves no blank.
+        keyPress(Qt.Key_Space);
+        keyRelease(Qt.Key_Space);
+        wait(400);
+        compare(Pilot.heldListens, 0);
+        compare(input.text, "");
+        // Held, it listens until it is let go.
+        keyPress(Qt.Key_Space);
+        tryCompare(Pilot, "heldListens", 1);
+        verify(Conversation.listening && Conversation.held);
+        compare(Pilot.finishes, 0);
+        keyRelease(Qt.Key_Space);
+        compare(Pilot.finishes, 1);
+        verify(!Conversation.held);
+        Pilot.finish(JSON.stringify({
+            route: "voice-model",
+            cards: [
+                {
+                    kind: "error",
+                    text: "It is a one-time download.",
+                    code: "voice-model"
+                }
+            ]
+        }));
+        const card = failedCard(app);
+        verify(findChild(card, "downloadButton").visible);
+        // Between words, Space is a space.
+        input.text = "a";
+        input._editor.cursorPosition = 1;
+        keyPress(Qt.Key_Space);
+        keyRelease(Qt.Key_Space);
+        compare(input.text, "a ");
+        wait(400);
+        compare(Pilot.heldListens, 1);
+        Conversation.fetchVoice();
+        compare(Pilot.voiceDownloads, 1);
+        input.text = "";
+    }
+
     function test_yourOwnServer() {
         const app = makeApp();
         push(app, "ServerPage.qml");

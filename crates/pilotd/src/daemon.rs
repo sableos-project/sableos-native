@@ -681,7 +681,7 @@ impl Daemon {
             return;
         };
         while wakes.next().await.is_some() {
-            let r = listen_turn(&self.pipeline, &self.adapters, &self.offline).await;
+            let r = listen_turn(&self.pipeline, &self.adapters, &self.offline, false).await;
             if let Ok(iface) = conn
                 .object_server()
                 .interface::<_, PilotService>(PATH)
@@ -796,12 +796,13 @@ pub async fn serve_on(d: &Daemon, conn: &zbus::Connection) -> zbus::Result<()> {
 const VOICE_UNAVAILABLE: &str =
     "Speaking to Pilot isn't available on this phone yet. Type your question instead.";
 
-/// A push-to-talk turn: `pilot-voice` hears it, the pipeline handles the
+/// A push-to-talk turn (`held`: until the key is let go, not until a pause): `pilot-voice` hears it, the pipeline handles the
 /// transcript as a spoken turn, and `pilot-tts` speaks the headline.
 pub async fn listen_turn(
     pipeline: &Pipeline,
     adapters: &Adapters,
     offline: &Offline,
+    held: bool,
 ) -> TurnResult {
     use crate::pipeline::Card;
     if offline.is_offline() {
@@ -829,10 +830,12 @@ pub async fn listen_turn(
     // Pressing the microphone while Pilot speaks interrupts it, as it
     // would a person: the new question matters more than the old answer.
     adapters.speech.stop();
-    let heard = adapters
-        .voice
-        .listen_reporting(&|stage, level| pipeline.progress(stage, level))
-        .await;
+    let report = |stage: &str, level: f64| pipeline.progress(stage, level);
+    let heard = if held {
+        adapters.voice.listen_held(&report).await
+    } else {
+        adapters.voice.listen_reporting(&report).await
+    };
     let result = match heard {
         // A processor whisper.cpp was not built for (pilot-voice NO_CPU).
         Err(crate::adapters::AdapterError::Failed(m)) if m.starts_with("NoCpu") => pipeline
@@ -845,14 +848,14 @@ pub async fn listen_turn(
                 },
                 true,
             )),
-        // pilot-voice has no model yet and has started fetching one.
+        // No model yet: it is fetched when the person says so.
         Err(crate::adapters::AdapterError::Failed(m)) if m.starts_with("NoModel") => {
             pipeline.record(TurnResult::single(
                 pipeline.turn_id(),
                 "voice-model",
-                Card::Clarify {
-                    text: "Getting speech recognition ready: a one-time download of about 78 MB. Try the microphone again in a minute.".into(),
-                    intent: "open_ended".into(),
+                Card::Error {
+                    text: "It is a one-time download of about 60 MB. After that your speech is turned into text on this phone, and no recording leaves it.".into(),
+                    code: crate::pipeline::ErrorCode::VoiceModel,
                 },
                 true,
             ))

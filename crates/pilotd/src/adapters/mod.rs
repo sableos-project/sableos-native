@@ -212,6 +212,27 @@ pub trait VoiceControl: Send + Sync {
         report("listening", 0.0);
         self.listen().await
     }
+    /// The same while a key is held: [`finish`](Self::finish) ends it, not
+    /// a pause.
+    async fn listen_held(
+        &self,
+        report: &(dyn Fn(&str, f64) + Send + Sync),
+    ) -> Result<String, AdapterError> {
+        self.listen_reporting(report).await
+    }
+    /// The key was let go: what was said is read now.
+    async fn finish(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    /// Fetches the speech model, for as long as that takes.
+    async fn download(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    /// "ready", "absent", or the percent of the model there is; empty when
+    /// it does not say.
+    async fn model(&self) -> String {
+        String::new()
+    }
     async fn stop(&self) -> Result<(), AdapterError>;
     /// Speech recognition is installed: asking would not fail at once.
     async fn available(&self) -> bool {

@@ -38,45 +38,31 @@ impl VoiceControl for SystemdVoice {
         &self,
         report: &(dyn Fn(&str, f64) + Send + Sync),
     ) -> Result<String, AdapterError> {
-        use futures_util::StreamExt as _;
+        self.hear("Listen", report).await
+    }
+
+    async fn listen_held(
+        &self,
+        report: &(dyn Fn(&str, f64) + Send + Sync),
+    ) -> Result<String, AdapterError> {
+        self.hear("ListenHeld", report).await
+    }
+
+    async fn finish(&self) -> Result<(), AdapterError> {
+        self.running("Finish").await
+    }
+
+    async fn download(&self) -> Result<(), AdapterError> {
         let p =
             zbus::Proxy::new(&self.session, VOICE_BUS_NAME, VOICE_PATH, VOICE_INTERFACE).await?;
-        // pilot-voice's Level signal and State changes while it works.
-        let mut levels = p.receive_signal("Level").await?;
-        let mut states = p.receive_property_changed::<String>("State").await;
-        report("listening", 0.0);
-        let call = p.call::<_, _, String>("Listen", &());
-        tokio::pin!(call);
-        let answered = loop {
-            tokio::select! {
-                r = &mut call => break r,
-                Some(m) = levels.next() => {
-                    if let Ok(l) = m.body().deserialize::<f64>() {
-                        report("level", l);
-                    }
-                }
-                Some(c) = states.next() => {
-                    if let Ok(s) = c.get().await {
-                        if s == "transcribing" {
-                            report("transcribing", 0.0);
-                        }
-                    }
-                }
-            }
-        };
-        let json: String = answered.map_err(|e| match e {
-            zbus::Error::FDO(error) if matches!(*error, zbus::fdo::Error::ServiceUnknown(_)) => {
-                AdapterError::Unavailable("voice recognition (pilot-voice)".into())
-            }
-            zbus::Error::MethodError(_, Some(msg), _) => AdapterError::Failed(msg),
-            other => AdapterError::Failed(other.to_string()),
-        })?;
-        let v: serde_json::Value =
-            serde_json::from_str(&json).map_err(|e| AdapterError::Failed(e.to_string()))?;
-        Ok(v.get("text")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_owned())
+        Ok(p.call::<_, _, ()>("Download", &()).await?)
+    }
+
+    async fn model(&self) -> String {
+        match zbus::Proxy::new(&self.session, VOICE_BUS_NAME, VOICE_PATH, VOICE_INTERFACE).await {
+            Ok(p) => p.get_property("Model").await.unwrap_or_default(),
+            Err(_) => String::new(),
+        }
     }
 
     async fn stop(&self) -> Result<(), AdapterError> {
@@ -131,17 +117,69 @@ impl VoiceControl for SystemdVoice {
 }
 
 impl SystemdVoice {
+    /// One `method` of pilot-voice's, `Listen` or `ListenHeld`.
+    async fn hear<'s>(
+        &self,
+        method: &str,
+        report: &(dyn Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<String, AdapterError> {
+        use futures_util::StreamExt as _;
+        let p =
+            zbus::Proxy::new(&self.session, VOICE_BUS_NAME, VOICE_PATH, VOICE_INTERFACE).await?;
+        // pilot-voice's Level signal and State changes while it works.
+        let mut levels = p.receive_signal("Level").await?;
+        let mut states = p.receive_property_changed::<String>("State").await;
+        report("listening", 0.0);
+        let call = p.call::<_, _, String>(method, &());
+        tokio::pin!(call);
+        let answered = loop {
+            tokio::select! {
+                r = &mut call => break r,
+                Some(m) = levels.next() => {
+                    if let Ok(l) = m.body().deserialize::<f64>() {
+                        report("level", l);
+                    }
+                }
+                Some(c) = states.next() => {
+                    if let Ok(s) = c.get().await {
+                        if s == "transcribing" {
+                            report("transcribing", 0.0);
+                        }
+                    }
+                }
+            }
+        };
+        let json: String = answered.map_err(|e| match e {
+            zbus::Error::FDO(error) if matches!(*error, zbus::fdo::Error::ServiceUnknown(_)) => {
+                AdapterError::Unavailable("voice recognition (pilot-voice)".into())
+            }
+            zbus::Error::MethodError(_, Some(msg), _) => AdapterError::Failed(msg),
+            other => AdapterError::Failed(other.to_string()),
+        })?;
+        let v: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| AdapterError::Failed(e.to_string()))?;
+        Ok(v.get("text")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_owned())
+    }
+
     async fn cancel_running(&self) -> Result<(), AdapterError> {
+        self.running("Cancel").await
+    }
+
+    /// Calls `method` of a running pilot-voice; one that is not running has
+    /// nothing to end and is not started for it.
+    async fn running(&self, method: &str) -> Result<(), AdapterError> {
         let bus = zbus::fdo::DBusProxy::new(&self.session).await?;
         let name = zbus::names::BusName::try_from(VOICE_BUS_NAME)
             .map_err(|e| AdapterError::Failed(e.to_string()))?;
         if !bus.name_has_owner(name).await? {
             return Ok(());
         }
-        log::info!("no systemd user manager: cancelling pilot-voice directly");
         let p =
             zbus::Proxy::new(&self.session, VOICE_BUS_NAME, VOICE_PATH, VOICE_INTERFACE).await?;
-        p.call_method("Cancel", &()).await?;
+        p.call_method(method, &()).await?;
         Ok(())
     }
 }
