@@ -28,18 +28,25 @@ pub fn used() {
 
 /// Serves `iface` as `org.sableos.<name>` until nothing uses it.
 pub async fn serve<I: Interface>(name: &str, iface: I) -> Result<(), Fault> {
+    let (bus_name, path) = (
+        format!("org.sableos.{name}"),
+        format!("/org/sableos/{name}"),
+    );
+    serve_as(&bus_name, &path, iface).await
+}
+
+/// The same under a name that is not `SableOS`'s.
+pub async fn serve_as<I: Interface>(name: &str, path: &str, iface: I) -> Result<(), Fault> {
     let bus = marathon_rt::io::session_bus().await?;
-    bus.object_server()
-        .at(format!("/org/sableos/{name}"), iface)
-        .await?;
-    bus.request_name(format!("org.sableos.{name}")).await?;
+    bus.object_server().at(path, iface).await?;
+    bus.request_name(name).await?;
     used();
     loop {
         Timer::after(IDLE / 3).await;
         let up = STARTED.get_or_init(Instant::now).elapsed().as_secs();
         if up.saturating_sub(LAST_USE.load(Ordering::Relaxed)) >= IDLE.as_secs() {
             // Calls after this start it again.
-            bus.release_name(format!("org.sableos.{name}")).await?;
+            bus.release_name(name).await?;
             return Ok(());
         }
     }

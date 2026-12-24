@@ -106,6 +106,16 @@ pub struct PilotService {
     /// The connection this object is served on.
     pub session: zbus::Connection,
     pub models: Arc<crate::models::Models>,
+    pub cosgrove: Arc<crate::cosgrove::Link>,
+}
+
+/// `SetServer`'s argument.
+#[derive(serde::Deserialize)]
+struct SetServer {
+    #[serde(flatten)]
+    server: crate::cosgrove::Server,
+    /// None keeps the key there is.
+    key: Option<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -159,6 +169,46 @@ impl PilotService {
                 owners.insert(id.clone(), sender.clone());
             }
         }
+    }
+
+    async fn listen_with(
+        &self,
+        held: bool,
+        header: &zbus::message::Header<'_>,
+        emitter: &SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        self.admit(header).await?;
+        let (pipeline, adapters, offline) = (
+            Arc::clone(&self.pipeline),
+            Arc::clone(&self.adapters),
+            self.offline.clone(),
+        );
+        let r =
+            self.runtime
+                .spawn(async move {
+                    crate::daemon::listen_turn(&pipeline, &adapters, &offline, held).await
+                })
+                .await
+                .map_err(|e| fdo::Error::Failed(format!("turn aborted: {e}")))?;
+        self.own_cards(&r, header.sender().map(ToString::to_string));
+        let json = to_json(&r);
+        Self::turn_finished(emitter, &json).await.ok();
+        self.last_response_changed(emitter).await.ok();
+        Ok(json)
+    }
+
+    /// The server as the app shows it: never its key, only whether it has
+    /// one, and what is missing before it can be asked.
+    fn cosgrove_state(&self, server: &crate::cosgrove::Server) -> serde_json::Value {
+        let has_key = !self.cosgrove.key.read().is_empty();
+        let mut v = serde_json::to_value(server).unwrap_or_default();
+        v["has_key"] = has_key.into();
+        v["problem"] = server
+            .base(has_key)
+            .err()
+            .map_or_default(|p| p.to_string())
+            .into();
+        v
     }
 
     fn save(&self, f: impl FnOnce(&mut crate::settings::Settings)) -> fdo::Result<()> {
@@ -322,22 +372,55 @@ impl PilotService {
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<String> {
+        self.listen_with(false, &header, &emitter).await
+    }
+
+    /// The same for as long as a key is held, until `FinishListening`.
+    async fn listen_held(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        self.listen_with(true, &header, &emitter).await
+    }
+
+    /// The key was let go.
+    async fn finish_listening(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<()> {
         self.admit(&header).await?;
-        let (pipeline, adapters, offline) = (
-            Arc::clone(&self.pipeline),
-            Arc::clone(&self.adapters),
-            self.offline.clone(),
-        );
-        let r = self
-            .runtime
-            .spawn(async move { crate::daemon::listen_turn(&pipeline, &adapters, &offline).await })
+        self.adapters
+            .voice
+            .finish()
             .await
-            .map_err(|e| fdo::Error::Failed(format!("turn aborted: {e}")))?;
-        self.own_cards(&r, header.sender().map(ToString::to_string));
-        let json = to_json(&r);
-        Self::turn_finished(&emitter, &json).await.ok();
-        self.last_response_changed(&emitter).await.ok();
-        Ok(json)
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    /// The speech model: "ready", "absent", the percent of it there is
+    /// while it downloads, or empty when there is none to download.
+    async fn voice_model(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<String> {
+        self.admit(&header).await?;
+        Ok(self.adapters.voice.model().await)
+    }
+
+    /// Downloads it; answers when it is there.
+    async fn download_voice_model(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header).await?;
+        if self.offline.is_offline() {
+            return Err(fdo::Error::Failed("the phone is offline".into()));
+        }
+        self.adapters
+            .voice
+            .download()
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
     /// A camera turn: `jpeg` is the photo the person just took, already
@@ -664,6 +747,7 @@ impl PilotService {
             "onboarded": s.onboarded,
             "name": s.name,
             "guide": s.guide,
+            "cosgrove": self.cosgrove_state(&s.cosgrove),
             // Marathon's shell has the gesture built in.
             "gesture": self.on_marathon() || gesture_installed(),
             "offline": self.offline.is_offline(),
@@ -773,6 +857,60 @@ impl PilotService {
         self.admit(&header).await?;
         let name: String = name.trim().chars().take(40).collect();
         self.save(|s| s.name = name)
+    }
+
+    /// Sets the person's own server up: `{"provider", "address", "model",
+    /// "local_only", "name"}` and `"key"` when it is a new one. A key is
+    /// for one server: another provider or address drops it.
+    async fn set_server(
+        &self,
+        json: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header).await?;
+        let new: SetServer =
+            serde_json::from_str(&json).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        let server = new.server.cleaned();
+        let old = lock(&self.live).cosgrove.clone();
+        let moved = old.provider != server.provider || old.address != server.address;
+        if let Some(key) = new.key.or_else(|| moved.then(String::new)) {
+            self.cosgrove.key.write(key.trim()).map_err(|e| {
+                log::error!("saving the server's key: {e}");
+                fdo::Error::Failed("could not save the key".into())
+            })?;
+        }
+        self.pipeline
+            .set_cosgrove(self.cosgrove.to(&server).ok().map(Arc::new));
+        self.save(|s| s.cosgrove = server)
+    }
+
+    /// Tries the server: `{"ok", "models", "error"}`, the error a code.
+    async fn check_server(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<String> {
+        self.admit(&header).await?;
+        let server = lock(&self.live).cosgrove.clone();
+        let link = match self.cosgrove.to(&server) {
+            Ok(c) => c,
+            Err(p) => {
+                return Ok(
+                    serde_json::json!({"ok": false, "models": [], "error": p.to_string()})
+                        .to_string(),
+                )
+            }
+        };
+        let found = self
+            .runtime
+            .spawn(async move { link.check().await })
+            .await
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        if found["ok"] == true {
+            // There again: not left alone for having been away.
+            self.pipeline
+                .set_cosgrove(self.cosgrove.to(&server).ok().map(Arc::new));
+        }
+        Ok(found.to_string())
     }
 
     /// The person's locale as the app has it (`de_DE`, from Settings >

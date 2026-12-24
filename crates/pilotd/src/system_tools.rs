@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::adapters::clock::next_local;
 use crate::adapters::{range_window, Adapters, Toggle};
-use crate::intents::{DayRange, MediaAction};
+use crate::intents::{DayPart, DayRange, MediaAction};
 use crate::localtime::LocalNow;
 use crate::schema::Validator;
 use crate::tools::{Confirm, Registry, ToolError, ToolExecutor, ToolOutput, ToolSpec};
@@ -95,7 +95,8 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "List calendar events for today, tomorrow, a named day of the week (the next one), the next seven days, or the next event.",
                 &json!({"type": "object", "properties": {
                     "range": {"enum": ["today", "tomorrow", "week", "next",
-                        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]}},
+                        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]},
+                    "part": {"enum": ["morning", "afternoon", "evening"]}},
                     "required": ["range"], "additionalProperties": false}),
                 Confirm::Never,
                 true,
@@ -144,6 +145,7 @@ pub fn specs() -> Vec<(ToolSpec, bool)> {
                 "Send an SMS to a phone number or contact.",
                 &json!({"type": "object", "properties": {
                     "to": {"type": "string", "minLength": 1, "maxLength": 100},
+                    "name": {"type": "string", "maxLength": 100},
                     "text": {"type": "string", "minLength": 1, "maxLength": 1600}},
                     "required": ["to", "text"], "additionalProperties": false}),
                 Confirm::Always,
@@ -457,9 +459,23 @@ impl SystemTools {
             None => DayRange::Today,
         };
         let now = (self.now)();
-        let (from, to) = range_window(range, &now);
+        let (mut from, mut to) = range_window(range, &now);
+        let part = arg(args, "part")
+            .and_then(DayPart::named_in)
+            .filter(|_| !matches!(range, DayRange::Week | DayRange::Next));
+        if let Some((first, last)) = part.map(DayPart::hours) {
+            // `to` is the midnight the day ends at.
+            let hour = |h: u32| to - i64::from(24 - h) * 3600;
+            (from, to) = (from.max(hour(first)), hour(last));
+        }
         let limit = if range == DayRange::Next { 1 } else { 20 };
-        let events = self.adapters.calendar.events(from, to, limit)?;
+        let mut events = if from < to {
+            self.adapters.calendar.events(from, to, limit)?
+        } else {
+            Vec::new()
+        };
+        // What has a day but no time is about the whole day.
+        events.retain(|e| part.is_none() || !e.all_day);
         let day_name;
         let when = match range {
             DayRange::Today => "today",
@@ -473,25 +489,45 @@ impl SystemTools {
                 day_name.as_str()
             }
         };
+        let of_day;
+        let when = match (part, when) {
+            (None, when) => when,
+            (Some(part), "today") => {
+                of_day = format!("this {}", part.as_str());
+                &of_day
+            }
+            (Some(part), when) => {
+                of_day = format!("{when} {}", part.as_str());
+                &of_day
+            }
+        };
         let summary = if events.is_empty() {
             format!("Nothing on your calendar {when}.")
         } else {
             let items: Vec<String> = events
                 .iter()
                 .map(|e| {
-                    if e.all_day {
-                        format!("{} (all day)", e.title)
-                    } else {
-                        format!("{} {}", self.hm(e.start), e.title)
+                    let title = format!(
+                        "{}{}{}",
+                        if e.task { "\u{2610} " } else { "" },
+                        e.title,
+                        if e.work { " (Work)" } else { "" }
+                    );
+                    match (e.all_day, e.task) {
+                        (true, true) => title,
+                        (true, false) => format!("{title} (all day)"),
+                        (false, _) => format!("{} {title}", self.hm(e.start)),
                     }
                 })
                 .collect();
             let n = events.len();
+            let tasks = events.iter().any(|e| e.task);
             if range == DayRange::Next {
                 format!("Next: {}.", items.join(""))
             } else {
                 format!(
-                    "{n} event{} {when}: {}.",
+                    "{n} {}{} {when}: {}.",
+                    if tasks { "item" } else { "event" },
                     if n == 1 { "" } else { "s" },
                     items.join("; ")
                 )
@@ -652,7 +688,11 @@ impl ToolExecutor for SystemTools {
                     private: false,
                     untrusted: false,
                     answers: false,
-                    summary: format!("Message sent to {to}."),
+                    // Handed to the modem: Messages says when it has gone.
+                    summary: format!(
+                        "Sending it to {}. It is in Messages.",
+                        arg(args, "name").unwrap_or(to)
+                    ),
                     data: json!({}),
                 })
             }
@@ -774,7 +814,10 @@ impl ToolExecutor for SystemTools {
 pub fn card_detail(tool: &str, args: &Value) -> String {
     let s = |k: &str| arg(args, k).unwrap_or("?").to_owned();
     match tool {
-        "messages.send" => format!("To {}: \u{201c}{}\u{201d}", s("to"), s("text")),
+        "messages.send" => {
+            let to = arg(args, "name").map_or_else(|| s("to"), |n| format!("{n} ({})", s("to")));
+            format!("To {to}: \u{201c}{}\u{201d}", s("text"))
+        }
         "call.dial" => format!("Call {}", s("number")),
         "calendar.add" => format!("{} at {}", s("title"), s("start")),
         "device.toggle" => format!(

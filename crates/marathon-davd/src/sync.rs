@@ -2,15 +2,20 @@
 //! their collections) and sync-collection pulls (RFC 6578) into the address
 //! book and the event store.
 
+use std::collections::HashMap;
 use std::io::BufReader;
 
 use crate::accounts::Account;
 use crate::contacts::Contact;
 use crate::events::{Change, Event, Resource};
+use crate::google;
 use crate::webdav::{self, multistatus};
 
 /// Finds the account's principal, its homes and their collections.
 pub fn discover(agent: &ureq::Agent, account: &mut Account, secret: &str) -> Result<(), String> {
+    if account.auth_kind == google::KIND {
+        return google::calendars(agent, account, secret);
+    }
     let auth = webdav::authorization(&account.auth_kind, &account.username, secret);
     let propfind = |url: &str, depth: &str, xml: &str| {
         webdav::request(agent, &auth, "PROPFIND", url, Some(depth), Some(xml))
@@ -43,7 +48,8 @@ pub fn discover(agent: &ureq::Agent, account: &mut Account, secret: &str) -> Res
     };
     account.home_url_contacts = home(&homes.addressbook_home);
     account.home_url_calendar = home(&homes.calendar_home);
-    let collections = |home: &str, kind: &str| -> Result<Vec<String>, String> {
+    let mut names = HashMap::new();
+    let mut collections = |home: &str, kind: &str| -> Result<Vec<String>, String> {
         if home.is_empty() {
             return Ok(Vec::new());
         }
@@ -52,11 +58,18 @@ pub fn discover(agent: &ureq::Agent, account: &mut Account, secret: &str) -> Res
             .responses
             .iter()
             .filter(|r| r.resource_type.iter().any(|t| t == kind))
-            .map(|r| webdav::resolve(home, &r.href))
+            .map(|r| {
+                let url = webdav::resolve(home, &r.href);
+                if !r.name.is_empty() {
+                    names.insert(url.clone(), r.name.clone());
+                }
+                url
+            })
             .collect())
     };
     account.collections_contacts = collections(&account.home_url_contacts, "addressbook")?;
     account.collections_calendar = collections(&account.home_url_calendar, "calendar")?;
+    account.names = names;
     Ok(())
 }
 
@@ -84,6 +97,9 @@ pub fn pull(
     collection: &str,
     token: &str,
 ) -> Result<Pulled, String> {
+    if account.auth_kind == google::KIND {
+        return google::pull(agent, account, secret, collection);
+    }
     let auth = webdav::authorization(&account.auth_kind, &account.username, secret);
     let report = webdav::request(
         agent,

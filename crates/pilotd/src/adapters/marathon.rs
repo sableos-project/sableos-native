@@ -16,8 +16,8 @@ use serde_json::Value as Json;
 use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
 use super::{
-    AdapterError, Calendar, CalendarEvent, Clock, ClockItem, Contact, Contacts, DeviceToggles,
-    Telephony, Toggle,
+    agenda, AdapterError, Calendar, CalendarEvent, Clock, ClockItem, Contact, Contacts,
+    DeviceToggles, Telephony, TextMessage, Toggle,
 };
 use crate::localtime::{self, LocalNow};
 
@@ -37,7 +37,7 @@ pub fn present(session: &zbus::Connection) -> bool {
 fn bus_for(object: &str) -> &'static str {
     match object {
         "Sms" | "CallHistory" => "org.marathonos.Telephony",
-        "Contacts" => "org.marathonos.Dav",
+        "Contacts" | "CalendarEvents" => "org.marathonos.Dav",
         _ => SHELL,
     }
 }
@@ -136,7 +136,7 @@ fn desktop_name(text: &str) -> Option<String> {
     None
 }
 
-async fn call<B, R>(
+pub(super) async fn call<B, R>(
     session: &zbus::Connection,
     object: &str,
     method: &str,
@@ -191,11 +191,11 @@ pub fn json(v: &Value<'_>) -> Json {
     }
 }
 
-fn str_field<'a>(o: &'a Json, k: &str) -> &'a str {
+pub(super) fn str_field<'a>(o: &'a Json, k: &str) -> &'a str {
     o.get(k).and_then(Json::as_str).unwrap_or("")
 }
 
-fn hhmm(s: &str) -> Option<(u32, u32)> {
+pub(super) fn hhmm(s: &str) -> Option<(u32, u32)> {
     let (h, m) = s.split_once(':')?;
     let (h, m) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
     (h < 24 && m < 60).then_some((h, m))
@@ -450,6 +450,7 @@ pub fn calendar_events(
                     end,
                     all_day,
                     location: Some(str_field(e, "location").to_owned()).filter(|l| !l.is_empty()),
+                    ..CalendarEvent::default()
                 });
             }
         }
@@ -460,7 +461,7 @@ pub fn calendar_events(
 }
 
 /// Local midnight starting `y-m-d`, by `reference`'s zone.
-fn day_start(y: i32, m: u32, d: u32, reference: &LocalNow) -> i64 {
+pub(super) fn day_start(y: i32, m: u32, d: u32, reference: &LocalNow) -> i64 {
     // Days since 0000-03-01 (Howard Hinnant's days_from_civil).
     let civil = |y: i32, m: u32, d: u32| -> i64 {
         let (y, m) = if m <= 2 {
@@ -490,7 +491,11 @@ impl Calendar for ShellCalendar {
             Json::String(s) if !s.is_empty() => serde_json::from_str(&s).unwrap_or_default(),
             _ => Vec::new(),
         };
-        Ok(calendar_events(&list, from, to, limit, localtime::at))
+        let mut all = calendar_events(&list, from, to, usize::MAX, localtime::at);
+        all.extend(zbus::block_on(agenda::more(&self.session, from, to)));
+        all.sort_by_key(|e| e.start);
+        all.truncate(limit);
+        Ok(all)
     }
 }
 
@@ -586,6 +591,31 @@ impl Telephony for ShellTelephony {
         let n = super::telephony::dialable(to)
             .ok_or_else(|| AdapterError::Failed(format!("{to:?} is not a phone number")))?;
         call::<_, ()>(&self.session, "Sms", "SendMessage", &(n.as_str(), text)).await
+    }
+
+    async fn texts(&self, number: &str) -> Result<Vec<TextMessage>, AdapterError> {
+        let n = super::telephony::dialable(number)
+            .ok_or_else(|| AdapterError::Failed(format!("{number:?} is not a phone number")))?;
+        let id: String = call(
+            &self.session,
+            "Sms",
+            "GenerateConversationId",
+            &(n.as_str(),),
+        )
+        .await?;
+        let rows: Vec<OwnedValue> =
+            call(&self.session, "Sms", "GetMessages", &(id.as_str(),)).await?;
+        Ok(rows
+            .iter()
+            .map(|v| {
+                let m = json(v);
+                TextMessage {
+                    from_me: m["isOutgoing"].as_bool().unwrap_or(false),
+                    text: str_field(&m, "text").to_owned(),
+                    at: m["timestamp"].as_i64().unwrap_or(0) / 1000,
+                }
+            })
+            .collect())
     }
 }
 

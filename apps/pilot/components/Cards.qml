@@ -93,6 +93,7 @@ DelegateChooser {
             required property string payload
             readonly property var c: JSON.parse(payload)
             range: c.range
+            part: c.part || ""
             events: c.events
         }
     }
@@ -140,7 +141,7 @@ DelegateChooser {
             }
             onOpenSettings: cards.openSettings()
             onRetry: Conversation.retry(index)
-            onDownload: Pilot.downloadModels(false)
+            onDownload: code === "voice-model" ? Conversation.fetchVoice() : Pilot.downloadModels(false)
         }
     }
 }

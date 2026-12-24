@@ -6,6 +6,7 @@
 //! pipeline and the system tools use, with one Sailfish implementation and
 //! fakes in tests.
 
+pub mod agenda;
 pub mod calendar;
 pub mod clock;
 pub mod connman;
@@ -88,7 +89,7 @@ pub trait Media: Send + Sync {
     async fn control(&self, action: MediaAction) -> Result<String, AdapterError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 pub struct CalendarEvent {
     pub title: String,
     /// Unix seconds.
@@ -96,6 +97,12 @@ pub struct CalendarEvent {
     pub end: i64,
     pub all_day: bool,
     pub location: Option<String>,
+    /// From a calendar marked Work.
+    #[serde(default)]
+    pub work: bool,
+    /// A task that is due, not an event.
+    #[serde(default)]
+    pub task: bool,
 }
 
 /// The calendar (mkcal).
@@ -140,11 +147,24 @@ pub trait Contacts: Send + Sync {
     fn lookup(&self, query: &str, limit: usize) -> Result<Vec<Contact>, AdapterError>;
 }
 
+/// A text message on the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextMessage {
+    pub from_me: bool,
+    pub text: String,
+    /// Unix seconds.
+    pub at: i64,
+}
+
 /// Calls and SMS.
 #[async_trait]
 pub trait Telephony: Send + Sync {
     async fn dial(&self, number: &str) -> Result<(), AdapterError>;
     async fn send_sms(&self, to: &str, text: &str) -> Result<(), AdapterError>;
+    /// The texts to and from `number`.
+    async fn texts(&self, _number: &str) -> Result<Vec<TextMessage>, AdapterError> {
+        Err(AdapterError::Unavailable("text messages".into()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -191,6 +211,31 @@ pub trait VoiceControl: Send + Sync {
     ) -> Result<String, AdapterError> {
         report("listening", 0.0);
         self.listen().await
+    }
+    /// The same while a key is held: [`finish`](Self::finish) ends it, not
+    /// a pause.
+    async fn listen_held(
+        &self,
+        report: &(dyn Fn(&str, f64) + Send + Sync),
+    ) -> Result<String, AdapterError> {
+        self.listen_reporting(report).await
+    }
+    /// People who may be named in what is said next.
+    async fn expect(&self, _names: &[String]) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    /// The key was let go: what was said is read now.
+    async fn finish(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    /// Fetches the speech model, for as long as that takes.
+    async fn download(&self) -> Result<(), AdapterError> {
+        Ok(())
+    }
+    /// "ready", "absent", or the percent of the model there is; empty when
+    /// it does not say.
+    async fn model(&self) -> String {
+        String::new()
     }
     async fn stop(&self) -> Result<(), AdapterError>;
     /// Speech recognition is installed: asking would not fail at once.

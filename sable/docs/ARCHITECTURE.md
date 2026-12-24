@@ -86,6 +86,7 @@ timer, and gone when idle. Nothing of it stays in memory.
 | `org.sableos.Tasks1` | Tasks and reminders |
 | `org.sableos.Tools1` | True north, units, weather alerts |
 | `org.sableos.Work1` | Spaces: a second set of some apps in an encrypted folder |
+| `org.shipwright.Pilot.Voice` | Hold Space to talk: records, and turns speech into text with whisper.cpp |
 
 `sable/crates/sable-settings` holds the schemas of the phone settings
 (`flow.toml`, `keys.toml`).

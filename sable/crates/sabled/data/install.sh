@@ -41,6 +41,24 @@ service Sound "sound outputs and equalizer"
 service Podcasts "podcasts"
 service Apps "what Android apps can do"
 
+# What Cosgrove hears, by the names pilotd knows it by.
+cat >"$names/org.shipwright.Pilot.Voice.service" <<-EOF
+	[D-BUS Service]
+	Name=org.shipwright.Pilot.Voice
+	Exec=/usr/bin/sabled listen
+	SystemdService=shoal-pilot-voice.service
+EOF
+cat >"$units/shoal-pilot-voice.service" <<-EOF
+	[Unit]
+	Description=SableOS speech recognition
+	PartOf=graphical-session.target
+
+	[Service]
+	Type=dbus
+	BusName=org.shipwright.Pilot.Voice
+	ExecStart=/usr/bin/sabled listen
+EOF
+
 cat >"$units/sable-arm.service" <<-EOF
 	[Unit]
 	Description=SableOS reminders and weather timers

@@ -7,6 +7,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tree=$1 system=$2
+whisper=usr/lib/sable-whisper
 grep -v '^#\|^$' "$here/extras.txt" | while read -r package; do
 	apk --root "$tree" info -L "$package" | sed -n 's|^\([^ ]*/.*\)|\1|p' | while read -r file; do
 		case $file in
@@ -26,6 +27,17 @@ grep -v '^#\|^$' "$here/extras.txt" | while read -r package; do
 		usr/libexec/git-core/mergetools/* | *.sample | */git-gui--askyesno) continue ;;
 		usr/libexec/git-core/git-remote-http*) ;;
 		usr/libexec/git-core/*) [ ! -L "$tree/$file" ] || continue ;;
+		esac
+		case $package in
+		whisper.cpp* | libggml*)
+			case $file in
+			*/whisper-cli | */libwhisper.so* | */libggml.so* | */libggml-base.so* | */libggml-cpu*) ;;
+			*) continue ;;
+			esac
+			mkdir -p "$system/$whisper"
+			cp -P "$tree/$file" "$system/$whisper/"
+			continue
+			;;
 		esac
 		mkdir -p "$system/${file%/*}"
 		cp -P "$tree/$file" "$system/$file"

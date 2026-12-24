@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What Pilot may use, what it remembers, the egress log, data export and
-// wipe (spec section 8.2, "Settings"). Pilot answers on the phone, so
-// answering questions is not a choice here.
+// wipe (spec section 8.2, "Settings"). Pilot answers on the phone; a
+// server for open questions is on a page of its own.
 
 pragma ComponentBehavior: Bound
 
@@ -31,6 +31,16 @@ Page {
     property string startAt: ""
     // Bytes of the speech models pilot-voice downloaded (-1: unknown).
     property real voiceModelsBytes: -1
+
+    // "ready", "absent", or the percent there is of it.
+    property string voiceModel: ""
+
+    function readVoiceModel() {
+        if (!Conversation.voiceAvailable)
+            return;
+        voiceModel = Pilot.voiceModel();
+        voiceModelsBytes = Pilot.voiceModelsBytes();
+    }
 
     function megabytes(b) {
         return Math.max(1, Math.round(b / 1000000));
@@ -91,12 +101,13 @@ Page {
     Component.onCompleted: {
         reload();
         memories = JSON.parse(Pilot.memories());
-        if (Conversation.voiceAvailable)
-            voiceModelsBytes = Pilot.voiceModelsBytes();
+        readVoiceModel();
         ready = true;
     }
 
     onStatusChanged: {
+        if (status === PageStatus.Active && ready)
+            reload();
         if (status !== PageStatus.Active || startAt !== "memories")
             return;
         flick.contentY = Math.max(0, Math.min(memoriesHeader.y, flick.contentHeight - flick.height));
@@ -150,6 +161,37 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("OnboardingDialog.qml"), {
                     again: true
                 })
+            }
+
+            SectionHeader {
+                text: qsTr("Bigger questions")
+            }
+            BackgroundItem {
+                id: serverLink
+                objectName: "serverLink"
+                width: parent.width
+                height: Math.max(Theme.itemSizeMedium, serverText.height + 2 * Theme.paddingSmall)
+                onClicked: pageStack.push(Qt.resolvedUrl("ServerPage.qml"))
+                Column {
+                    id: serverText
+                    readonly property var server: page.settings.cosgrove || ({})
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * x
+                    anchors.verticalCenter: parent.verticalCenter
+                    Label {
+                        width: parent.width
+                        truncationMode: TruncationMode.Fade
+                        color: serverLink.highlighted ? Theme.highlightColor : Theme.primaryColor
+                        text: qsTr("Your own server")
+                    }
+                    Label {
+                        width: parent.width
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: serverLink.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                        text: serverText.server.model && !serverText.server.problem ? serverText.server.model : qsTr("Not set up. This phone answers everything.")
+                    }
+                }
             }
 
             SectionHeader {
@@ -282,6 +324,39 @@ Page {
                     })
                 }
             }
+            // The one there is to download, and how far that is.
+            Column {
+                width: parent.width
+                spacing: Theme.paddingMedium
+                visible: Conversation.voiceAvailable && page.voiceModel.length > 0 && page.voiceModel !== "ready"
+                topPadding: Theme.paddingLarge
+                Label {
+                    objectName: "voiceModelLabel"
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    color: Theme.secondaryColor
+                    text: page.voiceModel === "absent" ? qsTr("To speak to Pilot, it needs a one-time download of about 60 MB. Your speech is turned into text on this phone.") : qsTr("Downloading speech recognition: %1%").arg(page.voiceModel)
+                }
+                Button {
+                    objectName: "voiceModelButton"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    preferredWidth: Theme.buttonWidthMedium
+                    enabled: page.voiceModel === "absent"
+                    text: qsTr("Download speech recognition")
+                    onClicked: {
+                        Conversation.fetchVoice();
+                        page.voiceModel = "0";
+                    }
+                }
+                Timer {
+                    interval: 1000
+                    repeat: true
+                    running: page.status === PageStatus.Active && page.voiceModel !== "absent" && page.voiceModel !== "ready"
+                    onTriggered: page.readVoiceModel()
+                }
+            }
             // The speech models are downloaded, not installed: removing
             // the app leaves them, so they are removed here.
             Column {
@@ -306,7 +381,7 @@ Page {
                     onClicked: remorse.execute(qsTr("Removing voice models"), function () {
                         var err = Pilot.removeVoiceModels();
                         page.dataMessage = err;
-                        page.voiceModelsBytes = Pilot.voiceModelsBytes();
+                        page.readVoiceModel();
                         if (!err.length)
                             Notices.show(qsTr("Voice models removed"), Notice.Short);
                     })

@@ -8,6 +8,10 @@ QtObject {
     property string lastError: ""
     property real lastSyncMs: 0
     property var calls: []
+    property bool googleReady: false
+
+    signal signInPage(string url)
+    signal signInFailed(string reason)
 
     signal accountDiscovered(string accountId)
     signal accountDiscoveryFailed(string accountId, string reason)
@@ -18,6 +22,22 @@ QtObject {
         lastError = "";
         lastSyncMs = 0;
         calls = [];
+        googleReady = false;
+    }
+    function googleSignIn() {
+        calls = calls.concat([["google"]]);
+    }
+    function cancelSignIn() {
+        calls = calls.concat([["cancel"]]);
+        signInFailed("cancelled");
+    }
+    function setSpace(account, calendar, space) {
+        calls = calls.concat([["space", account, calendar, space]]);
+        accounts = accounts.map(a => a.id === account ? Object.assign({}, a, {
+                calendars: a.calendars.map(c => c.id === calendar ? Object.assign({}, c, {
+                        space: space
+                    }) : c)
+            }) : a);
     }
     function addAccount(name, url, user, secret, auth) {
         const id = "acc" + (accounts.length + 1);

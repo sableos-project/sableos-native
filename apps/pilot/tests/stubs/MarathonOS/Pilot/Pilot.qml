@@ -31,6 +31,13 @@ QtObject {
     signal timerExtended(int oldCookie, string json)
     signal clockCancelled(int cookie)
     signal turnProgress(string json)
+    signal serverChecked(string json)
+    property int serverChecks: 0
+    property int heldListens: 0
+    property int finishes: 0
+    property string voiceModelValue: "ready"
+    property int voiceDownloads: 0
+    signal voiceModelFetched(string error)
 
     function reset() {
         busy = false;
@@ -41,6 +48,11 @@ QtObject {
         listens = 0;
         refreshes = 0;
         warms = 0;
+        serverChecks = 0;
+        heldListens = 0;
+        finishes = 0;
+        voiceModelValue = "ready";
+        voiceDownloads = 0;
         settingsValue = {
             consent: {},
             onboarded: true,
@@ -84,6 +96,18 @@ QtObject {
     function setName(name) {
         return "";
     }
+    function setServer(json) {
+        const s = JSON.parse(json);
+        s.has_key = s.key ? true : false;
+        delete s.key;
+        settingsValue = Object.assign({}, settingsValue, {
+            cosgrove: s
+        });
+        return "";
+    }
+    function checkServer() {
+        serverChecks++;
+    }
     function egressLog(limit) {
         return "[]";
     }
@@ -110,6 +134,20 @@ QtObject {
     }
     function listen() {
         listens++;
+    }
+    function listenHeld() {
+        heldListens++;
+        busy = true;
+    }
+    function finishListening() {
+        finishes++;
+    }
+    function voiceModel() {
+        return voiceModelValue;
+    }
+    function downloadVoiceModel() {
+        voiceDownloads++;
+        voiceModelValue = "0";
     }
     function look(question, path) {
     }

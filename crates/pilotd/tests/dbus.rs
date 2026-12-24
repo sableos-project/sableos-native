@@ -63,6 +63,10 @@ async fn service_round_trip_and_privacy_switch() {
                 Reply::ok(jev_reply(&[("open_ended", 0.9)], 0.9, 0.0))
             }
         }
+        "/home/v1/models" => {
+            Reply::ok(serde_json::json!({"data": [{"id": "tall"}, {"id": "small"}]}))
+        }
+        "/home/v1/chat/completions" => Reply::ok(chat_text("ready")),
         _ => Reply::us(chat_text("Helsinki.")),
     })
     .await;
@@ -128,6 +132,34 @@ async fn service_round_trip_and_privacy_switch() {
         serde_json::from_str(&p.call::<_, _, String>("Settings", &()).await.unwrap()).unwrap();
     assert_eq!(s["consent"]["text_qa"], true);
     assert_eq!(s["consent"]["vision"], false);
+
+    // Cosgrove's own server: none, then one that is set up and tried; its
+    // key is never read back, and goes with the server it was for.
+    let of = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+    assert_eq!(s["cosgrove"]["problem"], "no_provider");
+    let check: String = p.call("CheckServer", &()).await.unwrap();
+    assert_eq!(of(&check)["error"], "no_provider");
+    let mut server = serde_json::json!({
+        "provider": "custom", "address": format!("{}/home/v1", srv.base),
+        "model": "", "local_only": true, "name": "Jeeves", "key": "secret"});
+    let () = p.call("SetServer", &(server.to_string(),)).await.unwrap();
+    let check: String = p.call("CheckServer", &()).await.unwrap();
+    assert_eq!(of(&check)["models"], serde_json::json!(["small", "tall"]));
+    assert_eq!(of(&check)["error"], "no_model");
+    server["model"] = "tall".into();
+    server.as_object_mut().unwrap().remove("key");
+    let () = p.call("SetServer", &(server.to_string(),)).await.unwrap();
+    let check: String = p.call("CheckServer", &()).await.unwrap();
+    assert_eq!(of(&check)["ok"], true);
+    let now: String = p.call("Settings", &()).await.unwrap();
+    assert!(!now.contains("secret"));
+    assert_eq!(of(&now)["cosgrove"]["has_key"], true);
+    assert_eq!(of(&now)["cosgrove"]["name"], "Jeeves");
+    server["address"] = "https://example.com".into();
+    let () = p.call("SetServer", &(server.to_string(),)).await.unwrap();
+    let now: String = p.call("Settings", &()).await.unwrap();
+    assert_eq!(of(&now)["cosgrove"]["has_key"], false);
+    assert_eq!(of(&now)["cosgrove"]["problem"], "local_only");
     assert_eq!(s["backends"], serde_json::json!(["lighthouse", "standard"]));
     p.call::<_, _, ()>("SetConsent", &("vision", true))
         .await
@@ -161,7 +193,10 @@ async fn service_round_trip_and_privacy_switch() {
         .iter()
         .map(|e| e["provider"].as_str().unwrap())
         .collect();
-    assert_eq!(providers, ["groq", "jev", "jev"]);
+    assert_eq!(
+        providers,
+        ["127.0.0.1", "127.0.0.1", "127.0.0.1", "groq", "jev", "jev"]
+    );
     let ex: Value =
         serde_json::from_str(&p.call::<_, _, String>("Export", &()).await.unwrap()).unwrap();
     assert_eq!(ex["format"], "shoal-pilot-export/1");

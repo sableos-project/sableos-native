@@ -988,11 +988,10 @@ async fn the_phones_clock_option_is_answered_from_the_clock() {
 
 /// Wiring only: a request on the phone router's "message" intent goes to
 /// the phone's model on the short prompt with the contact lookup and the
-/// draft, not to an English parser.
+/// draft. (In English, "text Anna ..." is taken by texts.rs before that.)
 #[tokio::test]
 async fn a_text_in_any_language_takes_the_short_prompt() {
-    const TEXTS: [&str; 3] = [
-        "Text Anna I quit",
+    const TEXTS: [&str; 2] = [
         "Schreib Anna, dass ich kündige",
         "Cuir téacs chuig Anna go bhfuil mé déanach",
     ];
@@ -1200,7 +1199,7 @@ async fn listening_without_pilot_voice_fails_at_once() {
         now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
     })
     .unwrap();
-    let r = pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline).await;
+    let r = pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline, false).await;
     assert_eq!(r.error, Some(pilotd::pipeline::ErrorCode::VoiceUnavailable));
     assert!(log.all().is_empty(), "{:?}", log.all());
 }
@@ -1230,7 +1229,7 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
         now: || pilotd::localtime::LocalNow::fixed_utc(1_790_966_550),
     })
     .unwrap();
-    let listen = || pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline);
+    let listen = || pilotd::daemon::listen_turn(&d.pipeline, &d.adapters, &d.offline, false);
 
     // Voice cloud consent is off by default: a timer still works locally.
     let r = listen().await;
@@ -1258,9 +1257,10 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
     let chat = srv.seen("/v1/llm/chat/completions");
     let system = chat.last().unwrap().body["messages"][0]["content"].to_string();
     assert!(system.contains("speech recognition heard"), "{system}");
-    // The first press with no speech model: it is being fetched.
+    // The first press with no speech model: the person is asked for it.
     let r = listen().await;
     assert_eq!(r.route, "voice-model");
+    assert_eq!(r.error, Some(pilotd::pipeline::ErrorCode::VoiceModel));
     assert!(text_of(&r.cards[0]).contains("one-time download"));
 
     // The privacy switch closes the microphone: pilot-voice is not asked.
@@ -1284,7 +1284,7 @@ async fn spoken_turns_use_voice_consent_and_are_spoken_back() {
             "say Spoken questions stay on this phone. To ask anything else by voice, turn on spoken questions in Settings.",
             "say Helsinki.",
             "say I didn't hear anything.",
-            "say Getting speech recognition ready: a one-time download of about 78 MB. Try the microphone again in a minute."
+            "say It is a one-time download of about 60 MB. After that your speech is turned into text on this phone, and no recording leaves it."
         ]
     );
     assert!(log.all().contains(&"speech stopped".to_owned()));
@@ -1731,4 +1731,133 @@ async fn a_question_the_phone_model_cannot_read_is_said_so() {
         r.cards
     );
     assert!(srv.seen("/v1/llm/chat/completions").is_empty());
+}
+
+/// The phone's model and router, with Cosgrove's server at `address`.
+fn with_cosgrove(srv: &FakeHttp, address: &str) -> pilotd::daemon::Daemon {
+    let d = phone_model_daemon(&srv.base, &Arc::new(Log::default()));
+    let server = pilotd::cosgrove::Server {
+        provider: pilotd::cosgrove::Provider::Custom,
+        address: address.to_owned(),
+        model: "big".into(),
+        ..Default::default()
+    };
+    d.pipeline
+        .set_cosgrove(Some(Arc::new(d.cosgrove.to(&server).unwrap())));
+    d
+}
+
+#[tokio::test]
+async fn open_questions_go_to_cosgroves_server_and_nothing_private_with_them() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => {
+            let said = req.body["state"]["utterance"].as_str().unwrap_or("");
+            if said.contains("calendar") {
+                Reply::ok(jev_reply(&[("calendar_query", 0.97)], 0.0, 0.0))
+            } else {
+                Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0))
+            }
+        }
+        "/home/v1/chat/completions" => Reply::ok(chat_text(
+            "<think>A heat pump, then.</think>It moves heat **indoors**.",
+        )),
+        _ => Reply {
+            status: 500,
+            headers: vec![],
+            body: json!({}),
+            delay: Duration::ZERO,
+        },
+    })
+    .await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    // The person's day is the phone's business.
+    let r = d.pipeline.ask("what is on my calendar today?", false).await;
+    assert_eq!(r.via, "phone");
+    let r = d.pipeline.ask("how does a heat pump work?", false).await;
+    assert_eq!((r.route.as_str(), r.via.as_str()), ("cosgrove", "server"));
+    assert_eq!(text_of(&r.cards[0]), "It moves heat indoors.");
+    d.pipeline.ask("and why is that cheap?", false).await;
+    let seen = srv.seen("/home/v1/chat/completions");
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].body["model"], "big");
+    assert_eq!(seen[0].body["messages"].as_array().unwrap().len(), 2);
+    // The turn before goes along, the calendar's does not.
+    let said: Vec<&str> = seen[1].body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .skip(1)
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "how does a heat pump work?",
+            "It moves heat indoors.",
+            "and why is that cheap?"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_phone_answers_when_cosgroves_server_does_not_and_says_so() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+        "/v1/llm/chat/completions" => Reply::stamped(chat_text("It moves heat indoors."), "device"),
+        _ => Reply::ok(json!({})),
+    })
+    .await;
+    // Nothing listens there.
+    let d = with_cosgrove(&srv, "127.0.0.1:9/v1");
+    for _ in 0..2 {
+        let r = d.pipeline.ask("how does a heat pump work?", false).await;
+        assert_eq!(r.via, "phone_instead");
+        assert_eq!(text_of(&r.cards[0]), "It moves heat indoors.");
+    }
+}
+
+#[tokio::test]
+async fn something_to_do_comes_back_to_the_phone() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+        "/home/v1/chat/completions" => Reply::ok(chat_text("ACTION")),
+        "/v1/llm/chat/completions" => Reply::stamped(chat_text("From the phone."), "device"),
+        _ => Reply::ok(json!({})),
+    })
+    .await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    let r = d.pipeline.ask("do the usual thing", false).await;
+    assert_eq!(r.via, "phone");
+    assert_eq!(text_of(&r.cards[0]), "From the phone.");
+}
+
+#[tokio::test]
+async fn texts_by_name_need_a_yes_and_no_model() {
+    let srv = FakeHttp::start(|_: &common::Seen, _| Reply::ok(json!({}))).await;
+    let log = Arc::new(Log::default());
+    let d = phone_model_daemon(&srv.base, &log);
+    let r = d.pipeline.ask("text Anna: running late", false).await;
+    let Card::Confirm { id, detail, .. } = &r.cards[0] else {
+        panic!("{:?}", r.cards);
+    };
+    assert_eq!(
+        detail,
+        "To Anna Virtanen (+358401234567): \u{201c}Running late\u{201d}"
+    );
+    assert_eq!(log.all().len(), 0);
+    let done = d.pipeline.confirm(id, true).await;
+    assert_eq!(
+        text_of(&done.cards[0]),
+        "Sending it to Anna Virtanen. It is in Messages."
+    );
+    assert_eq!(log.all(), ["sms +358401234567 Running late"]);
+    let r = d
+        .pipeline
+        .ask("what did Anna say about Friday?", false)
+        .await;
+    assert!(text_of(&r.cards[0]).ends_with("\u{201c}Friday works, see you at the cafe\u{201d}"));
+    let r = d.pipeline.ask("when did I last text Anna?", false).await;
+    assert!(text_of(&r.cards[0]).starts_with("You last texted Anna Virtanen yesterday"));
+    assert_eq!(srv.seen("/v1/jev").len(), 0);
+    assert_eq!(srv.seen("/v1/llm/chat/completions").len(), 0);
 }

@@ -179,6 +179,17 @@ impl Client {
         self.call("SetName", &(name,))
     }
 
+    /// Sets the person's own server up (`SetServer` JSON).
+    pub fn set_server(&self, json: &str) -> Result<(), String> {
+        self.call("SetServer", &(json,))
+    }
+
+    /// Tries it: `{"ok", "models", "error"}`. On the turns' connection: a
+    /// large model takes a while to load.
+    pub fn check_server(&self) -> Result<String, Failure> {
+        self.turn("CheckServer", &())
+    }
+
     /// Tells pilotd the person's locale (`de_DE`).
     pub fn set_locale(&self, name: &str) -> Result<(), String> {
         self.call("SetLocale", &(name,))
@@ -221,6 +232,29 @@ impl Client {
     /// A push-to-talk turn through pilot-voice; the `TurnResult` JSON.
     pub fn listen(&self) -> Result<String, Failure> {
         self.turn("Listen", &())
+    }
+
+    /// The same for as long as a key is held, until `finish_listening`.
+    pub fn listen_held(&self) -> Result<String, Failure> {
+        self.turn("ListenHeld", &())
+    }
+
+    pub fn finish_listening(&self) -> Result<(), String> {
+        self.call("FinishListening", &())
+    }
+
+    /// The speech model: "ready", "absent" or a percent.
+    pub fn voice_model(&self) -> Result<String, String> {
+        self.call("VoiceModel", &())
+    }
+
+    /// Downloads it, on the connection that waits long.
+    pub fn download_voice_model(&self) -> Result<(), String> {
+        zbus::block_on(async {
+            let proxy = Proxy::new(&self.turns, BUS_NAME, PATH, INTERFACE).await?;
+            proxy.call("DownloadVoiceModel", &()).await
+        })
+        .map_err(|e| err(&e))
     }
 
     /// Whether pilot-voice is installed; false from a pilotd that does not

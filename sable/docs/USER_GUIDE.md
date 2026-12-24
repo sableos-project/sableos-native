@@ -181,6 +181,14 @@ the next and the one before, and **I** shows the pictures.
 **M** month, **W** week, **D** day, **A** agenda, **T** today, **G** go to a date,
 **N** new event, **S** search.
 
+Google and Apple calendars are added in Settings > Accounts, by pulling down.
+Google signs in on its own page in the browser, once for each account; Apple wants
+an app password. Open a Google account there to mark each of its calendars
+Personal, Work or not shown. Events from them can be read here, not changed.
+
+If a work account says that its company does not let the phone in, share the work
+calendar with your own Google account from a computer, and mark it Work here.
+
 ### Browser
 
 <p>
@@ -334,6 +342,33 @@ cannot be recovered.
 Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
 and answers short questions, with a model that runs on the phone. It is about
 700 MB, and he downloads it when you ask him to.
+
+**Your day.** Ask "What's on my schedule today?" or "Am I free tomorrow
+afternoon?". He answers from every calendar on the phone, marks the work ones
+"(Work)", and adds the tasks that are due. Work is left out while the Work space
+is paused.
+
+**Texts.** Say "Text Anna: running late". He shows the text and who it goes to,
+and sends it only after your yes. "Last message from Anna" and "What did Anna
+say about Friday?" look through Messages. He does not read or send WhatsApp, Signal or
+Telegram messages.
+
+**Hold Space to talk.** Hold it, speak, let go. The microphone is open only while
+it is held, and the speech becomes text on the phone. The first time, he asks to
+download the speech model, about 60 MB. With text in the box, Space is a space.
+
+**Bigger questions.** In his settings, under *Your own server*, choose who answers
+open questions: Ollama or LM Studio on your own computer, or a company's service
+with your own key. *Try it* tells you what is wrong if it does not work. Every
+answer says who gave it, and when the server can't be reached the phone answers
+and says so.
+
+- *Local only* is on at first: nothing is asked of a server outside your network.
+- Calendars, messages and contacts are never sent to a server, your own included.
+- Ollama listens only to its own computer until it is told otherwise. Start it
+  with `OLLAMA_HOST=0.0.0.0`.
+
+The same page changes what he is called.
 
 ### Store and Terminal
 

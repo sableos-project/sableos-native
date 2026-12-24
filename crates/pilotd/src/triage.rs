@@ -561,6 +561,7 @@ mod tests {
             end: s + 60,
             all_day: false,
             location: None,
+            ..CalendarEvent::default()
         };
         let mut w = CalendarWatch::default();
         let when = |s: i64| format!("@{s}");
@@ -589,6 +590,7 @@ mod tests {
             end: s + 60,
             all_day: false,
             location: None,
+            ..CalendarEvent::default()
         };
         let when = |s: i64| format!("@{s}");
         let mut w = CalendarWatch::default();

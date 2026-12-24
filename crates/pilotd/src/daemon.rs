@@ -135,6 +135,7 @@ pub struct Daemon {
     /// Who may call the D-Bus interface: on Marathon, Pilot and the shell.
     pub callers: Arc<crate::callers::Callers>,
     pub models: Arc<crate::models::Models>,
+    pub cosgrove: Arc<crate::cosgrove::Link>,
 }
 
 /// The health URLs of the servers on this machine to warm: the router's
@@ -454,6 +455,10 @@ fn choose_credential(
     Ok(Credential::Direct(Arc::new(d)))
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the daemon put together, part by part"
+)]
 pub fn build(opts: Options) -> Result<Daemon, StartError> {
     let Options {
         mut config,
@@ -483,6 +488,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         offline.clone(),
         Duration::from_secs(config.timeout_secs),
     );
+    let cosgrove = crate::cosgrove::Link::new(data_dir.as_deref(), remote.clone())?;
     // The shell may not own its name yet (it restarts): the file that
     // declares pilotd to it says the same thing without a race.
     let marathon = session.as_ref().is_some_and(|c| {
@@ -526,7 +532,10 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         offline: offline.clone(),
         max_rounds: cfg.max_tool_rounds.max(1),
         now,
+        adapters: Arc::clone(&adapters),
     }));
+    let server = cosgrove.to(&settings_file.current.cosgrove).ok();
+    pipeline.set_cosgrove(server.map(Arc::new));
     let (triage, events) = proactive(&pipeline, &store, &live, &offline, &adapters, &cfg, now);
     Ok(Daemon {
         events,
@@ -554,6 +563,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
             crate::callers::Policy::Any
         })),
         models,
+        cosgrove: Arc::new(cosgrove),
     })
 }
 
@@ -585,6 +595,7 @@ impl Daemon {
             callers: Arc::clone(&self.callers),
             session: conn.clone(),
             models: Arc::clone(&self.models),
+            cosgrove: Arc::clone(&self.cosgrove),
         }
     }
 
@@ -670,7 +681,7 @@ impl Daemon {
             return;
         };
         while wakes.next().await.is_some() {
-            let r = listen_turn(&self.pipeline, &self.adapters, &self.offline).await;
+            let r = listen_turn(&self.pipeline, &self.adapters, &self.offline, false).await;
             if let Ok(iface) = conn
                 .object_server()
                 .interface::<_, PilotService>(PATH)
@@ -785,12 +796,26 @@ pub async fn serve_on(d: &Daemon, conn: &zbus::Connection) -> zbus::Result<()> {
 const VOICE_UNAVAILABLE: &str =
     "Speaking to Pilot isn't available on this phone yet. Type your question instead.";
 
-/// A push-to-talk turn: `pilot-voice` hears it, the pipeline handles the
+/// What people are called to their face, each once, as many as speech
+/// recognition takes.
+fn first_names(names: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    names
+        .iter()
+        .filter_map(|n| n.split_whitespace().next())
+        .filter(|n| n.chars().all(char::is_alphabetic) && seen.insert(n.to_lowercase()))
+        .take(60)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A push-to-talk turn (`held`: until the key is let go, not until a pause): `pilot-voice` hears it, the pipeline handles the
 /// transcript as a spoken turn, and `pilot-tts` speaks the headline.
 pub async fn listen_turn(
     pipeline: &Pipeline,
     adapters: &Adapters,
     offline: &Offline,
+    held: bool,
 ) -> TurnResult {
     use crate::pipeline::Card;
     if offline.is_offline() {
@@ -818,10 +843,22 @@ pub async fn listen_turn(
     // Pressing the microphone while Pilot speaks interrupts it, as it
     // would a person: the new question matters more than the old answer.
     adapters.speech.stop();
-    let heard = adapters
-        .voice
-        .listen_reporting(&|stage, level| pipeline.progress(stage, level))
-        .await;
+    // While the microphone opens, not before it.
+    let names = first_names(&adapters.contacts.names());
+    let expected = async {
+        if let Err(e) = adapters.voice.expect(&names).await {
+            log::debug!("names for pilot-voice: {e}");
+        }
+    };
+    let report = |stage: &str, level: f64| pipeline.progress(stage, level);
+    let hearing = async {
+        if held {
+            adapters.voice.listen_held(&report).await
+        } else {
+            adapters.voice.listen_reporting(&report).await
+        }
+    };
+    let (heard, ()) = tokio::join!(hearing, expected);
     let result = match heard {
         // A processor whisper.cpp was not built for (pilot-voice NO_CPU).
         Err(crate::adapters::AdapterError::Failed(m)) if m.starts_with("NoCpu") => pipeline
@@ -834,14 +871,14 @@ pub async fn listen_turn(
                 },
                 true,
             )),
-        // pilot-voice has no model yet and has started fetching one.
+        // No model yet: it is fetched when the person says so.
         Err(crate::adapters::AdapterError::Failed(m)) if m.starts_with("NoModel") => {
             pipeline.record(TurnResult::single(
                 pipeline.turn_id(),
                 "voice-model",
-                Card::Clarify {
-                    text: "Getting speech recognition ready: a one-time download of about 78 MB. Try the microphone again in a minute.".into(),
-                    intent: "open_ended".into(),
+                Card::Error {
+                    text: "It is a one-time download of about 60 MB. After that your speech is turned into text on this phone, and no recording leaves it.".into(),
+                    code: crate::pipeline::ErrorCode::VoiceModel,
                 },
                 true,
             ))

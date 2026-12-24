@@ -13,6 +13,32 @@ Page {
     // The account being checked against its server, and what was typed for it.
     property string checkingId: ""
     property var entered: ({})
+    // Google signs in through the browser: waiting for it, and why it didn't.
+    property bool browsing: false
+    property string trouble: ""
+    readonly property bool google: dav !== null && dav.googleReady === true
+
+    Component.onDestruction: if (browsing)
+        dav.cancelSignIn()
+
+    function signInToGoogle() {
+        trouble = "";
+        browsing = true;
+        dav.googleSignIn();
+    }
+
+    function troubleText(reason) {
+        switch (reason) {
+        case "cancelled":
+            return "";
+        case "blocked":
+            return qsTr("Your company or school doesn't let this phone sign in to its Google accounts. Its administrator can allow it.");
+        case "not_allowed":
+            return qsTr("Google needs both calendar boxes ticked on its page. Try again.");
+        default:
+            return qsTr("Google didn't sign in. Try again.");
+        }
+    }
 
     function normalizedUrl(url) {
         const trimmed = url.trim();
@@ -36,10 +62,10 @@ Page {
 
     onCheckingIdChanged: checkingId !== "" ? checkTimeout.restart() : checkTimeout.stop()
 
-    function openAddDialog(error) {
+    function openAddDialog(error, preset) {
         const dialog = pageStack.push(Qt.resolvedUrl("AddAccountDialog.qml"), Object.assign({
             error: error || ""
-        }, error ? entered : {}));
+        }, error ? entered : preset || {}));
         dialog.accepted.connect(() => page.addAccount(dialog.displayName, dialog.baseUrl, dialog.username, dialog.secret));
     }
 
@@ -58,7 +84,20 @@ Page {
         target: page.dav
         ignoreUnknownSignals: true
 
+        function onSignInPage(url) {
+            if (page.browsing)
+                Qt.openUrlExternally(url);
+        }
+        function onSignInFailed(reason) {
+            page.browsing = false;
+            page.trouble = page.troubleText(reason);
+        }
         function onAccountDiscovered(accountId) {
+            if (page.browsing) {
+                page.browsing = false;
+                Notices.show(qsTr("Google is signed in"));
+                return;
+            }
             if (accountId !== page.checkingId)
                 return;
             page.checkingId = "";
@@ -87,8 +126,18 @@ Page {
             PageHeader {
                 title: qsTr("Accounts")
             }
+            Label {
+                objectName: "googleState"
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                bottomPadding: Theme.paddingLarge
+                visible: text !== ""
+                wrapMode: Text.Wrap
+                text: page.browsing ? qsTr("Go on in the browser, then come back here.") : page.trouble
+                color: page.browsing ? Theme.secondaryColor : Theme.errorColor
+            }
             SectionHeader {
-                text: qsTr("CardDAV and CalDAV")
+                text: page.google ? qsTr("Calendars and contacts") : qsTr("CardDAV and CalDAV")
                 visible: view.count > 0
             }
         }
@@ -114,7 +163,7 @@ Page {
                 objectName: "lastError"
                 visible: page.dav !== null && page.dav.lastError !== ""
                 label: qsTr("Last error")
-                value: page.dav ? page.dav.lastError : ""
+                value: !page.dav ? "" : page.dav.lastError === "google_sign_in_again" ? qsTr("Google asks you to sign in again: pull down, Add Google account") : page.dav.lastError
             }
             Label {
                 x: Theme.horizontalPageMargin
@@ -124,7 +173,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryColor
-                text: qsTr("Contacts sync into the device's address book. Google needs OAuth2 and isn't supported yet; use Nextcloud, Fastmail, an iCloud app password or Mailbox.org.")
+                text: page.google ? qsTr("Open an account to mark its calendars Personal or Work. Contacts sync from the others into the phone's address book, not from Google.") : qsTr("Contacts sync into the device's address book. Google needs OAuth2 and isn't supported yet; use Nextcloud, Fastmail, an iCloud app password or Mailbox.org.")
             }
         }
 
@@ -139,9 +188,25 @@ Page {
             }
             MenuItem {
                 objectName: "addItem"
-                text: qsTr("Add account")
+                text: page.google ? qsTr("Add another account") : qsTr("Add account")
                 enabled: page.checkingId === ""
                 onClicked: page.openAddDialog("")
+            }
+            MenuItem {
+                objectName: "addICloudItem"
+                text: qsTr("Add iCloud account")
+                visible: page.google
+                enabled: page.checkingId === ""
+                onClicked: page.openAddDialog("", {
+                    baseUrl: "https://caldav.icloud.com",
+                    displayName: "iCloud"
+                })
+            }
+            MenuItem {
+                objectName: "addGoogleItem"
+                text: page.browsing ? qsTr("Stop signing in to Google") : qsTr("Add Google account")
+                visible: page.google
+                onClicked: page.browsing ? page.dav.cancelSignIn() : page.signInToGoogle()
             }
         }
 
@@ -150,6 +215,7 @@ Page {
 
             required property var modelData
             readonly property bool syncOff: modelData.enabled === false
+            readonly property var calendars: modelData.calendars || []
 
             objectName: "account-" + modelData.id
             contentHeight: Theme.itemSizeMedium
@@ -168,7 +234,10 @@ Page {
                     }
                 }
             }
-            onClicked: openMenu()
+            onClicked: calendars.length > 0 ? pageStack.push(Qt.resolvedUrl("AccountCalendarsPage.qml"), {
+                dav: page.dav,
+                accountId: modelData.id
+            }) : openMenu()
 
             Column {
                 anchors {
@@ -187,7 +256,7 @@ Page {
                 }
                 Label {
                     width: parent.width
-                    text: item.modelData.id === page.checkingId ? qsTr("Checking account…") : (item.syncOff ? qsTr("Sync off") + " · " : "") + item.modelData.username + " · " + item.modelData.baseUrl
+                    text: item.modelData.id === page.checkingId ? qsTr("Checking account…") : (item.syncOff ? qsTr("Sync off") + " · " : "") + (item.modelData.username === item.modelData.displayName ? "" : item.modelData.username + " · ") + (item.modelData.authKind === "google" ? qsTr("%n calendar(s)", "", item.calendars.length) : item.modelData.baseUrl)
                     font.pixelSize: Theme.fontSizeExtraSmall
                     truncationMode: TruncationMode.Fade
                     color: item.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
@@ -199,7 +268,7 @@ Page {
             objectName: "placeholder"
             enabled: view.count === 0
             text: page.dav ? qsTr("No accounts") : qsTr("Accounts aren't available")
-            hintText: page.dav ? qsTr("Pull down to add a CardDAV or CalDAV account, like Nextcloud") : qsTr("Settings can't reach the sync service on this device")
+            hintText: page.dav ? page.google ? qsTr("Pull down to add Google, iCloud or another calendar") : qsTr("Pull down to add a CardDAV or CalDAV account, like Nextcloud") : qsTr("Settings can't reach the sync service on this device")
         }
 
         VerticalScrollDecorator {}
