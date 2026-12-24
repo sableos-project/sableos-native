@@ -1,0 +1,50 @@
+{
+  "manifestVersion": 1,
+  "id": "games",
+  "name": "Games",
+  "description": "Sable Games: arcade, puzzles, board, cards and tilt",
+  "version": "1.0.0",
+  "entryPoint": "GamesApp.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "permissions": [
+    "sensors"
+  ],
+  "permissionReasons": {
+    "sensors": "Tilting the phone steers the tilt games"
+  },
+  "minShellVersion": "1.0.0",
+  "protected": true,
+  "categories": [
+    "Entertainment"
+  ],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": [
+    "games",
+    "play",
+    "sudoku",
+    "minesweeper",
+    "solitaire",
+    "snake",
+    "words",
+    "ludo",
+    "cards",
+    "rummy",
+    "teen patti"
+  ],
+  "deepLinks": {},
+  "testedOn": {
+    "widths": [
+      720
+    ],
+    "inputModes": [
+      "touch",
+      "keyboard"
+    ]
+  },
+  "dataLifecycle": {
+    "appData": "remove",
+    "cache": "remove"
+  }
+}

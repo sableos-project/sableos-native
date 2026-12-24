@@ -1,0 +1,8 @@
+<!-- Games: a controller, over a tile. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="86" height="86" viewBox="0 0 86 86">
+  <rect width="86" height="86" fill="#2E9BD6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M29 30H57A14 14 0 0 1 71 41L74 56A6 6 0 0 1 63 60L56 52H30L23 60A6 6 0 0 1 12 56L15 41A14 14 0 0 1 29 30Z"/>
+    <path d="M30 36V46M25 41H35M53 38V38.1M60 43V43.1"/>
+  </g>
+</svg>

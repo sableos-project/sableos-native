@@ -73,6 +73,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/pacific/ui/qml/pages/BrowserPage.qml`, `components/AddressBar.qml`, `components/AddressSheet.qml` | SableOS's bar, menu, tabs and new tab (`apps/pacific/ui/qml/sable/`) unless `sable` is false; a key for each act while no text is typed | The approved look, and a browser for the keyboard | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/settings.rs`, `apps/settings/pages/SoundPage.qml` | A sound profile that comes into use puts its own tones and levels in the settings (`sound_profiles.rs`); the profile is chosen over them | A volume and a tone for each profile | No | 2026-12-23 |
 | `crates/marathon-shell-native/src/tasks.rs`, `apps/settings/pages/AndroidPage.qml` | `tasks/android_idle.rs` closes Android ten minutes after the last of its apps, unless the switch keeps it | Android takes a gigabyte or more of memory while it runs | Yes | 2026-12-23 |
+| `apps/CMakeLists.txt` | `add_subdirectory(games)` | Sable Games (`apps/games/`) | No | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

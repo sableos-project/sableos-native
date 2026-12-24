@@ -1,0 +1,315 @@
+# SableOS Native user guide
+
+For version 1.0.0 on the Zinwa Q25. The pictures show the real screens with
+made-up people and messages.
+
+- [Getting around](#getting-around)
+- [Keys that work everywhere](#keys-that-work-everywhere)
+- [Lock screen, sound and screen](#lock-screen-sound-and-screen)
+- [The apps](#the-apps)
+- [Sable Games](#sable-games)
+- [Android apps](#android-apps)
+- [Files to and from a computer](#files-to-and-from-a-computer)
+- [Updating, and going back](#updating-and-going-back)
+
+## Getting around
+
+<p>
+<img src="images/home-apps.png" width="240" alt="The apps">
+<img src="images/hub.png" width="240" alt="The Hub">
+<img src="images/hub-peek.png" width="240" alt="Peeking at the Hub">
+</p>
+
+The row at the bottom of home is, from the left: **Hub**, **home**, a number for
+each page of apps, **search** and **camera**. The blue line shows where you are.
+A blue star means something new.
+
+| To | Do this |
+|---|---|
+| Go home | BlackBerry key, or swipe up from the bottom bar |
+| See the open apps | Home. Each open app is a square card there |
+| Close an app | Flick its card away |
+| See the apps | Press a number in the bottom row, or swipe left on home |
+| Look at the Hub from anywhere | Slide right along the bottom bar; go on to stay, back to return |
+| Go back | Back key |
+| Search | Start typing on home |
+| Open an app with one key | Hold its letter on home. Set the letters in Settings > Keyboard |
+| Change the sound profile | Press the speaker at the top right of home, or hold **Q** |
+
+In the Hub, the button at the top left lists its parts: Priority, Messages, Mail,
+Phone and Calendar. Hold a row for what can be done with it. **R** replies, **O**
+marks it read or unread.
+
+## Keys that work everywhere
+
+The trackpad moves the blue frame, and a press on it opens what is framed. The
+frame is also in every menu, so nothing needs the screen to be touched.
+
+| Key | In most lists |
+|---|---|
+| T, B | Top, bottom |
+| S | Search |
+| N or C | New |
+| D or Backspace | Delete; it asks, or can be undone |
+| Back | Close the menu, leave the page |
+
+**More**, or the three dots, opens a menu. Where an entry has a key, the menu
+shows it at the right. A letter only acts while no text is being written.
+
+The trackpad's speed is in Settings > Trackpad.
+
+## Lock screen, sound and screen
+
+<p>
+<img src="images/lock-screen.png" width="240" alt="The lock screen">
+<img src="images/sound-profiles.png" width="240" alt="Sound profiles">
+</p>
+
+Type the PIN straight away; there is no need to swipe first. The counts show what
+is waiting. The lamp and the camera are in the corners.
+
+The sound profiles are Normal, Loud, Vibrate only, Phone calls only, All alerts
+off and Bedside. Each has its own volume and tones in Settings > Sound.
+
+For Bluetooth headphones, Settings > Bluetooth > the headphones > **Codec** shows
+what is in use and what else they take. LDAC, aptX HD and aptX sound best;
+SBC-XQ is for headphones that have none of them.
+
+## The apps
+
+### Phone and Contacts
+
+<p>
+<img src="images/phone.png" width="240" alt="Phone">
+<img src="images/contacts.png" width="240" alt="Contacts">
+</p>
+
+Type a name or a number to find someone. Hold a letter on the dial pad to use its
+speed dial. **Block** in a call's menu blocks a number; **Blocked** in More also
+blocks whole ranges.
+
+In Contacts the letters at the right jump through the names. More has: sort by
+first or last name, bring in a `.vcf` file, and merge people who are there twice.
+On a person: **E** edit, **T** write a message, **F** favourite, **B** block.
+
+### Messages
+
+<p>
+<img src="images/messages.png" width="240" alt="A conversation">
+</p>
+
+Enter sends, Shift Enter starts a new line. Hold a message to copy, forward or
+delete it, or to open a link in it.
+
+### Mail
+
+<p>
+<img src="images/mail.png" width="240" alt="The inbox">
+</p>
+
+Mail works with Gmail, Yahoo, iCloud, Fastmail and any IMAP or POP3 address.
+Google, Yahoo, Apple and Fastmail want an app password; the page for a new
+account opens the right place to make one. Outlook.com sign-in is not in this
+version.
+
+**C** new, **R** reply, **L** or **A** reply to all, **F** forward, **U** unread,
+**E** archive, **V** folders, **H** check now. In a message, **N** and **P** are
+the next and the one before, and **I** shows the pictures.
+
+### Calendar
+
+<p>
+<img src="images/calendar.png" width="240" alt="A month">
+</p>
+
+**M** month, **W** week, **D** day, **A** agenda, **T** today, **G** go to a date,
+**N** new event, **S** search.
+
+### Browser
+
+<p>
+<img src="images/browser.png" width="240" alt="A new tab">
+</p>
+
+The address bar is at the bottom. Type an address or words to search for.
+**N** new tab, **P** new private tab, **L** reload, **F** find in the page,
+**R** reader view, **D** bookmark, **S** share.
+
+### Camera
+
+<p>
+<img src="images/camera-keys.png" width="240" alt="The camera's keys">
+</p>
+
+Space or a press on the trackpad takes the photo. **H** shows all the keys.
+
+### Media
+
+<p>
+<img src="images/media.png" width="240" alt="A song playing">
+<img src="images/media-fm.png" width="240" alt="FM radio">
+</p>
+
+Songs, albums, lists, favourites, FM radio, online radio, podcasts and audiobooks
+are tabs of one app. FM needs headphones with a cable, which are its aerial; the
+blue FM mark tells it from online radio. While a song plays: Space pauses, **N**
+and **P** change the song, **F** adds a star, **E** opens the sound page with the
+equalizer. In FM, **J** and **K** go through the stations, 1 to 9 are the presets,
+**S** scans and **R** records.
+
+Audiobooks can also be added from any folder, in the audiobook tab's menu.
+
+### Reader
+
+<p>
+<img src="images/reader.png" width="240" alt="The shelf">
+<img src="images/reader-page.png" width="240" alt="A page">
+</p>
+
+Reader opens EPUB books, PDF files and comics (`.cbz`, `.cbr`), and gets free
+books from catalogs, with Hindi and other Indian languages among them. **Add**
+takes books from any folder; one that is already there is not added twice.
+
+Tap the right or left of a page to turn it, or use Space, the trackpad or the
+arrows. **C** contents, **S** search, **M** bookmark, **H** highlight, **A** your
+notes, **D** look a word up, **I** and **O** larger and smaller text, **L** the
+look of the page, **G** go anywhere in the book. **Listen** finds the audiobook.
+
+### Notes and Tasks
+
+<p>
+<img src="images/notes.png" width="240" alt="The tasks in Notes">
+<img src="images/tasks.png" width="240" alt="Tasks">
+</p>
+
+In a note, Ctrl T makes a line a task and Ctrl L a bullet. **P** pins a note, **F**
+moves it to a folder.
+
+Tasks is for what has a day. Type it as you would say it, such as *Call mum
+tomorrow 6pm*, and Enter. The phone reminds you.
+
+### Files
+
+<p>
+<img src="images/files.png" width="240" alt="A folder">
+</p>
+
+**C** copy, **X** cut, **V** paste, **R** rename, **I** about, **F** send, **N** new
+folder, **O** sort.
+
+### Clock, Calculator, Weather, Compass
+
+<p>
+<img src="images/clock.png" width="240" alt="World clock">
+<img src="images/calculator.png" width="240" alt="Calculator">
+<img src="images/weather.png" width="240" alt="Weather">
+<img src="images/compass.png" width="240" alt="Compass">
+</p>
+
+- **Clock:** **A** alarms, **T** timer, **S** stopwatch, **W** world clock.
+- **Calculator:** type the sum; the small letters on the keys are their shortcuts.
+  Convert has lengths, weights, temperatures and more.
+- **Weather:** **T** today, **H** by the hour, **P** places, **A** alerts,
+  **R** look again. A warning of rain can come by itself.
+- **Compass:** it leans with the phone. The first time, turn the phone slowly all the
+  way round so that it finds north. **T** true or magnetic north, **H** hold the
+  heading, **C** calibrate, by moving the phone in a figure 8. Keep it away from
+  metal, magnets and speakers.
+
+### Print To Go
+
+<p>
+<img src="images/print-to-go.png" width="240" alt="Print To Go">
+</p>
+
+Turn the printer on, and computers on the same Wi-Fi can print to the phone. What
+they print is a PDF in Documents. Anyone on that Wi-Fi can print to it while it is
+on; it turns itself off.
+
+### Vault
+
+<p>
+<img src="images/vault.png" width="240" alt="Vault">
+</p>
+
+Vault opens with the phone's PIN. **Private** apps leave home and search and open
+from here; **Offline** apps have no network; an app that is **put away** does not
+run at all until you bring it back.
+
+### Spaces
+
+<p>
+<img src="images/spaces.png" width="240" alt="The Work space">
+</p>
+
+Work is a second Browser, Files and Notes with files of their own, encrypted
+under a PIN of its own. Pausing it closes them and locks the files. The Work PIN
+cannot be recovered.
+
+### Store and Terminal
+
+<p>
+<img src="images/store.png" width="240" alt="Store">
+<img src="images/terminal.png" width="240" alt="Saved computers in Terminal">
+</p>
+
+Store has Linux apps from Flathub; those marked "Good with a keyboard" suit this
+phone. Terminal suggests commands from your history as you type, completes with
+Tab, and keeps the computers you reach over SSH.
+
+## Sable Games
+
+<p>
+<img src="images/games.png" width="240" alt="The games">
+<img src="images/game-sudoku.png" width="240" alt="Sudoku">
+<img src="images/game-ludo.png" width="240" alt="Ludo">
+<img src="images/game-rummy.png" width="240" alt="Indian Rummy">
+<img src="images/game-ramp-rush.png" width="240" alt="Ramp Rush">
+<img src="images/game-scaffold.png" width="240" alt="Scaffold">
+<img src="images/game-grid-runner.png" width="240" alt="Grid Runner: Overdrive">
+<img src="images/game-bitter-melons.png" width="240" alt="Bitter Melons">
+</p>
+
+| Kind | Games |
+|---|---|
+| Arcade | Snake, Blocks, Bricks, Scaffold, Grid Runner: Overdrive, Bitter Melons |
+| Puzzles | Sudoku, Minesweeper, Words |
+| Board | Ludo, Snakes and Ladders |
+| Cards | Solitaire, Callbreak, Judgement, 2-3-5, Mendicot, Teen Patti, Indian Rummy, Filmi Rummy, Bluff, Donkey, Gulam Choor |
+| Tilt | Ball Maze, Tilt Circuit, Sky Roll, Ramp Rush, Tilt Racer |
+
+Every game has **How to play** with its keys. The buttons at the top pause, start
+a new game and open the menu; **P** and **N** do the first two in most games. A
+game you leave is kept.
+The tilt games can also be played with the keys. Teen Patti uses practice chips;
+no game has money, adverts or an account.
+
+## Android apps
+
+Android apps from Aurora or F-Droid run as before. Android takes a gigabyte of
+memory or more, so it is closed ten minutes after its last app, unless Settings >
+Android keeps it.
+
+## Files to and from a computer
+
+With Settings > Developer tools > Remote connection on:
+
+```sh
+scp book.epub user@<phone address>:Documents/
+```
+
+Turn it off again when you are done.
+
+## Updating, and going back
+
+On the PC that has the source:
+
+```sh
+cd sableos-native
+sable/device/zinwa-q25/q25-shell.sh update <phone address>
+```
+
+It builds the newest version, installs it and restarts the phone. Your files,
+accounts and settings stay. If the new system fails to start three times, the
+phone goes back to the one before by itself. `q25-shell.sh uninstall <phone
+address>` goes back to Marathon OS.

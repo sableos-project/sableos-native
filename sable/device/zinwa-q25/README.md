@@ -31,8 +31,7 @@ whole build and test locally.
 ## The whole system, as an image
 
 `q25-shell.sh image` makes a root image out of the Marathon release the phone
-runs, with the SableOS shell, Media, Phone, Contacts, Settings and configuration
-in it; `image/make-image.sh` lists
+runs, with the SableOS shell, apps, services and configuration in it; `image/make-image.sh` lists
 the changes. `q25-shell.sh install <phone address>` copies it over ssh and
 installs it the way a Marathon update installs: next to the system on the phone,
 with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
@@ -47,8 +46,9 @@ it: on this phone GPIO 84 is the backlight, always at its brightest, so black
 glows. `make-image.sh` refuses a base image with another device tree.
 
 `backlight/` is the cure: a kernel module that dims GPIO 84 with the display PWM,
-as SableOS 2.0 for Android does. It is in the image but off, because a wrong
-backlight leaves the screen dark. `q25-shell.sh backlight <phone address> try`
+as SableOS 2.0 for Android does. A new phone has it off, because a wrong
+backlight leaves the screen dark; on the phone it was made for it works.
+`q25-shell.sh backlight <phone address> try`
 starts the phone with it once, `keep` makes it stay, and `off` ends it.
 `backlight/build.sh` builds the module that `image/backlight` keeps.
 
@@ -58,5 +58,7 @@ Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the
 phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
 before AAC, unless another codec was chosen for the headphones.
 
-Not in the image yet: a SableOS update feed (Settings > Software updates finds
-nothing).
+`q25-shell.sh update <phone address>` does it all: newest source, image, install.
+There is no update feed; Settings > Software updates finds nothing.
+
+The image takes the version from `sable/VERSION`; its build number is the date.

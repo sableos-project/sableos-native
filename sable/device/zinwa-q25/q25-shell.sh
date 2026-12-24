@@ -123,7 +123,7 @@ build() {
                     -DCMAKE_BUILD_WITH_INSTALL_RPATH=TRUE -DCMAKE_INSTALL_RPATH="\$ORIGIN" \
                     -DQT_QML_GENERATE_QMLLS_INI=OFF
                 apps="music settings phone contacts messages email camera calendar notes clock calculator files terminal
-                    compass weather tasks reader printtogo vault spaces"
+                    compass weather tasks reader printtogo vault spaces games"
                 cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done)
                 rm -rf /work/system
                 for app in $apps; do
@@ -245,12 +245,13 @@ make_image() {
         n=$((n + 1))
     done
     start=$(date +%s)
-    "$engine" run --rm "${as_user[@]}" -e HOME=/tmp -v "$here/image:/image:ro" -v "$work:/work" "$image" \
+    "$engine" run --rm "${as_user[@]}" -e HOME=/tmp \
+        -e SABLE_RELEASE="$(cat "$root/sable/VERSION")" -v "$here/image:/image:ro" -v "$work:/work" "$image" \
         sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin /work/system \
         "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
     # Only the newest is ever installed.
     find "$images" -name 'zinwa-q25_marathon_edge_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete
-    echo "== SableOS $version for the Q25, made in $(($(date +%s) - start)) s:"
+    echo "== SableOS Native $(cat "$root/sable/VERSION"), build $version, for the Q25, made in $(($(date +%s) - start)) s:"
     ls -lh "$images/zinwa-q25_marathon_edge_$version.ext4.zst"
 }
 

@@ -9,6 +9,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 base=$1 shell=$2 system=$3 qt=$4 version=$5 dpi=$6 commit=$7 out=$8
 name=zinwa-q25_marathon_edge_$version
+release=${SABLE_RELEASE:?the SableOS release, from sable/VERSION}
 root=$out/$name.ext4
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -154,7 +155,7 @@ sed -i 's|https://github.com/patrickjquinn/marathon-updates/releases/|https://gi
 put "$tmp/${transfer##*/}" $transfer 644
 
 get /usr/lib/os-release
-sed -i -e 's/^PRETTY_NAME=.*/PRETTY_NAME="SableOS Native"/' -e 's/^NAME=.*/NAME="SableOS Native"/' \
+sed -i -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"SableOS Native $release\"/" -e 's/^NAME=.*/NAME="SableOS Native"/' \
 	-e "s/^IMAGE_VERSION=.*/IMAGE_VERSION=\"$version\"/" \
 	-e "s/^\(CONFEXT_LEVEL\|SYSEXT_LEVEL\)=.*/\1=$version/" "$tmp/os-release"
 printf 'SABLE_COMMIT=%s\n' "$commit" >>"$tmp/os-release"

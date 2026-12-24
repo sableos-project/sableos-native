@@ -1,10 +1,10 @@
-# Unihertz Titan 2 backend (on hold)
+# Unihertz Titan 2 backend (not started)
 
-Titan 2 OS development is on hold under the SableOS device portfolio decision of
-3 November 2026. Only a source-only portability assessment is allowed; no
-images, flashing or device work.
+The next phone after the Q25 (`sable/docs/ROADMAP.md`). Nothing is built, flashed
+or tested on it until its owner says so, and not before the way back to its stock
+system is proven.
 
-When the hold is lifted, this backend would build on Serlk's mainline Linux
+It will build on Serlk's mainline Linux
 (MT6878, Linux 7.2, https://github.com/Serlk/titan2-tools) and on Marathon's
 announced Titan 2 port. Rules already known:
 

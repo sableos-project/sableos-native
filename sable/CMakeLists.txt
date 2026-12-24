@@ -11,6 +11,11 @@ if(BUILD_TESTING)
         COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/sable-cargo"
                 "${MARATHON_CARGO}" test --workspace ${_sable_cargo_flags}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/crates")
+    # The rules of Sable Games.
+    add_test(NAME Sable_Games
+        COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/sable-games-cargo"
+                "${MARATHON_CARGO}" test --workspace ${_sable_cargo_flags}
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/apps/games/core")
 endif()
 
 # The shell's look and navigation. Needs Keel's Silica, as Marathon's QML
@@ -24,7 +29,7 @@ if(BUILD_TESTING)
         set(ENV{KEEL_QML} ${SABLE_SILICA_QMLDIR})
         add_subdirectory(silica/tests)
         # SableOS's own apps.
-        foreach(_app compass contacts printtogo reader reef spaces tasks vault weather)
+        foreach(_app compass contacts games printtogo reader reef spaces tasks vault weather)
             add_test(NAME Sable_App_${_app} COMMAND sh ${CMAKE_SOURCE_DIR}/apps/${_app}/tests/run.sh)
             set_tests_properties(Sable_App_${_app} PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         endforeach()

@@ -1,6 +1,7 @@
 import QtQuick
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
+import Marathon.Platform 1.0
 import Nemo.Configuration 1.0
 import "Reading.js" as Reading
 import "sable/ui"
