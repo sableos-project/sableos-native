@@ -9,6 +9,7 @@ QtObject {
         }
     ]
     property bool cleared: false
+    property bool incognito: false
     function clearHistory() {
         cleared = true;
         history = [];

@@ -7,6 +7,11 @@
   "entryPoint": "VaultApp.qml",
   "icon": "assets/icon.svg",
   "author": "SableOS",
+  "dbus": {
+    "talk": [
+      "org.sableos.Apps"
+    ]
+  },
   "permissions": [],
   "permissionReasons": {},
   "minShellVersion": "1.0.0",
@@ -23,6 +28,9 @@
     "freeze",
     "offline",
     "network",
+    "permissions",
+    "trackers",
+    "security",
     "vault"
   ],
   "deepLinks": {},

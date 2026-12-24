@@ -377,6 +377,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "handleSystemMenu"]
         fn handle_system_menu(self: Pin<&mut Tasks>) -> bool;
+        /// SableOS: puts the Android app at its next size, told by
+        /// `androidSized`.
+        #[qinvokable]
+        #[cxx_name = "nextAndroidSize"]
+        fn next_android_size(self: &Tasks, app_id: &QString);
+        /// The size in percent, or 0 for an app that is not Android's.
+        #[qsignal]
+        #[cxx_name = "androidSized"]
+        fn android_sized(self: Pin<&mut Tasks>, percent: i32);
         /// One deliberate trackpad step for the Marathon app in front,
         /// whose runner decides what it moves. False when there is none.
         #[qinvokable]
@@ -889,6 +898,7 @@ impl Tasks {
             self.as_mut().rust_mut().foreground_app_id = front.clone();
             self.as_mut().foreground_app_id_changed();
             dbus::foreground_changed(&front.to_string());
+            crate::android_size::front(&front.to_string());
             self.as_mut().set_front_app(&front);
         }
         if !locked {

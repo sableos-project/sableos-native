@@ -223,6 +223,7 @@ Item {
         // Over whatever is open on top, not under it.
         if (SableLook.on) {
             soundProfiles.close();
+            systemMenu.close();
             UIStore.closeSearch();
             UIStore.closeClipboardManager();
             UIStore.closeQuickSettings();
@@ -347,9 +348,34 @@ Item {
     }
 
     function handleShortcut(name) {
-        if (SessionStore.isLocked)
+        // SableOS: what Alt+Space is on the lock screen.
+        if (SessionStore.isLocked) {
+            if (name === "command")
+                Tasks.launchAppWithRoute("phone", "/emergency", "{}");
             return;
+        }
         switch (name) {
+        // SableOS's, held with the Q25's Alt (KeyRouting::altShortcut).
+        case "command":
+            soundProfiles.close();
+            systemMenu.close();
+            UIStore.toggleSearch();
+            break;
+        case "privacyscreen":
+            privacyScreen.on = !privacyScreen.on;
+            break;
+        case "appsize":
+            Tasks.nextAndroidSize(UIStore.appWindowOpen ? UIStore.currentAppId : "");
+            break;
+        case "incognito":
+            ClipboardManagerCpp.incognito = !ClipboardManagerCpp.incognito;
+            break;
+        case "systemmenu":
+            if (systemMenu.open)
+                systemMenu.close();
+            else
+                systemMenu.show();
+            break;
         case "search":
             UIStore.toggleSearch();
             break;
@@ -386,6 +412,40 @@ Item {
             break;
         }
         HapticManager.light();
+    }
+
+    // SableOS: a switch or step chosen in search ("!wifi").
+    function runSwitch(id) {
+        switch (id) {
+        case "lock":
+            handleShortcut("lock");
+            break;
+        case "screenshot":
+            screenshotAfterSearch.start();
+            break;
+        case "power":
+            showPowerMenu();
+            break;
+        case "hub":
+            if (UIStore.appWindowOpen)
+                handleHomeKey();
+            pageView.jumpToIndex(0);
+            break;
+        case "privacyscreen":
+        case "incognito":
+            handleShortcut(id);
+            break;
+        default:
+            quickSettings.toggle(id);
+        }
+    }
+
+    Timer {
+        id: screenshotAfterSearch
+
+        // The search sheet has gone from the picture by then.
+        interval: 400
+        onTriggered: shell.handleScreenshotKey()
     }
 
     function handleScreenshotKey() {
@@ -854,7 +914,7 @@ Item {
                 speedKey.letter = event.text;
                 speedKey.restart();
                 event.accepted = true;
-            } else if (event.text.length > 0 && event.text.match(/[a-zA-Z0-9]/)) {
+            } else if (event.text.length > 0 && event.text.match(/[a-zA-Z0-9?!@#+\/-]/)) {
                 Logger.info("Shell", "Global search triggered with: '" + event.text + "'");
                 UIStore.openSearch();
                 Qt.callLater(function () {
@@ -1401,6 +1461,16 @@ Item {
                 shell.handleHomeKey();
         }
 
+        // SableOS: what Alt+Shift+R made of the app in front.
+        function onAndroidSized(percent) {
+            appToast.show({
+                appId: UIStore.currentAppId,
+                icon: "",
+                title: "",
+                body: percent > 0 ? qsTr("App size %1%").arg(percent) : qsTr("Only Android apps have a size of their own")
+            });
+        }
+
         // A step that moved the app's selection ticks; one left past its
         // edge goes on to Frames, as on the home grid.
         function onTrackpadStepAnswered(dx, dy, result) {
@@ -1902,6 +1972,48 @@ Item {
         underlay: shell.quickSettingsCover
     }
 
+    // Alt and the BlackBerry key, over an app too.
+    SableSystemMenu {
+        id: systemMenu
+
+        anchors.fill: parent
+        z: Constants.zIndexSearch - 1
+        appOpen: UIStore.appWindowOpen
+        onChosen: id => {
+            switch (id) {
+            case "menu":
+                Tasks.handleSystemMenu();
+                break;
+            case "close":
+                appWindow.closeApp(false);
+                break;
+            case "switch":
+                if (UIStore.appWindowOpen)
+                    shell.handleHomeKey();
+                pageView.jumpToIndex(SableLook.framesPage);
+                break;
+            case "quicksettings":
+                UIStore.openQuickSettings();
+                break;
+            default:
+                shell.runSwitch(id);
+            }
+        }
+        onClosed: {
+            if (UIStore.appWindowOpen)
+                appWindow.focusApp();
+            else
+                shell.forceActiveFocus();
+        }
+    }
+    SablePrivacyScreen {
+        id: privacyScreen
+
+        anchors.fill: parent
+        z: Constants.zIndexSearch + 1
+        locked: SessionStore.isLocked
+    }
+
     // Who is using the microphone, camera or location: the privacy dot's tap.
     Rectangle {
         id: privacyPanel
@@ -2220,7 +2332,7 @@ Item {
         anchors.bottom: parent.bottom
         width: Constants.spacingSmall
         z: Constants.zIndexPeekGesture
-        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen)
+        visible: !SessionStore.isLocked && !peekFlow.isFullyOpen && !(SableLook.on && UIStore.appWindowOpen && Constants.navBarShown)
         onPressed: mouse => {
             startX = mouse.x;
             lastX = mouse.x;
@@ -3008,7 +3120,10 @@ Item {
                 shell.forceActiveFocus();
         }
         onResultSelected: result => {
-            UnifiedSearchService.executeSearchResult(result);
+            if (result.type === "switch")
+                shell.runSwitch(result.id);
+            else
+                UnifiedSearchService.executeSearchResult(result);
             UIStore.closeSearch();
         }
 

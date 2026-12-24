@@ -74,7 +74,7 @@ Item {
             text: button.number
             color: button.pressed ? SableLook.accent : SableLook.ink
             font.family: MTypography.fontFamily
-            font.pixelSize: SableLook.dp(28)
+            font.pixelSize: SableLook.dp(16)
             font.weight: Font.Light
         }
     }

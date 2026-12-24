@@ -85,6 +85,38 @@ Column {
         onClicked: AndroidApps.setOpenLinks(details.pkg, !checked)
     }
 
+    // SableOS: over the phone's own size while this app is in front
+    // (android_size.rs). Alt+Shift+R goes through the same four.
+    SectionHeader {
+        visible: details.loaded
+        text: qsTr("App compatibility")
+    }
+    ComboBox {
+        id: sizeCombo
+
+        readonly property var sizes: [100, 85, 75, 115]
+        readonly property string key: "android/size/" + details.pkg
+
+        objectName: "sizeCombo"
+        visible: details.loaded
+        width: parent.width
+        label: qsTr("App size")
+        description: qsTr("Smaller fits more of a cramped app on the square screen. Alt+Shift+R changes it in the app.")
+        currentIndex: Math.max(0, sizes.indexOf(Number(Settings.get(key, 100))))
+        menu: ContextMenu {
+            Repeater {
+                model: sizeCombo.sizes
+
+                MenuItem {
+                    required property int modelData
+
+                    text: modelData === 100 ? qsTr("Normal") : qsTr("%1%").arg(modelData)
+                    onClicked: Settings.set(sizeCombo.key, modelData)
+                }
+            }
+        }
+    }
+
     SectionHeader {
         visible: details.loaded
         text: qsTr("Battery")

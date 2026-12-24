@@ -221,6 +221,11 @@ TestCase {
         tap(links);
         compare(called("setOpenLinks"), [["setOpenLinks", "org.fdroid.fdroid", true]]);
 
+        const size = child(info, "sizeCombo");
+        compare(size.currentIndex, 0);
+        pick(size, 2);
+        compare(Settings.get("android/size/org.fdroid.fdroid", 100), 75);
+
         const battery = child(info, "batteryCombo");
         compare(battery.currentIndex, 0);
         pick(battery, 1);

@@ -30,6 +30,7 @@
 
 #include "src/wayland/keyremap.h"
 #include "src/wayland/processcommand.h"
+#include "src/wayland/altshortcuts.h"
 #include "src/wayland/symcontrol.h"
 
 class KeyboardModifiers;
@@ -461,6 +462,7 @@ class WaylandCompositor : public QWaylandCompositor {
     bool                             remapKey(QObject *watched, QKeyEvent *event);
     KeyboardModifiers               *m_keyboardModifiers = nullptr;
     SymControl                       m_symControl;
+    AltShortcuts                     m_altShortcuts;
     // The menu (BlackBerry) key: pressed, the app's menu; held, home.
     QTimer                  m_menuHoldTimer;
     bool                    m_menuDown      = false;

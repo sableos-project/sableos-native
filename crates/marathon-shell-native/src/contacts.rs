@@ -47,6 +47,14 @@ struct Known {
     id: i32,
     name: String,
     phones: Vec<String>,
+    emails: Vec<String>,
+}
+
+/// `SableOS`: the address book as Command searches it.
+static PEOPLE: std::sync::Mutex<Vec<crate::commands::Person>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn people() -> Vec<crate::commands::Person> {
+    PEOPLE.lock().map_or_default(|p| p.clone())
 }
 
 #[derive(Default)]
@@ -64,6 +72,15 @@ async fn read(bus: &zbus::Connection) -> zbus::Result<Vec<Known>> {
             .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
             .unwrap_or_default()
     };
+    // All of a contact's numbers or addresses, or its one of old.
+    let values = |row: &HashMap<String, OwnedValue>, all: &str, one: &str| {
+        row.get(all)
+            .and_then(|v| Vec::<HashMap<String, OwnedValue>>::try_from(v.try_clone().ok()?).ok())
+            .map_or_else(
+                || vec![field(row, one)],
+                |list| list.iter().map(|e| field(e, "value")).collect(),
+            )
+    };
     Ok(rows
         .into_iter()
         .filter_map(|row| HashMap::<String, OwnedValue>::try_from(row).ok())
@@ -73,15 +90,8 @@ async fn read(bus: &zbus::Connection) -> zbus::Result<Vec<Known>> {
                 .and_then(|v| i32::try_from(v).ok())
                 .unwrap_or_default(),
             name: field(&row, "name"),
-            phones: row
-                .get("phones")
-                .and_then(|v| {
-                    Vec::<HashMap<String, OwnedValue>>::try_from(v.try_clone().ok()?).ok()
-                })
-                .map_or_else(
-                    || vec![field(&row, "phone")],
-                    |list| list.iter().map(|e| field(e, "value")).collect(),
-                ),
+            phones: values(&row, "phones", "phone"),
+            emails: values(&row, "emails", "email"),
         })
         .collect())
 }
@@ -112,6 +122,19 @@ impl cxx_qt::Initialize for Contacts {
                         Ok(known) => {
                             let numbers = known.iter().flat_map(|c| c.phones.clone());
                             crate::call_rules::set_contacts(numbers.collect());
+                            let given = |v: &[String]| {
+                                v.iter().filter(|s| !s.is_empty()).cloned().collect()
+                            };
+                            if let Ok(mut people) = PEOPLE.lock() {
+                                *people = known
+                                    .iter()
+                                    .map(|c| crate::commands::Person {
+                                        name: c.name.clone(),
+                                        phones: given(&c.phones),
+                                        emails: given(&c.emails),
+                                    })
+                                    .collect();
+                            }
                             qt.queue(move |mut obj| obj.as_mut().rust_mut().known = known)
                                 .ok();
                         }

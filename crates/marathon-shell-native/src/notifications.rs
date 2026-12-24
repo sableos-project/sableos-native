@@ -387,6 +387,10 @@ impl Row {
         }
         Some(if category == "call" || category.starts_with("call.") {
             status_led::Kind::Call
+        } else if self.app_id == "messages" {
+            status_led::Kind::Message
+        } else if self.app_id == "email" || category.starts_with("email") {
+            status_led::Kind::Email
         } else {
             status_led::Kind::Notification
         })
@@ -750,10 +754,13 @@ impl Incoming {
 
 impl Notifications {
     fn row_count(&self, parent: &QModelIndex) -> i32 {
+        // The rows as they are while they change, not the `count` property,
+        // which follows: a view asks in the middle of each change, and by an
+        // old count the first message of an empty Hub was not there yet.
         if parent.is_valid() {
             0
         } else {
-            self.count
+            i32::try_from(self.rows.len()).unwrap_or(i32::MAX)
         }
     }
 
@@ -1140,7 +1147,7 @@ impl Notifications {
         self.as_mut().set_rows(rows);
         // Progress is for the Hub, and a repeat was news once; neither calls
         // for attention.
-        if !ongoing && seen.is_none() {
+        if !ongoing && seen.is_none() && !crate::app_rules::paused(&row.app_id) {
             self.as_mut().announce(&row, priority);
         }
         u32::try_from(id).unwrap_or_default()
@@ -2128,6 +2135,15 @@ mod tests {
             Some(Kind::Notification)
         );
         assert_eq!(row(json!({})).light(), Some(Kind::Notification));
+        assert_eq!(
+            row(json!({"category": "email.arrived"})).light(),
+            Some(Kind::Email)
+        );
+        let text = Row {
+            app_id: "messages".into(),
+            ..Row::default()
+        };
+        assert_eq!(text.light(), Some(Kind::Message));
         for quiet in [
             json!({"category": "system"}),
             json!({"urgency": 0}),

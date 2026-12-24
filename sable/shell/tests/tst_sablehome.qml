@@ -27,7 +27,7 @@ TestCase {
 
             y: Constants.statusBarHeight
             width: 720
-            height: 720 - Constants.statusBarHeight - Constants.navBarHeight
+            height: 720 - Constants.statusBarHeight - Constants.safeAreaBottom
         }
 
         SableDock {

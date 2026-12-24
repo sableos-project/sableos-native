@@ -58,6 +58,14 @@ SablePage {
         });
     }
 
+    // Starts a new task with `text`, from another page of the list too.
+    function write(text) {
+        if (done)
+            show("");
+        entry.clear();
+        entry.start(text);
+    }
+
     function add() {
         if (entry.text.trim() !== "")
             app.save(Agenda.typed(entry.text, new Date()));

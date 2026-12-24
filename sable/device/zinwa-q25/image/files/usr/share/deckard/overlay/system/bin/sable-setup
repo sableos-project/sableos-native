@@ -1,6 +1,19 @@
 #!/system/bin/sh
-# Text a quarter larger, as SableOS's own is. Only once, so that a size chosen
-# later in Android's Settings stays.
+# SableOS's settings for Android. Each only once, so that what is chosen later
+# in Android's Settings stays.
+
+# Text a quarter larger, as SableOS's own is.
 done=/data/deckard/sable-text
-[ ! -e "$done" ] || exit 0
-/system/bin/settings put system font_scale 1.25 && : >"$done"
+if [ ! -e "$done" ]; then
+	/system/bin/settings put system font_scale 1.25 && : >"$done"
+fi
+
+# Android Auto, in an image that has its stub: what it needs to start without
+# asking on the car's screen. Not messages, the call log or storage.
+done=/data/deckard/sable-android-auto
+[ -d /system/priv-app/SableAndroidAuto ] && [ ! -e "$done" ] || exit 0
+for name in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION RECORD_AUDIO READ_PHONE_STATE CALL_PHONE \
+	READ_CONTACTS READ_CALENDAR BLUETOOTH_CONNECT BLUETOOTH_SCAN NEARBY_WIFI_DEVICES POST_NOTIFICATIONS; do
+	/system/bin/pm grant com.google.android.projection.gearhead "android.permission.$name" || failed=yes
+done
+[ "${failed:-}" ] || : >"$done"

@@ -4,14 +4,25 @@
 //! memory is its own:
 //!
 //! - `tasks`, `tools`, `reader`, `print`, `work`, `contacts`, `sound`,
-//!   `podcasts`: a service on the session bus, `org.sableos.<Name>`, started when an app calls it. It leaves once
-//!   nothing has called it for a while.
+//!   `podcasts`, `apps`: a service on the session bus, `org.sableos.<Name>`,
+//!   started when an app calls it. It leaves once nothing has called it for a
+//!   while.
 //! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
+//! - `android`: run as root when Vault's rules change or Android starts.
+//! - `android-app`: run as root when `apps` asks about an Android app.
+//! - `car`: wireless Android Auto, for as long as the owner is signed in.
+//! - `car-android`: run as root for `car`, to reach the app in Android.
 
+mod android;
+mod apk;
+mod car;
+mod car_talk;
+mod car_wifi;
 mod chosen;
 mod contacts;
 mod copies;
+mod inspect;
 mod notify;
 mod podcasts;
 mod print;
@@ -30,6 +41,11 @@ type Fault = Box<dyn std::error::Error + Send + Sync>;
 
 async fn run(job: &str) -> Result<(), Fault> {
     match job {
+        "android" => blocking::unblock(android::guard).await,
+        "android-app" => blocking::unblock(inspect::answer).await,
+        "apps" => inspect::serve().await,
+        "car" => car::serve().await,
+        "car-android" => car::serve_android().await,
         "contacts" => contacts::serve().await,
         "tasks" => tasks::serve().await,
         "podcasts" => podcasts::serve().await,

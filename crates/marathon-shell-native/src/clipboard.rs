@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
@@ -25,6 +26,9 @@ pub mod qobject {
         #[qobject]
         /// Each entry a map of text, type and timestamp (ms).
         #[qproperty(QList_QVariant, history, READ, NOTIFY)]
+        /// SableOS's incognito typing, until it is turned off or the phone
+        /// restarts: nothing copied is kept and no typed word is learnt.
+        #[qproperty(bool, incognito, READ, WRITE = set_incognito, NOTIFY)]
         type Clipboard = super::ClipboardRust;
 
         /// Puts text the clipboard took at the top of the history.
@@ -36,6 +40,8 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearHistory"]
         fn clear_history(self: Pin<&mut Clipboard>);
+        #[cxx_name = "setIncognito"]
+        fn set_incognito(self: Pin<&mut Clipboard>, on: bool);
     }
 
     impl cxx_qt::Threading for Clipboard {}
@@ -46,9 +52,16 @@ use qobject::Clipboard;
 
 const MAX: usize = 20;
 
+static INCOGNITO: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn incognito() -> bool {
+    INCOGNITO.load(Ordering::Relaxed)
+}
+
 #[derive(Default)]
 pub struct ClipboardRust {
     history: QList<QVariant>,
+    incognito: bool,
     items: Vec<Item>,
     writer: Option<Sender<Vec<u8>>>,
 }
@@ -81,9 +94,16 @@ impl cxx_qt::Initialize for Clipboard {
 }
 
 impl Clipboard {
+    fn set_incognito(mut self: Pin<&mut Self>, on: bool) {
+        if INCOGNITO.swap(on, Ordering::Relaxed) != on {
+            self.as_mut().rust_mut().incognito = on;
+            self.incognito_changed();
+        }
+    }
+
     fn remember(mut self: Pin<&mut Self>, text: &QString) {
         let text = text.to_string();
-        if text.is_empty() {
+        if text.is_empty() || incognito() {
             return;
         }
         let now = SystemTime::now()

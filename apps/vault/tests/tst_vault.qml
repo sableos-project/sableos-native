@@ -20,6 +20,17 @@ TestCase {
         property bool open: false
         property bool pin: true
         property var launched: []
+        property var focused: ({
+                on: false,
+                apps: []
+            })
+        property var student: ({
+                on: false,
+                days: [1, 2, 3, 4, 5],
+                from: 480,
+                to: 1020,
+                allowed: []
+            })
         property var all: ["Browser", "Camera", "Files", "Maps", "Notes", "Photos", "Reader"].map(name => ({
                     id: name.toLowerCase(),
                     name: name,
@@ -27,6 +38,9 @@ TestCase {
                     private: name === "Notes",
                     frozen: false,
                     offline: name === "Reader",
+                    asleep: false,
+                    sleeps: name === "Maps",
+                    paused: false,
                     network: name !== "Files"
                 }))
 
@@ -35,6 +49,9 @@ TestCase {
                 done(JSON.stringify({
                     open: open,
                     pin: pin,
+                    studying: student.on,
+                    focus: focused,
+                    student: student,
                     apps: open ? all : []
                 }));
             } else if (method === "Open") {
@@ -46,9 +63,53 @@ TestCase {
             } else if (method === "Set") {
                 all.find(a => a.id === values[0])[values[1]] = values[2];
                 done();
+            } else if (method === "SetModes") {
+                focused = JSON.parse(values[0]);
+                student = JSON.parse(values[1]);
+                for (const a of all)
+                    a.paused = focused.on && focused.apps.includes(a.id);
+                done();
             } else if (method === "Launch") {
                 launched.push(values[0]);
             }
+        }
+    }
+    component FakeInspector: QtObject {
+        property bool running: true
+        property var asked: []
+
+        function ask(method, types, values, done, failed) {
+            asked.push(method + " " + values[0]);
+            done(JSON.stringify(running ? {
+                error: "",
+                version: "12.4",
+                target: 35,
+                signer: "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab",
+                signer_name: "Radio Company",
+                installer: "com.aurora.store",
+                permissions: ["android.permission.ACCESS_FINE_LOCATION", "android.permission.CAMERA", "android.permission.INTERNET", "android.permission.VIBRATE", "android.permission.SYSTEM_ALERT_WINDOW"],
+                granted: ["android.permission.CAMERA", "android.permission.INTERNET", "android.permission.VIBRATE"],
+                exposed: ["activity org.radio.Main", "activity org.radio.Share", "service org.radio.Play"],
+                powers: ["notifications"],
+                trackers: ["AppsFlyer"],
+                native: ["arm64-v8a"],
+                known_trackers: 30,
+                first: false,
+                changes: [
+                    {
+                        at: 1798000000,
+                        kind: "tracker",
+                        what: "AppsFlyer"
+                    },
+                    {
+                        at: 1798000000,
+                        kind: "version",
+                        what: "12.4"
+                    }
+                ]
+            } : {
+                error: "asleep"
+            }));
         }
     }
     Component {
@@ -58,6 +119,7 @@ TestCase {
             width: 720
             height: 604
             service: Fake {}
+            inspector: FakeInspector {}
         }
     }
 
@@ -130,10 +192,146 @@ TestCase {
         keyClick(Qt.Key_Return);
         verify(page.menu.open);
         shot(app, "vault-menu");
-        compare(page.menu.items.map(i => i.name), ["Make private", "Keep offline", "Put away", "Lock Vault"]);
+        compare(page.menu.items.map(i => i.name), ["Make private", "Keep offline", "Put to sleep", "Put away", "Focus and Student mode", "Lock Vault"]);
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         verify(app.service.all.find(a => a.id === "maps").offline);
+    }
+
+    function open(app, name) {
+        tryVerify(() => app.pageStack.currentPage.objectName === name && !app.pageStack.busy);
+        return app.pageStack.currentPage;
+    }
+
+    // The security page of an Android app, by its menu.
+    function security(app) {
+        app.service.all.find(a => a.id === "maps").id = "deckard.org.radio";
+        app.refresh();
+        const vault = app.pageStack.currentPage;
+        const row = vault.rows.find(r => r.id === "deckard.org.radio");
+        vault.choices(row).find(c => c && c.name === "App security").act();
+        return open(app, "securityPage");
+    }
+
+    function test_whatAnAndroidAppCanDo() {
+        const app = makeApp();
+        unlock(app);
+        verify(!app.pageStack.currentPage.choices(app.apps[0]).some(c => c && c.name === "App security"), "Android's apps only");
+        const page = security(app);
+        compare(app.inspector.asked, ["Look deckard.org.radio"]);
+        const list = findChild(page, "facts");
+        tryVerify(() => list.currentItem !== null && list.currentItem.activeFocus);
+        const said = page.rows.map(r => r.title + "|" + r.detail);
+        compare(said[0], "Installed by Aurora Store|Version 12.4, made for Android 15");
+        verify(said[1].startsWith("Signed by Radio Company|CB84 069B"));
+        verify(said.includes("Location|Not allowed"));
+        verify(said.includes("Camera|Allowed"));
+        verify(said.includes("Drawing over other apps|Only if you allow it in Android's settings"));
+        verify(said.includes("Smaller permissions: 1|Such as vibrating or keeping the phone awake"));
+        verify(said.includes("Reading notifications|"));
+        verify(said.includes("Screens: 2|Main, Share"));
+        verify(said.includes("AppsFlyer|Its code is in the app"));
+        verify(said.some(s => s.startsWith("New tracker: AppsFlyer|")));
+        shot(app, "vault-security");
+        // The keys go through it all.
+        for (let i = 1; i < said.length; i++)
+            keyClick(Qt.Key_Down);
+        verify(list.currentItem.title.startsWith("Updated to 12.4"));
+        shot(app, "vault-security-end");
+        app.lock();
+        open(app, "vaultPage");
+    }
+
+    function test_withoutAndroidItSaysSo() {
+        const app = makeApp();
+        unlock(app);
+        app.inspector.running = false;
+        const page = security(app);
+        verify(page.refusal.startsWith("Android is not running."));
+        verify(findChild(page, "note").visible);
+        app.inspector.running = true;
+        page.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(page.refusal, "");
+        verify(page.rows.length > 0);
+    }
+
+    function test_focusModePausesTheChosen() {
+        const app = makeApp();
+        unlock(app);
+        app.pageStack.currentPage.modes();
+        const modes = open(app, "modesPage");
+        tryVerify(() => findChild(modes, "focus").activeFocus);
+        // Turned on with nothing chosen, it asks for the apps.
+        keyClick(Qt.Key_Return);
+        verify(app.service.focused.on);
+        const choose = open(app, "choosePage");
+        tryVerify(() => findChild(choose, "choices").currentItem.activeFocus);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(app.service.focused.apps, ["camera"]);
+        verify(findChild(choose, "choices").currentItem.activeFocus);
+        shot(app, "vault-choose");
+        keyClick("n");
+        compare(choose.rows.map(a => a.name), ["Notes"]);
+        keyClick(Qt.Key_Return);
+        keyClick(Qt.Key_Return);
+        compare(app.service.focused.apps, ["camera", "notes"]);
+        app.pageStack.pop();
+        open(app, "modesPage");
+        shot(app, "vault-modes");
+        app.pageStack.pop();
+        // A paused app does not open, private or not.
+        const page = open(app, "vaultPage");
+        page.focusRow(0);
+        compare(page.rows[0].name, "Notes");
+        keyClick(Qt.Key_Return);
+        compare(app.service.launched, []);
+        verify(page.menu.open);
+        shot(app, "vault-paused");
+    }
+
+    function test_studentModeHasTimesAndDays() {
+        const app = makeApp();
+        unlock(app);
+        app.pageStack.currentPage.modes();
+        const modes = open(app, "modesPage");
+        const student = () => app.service.student;
+        findChild(modes, "student").toggled(true);
+        verify(student().on && app.studying);
+        findChild(modes, "from").forceActiveFocus();
+        keyClick(Qt.Key_Right);
+        compare(student().from, 495);
+        for (const key of ["0", "7", "4", "0"])
+            keyClick(key);
+        compare(student().from, 460);
+        keyClick(Qt.Key_Left);
+        compare(student().from, 450);
+        keyClick(Qt.Key_Down);
+        for (const key of ["2", "5", "0", "0"] // No such hour.
+        )
+            keyClick(key);
+        compare(student().to, 1020);
+        keyClick(Qt.Key_Down);
+        verify(findChild(modes, "days").activeFocus);
+        keyClick(Qt.Key_Right);
+        compare(student().days.length, 7);
+        // The phone locked: only the PIN is left.
+        app.service.open = false;
+        app.refresh();
+        open(app, "vaultPage");
+    }
+
+    function test_aPausedAppThatWasAskedForSaysSo() {
+        const app = makeApp({
+            route: "/app",
+            routeParams: '{"app":"maps"}'
+        });
+        app.service.all.find(a => a.id === "maps").paused = true;
+        unlock(app);
+        tryVerify(() => app.pageStack.currentPage.menu.open);
+        compare(app.pageStack.currentPage.menu.title, "Maps");
+        compare(app.service.launched, []);
     }
 
     function test_whatWasAskedForOpensAfterThePin() {

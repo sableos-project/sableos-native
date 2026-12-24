@@ -93,6 +93,17 @@ TestCase {
         compare(find("searchPlaceholder").text, "Search apps");
     }
 
+    // SableOS: what Command makes of "text ana hi" does not start with it.
+    function test_enterRunsACommand() {
+        UnifiedSearchService.results = [result("command", "New task", "Command")];
+        search.appendToSearch("-buy milk");
+        compare(sectionLabels(), ["Command"]);
+        keyClick(Qt.Key_Return);
+        tryCompare(selected, "count", 1);
+        compare(selected.signalArguments[0][0].title, "New task");
+        compare(PilotClient.asked, []);
+    }
+
     function test_enterAsksPilotThenShowsTheAnswer() {
         const question = "how do I share my connection";
         search.appendToSearch(question);

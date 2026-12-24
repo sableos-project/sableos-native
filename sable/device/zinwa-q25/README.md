@@ -52,6 +52,12 @@ backlight leaves the screen dark; on the phone it was made for it works.
 starts the phone with it once, `keep` makes it stay, and `off` ends it.
 `backlight/build.sh` builds the module that `image/backlight` keeps.
 
+`q25-shell.sh android-auto on` puts Google's Android Auto stub into the images
+made from then on. Android Auto works only as a privileged app, which one
+installed from Aurora Store alone is not; the full app from there goes on top of
+the stub and keeps its rights. It is off unless asked for, and
+`image/android-auto/add.sh` downloads it, as nothing of Google's is kept here.
+
 The startup screen shows the SableOS shield (`image/splash/`).
 
 Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the

@@ -83,6 +83,7 @@ TestCase {
     }
 
     function init() {
+        hub.pointed = -1;
         hub.reset();
         hub.show("", "");
         settled();
@@ -153,6 +154,26 @@ TestCase {
         compare(found.length, 1, label);
         waitForRendering(found[0]);
         mouseClick(found[0]);
+    }
+
+    function test_keysMoveThroughTheList() {
+        for (let i = 0; i < 20; i++)
+            add("messages", "Person " + i, "Hello " + i, i);
+        tryVerify(() => list.count === 24);
+        list.currentIndex = 0;
+        list.forceActiveFocus();
+        keyClick(Qt.Key_B);
+        compare(list.currentIndex, 23);
+        keyClick(Qt.Key_T);
+        compare(list.currentIndex, 0);
+        keyClick(Qt.Key_Space);
+        const page = list.currentIndex;
+        verify(page > 2 && page < 23, page);
+        keyClick(Qt.Key_Space, Qt.ShiftModifier);
+        verify(list.currentIndex < page);
+        const read = NotificationService.read.length;
+        keyClick(Qt.Key_U);
+        compare(NotificationService.read.length, read + 1);
     }
 
     function test_listsEverythingNewestFirst() {
@@ -370,6 +391,41 @@ TestCase {
     }
 
     // The peek uncovers a Hub that lies still, and never rests half way.
+    // Everything drawn in the list that says "Today".
+    function headings(item) {
+        const found = item.text === "Today" && item.visible ? [item] : [];
+        return Array.from(item.children).reduce((all, child) => all.concat(headings(child)), found);
+    }
+
+    function test_aNewMessageShowsAtOnce() {
+        const now = {
+            "day": Qt.formatDate(new Date(), "yyyy-MM-dd")
+        };
+        for (let i = 0; i < 12; ++i)
+            add("messages", "Sam " + i, "Earlier", 90 + i, now);
+        tryCompare(list, "count", 16);
+        waitForRendering(list);
+        verify(list.atYBeginning);
+        add("messages", "Robin", "Are you there?", 0, now);
+        tryCompare(list, "count", 17);
+        tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).title === "Robin" && list.itemAtIndex(0).mapToItem(list, 0, 0).y === 0);
+        compare(headings(list).length, 0, "today has no heading");
+    }
+
+    function test_theTrackpadKeepsItsRow() {
+        const title = () => list.itemAtIndex(hub.pointed)?.title ?? "";
+        hub.trackpadStep(0, 1);
+        hub.trackpadStep(0, 1);
+        tryVerify(() => title() !== "");
+        const was = title();
+        add("messages", "Robin", "Are you there?", 0);
+        tryCompare(list, "count", 5);
+        tryVerify(() => title() === was);
+        NotificationService.remove(NotificationService.count - 1);
+        tryCompare(list, "count", 4);
+        tryVerify(() => title() === was);
+    }
+
     function test_peekUncoversTheHub() {
         peek.visible = true;
         const peekHub = findChild(peek, "peekHub");

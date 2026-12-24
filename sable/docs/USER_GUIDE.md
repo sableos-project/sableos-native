@@ -26,15 +26,19 @@ A blue star means something new.
 
 | To | Do this |
 |---|---|
-| Go home | BlackBerry key, or swipe up from the bottom bar |
+| Go home | BlackBerry key |
 | See the open apps | Home. Each open app is a square card there |
 | Close an app | Flick its card away |
 | See the apps | Press a number in the bottom row, or swipe left on home |
-| Look at the Hub from anywhere | Slide right along the bottom bar; go on to stay, back to return |
+| Look at the Hub from anywhere | Slide in from the left edge; go on to stay, back to return |
 | Go back | Back key |
 | Search | Start typing on home |
 | Open an app with one key | Hold its letter on home. Set the letters in Settings > Keyboard |
+| Open quick settings | Swipe down from the top |
 | Change the sound profile | Press the speaker at the top right of home, or hold **Q** |
+
+There is no bar under the apps. Marathon's, with its swipes for back, home and the
+Hub, comes back with Settings > Display > Navigation bar.
 
 In the Hub, the button at the top left lists its parts: Priority, Messages, Mail,
 Phone and Calendar. Hold a row for what can be done with it. **R** replies, **O**
@@ -58,6 +62,53 @@ shows it at the right. A letter only acts while no text is being written.
 
 The trackpad's speed is in Settings > Trackpad.
 
+### Held with Alt
+
+| Hold Alt and press | What it does |
+| --- | --- |
+| Space | Search and commands, from any app. On the lock screen, the emergency dialler |
+| The BlackBerry key | The phone's menu: Hub, the app's menu, close or switch app, quick settings, privacy screen, incognito, lock |
+| Shift and R | The next size for the Android app in front |
+| Shift and P | Privacy screen: all but one band goes dark. Drag the band by its grip |
+| Shift and I | Incognito typing: no word is learnt and nothing copied is kept, until you press it again |
+| Shift and V | What you copied before |
+| Shift and K | The on-screen keyboard |
+
+Alt has to be held for these. Tapped, it still types the next key's symbol.
+
+### In the Hub and in a call
+
+In the Hub: **T** top, **B** bottom, **Space** a page down (with Shift, up),
+**R** reply, **U** or **O** mark as read, **Del** dismiss. In a call: **M** mute,
+**S** speaker, **D** keypad. With the keypad open the letters type the digits
+printed on them.
+
+## Commands
+
+Search does more than find. Type one of these first, then press Enter:
+
+| Type | What you get |
+| --- | --- |
+| `-buy milk friday` | A new task, its day understood |
+| `/call the bank` | A new note |
+| `+dentist` | A new event with that title |
+| `call ana` | Calls Ana. A number works too |
+| `text ana on my way` | A message to Ana with that text |
+| `email ana lunch` | An email to Ana about lunch |
+| `remind me to pay rent` | A new task |
+| `note blue paint` | A new note |
+| `map coffee` | A search on the map |
+| `web rust` or `g rust` | A web search |
+| `example.com` | Opens the page; a web search is the second line |
+| `+44 20 7946 0000` | Call first, then text |
+| `!wifi` | Switches only: Wi-Fi, Bluetooth, flashlight, hotspot, screenshot and more |
+| `?cam` | Apps only |
+| `@ana` | People only |
+| `/settings`, `/apps`, `/hub`, `/private`, `/work` | Only that group. Words after it narrow it down |
+
+Nothing is sent or called from search. The app opens with everything filled in,
+and you confirm there.
+
 ## Lock screen, sound and screen
 
 <p>
@@ -74,6 +125,11 @@ off and Bedside. Each has its own volume and tones in Settings > Sound.
 For Bluetooth headphones, Settings > Bluetooth > the headphones > **Codec** shows
 what is in use and what else they take. LDAC, aptX HD and aptX sound best;
 SBC-XQ is for headphones that have none of them.
+
+The notification light works while the screen is off: blue for a missed call,
+green for other notifications, cyan for a low battery and while charging. The Q25's
+light shows only green, blue and cyan; its red never lights. Settings >
+Notifications has one of the three for each, or Off.
 
 ## The apps
 
@@ -249,6 +305,20 @@ Vault opens with the phone's PIN. **Private** apps leave home and search and ope
 from here; **Offline** apps have no network; an app that is **put away** does not
 run at all until you bring it back.
 
+An Android app can also be **offline**, which cuts it off every network, and
+**asleep**: it then runs only while you have it open, so its messages may come
+late. One that is put away is suspended in Android too.
+
+**Focus and Student mode** are behind the pause sign at the top. Focus mode
+pauses the apps you choose until you turn it off. Student mode pauses every app
+you have not allowed, on its days and between its times. A paused app does not
+open, and its notifications wait silently in the Hub.
+
+For an Android app, **App security** in its menu shows where the app came from and who
+signed it, what it may use, what it leaves open to other apps, which known trackers
+are in it, and what an update changed since you first looked. It only shows; the
+rules are in the same menu.
+
 ### Spaces
 
 <p>
@@ -258,6 +328,12 @@ run at all until you bring it back.
 Work is a second Browser, Files and Notes with files of their own, encrypted
 under a PIN of its own. Pausing it closes them and locks the files. The Work PIN
 cannot be recovered.
+
+### Cosgrove
+
+Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
+and answers short questions, with a model that runs on the phone. It is about
+700 MB, and he downloads it when you ask him to.
 
 ### Store and Terminal
 
@@ -302,6 +378,21 @@ no game has money, adverts or an account.
 Android apps from Aurora or F-Droid run as before. Android takes a gigabyte of
 memory or more, so it is closed ten minutes after its last app, unless Settings >
 Android keeps it.
+
+**An app that looks cramped:** open Settings > Android apps, choose the app and
+set **App size** under App compatibility, or press Alt+Shift+R in the app. The
+size is only used while that app is in front.
+
+**An app you do not trust:** keep it offline, asleep or put away in
+[Vault](#vault).
+
+### Android Auto without a cable
+
+Only in an image built with `q25-shell.sh android-auto on`. Update Android Auto
+in Aurora Store, then pair the phone with the car in Settings > Bluetooth and
+allow contacts and messages if the car asks. When the car connects, Android
+starts, the phone joins the car's Wi-Fi and Android Auto opens on the car's
+screen. Mobile data stays on for maps and music.
 
 ## Files to and from a computer
 

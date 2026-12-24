@@ -989,18 +989,47 @@ Rectangle {
                 keyNavigationEnabled: true
                 boundsBehavior: Flickable.DragAndOvershootBounds
                 onMovementStarted: root.pointed = -1
+
+                // The trackpad's row stays the same message.
+                Connections {
+                    target: shown
+
+                    function onRowsInserted(parent, first, last) {
+                        if (root.pointed >= first)
+                            root.pointed += last - first + 1;
+                    }
+                    function onRowsRemoved(parent, first, last) {
+                        if (root.pointed > last)
+                            root.pointed -= last - first + 1;
+                    }
+                }
                 Accessible.role: Accessible.List
 
                 Keys.onPressed: event => {
-                    const row = currentItem as HubRow;
-                    if (!row)
-                        return;
                     event.accepted = true;
+                    if (event.key === Qt.Key_T || event.key === Qt.Key_B) {
+                        currentIndex = event.key === Qt.Key_T ? 0 : count - 1;
+                        return;
+                    }
+                    if (event.key === Qt.Key_Space) {
+                        // The line at the page's edge goes to the other one.
+                        const up = (event.modifiers & Qt.ShiftModifier) !== 0;
+                        const edge = indexAt(width / 2, contentY + (up ? 1 : height - 1));
+                        positionViewAtIndex(edge < 0 ? (up ? 0 : count - 1) : edge, up ? ListView.End : ListView.Beginning);
+                        const top = indexAt(width / 2, contentY + 1);
+                        currentIndex = atYEnd && !up ? count - 1 : Math.max(0, top);
+                        return;
+                    }
+                    const row = currentItem as HubRow;
+                    if (!row) {
+                        event.accepted = false;
+                        return;
+                    }
                     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                         row.clicked(null);
                     else if (event.key === Qt.Key_Menu)
                         root.openActions(row);
-                    else if (event.key === Qt.Key_O)
+                    else if (event.key === Qt.Key_O || event.key === Qt.Key_U)
                         NotificationService.markAsRead(row.notifId);
                     else if (event.key === Qt.Key_R && root.canReply(row))
                         root.reply(row.notifId, row.title);
@@ -1021,10 +1050,11 @@ Rectangle {
 
                     width: ListView.view.width
                     height: today ? 0 : SableLook.dp(30)
-                    visible: !today
                     color: "#0B0B0B"
 
+                    // The list shows and hides the heading itself.
                     Label {
+                        visible: !dayHeading.today
                         x: SableLook.dp(16)
                         anchors.verticalCenter: parent.verticalCenter
                         text: dayHeading.label
@@ -1033,6 +1063,7 @@ Rectangle {
                         font.weight: Font.DemiBold
                     }
                     Line {
+                        visible: !dayHeading.today
                         anchors.bottom: parent.bottom
                     }
                 }
@@ -1058,7 +1089,7 @@ Rectangle {
 
                 objectName: "hubBar"
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: root.peeking ? Constants.navBarHeight : 0
+                anchors.bottomMargin: root.peeking ? Constants.safeAreaBottom : 0
                 width: parent.width
                 height: SableLook.dp(Constants.isSquareScreen ? 56 : 66)
                 color: SableLook.raised
