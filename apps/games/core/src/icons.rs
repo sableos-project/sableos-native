@@ -266,6 +266,21 @@ fn picture(id: &str, c: &mut Canvas) {
             back(c, 34.0, 50.0, -12.0);
             card(c, 60.0, 50.0, 10.0, "J", 0);
         }
+        "melons" => {
+            let whole = Rect::default();
+            c.image(
+                "melons_slingshot.png",
+                whole,
+                Rect::new(8.0, 26.0, 52.0, 63.0),
+                1.0,
+            );
+            c.image(
+                "melons_melon_ready_1.png",
+                whole,
+                Rect::new(38.0, 14.0, 52.0, 54.0),
+                1.0,
+            );
+        }
         "gridrunner" => {
             let road = [(34.0, 14.0), (66.0, 14.0), (90.0, 88.0), (10.0, 88.0)];
             c.poly(&road, 0xFF1C_2545);
