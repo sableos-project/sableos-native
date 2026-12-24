@@ -213,7 +213,11 @@ fn solve(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
 pub fn heading(gravity: Vector, field: Vector) -> Option<f64> {
     let up = normalised(gravity)?;
     let east = normalised(cross(field, up))?;
-    let north = cross(up, east);
+    facing(up, east, cross(up, east))
+}
+
+/// The same from the three directions, each in the device frame.
+pub fn facing(up: Vector, east: Vector, north: Vector) -> Option<f64> {
     let top = ((up[2].abs() - 0.35) / 0.3).clamp(0.0, 1.0);
     let ahead = |a: Vector| top * a[1] - (1.0 - top) * a[2];
     let (e, n) = (ahead(east), ahead(north));
@@ -238,11 +242,11 @@ fn count(samples: &VecDeque<Vector>) -> f64 {
     f64::from(u32::try_from(samples.len()).unwrap_or(u32::MAX))
 }
 
-fn sub(a: Vector, b: Vector) -> Vector {
+pub fn sub(a: Vector, b: Vector) -> Vector {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn cross(a: Vector, b: Vector) -> Vector {
+pub fn cross(a: Vector, b: Vector) -> Vector {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -250,11 +254,11 @@ fn cross(a: Vector, b: Vector) -> Vector {
     ]
 }
 
-fn norm(a: Vector) -> f64 {
+pub fn norm(a: Vector) -> f64 {
     a.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-fn normalised(a: Vector) -> Option<Vector> {
+pub fn normalised(a: Vector) -> Option<Vector> {
     let n = norm(a);
     (n > 1e-9).then(|| a.map(|v| v / n))
 }
