@@ -387,6 +387,10 @@ impl Row {
         }
         Some(if category == "call" || category.starts_with("call.") {
             status_led::Kind::Call
+        } else if self.app_id == "messages" {
+            status_led::Kind::Message
+        } else if self.app_id == "email" || category.starts_with("email") {
+            status_led::Kind::Email
         } else {
             status_led::Kind::Notification
         })
@@ -2128,6 +2132,15 @@ mod tests {
             Some(Kind::Notification)
         );
         assert_eq!(row(json!({})).light(), Some(Kind::Notification));
+        assert_eq!(
+            row(json!({"category": "email.arrived"})).light(),
+            Some(Kind::Email)
+        );
+        let text = Row {
+            app_id: "messages".into(),
+            ..Row::default()
+        };
+        assert_eq!(text.light(), Some(Kind::Message));
         for quiet in [
             json!({"category": "system"}),
             json!({"urgency": 0}),

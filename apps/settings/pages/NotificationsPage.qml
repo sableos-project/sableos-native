@@ -8,6 +8,74 @@ import MarathonOS.Settings 1.0
 Page {
     id: page
 
+    readonly property bool hasLight: Settings.get("led/present", false) === true
+    readonly property var colours: [
+        {
+            id: "off",
+            name: qsTr("Off")
+        },
+        {
+            id: "red",
+            name: qsTr("Red")
+        },
+        {
+            id: "yellow",
+            name: qsTr("Yellow")
+        },
+        {
+            id: "green",
+            name: qsTr("Green")
+        },
+        {
+            id: "cyan",
+            name: qsTr("Cyan")
+        },
+        {
+            id: "blue",
+            name: qsTr("Blue")
+        },
+        {
+            id: "purple",
+            name: qsTr("Purple")
+        },
+        {
+            id: "white",
+            name: qsTr("White")
+        }
+    ]
+    readonly property var lights: [
+        {
+            key: "call",
+            name: qsTr("Missed calls"),
+            colour: "blue"
+        },
+        {
+            key: "message",
+            name: qsTr("Text messages"),
+            colour: "green"
+        },
+        {
+            key: "email",
+            name: qsTr("Email"),
+            colour: "green"
+        },
+        {
+            key: "other",
+            name: qsTr("Other notifications"),
+            colour: "green"
+        },
+        {
+            key: "low",
+            name: qsTr("Low battery"),
+            colour: "red"
+        },
+        {
+            key: "charging",
+            name: qsTr("Charging"),
+            colour: "yellow"
+        }
+    ]
+
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
@@ -47,6 +115,50 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("SoundPickerPage.qml"), {
                     soundType: "notification"
                 })
+            }
+
+            // SableOS: the shell's status_led.rs reads these as the screen goes off.
+            SectionHeader {
+                text: qsTr("Notification light")
+                visible: page.hasLight
+            }
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                bottomPadding: Theme.paddingMedium
+                visible: page.hasLight
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.secondaryColor
+                text: qsTr("Lights while the screen is off. With several waiting, the first in this list shows.")
+            }
+            Repeater {
+                model: page.hasLight ? page.lights : []
+
+                ComboBox {
+                    id: light
+
+                    required property var modelData
+
+                    objectName: "light-" + modelData.key
+                    width: parent.width
+                    label: modelData.name
+                    Binding on currentIndex {
+                        value: Math.max(0, page.colours.findIndex(c => c.id === Settings.get("led/" + light.modelData.key, light.modelData.colour)))
+                    }
+                    menu: ContextMenu {
+                        Repeater {
+                            model: page.colours
+
+                            MenuItem {
+                                required property var modelData
+
+                                text: modelData.name
+                                onClicked: Settings.set("led/" + light.modelData.key, modelData.id)
+                            }
+                        }
+                    }
+                }
             }
 
             SectionHeader {

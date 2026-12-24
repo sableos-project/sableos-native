@@ -822,4 +822,19 @@ TestCase {
         compare(Security.calls, [["remote", false, "", ""]]);
         compare(child(s.page, "connectHint").text, "Connect a USB cable or join a Wi-Fi network to get an address.");
     }
+
+    function test_notificationLight() {
+        Settings.set("led/present", false);
+        compare(findChild(open("notifications").page, "light-call"), null);
+
+        Settings.set("led/present", true);
+        const page = open("notifications").page;
+        const calls = child(page, "light-call");
+        compare(calls.value, "Blue");
+        compare(child(page, "light-charging").value, "Yellow");
+        pick(calls, 6);
+        compare(Settings.get("led/call", ""), "purple");
+        tryCompare(calls, "value", "Purple");
+        compare(child(page, "light-email").value, "Green");
+    }
 }
