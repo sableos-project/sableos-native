@@ -20,7 +20,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use pilotd::adapters::{
     AdapterError, Adapters, Calendar, CalendarEvent, Clock, Contact, Contacts, DeviceToggles,
-    Media, Notifier, Speech, Telephony, Toggle, VoiceControl,
+    Media, Notifier, Speech, Telephony, TextMessage, Toggle, VoiceControl,
 };
 use pilotd::intents::MediaAction;
 use serde_json::Value;
@@ -312,6 +312,18 @@ impl Telephony for Fake {
     async fn send_sms(&self, to: &str, text: &str) -> Result<(), AdapterError> {
         self.0.push(format!("sms {to} {text}"));
         Ok(())
+    }
+    async fn texts(&self, number: &str) -> Result<Vec<TextMessage>, AdapterError> {
+        assert_eq!(number, "+358 40 123 4567");
+        let text = |from_me, hours_ago: i64, text: &str| TextMessage {
+            from_me,
+            text: text.into(),
+            at: 1_790_966_550 - hours_ago * 3600,
+        };
+        Ok(vec![
+            text(true, 30, "On my way"),
+            text(false, 2, "Friday works, see you at the cafe"),
+        ])
     }
 }
 

@@ -17,7 +17,7 @@ use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
 use super::{
     agenda, AdapterError, Calendar, CalendarEvent, Clock, ClockItem, Contact, Contacts,
-    DeviceToggles, Telephony, Toggle,
+    DeviceToggles, Telephony, TextMessage, Toggle,
 };
 use crate::localtime::{self, LocalNow};
 
@@ -591,6 +591,31 @@ impl Telephony for ShellTelephony {
         let n = super::telephony::dialable(to)
             .ok_or_else(|| AdapterError::Failed(format!("{to:?} is not a phone number")))?;
         call::<_, ()>(&self.session, "Sms", "SendMessage", &(n.as_str(), text)).await
+    }
+
+    async fn texts(&self, number: &str) -> Result<Vec<TextMessage>, AdapterError> {
+        let n = super::telephony::dialable(number)
+            .ok_or_else(|| AdapterError::Failed(format!("{number:?} is not a phone number")))?;
+        let id: String = call(
+            &self.session,
+            "Sms",
+            "GenerateConversationId",
+            &(n.as_str(),),
+        )
+        .await?;
+        let rows: Vec<OwnedValue> =
+            call(&self.session, "Sms", "GetMessages", &(id.as_str(),)).await?;
+        Ok(rows
+            .iter()
+            .map(|v| {
+                let m = json(v);
+                TextMessage {
+                    from_me: m["isOutgoing"].as_bool().unwrap_or(false),
+                    text: str_field(&m, "text").to_owned(),
+                    at: m["timestamp"].as_i64().unwrap_or(0) / 1000,
+                }
+            })
+            .collect())
     }
 }
 

@@ -988,11 +988,10 @@ async fn the_phones_clock_option_is_answered_from_the_clock() {
 
 /// Wiring only: a request on the phone router's "message" intent goes to
 /// the phone's model on the short prompt with the contact lookup and the
-/// draft, not to an English parser.
+/// draft. (In English, "text Anna ..." is taken by texts.rs before that.)
 #[tokio::test]
 async fn a_text_in_any_language_takes_the_short_prompt() {
-    const TEXTS: [&str; 3] = [
-        "Text Anna I quit",
+    const TEXTS: [&str; 2] = [
         "Schreib Anna, dass ich kündige",
         "Cuir téacs chuig Anna go bhfuil mé déanach",
     ];
@@ -1829,4 +1828,35 @@ async fn something_to_do_comes_back_to_the_phone() {
     let r = d.pipeline.ask("do the usual thing", false).await;
     assert_eq!(r.via, "phone");
     assert_eq!(text_of(&r.cards[0]), "From the phone.");
+}
+
+#[tokio::test]
+async fn texts_by_name_need_a_yes_and_no_model() {
+    let srv = FakeHttp::start(|_: &common::Seen, _| Reply::ok(json!({}))).await;
+    let log = Arc::new(Log::default());
+    let d = phone_model_daemon(&srv.base, &log);
+    let r = d.pipeline.ask("text Anna: running late", false).await;
+    let Card::Confirm { id, detail, .. } = &r.cards[0] else {
+        panic!("{:?}", r.cards);
+    };
+    assert_eq!(
+        detail,
+        "To Anna Virtanen (+358401234567): \u{201c}Running late\u{201d}"
+    );
+    assert_eq!(log.all().len(), 0);
+    let done = d.pipeline.confirm(id, true).await;
+    assert_eq!(
+        text_of(&done.cards[0]),
+        "Sending it to Anna Virtanen. It is in Messages."
+    );
+    assert_eq!(log.all(), ["sms +358401234567 Running late"]);
+    let r = d
+        .pipeline
+        .ask("what did Anna say about Friday?", false)
+        .await;
+    assert!(text_of(&r.cards[0]).ends_with("\u{201c}Friday works, see you at the cafe\u{201d}"));
+    let r = d.pipeline.ask("when did I last text Anna?", false).await;
+    assert!(text_of(&r.cards[0]).starts_with("You last texted Anna Virtanen yesterday"));
+    assert_eq!(srv.seen("/v1/jev").len(), 0);
+    assert_eq!(srv.seen("/v1/llm/chat/completions").len(), 0);
 }
