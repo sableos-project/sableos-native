@@ -255,9 +255,9 @@ impl Drop for Recording {
     }
 }
 
-/// `names`: people the speaker may name, which the model would else hear as
-/// other words.
-fn read(sound: &[i16], model: &Path, language: &str, names: &str) -> Result<String, Fault> {
+/// `before`: words the model takes as said just before, so that names in it
+/// are not heard as other words.
+fn read(sound: &[i16], model: &Path, language: &str, before: &str) -> Result<String, Fault> {
     // In memory, never on the disk.
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no XDG_RUNTIME_DIR")?;
     let file = Recording(PathBuf::from(runtime).join("sable-said.wav"));
@@ -272,7 +272,7 @@ fn read(sound: &[i16], model: &Path, language: &str, names: &str) -> Result<Stri
         .args(["--no-prints", "--no-timestamps", "--suppress-nst"])
         // Once: trying again hotter only makes things up, slowly.
         .arg("--no-fallback")
-        .args(["--prompt", names])
+        .args(["--prompt", before])
         .args(["--language", language])
         .args(["--threads", &fast_cores().to_string()])
         .args(["--audio-ctx", &window(sound.len()).to_string()])
@@ -344,7 +344,14 @@ impl Voice {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .join(", ");
-        blocking::unblock(move || read(&sound, &model, &language, &names)).await
+        // What came before, as far as the model knows: with a question and a
+        // text in it, those are what it hears best.
+        let before = match (language.as_str(), names.as_str()) {
+            ("en", "") => "What's my schedule?".into(),
+            ("en", _) => format!("What's my schedule? Text {names}."),
+            _ => names,
+        };
+        blocking::unblock(move || read(&sound, &model, &language, &before)).await
     }
 }
 
