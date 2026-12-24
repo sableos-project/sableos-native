@@ -1,0 +1,38 @@
+# Patches that are left out, as <kind>:<project>/<file>.
+
+# Already in Android 17's sources or in Waydroid's patches for it.
+marathon:system_core/0001-ashmem-Fallback-to-old-method-for-checking-memfd-whe.patch
+marathon:system_apex/0001-apexd-Publish-the-sysfs-mount-only-once-it-is-read-w.patch
+marathon:lineage-sdk/0001-WayDroidService-Keep-the-package-monitor.patch
+
+# Cards that the host draws and touches, which Marathon's display side (pinned
+# before them) has no counterpart for.
+waydroid:frameworks/native/0027-surfaceflinger-capture-task-streams-by-card.patch
+waydroid:frameworks/native/0028-surfaceflinger-post-task-layers-to-the-host-directly.patch
+waydroid:frameworks/native/0029-surfaceflinger-gate-task-streams-only-while-the-task.patch
+waydroid:frameworks/native/0030-inputflinger-deliver-injected-touch-to-an-applicatio.patch
+waydroid:frameworks/native/0031-inputflinger-inject-touch-for-Waydroid-task-cards.patch
+waydroid:frameworks/native/0032-surfaceflinger-publish-the-input-token-of-each-task-.patch
+waydroid:frameworks/native/0033-inputflinger-send-device-keys-to-the-host-focused-ta.patch
+waydroid:frameworks/native/0034-surfaceflinger-skip-capturing-unchanged-tasks.patch
+waydroid:frameworks/native/0036-surfaceflinger-drop-task-streams-of-removed-tasks.patch
+
+# Only for building on an arm64 PC, or with the newer clang that needs.
+marathon:bionic/0001-kernel-header-cleaner-find-libclang-on-an-aarch64-ho.patch
+marathon:build_make/*
+marathon:build_soong/0001-Support-an-aarch64-Linux-build-host.patch
+marathon:build_soong/0002-Honour-the-clang-override-in-the-version-checks.patch
+marathon:build_soong/0003-Drop-x86-only-flags-for-arm64-host-modules.patch
+marathon:build_soong/0004-Keep-clang-22-s-lock-order-checks-as-warnings.patch
+marathon:build_soong/0005-Carry-bison.real-into-the-sandbox-on-arm64-hosts.patch
+marathon:build_soong/0006-Keep-clang-22-s-nullable-to-nonnull-findings-as-warn.patch
+marathon:external_cronet/*
+marathon:external_flatbuffers/*
+marathon:external_fmtlib/*
+marathon:external_jemalloc_new/*
+marathon:external_rust_android-crates-io/*
+marathon:frameworks_libs_binary_translation/*
+marathon:hardware_ril/*
+marathon:prebuilts_*
+marathon:system_sepolicy/*
+marathon:vendor_lineage/*

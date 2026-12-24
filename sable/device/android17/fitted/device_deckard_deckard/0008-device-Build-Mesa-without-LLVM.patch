@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: patrickjquinn <patrick.jm.quinn@gmail.com>
+Date: Wed, 28 Oct 2026 08:20:01 +0000
+Subject: [PATCH] device: Build Mesa without LLVM
+
+Only llvmpipe, lavapipe, radeonsi and radv need LLVM, and no Deckard
+device has their hardware: the phones and the Pi run v3d/vc4, etnaviv,
+lima and panfrost, the QEMU simulator virgl. libLLVM was 34 MiB of PSS,
+26 MiB resident in each of zygote, SurfaceFlinger, the composer and the
+allocator, and about 150 MB of the vendor image. softpipe stays as the
+software fallback; svga, nouveau and tegra go with them.
+
+[SableOS: fitted to lineage-24.0]
+---
+ BoardConfig.mk | 4 ++--
+ device.mk      | 1 -
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index c3ed820..6bc5437 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -43,8 +43,8 @@ ifneq ($(TARGET_USE_MESA),false)
+ BOARD_MESA3D_USES_MESON_BUILD := true
+ BOARD_MESA3D_MESON_ARGS := -Dallow-kcmp=enabled -Dmesa-clc=system -Dprecomp-compiler=system
+ BOARD_MESA3D_BUILD_LIBGBM := true
+-BOARD_MESA3D_GALLIUM_DRIVERS := llvmpipe svga virgl radeonsi zink
+-BOARD_MESA3D_VULKAN_DRIVERS := swrast virtio amd
++BOARD_MESA3D_GALLIUM_DRIVERS := softpipe virgl zink
++BOARD_MESA3D_VULKAN_DRIVERS := virtio
+ endif
+ 
+ # Filesystem
+diff --git a/device.mk b/device.mk
+index 5093c44..1df4988 100644
+--- a/device.mk
++++ b/device.mk
+@@ -147,7 +147,6 @@ PRODUCT_PACKAGES += \
+     libGLESv2_mesa \
+     libgallium_dri \
+     libgbm_mesa_wrapper \
+-    vulkan.lvp \
+     vulkan.virtio
+ 
+ ifneq ($(filter %_x86 %_x86_64,$(TARGET_PRODUCT)),)

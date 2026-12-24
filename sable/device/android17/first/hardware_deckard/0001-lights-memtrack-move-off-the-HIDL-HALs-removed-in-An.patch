@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Herman van Hazendonk <github.com@herrie.org>
+Date: Sat, 19 Dec 2026 20:07:55 +0100
+Subject: [PATCH 1/2] lights, memtrack: move off the HIDL HALs removed in
+ Android 17
+
+android.hardware.light@2.0 and android.hardware.memtrack@1.0 no longer
+exist. The lights service becomes an AIDL one that still reports no
+lights, since the host owns the backlight and the LEDs. The memtrack
+module was a dummy; the device tree now ships the AOSP AIDL example
+service instead.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ lights/Android.bp                             | 17 +++---
+ lights/Light.cpp                              | 48 ---------------
+ lights/Light.h                                | 59 -------------------
+ ...android.hardware.light-service.waydroid.rc |  6 ++
+ ...ndroid.hardware.light-service.waydroid.xml |  7 +++
+ ...oid.hardware.light@2.0-service.waydroid.rc |  7 ---
+ lights/service.cpp                            | 40 +++++++------
+ memtrack/Android.bp                           | 12 ----
+ memtrack/memtrack.c                           | 43 --------------
+ 9 files changed, 43 insertions(+), 196 deletions(-)
+ delete mode 100644 lights/Light.cpp
+ delete mode 100644 lights/Light.h
+ create mode 100644 lights/android.hardware.light-service.waydroid.rc
+ create mode 100644 lights/android.hardware.light-service.waydroid.xml
+ delete mode 100644 lights/android.hardware.light@2.0-service.waydroid.rc
+ delete mode 100644 memtrack/Android.bp
+ delete mode 100644 memtrack/memtrack.c
+
+diff --git a/lights/Android.bp b/lights/Android.bp
+index e3bbaa9..d9bdbae 100644
+--- a/lights/Android.bp
++++ b/lights/Android.bp
+@@ -12,20 +12,17 @@
+ // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+-
+ cc_binary {
++    name: "android.hardware.light-service.waydroid",
+     relative_install_path: "hw",
+-    defaults: ["hidl_defaults"],
+-    name: "android.hardware.light@2.0-service.waydroid",
+-    init_rc: ["android.hardware.light@2.0-service.waydroid.rc"],
+-    srcs: ["service.cpp", "Light.cpp"],
++    init_rc: ["android.hardware.light-service.waydroid.rc"],
++    vintf_fragments: ["android.hardware.light-service.waydroid.xml"],
++    srcs: ["service.cpp"],
++    cflags: ["-Wall", "-Werror"],
+     vendor: true,
+     shared_libs: [
+         "libbase",
+-        "libhardware",
+-        "libhidlbase",
+-        "liblog",
+-        "libutils",
+-        "android.hardware.light@2.0",
++        "libbinder_ndk",
++        "android.hardware.light-V2-ndk",
+     ],
+ }
+diff --git a/lights/Light.cpp b/lights/Light.cpp
+deleted file mode 100644
+index d59ea8b..0000000
+--- a/lights/Light.cpp
++++ /dev/null
+@@ -1,48 +0,0 @@
+-/*
+- * Copyright (C) 2014, 2017-2018 The  Linux Foundation. All rights reserved.
+- * Not a contribution
+- * Copyright (C) 2008 The Android Open Source Project
+- * Copyright (C) 2018 The LineageOS Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#include "Light.h"
+-
+-namespace android {
+-namespace hardware {
+-namespace light {
+-namespace V2_0 {
+-namespace implementation {
+-
+-Light::Light() {
+-    mLights.emplace(Type::BACKLIGHT, std::bind(&Light::handleBacklight, this, std::placeholders::_1));
+-}
+-
+-void Light::handleBacklight(const LightState&) {
+-}	
+-
+-Return<Status> Light::setLight(Type, const LightState&) {
+-	return Status::SUCCESS;
+-}
+-
+-Return<void> Light::getSupportedTypes(getSupportedTypes_cb _hidl_cb) {
+-    _hidl_cb(std::vector<Type>());
+-    return Void();
+-}
+-
+-}  // namespace implementation
+-}  // namespace V2_0
+-}  // namespace light
+-}  // namespace hardware
+-}  // namespace android
+diff --git a/lights/Light.h b/lights/Light.h
+deleted file mode 100644
+index d0f03a5..0000000
+--- a/lights/Light.h
++++ /dev/null
+@@ -1,59 +0,0 @@
+-/*
+- * Copyright (C) 2018 The LineageOS Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-#ifndef ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+-#define ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+-
+-#include <android/hardware/light/2.0/ILight.h>
+-#include <hardware/lights.h>
+-#include <hidl/Status.h>
+-#include <unordered_map>
+-#include <mutex>
+-
+-namespace android {
+-namespace hardware {
+-namespace light {
+-namespace V2_0 {
+-namespace implementation {
+-
+-using ::android::hardware::Return;
+-using ::android::hardware::Void;
+-using ::android::hardware::hidl_vec;
+-using ::android::hardware::light::V2_0::ILight;
+-using ::android::hardware::light::V2_0::LightState;
+-using ::android::hardware::light::V2_0::Status;
+-using ::android::hardware::light::V2_0::Type;
+-
+-class Light : public ILight {
+-  public:
+-    Light();
+-
+-    Return<Status> setLight(Type type, const LightState& state) override;
+-    Return<void> getSupportedTypes(getSupportedTypes_cb _hidl_cb) override;
+-
+-  private:
+-    void handleBacklight(const LightState& state);
+-
+-    std::mutex mLock;
+-    std::unordered_map<Type, std::function<void(const LightState&)>> mLights;
+-};
+-
+-}  // namespace implementation
+-}  // namespace V2_0
+-}  // namespace light
+-}  // namespace hardware
+-}  // namespace android
+-
+-#endif  // ANDROID_HARDWARE_LIGHT_V2_0_LIGHT_H
+diff --git a/lights/android.hardware.light-service.waydroid.rc b/lights/android.hardware.light-service.waydroid.rc
+new file mode 100644
+index 0000000..33d26b2
+--- /dev/null
++++ b/lights/android.hardware.light-service.waydroid.rc
+@@ -0,0 +1,6 @@
++service vendor.light-waydroid /vendor/bin/hw/android.hardware.light-service.waydroid
++    class hal
++    user system
++    group system graphics
++    # shutting off lights while powering-off
++    shutdown critical
+diff --git a/lights/android.hardware.light-service.waydroid.xml b/lights/android.hardware.light-service.waydroid.xml
+new file mode 100644
+index 0000000..abdd74e
+--- /dev/null
++++ b/lights/android.hardware.light-service.waydroid.xml
+@@ -0,0 +1,7 @@
++<manifest version="1.0" type="device">
++    <hal format="aidl">
++        <name>android.hardware.light</name>
++        <version>2</version>
++        <fqname>ILights/default</fqname>
++    </hal>
++</manifest>
+diff --git a/lights/android.hardware.light@2.0-service.waydroid.rc b/lights/android.hardware.light@2.0-service.waydroid.rc
+deleted file mode 100644
+index b4365da..0000000
+--- a/lights/android.hardware.light@2.0-service.waydroid.rc
++++ /dev/null
+@@ -1,7 +0,0 @@
+-service vendor.light-hal-2-0 /vendor/bin/hw/android.hardware.light@2.0-service.waydroid
+-    interface android.hardware.light@2.0::ILight default
+-    class hal
+-    user system
+-    group system graphics
+-    # shutting off lights while powering-off
+-    shutdown critical
+diff --git a/lights/service.cpp b/lights/service.cpp
+index fea3b36..2926e4a 100644
+--- a/lights/service.cpp
++++ b/lights/service.cpp
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright 2018 The LineageOS Project
++ * Copyright 2026 The Waydroid Project
+  *
+  * Licensed under the Apache License, Version 2.0 (the "License");
+  * you may not use this file except in compliance with the License.
+@@ -14,36 +14,42 @@
+  * limitations under the License.
+  */
+ 
+-#define LOG_TAG "android.hardware.light@2.0-service.waydroid"
++#define LOG_TAG "android.hardware.light-service.waydroid"
+ 
++#include <aidl/android/hardware/light/BnLights.h>
+ #include <android-base/logging.h>
+-#include <hidl/HidlTransportSupport.h>
++#include <android/binder_manager.h>
++#include <android/binder_process.h>
+ 
+-#include "Light.h"
++using aidl::android::hardware::light::BnLights;
++using aidl::android::hardware::light::HwLight;
++using aidl::android::hardware::light::HwLightState;
+ 
+-using android::hardware::configureRpcThreadpool;
+-using android::hardware::joinRpcThreadpool;
+-
+-using android::hardware::light::V2_0::ILight;
+-using android::hardware::light::V2_0::implementation::Light;
++// The host owns the backlight and the LEDs: report no lights.
++class Lights : public BnLights {
++    ndk::ScopedAStatus setLightState(int32_t, const HwLightState&) override {
++        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++    }
+ 
+-using android::OK;
+-using android::status_t;
++    ndk::ScopedAStatus getLights(std::vector<HwLight>* lights) override {
++        lights->clear();
++        return ndk::ScopedAStatus::ok();
++    }
++};
+ 
+ int main() {
+-    android::sp<ILight> service = new Light();
+-
+-    configureRpcThreadpool(1, true);
++    ABinderProcess_setThreadPoolMaxThreadCount(0);
+ 
+-    status_t status = service->registerAsService();
+-    if (status != OK) {
++    std::shared_ptr<Lights> lights = ndk::SharedRefBase::make<Lights>();
++    const std::string instance = std::string(Lights::descriptor) + "/default";
++    if (AServiceManager_addService(lights->asBinder().get(), instance.c_str()) != STATUS_OK) {
+         LOG(ERROR) << "Cannot register Light HAL service.";
+         return 1;
+     }
+ 
+     LOG(INFO) << "Waydroid light HAL service ready.";
+ 
+-    joinRpcThreadpool();
++    ABinderProcess_joinThreadPool();
+ 
+     LOG(ERROR) << "Light HAL service failed to join thread pool.";
+     return 1;
+diff --git a/memtrack/Android.bp b/memtrack/Android.bp
+deleted file mode 100644
+index 89e932c..0000000
+--- a/memtrack/Android.bp
++++ /dev/null
+@@ -1,12 +0,0 @@
+-cc_library_shared {
+-    name: "memtrack.waydroid",
+-    relative_install_path: "hw",
+-    proprietary: true,
+-    srcs: ["memtrack.c"],
+-    cflags: ["-Wconversion", "-Wall", "-Werror"],
+-    include_dirs: [
+-        "hardware/libhardware/include",
+-        "system/core/libsystem/include",
+-    ],
+-    shared_libs: ["libcutils"],
+-}
+diff --git a/memtrack/memtrack.c b/memtrack/memtrack.c
+deleted file mode 100644
+index efd32ac..0000000
+--- a/memtrack/memtrack.c
++++ /dev/null
+@@ -1,43 +0,0 @@
+-/*
+- * Copyright (C) 2019 The Android-x86 Open Source Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#include <hardware/memtrack.h>
+-
+-static int memtrack_init(const struct memtrack_module *module)
+-{
+-    if (!module)
+-        return -1;
+-
+-    return 0;
+-}
+-
+-static struct hw_module_methods_t memtrack_module_methods = {
+-    .open = NULL,
+-};
+-
+-struct memtrack_module HAL_MODULE_INFO_SYM = {
+-    .common = {
+-        .tag = HARDWARE_MODULE_TAG,
+-        .module_api_version = MEMTRACK_MODULE_API_VERSION_0_1,
+-        .hal_api_version = HARDWARE_HAL_API_VERSION,
+-        .id = MEMTRACK_HARDWARE_MODULE_ID,
+-        .name = "Dummy Memory Tracker HAL",
+-        .author = "The Android-x86 Open Source Project",
+-        .methods = &memtrack_module_methods,
+-    },
+-
+-    .init = memtrack_init,
+-};

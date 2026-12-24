@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Marathon's names for Waydroid's device and hardware projects, the hardware
+     side as Marathon pins it, and without the projects its image leaves out. -->
+<manifest>
+  <remove-project name="webOS-ports/android_device_waydroid_waydroid" />
+  <remove-project name="webOS-ports/android_hardware_waydroid" />
+  <remove-project name="webOS-ports/android_frameworks_waydroid" />
+  <remove-project name="webOS-ports/android_packages_apps_WaydroidUpdater" />
+  <project path="device/deckard/deckard" name="webOS-ports/android_device_waydroid_waydroid" remote="ghub" clone-depth="1" revision="refs/heads/LuneOS-17.0" />
+  <project path="hardware/deckard" name="waydroid/android_hardware_waydroid" remote="ghub" clone-depth="1" revision="e584b71ba4c9e52ec1b22deadeddc5645c73bcb7" upstream="refs/heads/dev/lineage-23.2" />
+</manifest>

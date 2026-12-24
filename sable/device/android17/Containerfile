@@ -1,0 +1,12 @@
+# What building LineageOS and Waydroid's parts of it needs. The compilers come
+# with the sources.
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bc bison build-essential ca-certificates curl flex g++-multilib gcc-multilib git git-lfs \
+    glslang-tools gnupg gperf imagemagick lib32readline-dev lib32z1-dev libelf-dev libssl-dev \
+    libxml2-utils lz4 lzop meson openssh-client openssl pngcrush procps python3 python3-mako \
+    python3-protobuf python3-pycparser python3-yaml rsync squashfs-tools unzip xsltproc zip \
+    zlib1g-dev zstd \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo \
+    && chmod 755 /usr/local/bin/repo
