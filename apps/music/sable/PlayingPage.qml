@@ -278,7 +278,7 @@ SablePage {
         }
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
-        text: page.book ? qsTr("Space pause · N/P chapter · C chapters · Left/Right skip · S speed · T sleep") : page.podcast ? qsTr("Space pause · Left/Right skip · S speed · T sleep timer") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
+        text: page.book ? qsTr("Space pause · N/P chapter · Left/Right skip · S speed · T sleep") : page.podcast ? qsTr("Space pause · Left/Right skip · S speed · T sleep timer") : qsTr("Space pause · N/P song · Left/Right 10 s · F star · E sound")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * page.u
