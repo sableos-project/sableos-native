@@ -55,7 +55,7 @@ Item {
             });
         if (SystemStatusStore.isDndMode)
             shown.push({
-                "glyph": "moon",
+                "glyph": "minus-circle",
                 "label": qsTr("Do not disturb")
             });
         const profile = SableLook.on ? SableLook.soundProfile : null;

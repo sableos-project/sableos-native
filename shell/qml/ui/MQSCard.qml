@@ -20,11 +20,14 @@ Item {
     property real glyphSize: Silica.Theme.iconSizeSmall
     property real labelSize: Silica.Theme.fontSizeExtraSmall
     property real statusSize: Silica.Theme.fontSizeTiny
+    // Without one, as on a small square screen, the name has the chevron's
+    // room and the card no ground.
+    property real inset: Silica.Theme.paddingMedium
     // The chevron's column, past the hairline, the chevron centred in it.
     property real chevronColumn: Silica.Theme.iconSizeExtraSmall + Silica.Theme.paddingSmall
-    readonly property real columnWidth: checkable ? chevronColumn : 0
+    readonly property real columnWidth: checkable && inset > 0 ? chevronColumn : 0
     // Where the text may run to: short of the hairline, or the edge.
-    readonly property real textRoom: width - textColumn.x - (checkable ? columnWidth + Silica.Theme.paddingSmall : Silica.Theme.paddingMedium)
+    readonly property real textRoom: width - textColumn.x - (columnWidth > 0 ? columnWidth + Silica.Theme.paddingSmall : inset)
 
     signal toggled
     signal opened
@@ -38,6 +41,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: Silica.Theme.paddingMedium
+        visible: card.inset > 0
         color: MColors.controlFill
         border.width: MColors.eink ? 1 : 0
         border.color: MColors.border
@@ -53,7 +57,7 @@ Item {
         readonly property bool lit: card.checkable && card.on
 
         objectName: "cardDisc"
-        x: Silica.Theme.paddingMedium
+        x: card.inset
         anchors.verticalCenter: parent.verticalCenter
         width: card.discSize
         height: width
@@ -131,7 +135,7 @@ Item {
 
     Rectangle {
         objectName: "cardDivider"
-        visible: card.checkable
+        visible: card.columnWidth > 0
         x: parent.width - card.columnWidth
         anchors.verticalCenter: parent.verticalCenter
         width: 1
@@ -142,7 +146,7 @@ Item {
         id: chevron
 
         objectName: "cardChevron"
-        visible: card.checkable
+        visible: card.columnWidth > 0
         x: parent.width - card.columnWidth + (card.columnWidth - size) / 2
         anchors.verticalCenter: parent.verticalCenter
         name: "caret-right"

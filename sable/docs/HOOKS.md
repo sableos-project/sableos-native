@@ -82,6 +82,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/clipboard.rs`, `words.rs` | `incognito`: nothing is remembered or learnt | Alt+Shift+I | Yes | 2026-12-24 |
 | `crates/marathon-shell-native/src/tasks.rs`, `tasks/lifecycle.rs`, `apps/settings/pages/AndroidAppDetails.qml`, `apps/settings/tests/` | `android_size.rs`: a density for each Android app, on while it is in front | App compatibility on a square screen | Yes | 2026-12-24 |
 | `crates/marathon-shell-native/src/status_led.rs`, `notifications.rs`, `apps/settings/pages/NotificationsPage.qml` | A colour for each thing the notification light shows; cyan for the battery on the Q25, whose red never lights | The Q25 shows only green, blue and cyan | Yes | 2026-12-24 |
+| `shell/qml/components/MarathonQuickSettings.qml`, `MarathonStatusBar.qml`, `shell/qml/ui/MQSTile.qml`, `MQSCard.qml` | On a square screen, names a quarter larger with less beside them, short statuses, no chevrons; a SIM's number is not shown as its name; Do not disturb has its own sign, not Night's moon | Readable on the Q25 | The sizes | 2026-12-24 |
 | `apps/phone/pages/ActiveCallPage.qml` | Keys for mute, speaker and the keypad | Calls without touch | Yes | 2026-12-24 |
 | `shell/CMakeLists.txt` | `-fno-lto` where Qt's static library is linked | Alpine's GCC 16 refuses the bytecode of 15 | Yes | 2026-12-24 |
 | `apps/CMakeLists.txt` | `add_subdirectory(games)` | Sable Games (`apps/games/`) | No | 2026-12-24 |
