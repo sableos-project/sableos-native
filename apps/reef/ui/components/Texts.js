@@ -126,7 +126,7 @@ function permission(name) {
     case "Sharing": return { label: qsTr("Sharing"), icon: "image://theme/icon-m-share" }
     case "Notifications": return { label: qsTr("Notifications"), icon: "image://theme/icon-m-notifications" }
     case "UnifiedPush": return { label: qsTr("Push notifications"), icon: "image://theme/icon-m-notifications" }
-    case "ShipwrightLicences": return { label: qsTr("Your Reef licences"), icon: "image://theme/icon-m-certificates" }
+    case "ShipwrightLicences": return { label: qsTr("Your licences"), icon: "image://theme/icon-m-certificates" }
     case "ShoalPilot": return { label: qsTr("The Pilot assistant service"), icon: "image://theme/icon-m-chat" }
     case "KeelPolicy": return { label: qsTr("Camera and sound settings"), icon: "image://theme/icon-m-sounds" }
     }

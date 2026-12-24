@@ -142,7 +142,13 @@ build() {
                 install -D -m 644 /src/apps/pacific/manifest.json "$browser/manifest.json"
                 mkdir -p "$browser/ui"
                 cp -rL /src/apps/pacific/ui/qml "$browser/ui/qml"
-                # The Store'"'"'s pages, for the program the image has.
+                # The Store: its program too, which has the pages compiled in and
+                # does not look at those on the phone.
+                (cd /src && CARGO_TARGET_DIR=/work/build-store QMAKE=/usr/lib/qt6/bin/qmake \
+                    /usr/local/bin/cargo-aarch64 build --release --locked --manifest-path apps/reef/Cargo.toml)
+                tr -d "\000" </work/build-store/release/libshipwright_reef.so | grep -aqF qml/sable/StorePage.qml ||
+                    { echo "The Store was built without its pages" >&2; exit 1; }
+                install -D -m 755 /work/build-store/release/libshipwright_reef.so /work/system/usr/bin/shipwright-reef
                 mkdir -p /work/system/usr/share/shipwright-reef /work/system/usr/share/applications
                 cp -rL /src/apps/reef/ui /work/system/usr/share/shipwright-reef/qml
                 install -m 644 /src/apps/reef/shipwright-reef.desktop /work/system/usr/share/applications/
