@@ -23,6 +23,7 @@ SablePage {
     readonly property var current: list.currentIndex >= 0 ? episodes[list.currentIndex] || null : null
 
     objectName: "showPage"
+    steps: true
     onStatusChanged: if (status === PageStatus.Active) {
         load();
         if (!list.activeFocus)

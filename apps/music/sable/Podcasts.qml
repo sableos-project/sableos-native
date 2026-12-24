@@ -155,6 +155,24 @@ Item {
         _length = episode.length;
     }
 
+    // Goes on with a book where it was left, or from its start once it is
+    // heard; `done` says whether it has anything to play.
+    function playBook(feed, done) {
+        if (track && track.podcast.feed === feed) {
+            if (!playing)
+                player.toggle();
+            return done(true);
+        }
+        episodes(feed, list => {
+            const next = list.find(e => !e.heard) || (list.length > 0 ? Object.assign({}, list[0], {
+                    place: 0
+                }) : null);
+            if (next)
+                play(next, list);
+            done(next !== null);
+        });
+    }
+
     // The chapter after the one that plays, or before it.
     function chapter(by) {
         const at = _chapters.findIndex(e => track && e.id === track.podcast.id);
