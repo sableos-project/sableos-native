@@ -119,7 +119,11 @@ Page {
         case "podcasts":
             return _wrap("show", query.trim().length > 1 ? _found : _shows());
         case "books":
-            return _wrap("show", query.trim().length > 1 ? _found : center.podcasts.books);
+            return query.trim().length > 1 ? _wrap("show", _found) : _wrap("show", center.podcasts.books).concat(center.podcasts.loaded ? _wrap("add", [
+                {
+                    name: qsTr("Add from another folder")
+                }
+            ]) : []);
         case "recordings":
             return _wrap("recording", music.recordings);
         }
@@ -211,6 +215,16 @@ Page {
                 center.podcasts.follow(item.feed, () => _openShow(item));
             else
                 _openShow(item);
+            return;
+        case "add":
+            pageStack.push(Qt.resolvedUrl("ui/FolderPicker.qml"), {
+                service: center.podcasts.service,
+                heading: qsTr("Add audiobooks"),
+                about: qsTr("Choose a book's folder, or a folder of books. The files stay where they are, and copies are shown once."),
+                none: qsTr("No sound files are in this folder."),
+                icon: "music",
+                changed: center.podcasts.reload
+            });
             return;
         case "album":
             pageStack.push(Qt.resolvedUrl("../pages/SongsPage.qml"), {

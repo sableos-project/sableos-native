@@ -150,3 +150,16 @@ function catalogs(json) {
         return [];
     }
 }
+
+// The shelf's book that a catalog's is: of its title, and by the same person
+// however the name is written ("Melville, Herman, 1819-1891").
+function owned(books, offer) {
+    const words = name => (name || "").toLowerCase().split(/[\s\d.,;:'"!?()\-\u2010-\u2019\u201C\u201D]+/).filter(w => w !== "");
+    const plain = title => words(title).join("");
+    const person = words(offer.author);
+    return books.find(b => {
+        const mine = words(b.author);
+        const same = person.length <= mine.length ? person.every(w => mine.includes(w)) : mine.every(w => person.includes(w));
+        return !b.fault && mine.length > 0 && person.length > 0 && same && plain(b.title) !== "" && plain(b.title) === plain(offer.title);
+    }) || null;
+}

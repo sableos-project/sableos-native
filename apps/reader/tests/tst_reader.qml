@@ -85,9 +85,41 @@ TestCase {
             return blocks;
         }
 
+        property var chosen: []
+
+        function look(path) {
+            const row = (path, folder) => ({
+                        name: path.split("/").pop(),
+                        path: path,
+                        folder: folder,
+                        chosen: chosen.includes(path),
+                        listed: path === "/home/user/Documents" || chosen.some(c => path.startsWith(c))
+                    });
+            const inside = {
+                "": [["/home/user", true], ["/run/media/user/CARD", true]],
+                "/home/user": [["/home/user/Comics", true], ["/home/user/Documents", true]],
+                "/home/user/Comics": [["/home/user/Comics/Old ones", true], ["/home/user/Comics/copy.cbz", false], ["/home/user/Comics/Harbour 1.cbr", false]]
+            };
+            return Object.assign(row(path, true), {
+                whole: path.split("/").length > 3,
+                rows: inside[path].map(r => row(r[0], r[1])),
+                added: path === "" ? chosen.map(p => row(p, !/\.cb/.test(p))) : []
+            });
+        }
+
         function ask(method, types, values, done, failed) {
             const answer = value => (done || (() => {}))(value);
             switch (method) {
+            case "Look":
+                return answer(JSON.stringify(look(values[0])));
+            case "Add":
+                if (/copy/.test(values[0]))
+                    return failed("E", "A Tale is in Reader already");
+                chosen = chosen.concat(values[0]);
+                return answer();
+            case "Remove":
+                chosen = chosen.filter(p => p !== values[0]);
+                return answer();
             case "List":
                 return answer(JSON.stringify(books));
             case "Open":
@@ -326,6 +358,63 @@ TestCase {
         const book = onPage(app, "bookPage");
         compare(book.path, "/b/tale.epub");
         compare(app.reading, "A Tale");
+    }
+
+    function test_booksAreAddedFromAnotherFolder() {
+        const app = makeApp();
+        const shelf = app.pageStack.currentPage;
+        shelf.pick("add");
+        const top = onPage(app, "folderPicker");
+        compare(top.rows.map(r => r.name), ["Phone", "CARD"]);
+        verify(!top.canAdd);
+        keyClick(Qt.Key_Return);
+        const home = nextPage(app, top);
+        verify(!home.canAdd);
+        // What the shelf has anyway stays.
+        home.toggle(home.rows[1]);
+        verify(home.problem !== "");
+        compare(app.service.chosen, []);
+        keyClick(Qt.Key_Return);
+        const comics = nextPage(app, home);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(comics.problem, "A Tale is in Reader already");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(app.service.chosen, ["/home/user/Comics/Harbour 1.cbr"]);
+        compare(comics.problem, "");
+        picture(app, "reader-add-books");
+        keyClick(Qt.Key_Return);
+        compare(app.service.chosen, []);
+        keyClick(Qt.Key_A);
+        compare(app.service.chosen, ["/home/user/Comics"]);
+        verify(comics.seen.chosen);
+        app.pageStack.pop(top);
+        tryCompare(top, "status", PageStatus.Active);
+        compare(top.rows.map(r => r.name), ["Phone", "CARD", "Comics"]);
+        picture(app, "reader-added-books");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_D);
+        compare(app.service.chosen, []);
+    }
+
+    function test_aBookOfOnesOwnIsNotTakenAgain() {
+        const books = [
+            {
+                title: "Moby Dick; Or, The Whale",
+                author: "Herman Melville",
+                path: "/b"
+            }
+        ];
+        const offer = (title, author) => Reading.owned(books, {
+                title: title,
+                author: author
+            });
+        compare(offer("Moby Dick; or, the Whale", "Melville, Herman, 1819-1891").path, "/b");
+        compare(offer("Moby Dick; or, the Whale", ""), null);
+        compare(offer("Moby Dick; or, the Whale", "Ann"), null);
+        compare(offer("Typee", "Melville, Herman"), null);
     }
 
     function test_pagesTurnThroughTheBook() {

@@ -55,6 +55,14 @@ SablePage {
         switch (id) {
         case "catalogs":
             return openPage("CatalogPage.qml");
+        case "add":
+            return pageStack.push(Qt.resolvedUrl("sable/ui/FolderPicker.qml"), {
+                service: app.service,
+                heading: qsTr("Add books"),
+                about: qsTr("Choose a folder, or one file, to have its books and comics in Reader. The files stay where they are, and copies are shown once."),
+                none: qsTr("No EPUB, PDF, CBZ, CBR or TXT files are in this folder."),
+                icon: "open-book"
+            });
         case "listen":
             return app.listen();
         }
@@ -67,6 +75,11 @@ SablePage {
                 icon: "world",
                 name: qsTr("Get books from a catalog"),
                 act: () => pick("catalogs")
+            },
+            {
+                icon: "add",
+                name: qsTr("Add from another folder"),
+                act: () => pick("add")
             },
             {
                 icon: "headphones",
@@ -192,7 +205,7 @@ SablePage {
             u: page.u
             visible: page.app.loaded && list.count === 0
             title: search.text !== "" ? qsTr("No book like that") : page.shown === "all" ? qsTr("No books yet") : qsTr("Nothing begun")
-            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ, CBR or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Get books for free ones.") : qsTr("The book you are in shows here.")
+            text: search.text !== "" ? "" : page.shown === "all" ? qsTr("Put EPUB, PDF, CBZ, CBR or TXT files in Documents, Downloads or a folder called Books, on the phone or its memory card, or press Add to choose another folder, or Get books for free ones.") : qsTr("The book you are in shows here.")
         }
     }
     ActionBar {
@@ -214,6 +227,11 @@ SablePage {
                 icon: "books",
                 name: qsTr("All books"),
                 on: page.shown === "all"
+            },
+            {
+                id: "add",
+                icon: "add",
+                name: qsTr("Add")
             },
             {
                 id: "catalogs",
