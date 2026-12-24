@@ -301,7 +301,7 @@ SablePage {
                 titleColor: modelData.more ? Look.accent : Look.ink
                 detail: modelData.author || (modelData.about || "").split("\n")[0]
                 mark: mine ? "books" : ""
-                trailing: mine ? qsTr("Read") : ""
+                trailing: mine ? qsTr("Open") : ""
                 trailingColor: Look.accent
                 onClicked: {
                     list.currentIndex = index;

@@ -181,7 +181,7 @@ look of the page, **G** go anywhere in the book.
 
 The book you opened last is on top. **Comics** have a list of their own; Left and
 Right go through Reading, All books and Comics. In a catalog, a book you have
-already is marked with books and **Read**, and a press opens it. How books look
+already is marked with books and **Open**, and a press opens it. How books look
 (in the menu) has ten kinds of letters, and your own from a folder called Fonts.
 Audiobooks are in Media.
 
