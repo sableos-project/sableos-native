@@ -80,6 +80,8 @@ pub enum Credential {
     None,
     /// The owner's own keys, each sent only to its upstream (direct.rs).
     Direct(Arc<crate::direct::Direct>),
+    /// One key, for the one server this client talks to (cosgrove.rs).
+    Key(Arc<str>),
 }
 
 /// A JSON reply and its headers.
@@ -121,6 +123,24 @@ impl Remote {
         Remote {
             timeout,
             ..self.clone()
+        }
+    }
+
+    /// The same log and privacy switch with another client and key.
+    #[must_use]
+    pub fn with_client(&self, client: reqwest::Client, credential: Credential) -> Remote {
+        Remote {
+            client,
+            credential,
+            ..self.clone()
+        }
+    }
+
+    /// The request with this client's own key, when it has one.
+    fn with_key(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.credential {
+            Credential::Key(k) => req.bearer_auth(k),
+            Credential::None | Credential::Direct(_) => req,
         }
     }
 
@@ -184,6 +204,7 @@ impl Remote {
         if let Some(k) = direct.as_ref().and_then(|(_, out)| out.key.as_ref()) {
             req = req.bearer_auth(k);
         }
+        req = self.with_key(req);
         let llm = direct.as_ref().filter(|(_, out)| out.llm).map(|(d, _)| d);
         let sent = async {
             let resp = req.send().await.map_err(|e| transport(provider, e))?;
@@ -279,6 +300,7 @@ impl Remote {
         if let Some(k) = direct.as_ref().and_then(|(_, out)| out.key.as_ref()) {
             req = req.bearer_auth(k);
         }
+        req = self.with_key(req);
         let llm = direct.as_ref().filter(|(_, out)| out.llm).map(|(d, _)| d);
         let stall = self.timeout;
         let stalled = || RemoteError::Timeout {
@@ -370,7 +392,7 @@ impl Remote {
                 result,
             });
         };
-        let req = self.client.get(url).timeout(self.timeout);
+        let req = self.with_key(self.client.get(url).timeout(self.timeout));
         let sent = async {
             let resp = req.send().await.map_err(|e| transport(provider, e))?;
             let status = resp.status();

@@ -31,6 +31,8 @@ QtObject {
     signal timerExtended(int oldCookie, string json)
     signal clockCancelled(int cookie)
     signal turnProgress(string json)
+    signal serverChecked(string json)
+    property int serverChecks: 0
 
     function reset() {
         busy = false;
@@ -41,6 +43,7 @@ QtObject {
         listens = 0;
         refreshes = 0;
         warms = 0;
+        serverChecks = 0;
         settingsValue = {
             consent: {},
             onboarded: true,
@@ -83,6 +86,18 @@ QtObject {
     }
     function setName(name) {
         return "";
+    }
+    function setServer(json) {
+        const s = JSON.parse(json);
+        s.has_key = s.key ? true : false;
+        delete s.key;
+        settingsValue = Object.assign({}, settingsValue, {
+            cosgrove: s
+        });
+        return "";
+    }
+    function checkServer() {
+        serverChecks++;
     }
     function egressLog(limit) {
         return "[]";

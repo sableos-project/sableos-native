@@ -19,13 +19,14 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::cosgrove::Cosgrove;
 use crate::intents::{self, Missing, Slots, When};
 use crate::jev::{DecideRequest, JevClient, Question};
 use crate::llm::{ChatRequest, Effort, LlmClient, Message, Role, TextSink};
 use crate::localtime::LocalNow;
 use crate::mcp::{self, McpClient, McpTools};
 use crate::privacy::Offline;
-use crate::redact::{PlaceholderMap, Redactor};
+use crate::redact::{PlaceholderMap, Redacted, Redactor};
 use crate::remote::RemoteError;
 use crate::route::{route_parsed, Decision, Route, Thresholds};
 use crate::settings::Settings;
@@ -111,6 +112,8 @@ struct Exchange {
     /// The apps' actions and searches behind the answer ("Pacific · List
     /// open tabs"), so the model sees that answers came from tools.
     used: Vec<String>,
+    /// Cosgrove's server answered: only these turns go back to it.
+    served: bool,
     at: Instant,
 }
 
@@ -376,6 +379,11 @@ impl TurnResult {
     }
 }
 
+/// The route of a turn Cosgrove's server answered.
+const SERVED: &str = "cosgrove";
+/// The step of an answer the phone gave because that server did not.
+const UNREACHED: &str = "unreached";
+
 /// Where a turn's answer came from, for the provenance line. `local`: the
 /// model runs on the phone.
 fn via(r: &TurnResult, local: bool) -> &'static str {
@@ -385,6 +393,14 @@ fn via(r: &TurnResult, local: bool) -> &'static str {
         .any(|c| matches!(c, Card::Answer { sources, .. } if !sources.is_empty()));
     if web {
         "web"
+    } else if r.route == SERVED {
+        "server"
+    } else if r
+        .cards
+        .iter()
+        .any(|c| matches!(c, Card::Answer { how, .. } if how.iter().any(|s| s.kind == UNREACHED)))
+    {
+        "phone_instead"
     } else if (r.route.starts_with("qwen") || r.route == "look") && !local {
         "cloud"
     } else {
@@ -1280,6 +1296,8 @@ pub struct Pipeline {
     offline: Offline,
     max_rounds: u32,
     now: fn() -> LocalNow,
+    /// The person's own server, when set up.
+    cosgrove: Mutex<Option<Arc<Cosgrove>>>,
     pending: Mutex<HashMap<String, PendingCall>>,
     clarifying: Mutex<Option<Clarifying>>,
     last: Mutex<Option<TurnResult>>,
@@ -1670,6 +1688,15 @@ const VISION_OFF: &str =
 const OFFLINE_HELP: &str =
     "Pilot is offline. Timers, alarms, reminders, media and the calendar still work from text.";
 
+/// What came of asking Cosgrove's server.
+enum Served {
+    Answer(Card),
+    /// It is something to do on the phone.
+    Phone,
+    /// It did not answer: the phone's model does.
+    Unreached,
+}
+
 impl Pipeline {
     pub fn new(p: PipelineParts) -> Pipeline {
         Pipeline {
@@ -1684,6 +1711,7 @@ impl Pipeline {
             offline: p.offline,
             max_rounds: p.max_rounds,
             now: p.now,
+            cosgrove: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             clarifying: Mutex::new(None),
             last: Mutex::new(None),
@@ -1855,6 +1883,97 @@ impl Pipeline {
                     .ok();
             }),
         ))
+    }
+
+    /// Uses this server for open questions from now on; none for none.
+    pub fn set_cosgrove(&self, server: Option<Arc<Cosgrove>>) {
+        *lock(&self.cosgrove) = server;
+    }
+
+    /// Asks Cosgrove's server. It gets the question and the turns it
+    /// answered before, nothing else; off the person's own network, with
+    /// names and numbers replaced.
+    async fn ask_cosgrove(
+        &self,
+        turn: &str,
+        text: &str,
+        redacted: &Redacted,
+        server: &Cosgrove,
+    ) -> Served {
+        if !server.ready() {
+            return Served::Unreached;
+        }
+        let mut map = if server.own_network {
+            PlaceholderMap::default()
+        } else {
+            redacted.map.clone()
+        };
+        let mut hide = |s: &str| {
+            if server.own_network {
+                s.to_owned()
+            } else {
+                self.redactor.redact_with(s, &mut map)
+            }
+        };
+        let phone = crate::lang::current();
+        let now = (self.now)();
+        let written = crate::lang::written_in(text).unwrap_or_else(|| phone.clone());
+        let mut messages = vec![Message::text(
+            Role::System,
+            server.persona(
+                &format!("{} on {}", now.hhmm(), now.long_date_in(&written)),
+                &crate::lang::reply_language_line(text, &phone),
+            ),
+        )];
+        {
+            let h = lock(&self.history);
+            let earlier = h
+                .iter()
+                .filter(|e| e.served && e.at.elapsed() <= HISTORY_TTL);
+            for e in earlier {
+                messages.push(Message::text(Role::User, hide(&e.question)));
+                messages.push(Message::text(Role::Assistant, hide(&e.answer)));
+            }
+        }
+        messages.push(Message::text(Role::User, hide(text)));
+        self.stage(turn, "thinking", "");
+        let sink = self.answer_stream(turn, &map);
+        let reply = server
+            .chat(&messages, |so_far| {
+                // Its reasoning is not the answer.
+                let open = so_far.contains("<think>") && !so_far.contains("</think>");
+                if let Some(TextSink(show, _)) = sink.as_ref().filter(|_| !open) {
+                    show(&strip_reasoning(so_far));
+                }
+            })
+            .await;
+        let reply = match reply {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("Cosgrove's server: {e}");
+                return Served::Unreached;
+            }
+        };
+        if reply.lines().any(asks_for_tools) {
+            log::debug!("Cosgrove's server: something for the phone");
+            return Served::Phone;
+        }
+        let mut steps = vec![how(
+            "cloud",
+            format!(
+                "{} answered with {} on {}",
+                server.name, server.model, server.place
+            ),
+        )];
+        if !server.own_network && !redacted.map.is_empty() {
+            steps.push(how("private", "Replaced personal details before sending"));
+        }
+        Served::Answer(Card::Answer {
+            text: plain_punctuation(&map.restore(&reply).replace("**", "")),
+            sources: Vec::new(),
+            followups: Vec::new(),
+            how: steps,
+        })
     }
 
     pub fn set_progress(&self, tx: tokio::sync::mpsc::UnboundedSender<String>) {
@@ -2265,6 +2384,7 @@ impl Pipeline {
                     question: question.to_owned(),
                     answer,
                     used,
+                    served: result.route == SERVED,
                     at: Instant::now(),
                 });
                 while h.len() > HISTORY_TURNS {
@@ -2828,7 +2948,23 @@ impl Pipeline {
                 return mk("handler", vec![card]);
             }
         }
-        match route {
+        // An open question goes to Cosgrove's server, once the person has set
+        // one up; the phone's model takes it when that can't be reached.
+        let mut unreached = None;
+        if plain && matches!(route, Route::Qwen | Route::QwenWithHints { .. }) {
+            let server = lock(&self.cosgrove).clone();
+            if let Some(server) = server.filter(|c| !c.model.is_empty()) {
+                match self.ask_cosgrove(turn, text, &redacted, &server).await {
+                    Served::Answer(card) => {
+                        self.outcome(turn, "done");
+                        return mk(SERVED, vec![card]);
+                    }
+                    Served::Phone => {}
+                    Served::Unreached => unreached = Some(server.place.clone()),
+                }
+            }
+        }
+        let mut result = match route {
             Route::Handler { intent } if intents::DETERMINISTIC.contains(&intent.as_str()) => {
                 match intents::slots_for(&intent, text) {
                     Ok(slots) => mk(
@@ -2938,7 +3074,16 @@ impl Pipeline {
                 )
                 .await,
             ),
+        };
+        // Said on the answer: the server did not answer, the phone did.
+        if let Some(place) = unreached {
+            for card in &mut result.cards {
+                if let Card::Answer { how: steps, .. } = card {
+                    steps.insert(0, how(UNREACHED, format!("{place} did not answer")));
+                }
+            }
         }
+        result
     }
 
     /// Opens the settings page `text` is about, chosen by meaning, when the

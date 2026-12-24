@@ -9,6 +9,7 @@ pub mod adapters;
 pub mod calibrate;
 pub mod callers;
 pub mod config;
+pub mod cosgrove;
 pub mod daemon;
 pub mod dbus;
 pub mod direct;

@@ -85,6 +85,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setName"]
         fn set_name(self: &Pilot, name: &QString) -> QString;
+        /// Sets the person's own server up, as JSON; "" or an error.
+        #[qinvokable]
+        #[cxx_name = "setServer"]
+        fn set_server(self: &Pilot, json: &QString) -> QString;
+        /// Tries it; `{"ok", "models", "error"}` arrives as `serverChecked`.
+        #[qinvokable]
+        #[cxx_name = "checkServer"]
+        fn check_server(self: Pin<&mut Pilot>);
+        #[qsignal]
+        #[cxx_name = "serverChecked"]
+        fn server_checked(self: Pin<&mut Pilot>, json: QString);
         /// Newest first, as JSON; `[]` on error.
         #[qinvokable]
         #[cxx_name = "egressLog"]
@@ -229,6 +240,11 @@ fn app_locale() -> Option<String> {
 
 fn err_json(msg: &str) -> QString {
     q(&serde_json::json!({ "error": msg }).to_string())
+}
+
+/// `CheckServer`'s reply when pilotd gave none.
+fn err_code_json(code: &str) -> String {
+    serde_json::json!({"ok": false, "models": [], "error": code}).to_string()
 }
 
 /// A turn without a result, shaped as pilotd shapes a failed one.
@@ -568,6 +584,24 @@ impl qobject::Pilot {
     pub fn set_name(&self, name: &QString) -> QString {
         let name = name.to_string();
         Self::status(self.with(|c| c.set_name(&name)))
+    }
+
+    pub fn set_server(&self, json: &QString) -> QString {
+        let json = json.to_string();
+        Self::status(self.with(|c| c.set_server(&json)))
+    }
+
+    pub fn check_server(self: Pin<&mut Self>) {
+        self.background(
+            |client| {
+                client
+                    .check_server()
+                    .map_err(|f| err_code_json(f.code))
+            },
+            |o, r| {
+                o.server_checked(q(&r.unwrap_or_else(|e| e)));
+            },
+        );
     }
 
     pub fn egress_log(&self, limit: i32) -> QString {

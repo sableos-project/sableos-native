@@ -70,7 +70,7 @@ impl Message {
         }
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         let mut m = json!({ "role": self.role });
         if self.images.is_empty() {
             m["content"] = self.content.clone().map_or(Value::Null, Value::String);
@@ -203,7 +203,7 @@ impl Default for EffortValues {
 /// A streamed chat completion put back together: the text, the tool calls'
 /// names and arguments by index, and why it stopped.
 #[derive(Default)]
-struct StreamedReply {
+pub(crate) struct StreamedReply {
     content: String,
     calls: Vec<(String, String, String)>,
     finish: Option<String>,
@@ -212,8 +212,12 @@ struct StreamedReply {
 }
 
 impl StreamedReply {
+    pub(crate) fn text(&self) -> &str {
+        &self.content
+    }
+
     /// One event's data; true when the text grew.
-    fn add(&mut self, data: &str) -> bool {
+    pub(crate) fn add(&mut self, data: &str) -> bool {
         let Ok(v) = serde_json::from_str::<Value>(data) else {
             return false;
         };
@@ -275,7 +279,7 @@ impl StreamedReply {
     }
 
     /// The reply as a non-streamed completion reads, for `parse_choice`.
-    fn into_reply(self) -> Value {
+    pub(crate) fn into_reply(self) -> Value {
         let calls: Vec<Value> = self
             .calls
             .into_iter()

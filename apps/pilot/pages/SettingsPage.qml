@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What Pilot may use, what it remembers, the egress log, data export and
-// wipe (spec section 8.2, "Settings"). Pilot answers on the phone, so
-// answering questions is not a choice here.
+// wipe (spec section 8.2, "Settings"). Pilot answers on the phone; a
+// server for open questions is on a page of its own.
 
 pragma ComponentBehavior: Bound
 
@@ -97,6 +97,8 @@ Page {
     }
 
     onStatusChanged: {
+        if (status === PageStatus.Active && ready)
+            reload();
         if (status !== PageStatus.Active || startAt !== "memories")
             return;
         flick.contentY = Math.max(0, Math.min(memoriesHeader.y, flick.contentHeight - flick.height));
@@ -150,6 +152,37 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("OnboardingDialog.qml"), {
                     again: true
                 })
+            }
+
+            SectionHeader {
+                text: qsTr("Bigger questions")
+            }
+            BackgroundItem {
+                id: serverLink
+                objectName: "serverLink"
+                width: parent.width
+                height: Math.max(Theme.itemSizeMedium, serverText.height + 2 * Theme.paddingSmall)
+                onClicked: pageStack.push(Qt.resolvedUrl("ServerPage.qml"))
+                Column {
+                    id: serverText
+                    readonly property var server: page.settings.cosgrove || ({})
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * x
+                    anchors.verticalCenter: parent.verticalCenter
+                    Label {
+                        width: parent.width
+                        truncationMode: TruncationMode.Fade
+                        color: serverLink.highlighted ? Theme.highlightColor : Theme.primaryColor
+                        text: qsTr("Your own server")
+                    }
+                    Label {
+                        width: parent.width
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: serverLink.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                        text: serverText.server.model && !serverText.server.problem ? serverText.server.model : qsTr("Not set up. This phone answers everything.")
+                    }
+                }
             }
 
             SectionHeader {

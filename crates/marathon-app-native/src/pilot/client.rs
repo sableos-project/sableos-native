@@ -179,6 +179,17 @@ impl Client {
         self.call("SetName", &(name,))
     }
 
+    /// Sets the person's own server up (`SetServer` JSON).
+    pub fn set_server(&self, json: &str) -> Result<(), String> {
+        self.call("SetServer", &(json,))
+    }
+
+    /// Tries it: `{"ok", "models", "error"}`. On the turns' connection: a
+    /// large model takes a while to load.
+    pub fn check_server(&self) -> Result<String, Failure> {
+        self.turn("CheckServer", &())
+    }
+
     /// Tells pilotd the person's locale (`de_DE`).
     pub fn set_locale(&self, name: &str) -> Result<(), String> {
         self.call("SetLocale", &(name,))
