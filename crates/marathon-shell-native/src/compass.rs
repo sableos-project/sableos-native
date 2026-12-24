@@ -176,7 +176,8 @@ impl Follower {
     fn new(sensors: &Arc<Sensors>) -> Self {
         let motion = Arc::new(Mutex::new(Motion::default()));
         let done = Arc::new(AtomicBool::new(false));
-        let (sensors, follows, stop) = (Arc::clone(sensors), Arc::clone(&motion), Arc::clone(&done));
+        let (sensors, follows, stop) =
+            (Arc::clone(sensors), Arc::clone(&motion), Arc::clone(&done));
         let thread = std::thread::Builder::new().name("compass".into());
         let started = thread.spawn(move || {
             let mut last = Instant::now();
