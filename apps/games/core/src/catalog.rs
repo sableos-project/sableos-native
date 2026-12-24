@@ -4,8 +4,8 @@ use crate::canvas::Color;
 use crate::game::Game;
 use crate::games::cards::Style;
 use crate::games::{
-    blocks, bluff, bricks, circuit, donkey, gulam, ladders, ludo, maze, mines, racer, ramp, rummy,
-    skyroll, snake, solitaire, sudoku, teenpatti, tricks, words,
+    blocks, bluff, bricks, circuit, donkey, gridrunner, gulam, ladders, ludo, maze, mines, racer,
+    ramp, rummy, scaffold, skyroll, snake, solitaire, sudoku, teenpatti, tricks, words,
 };
 use crate::rng::Rng;
 
@@ -621,6 +621,82 @@ pub static GAMES: &[Spec] = &[
         choice: None,
         own_p: false,
         make: || Box::new(racer::Racer::new(Rng::now())),
+    },
+    Spec {
+        id: "scaffold",
+        title: "Scaffold",
+        short: "Scaffold",
+        tagline: "Climb the site, dodge what rolls down and rescue Juno.",
+        group: "Arcade",
+        field: 0xFF12_1A38,
+        bar: 0xFF0B_1026,
+        accent: GOLD,
+        muted: MUTED,
+        pages: &[Page {
+            title: "Get to Juno at the top",
+            rules: &[
+                "Pip climbs the building site while Clunk, a robot stuck on throw, sends pipes, carts and bricks down.",
+                "Things pass in front of you on a ladder. On a deck, jump over them for 100 points each.",
+                "A hard hat takes one hit for you. Eight bolts make a hat.",
+                "Four sites. The bonus runs down with time.",
+            ],
+        }],
+        keys: &[
+            ("Run left, right", "Trackpad, or A and K"),
+            ("Climb up, down", "Trackpad, or T and V"),
+            ("Jump", "Space, or press the trackpad"),
+            ("With a finger", "Drag to run and climb, tap to jump"),
+        ],
+        choice: Some(Choice {
+            name: "Level",
+            values: &["1", "2", "3", "4"],
+            at_first: 0,
+        }),
+        own_p: false,
+        make: || Box::new(scaffold::Scaffold::default()),
+    },
+    Spec {
+        id: "gridrunner",
+        title: "Grid Runner: Overdrive",
+        short: "Grid Runner",
+        tagline: "Weave through night traffic with the police behind you.",
+        group: "Arcade",
+        field: 0xFF08_0D1F,
+        bar: 0xFF06_0A15,
+        accent: 0xFF00_E5FF,
+        muted: MUTED,
+        pages: &[
+            Page {
+                title: "Four lanes, one reactor",
+                rules: &[
+                    "Change lanes to pass the traffic. Passing close pays credits, and more in Thrust.",
+                    "Shield takes a hit if the reactor has the energy. Thrust is faster and burns energy.",
+                    "The Jammer stuns every cruiser and drone on the road. Your shield is down until you turn it on again.",
+                ],
+            },
+            Page {
+                title: "Gates and pursuers",
+                rules: &[
+                    "Each gate pays what is written over your lane: energy, a shield, credits or double credits.",
+                    "The gate at the end of a stage gives you the next car. There are four, each with its own strength.",
+                    "Cruisers flash red before they ram and drones lunge from behind. Change lanes, ram them with the shield, jam them or outrun them.",
+                ],
+            },
+        ],
+        keys: &[
+            ("Change lanes", "Trackpad, A and D, or Q and E"),
+            ("Faster, slower", "W and S, or trackpad up and down"),
+            ("Thrust, Shield, Jammer", "J, K, L"),
+            ("Thrust on and off", "Space, or press the trackpad"),
+            ("With a finger", "Tap a side of the road, or a button"),
+        ],
+        choice: Some(Choice {
+            name: "Lights",
+            values: &["Cyan", "Crimson", "Gold", "Magenta", "White"],
+            at_first: 0,
+        }),
+        own_p: false,
+        make: || Box::new(gridrunner::GridRunner::default()),
     },
 ];
 
