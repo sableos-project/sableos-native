@@ -105,25 +105,48 @@ TestCase {
         compare(Heading.near(730, 20), 740);
     }
 
-    function test_dialStaysLevel() {
-        compare(Heading.lean({
-            x: 0,
-            y: 0,
-            z: 1
-        }).angle, 0);
-        const half = Heading.lean({
-            x: 0,
-            y: 1,
-            z: 1
-        });
-        fuzzyCompare(half.angle, 45, 0.01);
-        compare([half.x, half.y], [0, 1]);
-        // Upright it would be edge on; it stops while it can be read.
-        compare(Heading.lean({
-            x: 0,
-            y: 1,
-            z: 0
-        }).angle, 62);
+    function test_dialIsSolid_data() {
+        return [
+            {
+                tag: "flat",
+                up: [0, 0, 1]
+            },
+            {
+                tag: "in the hand",
+                up: [0, 0.6, 0.8]
+            },
+            {
+                tag: "top down",
+                up: [0, -0.35, 0.94]
+            },
+            {
+                tag: "upright",
+                up: [0, 1, 0]
+            },
+            {
+                tag: "on its side",
+                up: [0.8, 0, 0.6]
+            },
+            {
+                tag: "face down",
+                up: [0, 0, -1]
+            }
+        ];
+    }
+
+    // Never from straight above, where it is only a circle, nor edge on.
+    function test_dialIsSolid(data) {
+        const app = makeApp();
+        app.up = {
+            x: data.up[0],
+            y: data.up[1],
+            z: data.up[2]
+        };
+        const lean = findChild(app.pageStack.currentPage, "dial").lean;
+        verify(lean.angle >= 45 && lean.angle <= 62);
+        verify(lean.y > 0.8);
+        compare(Math.sign(lean.x), Math.sign(data.up[0]));
+        shot(app, "solid-" + data.tag.replace(/ /g, "-"));
     }
 
     function test_calibratePageSaysWhenItIsDone() {

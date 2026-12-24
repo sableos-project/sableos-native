@@ -3,11 +3,10 @@ import Sailfish.Silica 1.0
 import "Heading.js" as Heading
 import "sable/ui/Look.js" as Look
 
-// BlackBerry's compass: a thick ring that stays level while the phone tilts
-// under it. The dark body is a stack of discs, each a little further from
-// the eye, so its side comes into view as it leans; the card and the needle
-// turn on top of it, the needle standing off the card with a shadow. It is
-// seen from the front as well as from above, so it has depth lying flat too.
+// BlackBerry's compass: a thick ring seen from the front at a slant, which
+// leans as the phone does. The dark body is a stack of discs, each a little
+// further from the eye, so its side shows; the card and the needle turn on
+// top of it, the needle standing off the card with a shadow.
 Item {
     id: dial
 
@@ -18,7 +17,7 @@ Item {
             z: 1
         })
     property color north: Look.accent
-    readonly property var lean: Heading.lean(Heading.seen(up))
+    readonly property var lean: Heading.lean(up)
     property real _turn: 0
     readonly property real thick: width * 0.09
 
