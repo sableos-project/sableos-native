@@ -5,6 +5,10 @@ import "TrackpadLists.js" as TrackpadLists
 S.Dialog {
     id: root
 
+    // The header's words are the buttons, and the page stack's arrows would
+    // lie over them.
+    showNavigationIndicator: false
+
     onStatusChanged: if (status === S.PageStatus.Active && !root.activeFocus)
         root.forceActiveFocus()
     Keys.onPressed: function (event) {

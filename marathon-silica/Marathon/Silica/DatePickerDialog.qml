@@ -4,6 +4,8 @@ import Sailfish.Silica as S
 S.DatePickerDialog {
     id: root
 
+    showNavigationIndicator: false
+
     function _find(item, test) {
         if (test(item))
             return item;

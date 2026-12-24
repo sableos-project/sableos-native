@@ -220,6 +220,14 @@ TestCase {
         compare(app.pageStack.depth, 1);
     }
 
+    function test_noArrowsOverTheIntroductionsButtons() {
+        const app = makeApp();
+        push(app, "OnboardingDialog.qml");
+        const arrows = app.pageStack._pageStackIndicator;
+        verify(arrows !== null);
+        tryCompare(arrows, "opacity", 0);
+    }
+
     function test_fieldKeepsFocusAndQueuesWhileBusy() {
         const app = makeApp();
         const input = findChild(app.findMainPage(), "input");
