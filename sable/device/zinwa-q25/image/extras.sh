@@ -37,4 +37,6 @@ done
 mkdir -p "$system/usr/share/sable"
 cp -r "$tree/usr/share/sable/dictionary" "$system/usr/share/sable/"
 echo "WordNet 3.1: WordNet" >>"$system/usr/share/sable/packages.txt"
+echo "Atkinson Hyperlegible, Lexend, Literata: OFL-1.1" >>"$system/usr/share/sable/packages.txt"
+echo "OpenDyslexic: CC-BY-3.0 AND Bitstream-Vera" >>"$system/usr/share/sable/packages.txt"
 cp -r "$here/files/." "$system/"
