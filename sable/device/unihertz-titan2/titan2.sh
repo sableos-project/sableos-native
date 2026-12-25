@@ -239,11 +239,13 @@ android() {
     need_docker
     mkdir -p "$folder/out"
     if [ ! -d "$folder/$ndk" ]; then
-        echo "== Google's compiler for Android (750 MB, once)"
-        curl -fL --retry 5 -C - -o "$folder/$ndk.zip" "https://dl.google.com/android/repository/$ndk-linux.zip"
-        if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --quiet; then
-            rm -f "${folder:?}/${ndk:?}.zip"
-            die "The download is damaged and was removed. Run this again."
+        if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --status 2>/dev/null; then
+            echo "== Google's compiler for Android (750 MB, once)"
+            curl -fL --retry 5 -C - -o "$folder/$ndk.zip" "https://dl.google.com/android/repository/$ndk-linux.zip"
+            if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --quiet; then
+                rm -f "${folder:?}/${ndk:?}.zip"
+                die "The download is damaged and was removed. Run this again."
+            fi
         fi
     fi
     fetch chaotic-cx/mesa-mirror "$folder/source" "$mesa_rev"
