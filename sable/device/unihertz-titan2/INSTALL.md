@@ -14,7 +14,7 @@ messages. Android can be set up again afterwards.
   `vendor_boot_a`. Battery above 50 %.
 - Your photos, messages and files copied off the phone.
 - The full matching stock firmware on the PC, as the last way back.
-- On the PC: Docker, git, about 90 GB free, and `adb` and `fastboot` from
+- On the PC: Docker, git, about 100 GB free, and `adb` and `fastboot` from
   [Google's platform-tools](https://developer.android.com/tools/releases/platform-tools).
   Debian's and Ubuntu's `fastboot` lacks `make_f2fs` and `mke2fs`, which step 4 needs.
 

@@ -10,6 +10,9 @@
 #                                   cameras added
 #   titan2.sh modem                 ModemManager with the Titan 2's modem, for
 #                                   calls, texts and mobile data
+#   titan2.sh android               the graphics driver for Android apps: the
+#                                   one in Marathon's Android is too old for
+#                                   this phone's chip
 #   titan2.sh backup <folder>       copy the partitions that matter from a
 #                                   phone in TWRP into a new folder; it only
 #                                   reads the phone
@@ -28,7 +31,7 @@
 # and are not to be shared. "image none" makes an image without them, whose
 # Wi-Fi, loudspeaker and mobile network do not work.
 #
-# Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 60 GB)
+# Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 70 GB)
 #      SSH_KEY     the public key that may sign in as root over USB
 #                  (default ~/.ssh/id_ed25519.pub, if there is one)
 #                  Without one, the rescue entry lets anyone with a cable in
@@ -56,6 +59,10 @@ camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
 # The ModemManager that his plugin is written for. The next versions change
 # what the plugin uses of it.
 modemmanager_rev=fcc9d19f5ed63eb6ca63e0f9af6d36d755c59a27
+# The first Mesa with the Mali-G615 is 26.3; this one is 26.3.3.
+mesa_rev=fdf425f62482414d8de33b623f2519819b5cb6a0
+ndk=android-ndk-r29
+ndk_sum=87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
 llvm=LLVM-21.1.8-Linux-X64
 llvm_sum=b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 export CLANG_DIR=$tools/toolchains/$llvm
@@ -226,6 +233,31 @@ modem() {
         -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-modem /modem/build.sh
 }
 
+# Mesa for the Android that runs Android apps.
+android() {
+    local folder=$work/android-mesa
+    need_docker
+    mkdir -p "$folder/out"
+    if [ ! -d "$folder/$ndk" ]; then
+        echo "== Google's compiler for Android (750 MB, once)"
+        curl -fL --retry 5 -C - -o "$folder/$ndk.zip" "https://dl.google.com/android/repository/$ndk-linux.zip"
+        if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --quiet; then
+            rm -f "${folder:?}/${ndk:?}.zip"
+            die "The download is damaged and was removed. Run this again."
+        fi
+    fi
+    fetch chaotic-cx/mesa-mirror "$folder/source" "$mesa_rev"
+    echo "== The graphics driver for Android apps"
+    docker build -q -t sable-titan2-android-mesa -f "$here/android-mesa/Containerfile" "$here/android-mesa" >/dev/null
+    if [ ! -d "$folder/$ndk" ]; then
+        docker run --rm --user "$(id -u):$(id -g)" -v "$folder:/work" sable-titan2-android-mesa \
+            sh -c "unzip -q -o /work/$ndk.zip '$ndk/toolchains/llvm/*' -d /work/new && mv /work/new/$ndk /work/ && rmdir /work/new"
+        rm "${folder:?}/${ndk:?}.zip"
+    fi
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$folder/$ndk:/ndk:ro" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-android-mesa /android-mesa/build.sh
+}
+
 backup() {
     local folder=$1 part want
     if [ -e "$folder" ] || [ -e "$folder.part" ]; then
@@ -318,6 +350,8 @@ image() {
         [ -n "$q25" ] || die "There is no SableOS to put on it yet: run $0 system"
     fi
     [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
+    [ -f "$work/android-mesa/out/lib64/libgallium_dri.so" ] ||
+        die "There is no graphics driver for Android apps yet: run $0 android"
     [ -f "$modem/bin/t2-speechd" ] || die "There is no software for the modem yet: run $0 modem"
     sources
     docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
@@ -333,6 +367,7 @@ image() {
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
     cp -a "$built/modules" "$camera" "$parts/build/"
     cp -a "$modem" "$parts/build/modem/"
+    cp -a "$work/android-mesa/out" "$parts/build/android"
     mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
     cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
     if [ "$backup" != none ]; then
@@ -391,7 +426,7 @@ bootmenu() {
 }
 
 case "${1:-}" in
-sources | kernel | system | camera | modem)
+sources | kernel | system | camera | modem | android)
     [ $# -eq 1 ] || { usage; exit 2; }
     "$1"
     ;;
@@ -410,6 +445,7 @@ all)
     [ -n "${Q25_IMAGE:-}" ] || system
     camera
     modem
+    android
     bootmenu "$2"
     image "$2"
     echo "Next: sable/device/unihertz-titan2/INSTALL.md"

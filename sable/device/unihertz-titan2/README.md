@@ -21,6 +21,7 @@ is here.
 | `shell/` | Fixes to the shell that the Q25's branch does not have yet |
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
 | `modem/` | Builds Serlk's ModemManager plugin and the small services that the modem needs |
+| `android-mesa/` | Builds Mesa for the Android that runs Android apps |
 | `image/update.py` | The part of `titan2.sh update` that runs on the phone |
 | `image/convert.py` | Turns the Q25's image into this phone's |
 | `image/files/` | This phone's settings, services and keyboard layout |
@@ -40,6 +41,7 @@ Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is, and
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | In, untried here; they work on Serlk's own system |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
+| Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
 | GPS, fingerprint, encrypted home, NFC, rear screen, light | Not yet |
 
 ## Settings to look at again
@@ -60,6 +62,16 @@ changes stays in `/var/lib/titan2-modem/rw`.
     head -1 /sys/kernel/debug/d180000.mddriver/fsm    # state: ready
     mmcli -m any                                      # the SIM and the network
     mmcli -m any --set-primary-sim-slot=2             # the other SIM
+
+## Android apps
+
+Marathon's Android (Deckard) has Mesa 26.2.5, which does not know the Mali-G615:
+every app stayed blank, with `Unable to create BO` in Android's log. `titan2.sh
+android` builds the first one that does with Google's NDK, and Deckard lays it over
+Android's `/vendor` at each start. OpenGL only: Deckard offers no Vulkan on this
+chip's kernel driver. It can go when Marathon's image has Mesa 26.3.
+
+    lxc-attach -P /var/lib/deckard/lxc -n deckard -- logcat -d -b all | grep -iE 'mesa|SurfaceFlinger'
 
 ## Rules
 

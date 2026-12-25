@@ -9,7 +9,8 @@ titan2.sh, and needs no root: debugfs edits the image file.
   convert.py Q25.ext4.zst BUILD_DIR OUT.img --version V [--phone DIR] [--ssh-key FILE]
 
 BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release>, the
-camera library in usr/ and what the modem needs in modem/usr/.
+camera library in usr/, what the modem needs in modem/usr/ and the drivers of
+Android's /vendor in android/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
 backup: firmware/, and the modem's in modem/. An image made with them is for
 that phone alone.
@@ -366,6 +367,12 @@ def add_modem(image, build):
     return files
 
 
+def add_android_mesa(image, build):
+    """Deckard lays these over the /vendor of its Android at each start."""
+    for path in sorted((build / "android").rglob("*.so")):
+        image.add(path, f"usr/share/deckard/overlay/vendor/{path.relative_to(build / 'android')}", 0o644)
+
+
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -419,6 +426,7 @@ def main():
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
         check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build))
+        add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
