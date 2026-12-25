@@ -18,6 +18,7 @@ is here.
 | `kernel/patches/` | Fixes to Serlk's kernel found on the phone (GPL-2.0, as the kernel) |
 | `kernel/*-sable*.dts*` | Serlk's boards with keys that send the Q25's codes |
 | `initramfs/sable.sh` | Lets Serlk's start code hand over to systemd |
+| `shell/` | Fixes to the shell that the Q25's branch does not have yet |
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
 | `image/convert.py` | Turns the Q25's image into this phone's |
 | `image/files/` | This phone's settings, services and keyboard layout |
@@ -39,10 +40,8 @@ Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is.
 
 ## Settings to look at again
 
-- `WAKE_ON_KEY=1`: any key wakes the screen. There because the power key did not;
-  a key pressed in a pocket does too. Take it out once the power key has proved itself.
-- `SCREEN_TIMEOUT_MS=120000`: Marathon's 30 seconds also count during setup,
-  where they run out while a password is looked up.
+- `shell/`: goes when the Q25's branch has these fixes; a patch that is in there
+  already is passed over.
 - `kernel/patches/0001`: the log says whether the power key's interrupt works
   after all (`dmesg | grep -E 'RCS|interrupt line'`).
 

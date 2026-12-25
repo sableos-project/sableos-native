@@ -153,12 +153,35 @@ have_ref() {
     [ "$(git -C "$root" cat-file -t "$ref" 2>/dev/null)" = commit ] || git -C "$root" fetch -q origin
 }
 
+# A commit of $ref with the patches in shell/ that it does not have yet. It is
+# in no branch, and the same patches make the same commit again.
+patched_ref() {
+    local index patch tree
+    index=$(mktemp -d)
+    (
+        export GIT_INDEX_FILE=$index/index
+        cd "$root"
+        git read-tree "$ref"
+        for patch in "$here"/shell/*.patch; do
+            git apply --cached --check -R "$patch" 2>/dev/null || git apply --cached "$patch" ||
+                die "$(basename "$patch") does not fit $ref"
+        done
+        tree=$(git write-tree)
+        export GIT_AUTHOR_NAME=titan2.sh GIT_AUTHOR_EMAIL=titan2@localhost GIT_AUTHOR_DATE="@0 +0000"
+        export GIT_COMMITTER_NAME=titan2.sh GIT_COMMITTER_EMAIL=titan2@localhost GIT_COMMITTER_DATE="@0 +0000"
+        git commit-tree "$tree" -p "$ref^{commit}" -m "$(git log -1 --format=%s "$ref"), with the Titan 2's patches"
+    )
+    rm -r "${index:?}"
+}
+
 system() {
+    local with_patches
     have_ref
     # Its own folder, as the Q25's may be on another branch.
     git -C "$root" grep -q TOUCH_KEYS "$ref" -- crates/marathon-shell-native/src/device.rs ||
         die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
-    SABLE_WORK=$work/q25 SABLE_REF=$ref SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+    with_patches=$(patched_ref)
+    SABLE_WORK=$work/q25 SABLE_REF=$with_patches SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
 }
 
 # Marathon's libcamera, as the image has it, with the Titan 2's cameras.
