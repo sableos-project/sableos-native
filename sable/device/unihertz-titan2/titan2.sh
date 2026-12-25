@@ -370,6 +370,7 @@ image() {
     cp -a "$built/modules" "$camera" "$parts/build/"
     cp -a "$modem" "$parts/build/modem/"
     cp -a "$work/android-mesa/out" "$parts/build/android"
+    cp "$here/../../../packaging/packages/marathon-llm/run" "$parts/build/marathon-llm-run"
     mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
     cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
     if [ "$backup" != none ]; then

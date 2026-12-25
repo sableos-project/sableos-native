@@ -80,6 +80,24 @@ chat_model() {
 	url_sha=$sha server=llama-server
 }
 
+# Goes on where a connection that went quiet left off; gives up once five
+# tries in a row brought nothing. All of it here already is a refusal too
+# (416), so the checksum decides.
+get() { # part url sha256
+	had=0 idle=0
+	while ! wget -q -c -T 30 -O "$1" "$2"; do
+		size=$(stat -c %s "$1" 2>/dev/null || echo 0)
+		if [ "$size" -gt "$had" ]; then
+			had=$size idle=0
+		else
+			[ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" != "$3" ] || return 0
+			idle=$((idle + 1))
+			[ "$idle" -lt 5 ] || return 1
+		fi
+		sleep 3
+	done
+}
+
 fetch() { # file url sha256
 	if [ -f "$DIR/$1" ]; then
 		# A file already here counts only with the same checksum.
@@ -88,7 +106,7 @@ fetch() { # file url sha256
 		rm -f "$DIR/$1"
 	fi
 	mkdir -p "$DIR"
-	wget -q -c -O "$DIR/$1.part" "$2"
+	get "$DIR/$1.part" "$2" "$3"
 	[ "$(sha256sum "$DIR/$1.part" | cut -d' ' -f1)" = "$3" ] || {
 		rm -f "$DIR/$1.part"
 		echo "marathon-llm: $1 failed its checksum" >&2
@@ -103,7 +121,7 @@ fetch_cut() { # file url url_sha256 sha256
 	[ -f "$DIR/$1" ] && [ "$(sha256sum "$DIR/$1" | cut -d' ' -f1)" = "$4" ] && return
 	rm -f "$DIR/$1"
 	mkdir -p "$DIR"
-	wget -q -c -O "$DIR/$1.part" "$2"
+	get "$DIR/$1.part" "$2" "$3"
 	[ "$(sha256sum "$DIR/$1.part" | cut -d' ' -f1)" = "$3" ] || {
 		rm -f "$DIR/$1.part"
 		echo "marathon-llm: $1's download failed its checksum" >&2
