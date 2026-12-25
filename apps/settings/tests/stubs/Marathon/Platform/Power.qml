@@ -13,6 +13,7 @@ QtObject {
     property bool hasPrivacySwitch: true
     property bool hasNfc: true
     property bool hasTrackpad: true
+    property bool hasTouchKeys: false
     property bool hasNavigationKeys: true
     property string speedKey: "assist"
     property var chargeHistory: []
@@ -24,6 +25,7 @@ QtObject {
 
     function reset() {
         hasNavigationKeys = true;
+        hasTouchKeys = false;
         batteryLevel = 80;
         isCharging = false;
         isPluggedIn = false;

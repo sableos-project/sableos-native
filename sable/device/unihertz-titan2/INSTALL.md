@@ -1,0 +1,127 @@
+# Installing SableOS on the Titan 2
+
+**Not tried on a phone yet.** The steps follow
+[Serlk's guide](https://github.com/Serlk/titan2-docs/blob/main/docs/INSTALL-LINUX.md),
+which they did on a phone of their own, with SableOS's files in place of theirs. Do one
+step at a time, and stop when a check does not say what it should.
+
+Android stays on the phone, but **step 4 erases everything in it**: apps, photos,
+messages. Android can be set up again afterwards.
+
+## Before
+
+- Titan 2 with 512 GB, firmware V01.00.14, bootloader unlocked, verification off in
+  `vbmeta_a`, slot A, and [TWRP](https://github.com/Serlk/titan2-twrp) in
+  `vendor_boot_a`. Battery above 50 %.
+- Your photos, messages and files copied off the phone.
+- The full matching stock firmware on the PC, as the last way back.
+- On the PC: Docker, git, `adb`, `fastboot`, about 90 GB free.
+
+**Never:**
+
+- flash or erase `preloader`, `lk`, `tee`, `scp`, `seccfg`, `nvram`, `nvdata`,
+  `nvcfg`, `protect1`, `protect2`, `proinfo` or `md1img`. They hold the
+  bootloaders, the IMEI and the radio's calibration;
+- switch to slot B, or install an Android system update, which does that;
+- lock the bootloader.
+
+## 1. Backup
+
+Start TWRP and cancel its password question. Choose Mount, then Vendor. On the PC:
+
+```sh
+sable/device/unihertz-titan2/titan2.sh backup ~/titan2-backup
+```
+
+It only reads the phone, and compares every copy with the original. Copy the folder to
+a second place. It has the IMEI and keys in it: share it with nobody.
+
+## 2. Build
+
+```sh
+sable/device/unihertz-titan2/titan2.sh all ~/titan2-backup
+```
+
+This makes `bootmenu.img` and `sableos.img` in `~/.cache/sable-titan2/out`. The first
+time takes hours. The backup comes first because the menu has your Android's own kernel
+in it, and the image your phone's Wi-Fi calibration.
+
+## 3. The start menu alone
+
+Nothing is erased here.
+
+```sh
+adb reboot bootloader
+fastboot getvar current-slot            # must say: a
+fastboot flash boot_a ~/.cache/sable-titan2/out/bootmenu.img
+fastboot reboot
+```
+
+Check: the menu appears and counts down to Android, Android starts with everything
+still in it, and Recovery in the menu starts TWRP. If not, this undoes it:
+
+```sh
+fastboot flash boot_a ~/titan2-backup/boot_a.img
+```
+
+## 4. Make room: erases Android's data
+
+In TWRP, again without the password:
+
+```sh
+cd ~/.cache/sable-titan2/titan2-tools
+scripts/dualboot-repartition.sh check   # only looks
+scripts/dualboot-repartition.sh run     # asks, then writes the new partition table
+```
+
+SableOS gets 256 GB; `SIZE=128GiB` before the command gives it less. `run` first saves
+the old table in `backup/<date>-pre-repartition`: keep that folder too.
+
+Then in exactly this order, or Android restarts for ever:
+
+```sh
+adb reboot bootloader
+fastboot reboot fastboot
+fastboot format:f2fs metadata
+fastboot reboot bootloader
+fastboot -w
+```
+
+## 5. SableOS
+
+```sh
+fastboot flash linux ~/.cache/sable-titan2/out/sableos.img
+fastboot reboot
+```
+
+In the menu choose **Linux partition**, then **SableOS**. The volume keys move, Power
+starts.
+
+## If it does not start
+
+Hold Power for 15 seconds, and choose another entry under **Linux partition**:
+
+| Entry | For |
+|---|---|
+| SableOS, showing its log | It stops: take a picture of the last lines |
+| SableOS, simple screen | The screen stays dark; slower, but it needs neither the GPU nor the display driver |
+| Rescue (SSH over USB only) | Nothing else works: `ssh root@172.16.42.1` over the cable |
+
+With the PC's SSH key in the image, `ssh root@172.16.42.1` works in a started SableOS
+too, and `journalctl -b` shows what went wrong. Android is always the first entry of the
+menu.
+
+## The way back
+
+- **The menu only** (after step 3): flash `boot_a.img` from the backup, as above.
+- **Everything** (after step 4): in TWRP, without the password,
+
+  ```sh
+  cd ~/.cache/sable-titan2/titan2-tools
+  scripts/dualboot-repartition.sh restore backup/<date>-pre-repartition
+  ```
+
+  then the five commands at the end of step 4, which erase Android's data once more, and
+  `boot_a.img` from the backup.
+- **Android does not start after that**: in TWRP choose Wipe, then Format Data.
+- **Last resort**: the full matching stock firmware, never single parts of it.

@@ -1,0 +1,11 @@
+# What turns the Q25's image into the Titan 2's, and the arm64 packages that
+# the Q25's does not have: a Mesa that knows the phone's Mali-G615 (26.3 is the
+# first) and the firmware of that GPU.
+FROM docker.io/library/alpine:edge
+
+RUN apk add --no-cache python3 e2fsprogs e2fsprogs-extra erofs-utils zstd android-tools binutils
+RUN mkdir -p /arm64/etc/apk \
+ && cp -r /etc/apk/repositories /etc/apk/keys /arm64/etc/apk/ \
+ && cp /usr/share/apk/keys/aarch64/* /arm64/etc/apk/keys/ \
+ && apk --root /arm64 --arch aarch64 --initdb --no-scripts --no-cache add \
+      mesa mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-va-gallium linux-firmware-arm

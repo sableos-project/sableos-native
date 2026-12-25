@@ -21,7 +21,9 @@ Page {
     // are not made yet, no Android apps without Android,
     // no developer tools without SSH and no assistant key without the key.
     function present(entries) {
-        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad));
+        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad || Power.hasTouchKeys)).map(e => e.page === "trackpad" && Power.hasTouchKeys ? Object.assign({}, e, {
+                title: qsTr("Swipes on the keys")
+            }) : e);
     }
 
     function summary(name) {
@@ -60,7 +62,7 @@ Page {
         case "developer":
             return Security.remoteConnection === "on" ? qsTr("Remote connection on") : "";
         case "trackpad":
-            return Logic.trackpadModeTitle(Settings.trackpadMode);
+            return Power.hasTouchKeys ? "" : Logic.trackpadModeTitle(Settings.trackpadMode);
         case "assistkey":
             return Logic.assistKeyActionTitle(Logic.assistKeyAction(Settings.assistKeyPress, Settings.pilotEnabled)) + " · " + Logic.assistKeyActionTitle(Logic.assistKeyAction(Settings.assistKeyHold, Settings.pilotEnabled));
         case "privacyswitch":

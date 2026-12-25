@@ -98,6 +98,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/pilotd/src/cosgrove.rs`, `pipeline.rs`, `remote.rs`, `settings.rs`, `dbus.rs`, `apps/pilot/pages/ServerPage.qml` | Open questions can go to a server the person chose, on their own network unless they say otherwise; the phone answers when it can't | Tenseven Cosgrove's servers | Yes | 2026-12-24 |
 | `crates/pilotd/src/texts.rs`, `adapters/marathon.rs`, `pipeline.rs` | "Text Anna: …" makes the card without the model, and past texts are found by person or word | Texts by asking | Yes | 2026-12-24 |
 | `crates/pilotd/src/adapters/voice.rs`, `daemon.rs`, `dbus.rs`, `crates/marathon-app-native/src/pilot.rs`, `apps/pilot/components/HoldToTalk.qml`, `Orb.qml`, `Conversation.qml` | Listening for as long as Space is held, by `sabled listen` instead of Marathon's speech service, and the download of its model | Talking with a keyboard | In part | 2026-12-24 |
+| `shell/qml/core/PinKeys.js`, `crates/marathon-shell-native/src/device.rs`, `shell/main.cpp`, `devices/device.schema.json` | `PIN_LETTERS`: which letters carry 0 to 9 comes from the device's profile | The Titan 2 prints them on other keys | Yes | 2026-12-24 |
+| `shell/src/services/trackpadinput.{h,cpp}`, `shell/CMakeLists.txt`, `shell/main.cpp`, `crates/marathon-shell-native/src/device.rs`, `devices/device.schema.json`, `tests/shell/` | `TOUCH_KEYS` and `touchkeys.{h,cpp}`: keys that feel touch are the trackpad, with quick swipes while typing | The Titan 2 has no trackpad; its keys feel touch | Yes | 2026-12-24 |
+| `shell/qml/MarathonShell.qml` | On such a phone, `SableWordBar` above the keys, and the room apps give it | A quick swipe up takes the word above the finger | In part | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

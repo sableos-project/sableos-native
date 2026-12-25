@@ -24,11 +24,13 @@ profiles, better Bluetooth sound, the image and its installer.
 
 ## 2.0: Unihertz Titan 2
 
-1. The phone's own Linux first: Serlk's system as it is, with a real SIM, to learn
-   what works (calls, data, sound, keyboard, sleep).
-2. The keyboard and its touch surface as SableOS's keys and trackpad.
-3. SableOS's image for it, from the same shell and apps, in
-   `sable/device/unihertz-titan2/`.
+Built from the Q25's image and Serlk's mainline Linux, in
+`sable/device/unihertz-titan2/`; see [its README](../device/unihertz-titan2/README.md).
+
+1. Screen, keys, touch, swipes on the keys, Wi-Fi, sound and battery. Written;
+   not tried on a phone yet.
+2. Calls, texts and mobile data on a real SIM, with Serlk's modem services.
+3. Encrypted home, GPS, cameras, fingerprint.
 
 The way back to the stock system is proven before anything is written.
 

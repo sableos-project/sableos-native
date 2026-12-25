@@ -2639,7 +2639,7 @@ Item {
 
         anchors.fill: parent
         anchors.topMargin: Constants.safeAreaTop
-        anchors.bottomMargin: Constants.safeAreaBottom + virtualKeyboard.reservedHeight
+        anchors.bottomMargin: Constants.safeAreaBottom + shell.keyboardReserved
         z: Constants.zIndexKeelDialog
         visible: !SessionStore.isLocked
         backdropSource: UIStore.appWindowOpen ? appWindowContainer : null
@@ -3675,6 +3675,48 @@ Item {
         }
     }
 
+    // SableOS: on a phone whose keys feel touch, words above them.
+    Loader {
+        id: wordBar
+
+        readonly property real reservedHeight: item ? (item as SableWordBar).reservedHeight : 0
+
+        active: typeof DeviceProfile !== "undefined" && DeviceProfile.touchKeys === true && typeof TrackpadInput !== "undefined"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Constants.safeAreaBottom
+        z: Constants.zIndexKeyboard
+
+        sourceComponent: SableWordBar {
+            appMakesRoom: shell.appMakesRoomForKeyboard
+            blocked: SessionStore.isLocked || virtualKeyboard.active || navBar.pinScreenMode
+        }
+    }
+
+    // The app area given up to the keyboard, or to the words.
+    readonly property real keyboardReserved: Math.max(virtualKeyboard.reservedHeight, wordBar.reservedHeight)
+
+    Connections {
+        function onActiveFocusItemChanged() {
+            wordBar.item.recheck();
+        }
+
+        target: wordBar.item ? shell.Window.window : null
+    }
+
+    Connections {
+        function onNativeTextInputPanelRequested(show) {
+            wordBar.item.recheck();
+        }
+
+        function onTextInputHintsChanged() {
+            wordBar.item.recheck();
+        }
+
+        target: wordBar.item ? shell.compositor : null
+    }
+
     // Going home or closing the app never leaves the keyboard over the home
     // screen or the switcher.
     Connections {
@@ -3717,7 +3759,7 @@ Item {
         const s = UIStore.appWindowOpen && appWindow.waylandSurface ? (appWindow.waylandSurface.surface || appWindow.waylandSurface) : null;
         return s !== null && shell.compositor !== null && shell.compositor.isFirstParty(s);
     }
-    readonly property real appKeyboardInset: appKeyboardInsetByClient || appMakesRoomForKeyboard ? 0 : virtualKeyboard.reservedHeight
+    readonly property real appKeyboardInset: appKeyboardInsetByClient || appMakesRoomForKeyboard ? 0 : keyboardReserved
 
     // Once the event loop settles: an app transition flips the keyboard
     // and the window several times, and every report reached the app's IME.
@@ -3728,7 +3770,8 @@ Item {
     function sendKeyboardCover() {
         if (!appKeyboardInsetByClient)
             return;
-        var covered = virtualKeyboard.reservedHeight > 0 ? appWindow.height - virtualKeyboard.mapToItem(appWindow, 0, 0).y : 0;
+        var over = virtualKeyboard.reservedHeight > 0 ? virtualKeyboard : wordBar.item;
+        var covered = keyboardReserved > 0 ? appWindow.height - over.mapToItem(appWindow, 0, 0).y : 0;
         RemoteTextInput.setPanel(appWindow.appId, Math.round(covered), Math.round(appWindow.height));
     }
 
@@ -3756,13 +3799,7 @@ Item {
         target: shell.Window.window
     }
 
-    Connections {
-        function onReservedHeightChanged() {
-            shell.reportKeyboardCover();
-        }
-
-        target: virtualKeyboard
-    }
+    onKeyboardReservedChanged: reportKeyboardCover()
 
     Connections {
         function onHeightChanged() {

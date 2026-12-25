@@ -357,6 +357,15 @@ target_link_libraries(test_shell_trackpadgesture Qt6::Test)
 target_include_directories(test_shell_trackpadgesture PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
 add_test(NAME Shell_TrackpadGesture COMMAND test_shell_trackpadgesture)
 
+# Fingers on keys that feel touch: slides, swipes and typing told apart
+add_executable(test_shell_touchkeys
+    test_touchkeys.cpp
+    ../../shell/src/services/touchkeys.cpp
+)
+target_link_libraries(test_shell_touchkeys Qt6::Test)
+target_include_directories(test_shell_touchkeys PRIVATE ${CMAKE_SOURCE_DIR}/shell/src)
+add_test(NAME Shell_TouchKeys COMMAND test_shell_touchkeys)
+
 # The trackpad inside an app: steps as arrow keys, scrolling dropped while selecting
 find_package(Qt6 COMPONENTS Quick GuiPrivate)
 if(TARGET Qt6::Quick)

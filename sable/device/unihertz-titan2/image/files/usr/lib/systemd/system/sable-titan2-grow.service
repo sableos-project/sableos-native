@@ -1,0 +1,9 @@
+[Unit]
+Description=Titan 2: grow the system over its whole partition, once
+ConditionPathExists=!/var/lib/sable-titan2/grown
+After=local-fs.target
+
+[Service]
+Type=oneshot
+StateDirectory=sable-titan2
+ExecStart=/bin/sh -c 'resize2fs "$$(findmnt -no SOURCE /)" && touch /var/lib/sable-titan2/grown'

@@ -8,6 +8,10 @@ import "../SettingsLogic.js" as Logic
 Page {
     id: page
 
+    // Keys that feel touch have no press of their own to click a pointer
+    // with, so they only scroll and navigate.
+    readonly property bool gesture: Power.hasTouchKeys || Settings.trackpadMode === "gesture"
+
     SilicaFlickable {
         anchors.fill: parent
         contentHeight: column.height + Theme.paddingLarge
@@ -19,10 +23,21 @@ Page {
             width: parent.width
 
             PageHeader {
-                title: qsTr("Trackpad")
+                title: Power.hasTouchKeys ? qsTr("Swipes on the keys") : qsTr("Trackpad")
+            }
+            Label {
+                objectName: "touchKeysHelp"
+                visible: Power.hasTouchKeys
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                bottomPadding: Theme.paddingLarge
+                wrapMode: Text.Wrap
+                color: Theme.secondaryHighlightColor
+                font.pixelSize: Theme.fontSizeSmall
+                text: qsTr("Slide a finger over the keys to scroll or to move the selection.\n\nWhile you type, swipe up quickly to take the word above your finger, swipe left quickly to delete the last word, or slide slowly to move the cursor.")
             }
             Repeater {
-                model: Logic.trackpadModes
+                model: Power.hasTouchKeys ? [] : Logic.trackpadModes
 
                 TextSwitch {
                     required property var modelData
@@ -56,7 +71,7 @@ Page {
                 id: naturalScroll
 
                 objectName: "trackpadNaturalScroll"
-                visible: Settings.trackpadMode === "gesture"
+                visible: page.gesture
                 automaticCheck: false
                 checked: Settings.trackpadNaturalScroll
                 text: qsTr("Natural scrolling")
@@ -65,11 +80,11 @@ Page {
             }
             TextSwitch {
                 objectName: "trackpadAndroidArrows"
-                visible: Settings.trackpadMode === "gesture"
+                visible: page.gesture
                 automaticCheck: false
                 checked: Settings.trackpadAndroidArrows
                 text: qsTr("Arrow keys in Android apps")
-                description: qsTr("Swipes move from item to item and a click opens it, as a remote does. Off, swipes scroll")
+                description: Power.hasTouchKeys ? qsTr("Swipes move from item to item and Enter opens it, as a remote does. Off, swipes scroll") : qsTr("Swipes move from item to item and a click opens it, as a remote does. Off, swipes scroll")
                 onClicked: Settings.trackpadAndroidArrows = !Settings.trackpadAndroidArrows
             }
         }

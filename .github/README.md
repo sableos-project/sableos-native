@@ -22,7 +22,7 @@ SableOS live in their own repositories and are not built from here.
 | Phone | Built on | Status |
 |---|---|---|
 | Zinwa Q25 | Marathon's MT6789 Linux | Runs 1.0.0 |
-| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | Next; not started |
+| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | In work; not tried on a phone yet |
 | Google Pixel 7 | To be decided | Planned, the first phone without a keyboard |
 
 ## What is in it
