@@ -8,6 +8,7 @@ mod imap;
 mod oauth;
 mod pop;
 mod secrets;
+mod servers;
 mod smtp;
 mod store;
 
@@ -984,6 +985,29 @@ impl MailService {
 
     fn cancel_account_setup(&self) {
         self.0.setup.store(false, Ordering::Relaxed);
+    }
+
+    /// The servers of an address, as `add_imap_account` takes them: `host`,
+    /// `port`, `security`, `smtpHost`, `smtpPort`, `smtpSecurity` and
+    /// `username`. Empty where nobody lists them.
+    async fn find_servers(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        email: String,
+    ) -> fdo::Result<HashMap<&'static str, Value<'static>>> {
+        admit(&self.0.bus, &h, "Mail", MAIL).await?;
+        let Some(f) = blocking::unblock(move || servers::find(&email)).await else {
+            return Ok(HashMap::new());
+        };
+        Ok(HashMap::from([
+            ("host", Value::from(f.incoming.host)),
+            ("port", Value::from(i32::from(f.incoming.port))),
+            ("security", Value::from(i32::from(f.incoming.security))),
+            ("smtpHost", Value::from(f.outgoing.host)),
+            ("smtpPort", Value::from(i32::from(f.outgoing.port))),
+            ("smtpSecurity", Value::from(i32::from(f.outgoing.security))),
+            ("username", Value::from(f.username)),
+        ]))
     }
 
     /// The browser sign-in: `OAuthAuthUrlReady` with the page to open, then
