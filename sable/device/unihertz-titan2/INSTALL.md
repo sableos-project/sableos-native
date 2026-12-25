@@ -106,10 +106,14 @@ fastboot flash boot_a ~/titan2-backup/boot_a.img
 In TWRP, again without the password:
 
 ```sh
+adb shell 'umount /data/user/0; umount /data; grep " /data" /proc/mounts || echo FREE'
 cd ~/.cache/sable-titan2/titan2-tools
 scripts/dualboot-repartition.sh check   # only looks
 scripts/dualboot-repartition.sh run     # asks, then writes the new partition table
 ```
+
+The first line has to end with FREE: TWRP keeps `/data` open, and the script cannot close
+it by itself.
 
 SableOS gets 256 GB; `SIZE=128GiB` before the command gives it less. `run` first saves
 the old table in `backup/<date>-pre-repartition`: keep that folder too.
