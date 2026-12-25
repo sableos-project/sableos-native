@@ -1,0 +1,15 @@
+feat(shell): no navigation bar on the Titan 2, whose keys go back and home
+
+As on the Q25. Settings has the switch to bring it back.
+---
+--- a/crates/marathon-shell-native/src/device.rs
++++ b/crates/marathon-shell-native/src/device.rs
+@@ -239,7 +239,7 @@ impl Values {
+ 
+ /// Phones by their device tree whose own keys go back and home, whatever
+ /// their profile says.
+-pub const KEYS_NAVIGATE: [&str; 1] = ["zinwa,q25"];
++pub const KEYS_NAVIGATE: [&str; 2] = ["zinwa,q25", "unihertz,titan2"];
+ 
+ /// Whether this phone's device tree names one of `models`.
+ pub fn is_one_of(models: &[&str]) -> bool {

@@ -58,10 +58,10 @@ def registers(blob):
     return [register for register, _ in struct.iter_unpack("<HH", blob)]
 
 
-def is_table(blob):
-    """Mostly writes through the window, beginning with where it points."""
+def through_window(blob):
+    """The share of the writes that go through the window."""
     names = registers(blob)
-    return names[0] in WINDOW and sum(name in WINDOW for name in names) > 0.9 * len(names)
+    return sum(name in WINDOW for name in names) / len(names)
 
 
 def by_symbol(module):
@@ -93,16 +93,28 @@ def by_looks(module):
 
 
 def table_of(module):
-    tables = [
-        (name, blob)
-        for name, blob in by_symbol(module)
-        if 1000 * 4 <= len(blob) <= 4096 * 4 and len(blob) % 4 == 0 and is_table(blob)
-    ] or by_looks(module)
-    for name, blob in tables:
-        print(f"  {name}: {len(blob) // 4} writes")
+    symbols = by_symbol(module)
+    tables = []
+    for name, blob in symbols:
+        named = "gd1" in name.lower()
+        if named:
+            print(f"  {name}: {len(blob)} bytes")
+        if not 1000 * 4 <= len(blob) <= 4096 * 4 or len(blob) % 4:
+            continue
+        share = through_window(blob)
+        # Other sensors of this maker have such tables too; theirs are longer.
+        if named or len(blob) == PAIRS * 4 or share > 0.9:
+            print(f"  {name}: {len(blob) // 4} writes, {share:.0%} through the window")
+        if share > 0.3:
+            tables.append((named, blob))
     exact = {blob for _, blob in tables if len(blob) == PAIRS * 4}
-    named = {blob for name, blob in tables if "gd1" in name.lower()}
-    for choice in (exact & named, exact, named, {blob for _, blob in tables}):
+    named = {blob for named, blob in tables if named}
+    choices = [exact & named, exact, named]
+    if not symbols:
+        runs = by_looks(module)
+        print(*(f"  {name}: {len(blob) // 4} writes" for name, blob in runs), sep="\n")
+        choices += [{blob for _, blob in runs if len(blob) == PAIRS * 4}, {blob for _, blob in runs}]
+    for choice in choices:
         if len(choice) == 1:
             return choice.pop()
     return None

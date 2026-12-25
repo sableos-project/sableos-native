@@ -1,0 +1,557 @@
+feat(shell): the Titan 2's Fn and second side key do what Settings says
+
+Fn goes home and the side key changes an Android app's size until the person
+picks something else: any app, or an action from the list in SettingsLogic.js,
+for a press and for a hold. The side key ends a call while there is one.
+---
+--- a/apps/settings/SettingsLogic.js
++++ b/apps/settings/SettingsLogic.js
+@@ -28,6 +28,7 @@ const pages = {
+     keyboard: "KeyboardPage.qml",
+     speedkeys: "SpeedKeysPage.qml",
+     assistkey: "AssistKeyPage.qml",
++    keys: "KeysPage.qml",
+     privacyswitch: "PrivacySwitchPage.qml",
+     trackpad: "TrackpadPage.qml",
+     appmanager: "AppManagerPage.qml",
+@@ -91,6 +92,7 @@ const sections = [
+             { page: "storage", title: qsTr("Storage"), icon: "image://theme/icon-m-storage", keywords: "disk space memory usage free" },
+             { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize speed keys shortcuts launch apps" },
+             { page: "assistkey", title: qsTr("Assistant key"), icon: "image://theme/icon-m-keys", keywords: "button side key shortcut camera pilot voice talk convenience" },
++            { page: "keys", title: qsTr("Fn and side keys"), icon: "image://theme/icon-m-keys", keywords: "button fn function side key shortcut home app size resolution camera pilot voice talk convenience flashlight" },
+             { page: "privacyswitch", title: qsTr("Privacy switch"), icon: "image://theme/icon-m-privacy", keywords: "slider side switch microphone camera location mute silent kill" },
+             { page: "trackpad", title: qsTr("Trackpad"), icon: "image://theme/icon-m-gesture", keywords: "trackpad touchpad pointer mouse cursor scroll caret optical natural scrolling direction reverse invert" }
+         ]
+@@ -291,6 +293,33 @@ const assistKeyActions = [
+     { id: "none", title: qsTr("Do nothing") }
+ ];
+ 
++// The same for a phone with more such keys (Power.hasFnKey), each with its press
++// and hold: also "app:" and an app's id.
++const keyActions = [
++    { id: "home", title: qsTr("Home") },
++    { id: "switcher", title: qsTr("Open apps") },
++    { id: "back", title: qsTr("Back") },
++    { id: "appsize", title: qsTr("Change an Android app's size") },
++    { id: "search", title: qsTr("Search") },
++    { id: "quicksettings", title: qsTr("Quick Settings") },
++    { id: "soundprofiles", title: qsTr("Sound profiles") },
++    { id: "flashlight", title: qsTr("Flashlight") },
++    { id: "screenshot", title: qsTr("Take a screenshot") },
++    ...assistKeyActions
++];
++const keys = [
++    { id: "fn", title: qsTr("Fn"), press: "fnKeyPress", hold: "fnKeyHold" },
++    { id: "assist", title: qsTr("Side key 1"), press: "assistKeyPress", hold: "assistKeyHold" },
++    { id: "side", title: qsTr("Side key 2"), press: "sideKeyPress", hold: "sideKeyHold" }
++];
++
++function keyActionTitle(id, appName) {
++    if (id.startsWith("app:"))
++        return qsTr("Open %1").arg(appName(id.slice(4)));
++    const action = keyActions.find(a => a.id === id);
++    return action ? action.title : "";
++}
++
+ // What the side switch does (Settings.privacySwitch): "silent", else the
+ // comma list of what it cuts.
+ const privacySwitchModes = [
+--- /dev/null
++++ b/apps/settings/pages/KeysPage.qml
+@@ -0,0 +1,129 @@
++pragma ComponentBehavior: Bound
++import QtQuick
++import Sailfish.Silica 1.0
++import Marathon.Silica 1.0
++import Marathon.Platform 1.0
++import "../SettingsLogic.js" as Logic
++
++// What the keys of a phone with a Fn key and two side keys do, pressed and held.
++Page {
++    id: page
++
++    readonly property var apps: (Apps.getAllAppIds() || []).map(id => Apps.getApp(id)).filter(a => a && a.name).sort((a, b) => a.name.localeCompare(b.name))
++
++    function nameOf(appId) {
++        const app = apps.find(a => a.id === appId);
++        return app ? app.name : appId;
++    }
++
++    // Every action, then the apps, for the setting called `setting`.
++    component ActionPicker: Page {
++        id: picker
++
++        property string setting
++        property string title
++        readonly property var choices: Logic.keyActions.concat(page.apps.map(a => ({
++                        id: "app:" + a.id,
++                        title: qsTr("Open %1").arg(a.name)
++                    })))
++
++        objectName: "keyActionPicker"
++
++        SilicaListView {
++            anchors.fill: parent
++            header: PageHeader {
++                title: picker.title
++            }
++            model: picker.choices
++            delegate: ListItem {
++                id: choice
++
++                required property var modelData
++                readonly property bool chosen: Settings[picker.setting] === modelData.id
++
++                objectName: "keyAction-" + modelData.id
++                contentHeight: Theme.itemSizeSmall
++                onClicked: {
++                    Settings[picker.setting] = modelData.id;
++                    pageStack.pop(page);
++                }
++
++                Label {
++                    x: Theme.horizontalPageMargin
++                    width: parent.width - 2 * Theme.horizontalPageMargin
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: choice.modelData.title
++                    truncationMode: TruncationMode.Fade
++                    color: choice.highlighted || choice.chosen ? Theme.highlightColor : Theme.primaryColor
++                }
++            }
++            VerticalScrollDecorator {}
++        }
++    }
++
++    Component {
++        id: actionPicker
++
++        ActionPicker {}
++    }
++
++    SilicaFlickable {
++        anchors.fill: parent
++        contentHeight: column.height + Theme.paddingLarge
++        trackpadSelects: true
++
++        Column {
++            id: column
++
++            width: parent.width
++
++            PageHeader {
++                title: qsTr("Fn and side keys")
++            }
++            Repeater {
++                model: Logic.keys
++
++                Column {
++                    id: key
++
++                    required property var modelData
++
++                    width: column.width
++
++                    SectionHeader {
++                        text: key.modelData.title
++                    }
++                    Repeater {
++                        model: [
++                            {
++                                setting: key.modelData.press,
++                                label: qsTr("Press")
++                            },
++                            {
++                                setting: key.modelData.hold,
++                                label: qsTr("Press and hold")
++                            }
++                        ]
++
++                        ValueButton {
++                            id: button
++
++                            required property var modelData
++
++                            objectName: modelData.setting + "Button"
++                            width: key.width
++                            label: modelData.label
++                            value: Logic.keyActionTitle(Settings[modelData.setting], page.nameOf)
++                            onClicked: pageStack.push(actionPicker, {
++                                setting: button.modelData.setting,
++                                title: key.modelData.title + " · " + button.modelData.label
++                            })
++                        }
++                    }
++                }
++            }
++        }
++
++        VerticalScrollDecorator {}
++    }
++}
+--- a/apps/settings/pages/MainPage.qml
++++ b/apps/settings/pages/MainPage.qml
+@@ -21,7 +21,7 @@ Page {
+     // are not made yet, no Android apps without Android,
+     // no developer tools without SSH and no assistant key without the key.
+     function present(entries) {
+-        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad || Power.hasTouchKeys)).map(e => e.page === "trackpad" && Power.hasTouchKeys ? Object.assign({}, e, {
++        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey && !Power.hasFnKey) && (e.page !== "keys" || Power.hasFnKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad || Power.hasTouchKeys)).map(e => e.page === "trackpad" && Power.hasTouchKeys ? Object.assign({}, e, {
+                 title: qsTr("Swipes on the keys")
+             }) : e);
+     }
+--- a/apps/settings/tests/stubs/Marathon/Platform/Power.qml
++++ b/apps/settings/tests/stubs/Marathon/Platform/Power.qml
+@@ -10,6 +10,7 @@ QtObject {
+     property string powerProfile: "balanced"
+     property bool powerProfilesSupported: true
+     property bool hasAssistKey: true
++    property bool hasFnKey: false
+     property bool hasPrivacySwitch: true
+     property bool hasNfc: true
+     property bool hasTrackpad: true
+@@ -26,6 +27,7 @@ QtObject {
+     function reset() {
+         hasNavigationKeys = true;
+         hasTouchKeys = false;
++        hasFnKey = false;
+         batteryLevel = 80;
+         isCharging = false;
+         isPluggedIn = false;
+--- a/apps/settings/tests/stubs/Marathon/Platform/Settings.qml
++++ b/apps/settings/tests/stubs/Marathon/Platform/Settings.qml
+@@ -21,6 +21,10 @@ QtObject {
+             "s": "settings"
+         })
+     property string assistKeyHold: "pilot-voice"
++    property string fnKeyPress: "home"
++    property string fnKeyHold: "none"
++    property string sideKeyPress: "appsize"
++    property string sideKeyHold: "switcher"
+     property string privacySwitch: "microphone,camera,location"
+     property bool nfcEnabled: true
+     property string trackpadMode: "gesture"
+--- a/apps/settings/tests/tst_devicepages.qml
++++ b/apps/settings/tests/tst_devicepages.qml
+@@ -575,4 +575,23 @@ TestCase {
+         compare(apps.objectName, "speedKeyApps");
+         compare(apps.letter, "f");
+     }
++
++    function test_keysTakeAnActionOrAnApp() {
++        Power.hasFnKey = true;
++        Settings.fnKeyPress = "home";
++        const s = open("keys");
++        const press = child(s.page, "fnKeyPressButton");
++        compare(press.value, "Home");
++        compare(child(s.page, "sideKeyPressButton").value, "Change an Android app's size");
++        press.clicked(null);
++        const picker = pushed(s.app, s.page);
++        compare(picker.objectName, "keyActionPicker");
++        verify(child(picker, "keyAction-home").chosen);
++        child(picker, "keyAction-flashlight").clicked(null);
++        compare(Settings.fnKeyPress, "flashlight");
++        compare(press.value, "Flashlight");
++        Settings.fnKeyPress = "app:camera";
++        compare(press.value, "Open Camera");
++        Settings.fnKeyPress = "home";
++    }
+ }
+--- a/crates/marathon-app-native/src/power.rs
++++ b/crates/marathon-app-native/src/power.rs
+@@ -31,6 +31,7 @@ pub mod qobject {
+         #[qproperty(bool, power_profiles_supported, cxx_name = "powerProfilesSupported", READ, NOTIFY = state_changed)]
+         /// The phone has an assistant key (the key between the volume keys).
+         #[qproperty(bool, has_assist_key, cxx_name = "hasAssistKey", READ, NOTIFY = state_changed)]
++        #[qproperty(bool, has_fn_key, cxx_name = "hasFnKey", READ, NOTIFY = state_changed)]
+         #[qproperty(bool, has_privacy_switch, cxx_name = "hasPrivacySwitch", READ, NOTIFY = state_changed)]
+         /// The phone has an NFC adapter.
+         #[qproperty(bool, has_nfc, cxx_name = "hasNfc", READ, NOTIFY = state_changed)]
+@@ -104,6 +105,7 @@ pub struct PowerRust {
+     power_profile: QString,
+     power_profiles_supported: bool,
+     has_assist_key: bool,
++    has_fn_key: bool,
+     has_privacy_switch: bool,
+     has_nfc: bool,
+     camera_blocked: bool,
+@@ -127,6 +129,7 @@ impl Default for PowerRust {
+             power_profile: QString::default(),
+             power_profiles_supported: false,
+             has_assist_key: false,
++            has_fn_key: false,
+             has_privacy_switch: false,
+             has_nfc: false,
+             camera_blocked: false,
+@@ -161,6 +164,7 @@ impl cxx_qt::Initialize for Power {
+                     p.power_profile = get(&s, "powerProfile");
+                     p.power_profiles_supported = get(&s, "powerProfilesSupported");
+                     p.has_assist_key = get(&s, "hasAssistKey");
++                    p.has_fn_key = get(&s, "hasFnKey");
+                     p.has_privacy_switch = get(&s, "hasPrivacySwitch");
+                     p.has_nfc = get(&s, "hasNfc");
+                     p.camera_blocked = get(&s, "cameraBlocked");
+--- a/crates/marathon-app-native/src/settings.rs
++++ b/crates/marathon-app-native/src/settings.rs
+@@ -76,6 +76,10 @@ pub mod qobject {
+         #[qproperty(QString, app_sort_order, cxx_name = "appSortOrder", READ, WRITE = set_app_sort_order, NOTIFY)]
+         #[qproperty(QString, assist_key_press, cxx_name = "assistKeyPress", READ, WRITE = set_assist_key_press, NOTIFY)]
+         #[qproperty(QString, assist_key_hold, cxx_name = "assistKeyHold", READ, WRITE = set_assist_key_hold, NOTIFY)]
++        #[qproperty(QString, fn_key_press, cxx_name = "fnKeyPress", READ, WRITE = set_fn_key_press, NOTIFY)]
++        #[qproperty(QString, fn_key_hold, cxx_name = "fnKeyHold", READ, WRITE = set_fn_key_hold, NOTIFY)]
++        #[qproperty(QString, side_key_press, cxx_name = "sideKeyPress", READ, WRITE = set_side_key_press, NOTIFY)]
++        #[qproperty(QString, side_key_hold, cxx_name = "sideKeyHold", READ, WRITE = set_side_key_hold, NOTIFY)]
+         #[qproperty(QString, privacy_switch, cxx_name = "privacySwitch", READ, WRITE = set_privacy_switch, NOTIFY)]
+         #[qproperty(QString, trackpad_mode, cxx_name = "trackpadMode", READ, WRITE = set_trackpad_mode, NOTIFY)]
+         #[qproperty(bool, trackpad_natural_scroll, cxx_name = "trackpadNaturalScroll", READ, WRITE = set_trackpad_natural_scroll, NOTIFY)]
+@@ -186,6 +190,14 @@ pub mod qobject {
+         fn set_assist_key_press(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setAssistKeyHold"]
+         fn set_assist_key_hold(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setFnKeyPress"]
++        fn set_fn_key_press(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setFnKeyHold"]
++        fn set_fn_key_hold(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setSideKeyPress"]
++        fn set_side_key_press(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setSideKeyHold"]
++        fn set_side_key_hold(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setPrivacySwitch"]
+         fn set_privacy_switch(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setTrackpadMode"]
+@@ -362,6 +374,10 @@ properties! {
+     app_sort_order: QString = QString::from("alphabetical"), "appSortOrder", app_sort_order_changed, set_app_sort_order(&QString);
+     assist_key_press: QString = QString::from("camera"), "assistKeyPress", assist_key_press_changed, set_assist_key_press(&QString);
+     assist_key_hold: QString = QString::from("pilot-voice"), "assistKeyHold", assist_key_hold_changed, set_assist_key_hold(&QString);
++    fn_key_press: QString = QString::from("home"), "fnKeyPress", fn_key_press_changed, set_fn_key_press(&QString);
++    fn_key_hold: QString = QString::from("none"), "fnKeyHold", fn_key_hold_changed, set_fn_key_hold(&QString);
++    side_key_press: QString = QString::from("appsize"), "sideKeyPress", side_key_press_changed, set_side_key_press(&QString);
++    side_key_hold: QString = QString::from("switcher"), "sideKeyHold", side_key_hold_changed, set_side_key_hold(&QString);
+     privacy_switch: QString = QString::from("microphone,camera,location"), "privacySwitch", privacy_switch_changed, set_privacy_switch(&QString);
+     trackpad_mode: QString = QString::from("gesture"), "trackpadMode", trackpad_mode_changed, set_trackpad_mode(&QString);
+     trackpad_natural_scroll: bool = true, "trackpadNaturalScroll", trackpad_natural_scroll_changed, set_trackpad_natural_scroll(bool);
+--- a/crates/marathon-shell-native/src/power.rs
++++ b/crates/marathon-shell-native/src/power.rs
+@@ -695,12 +695,19 @@ fn battery_warning(
+     }
+ }
+ 
++/// The Titan 2's second side key and its Fn. Its device tree has them send
++/// codes with no name, which libinput drops, so that no app gets them.
++const KEY_SIDE: KeyCode = KeyCode(250);
++const KEY_FN: KeyCode = KeyCode(251);
++
+ /// The side keys besides power, by the name `sideKeyPressed` gives them.
+ fn side_key(code: KeyCode) -> Option<&'static str> {
+     match code {
+         KeyCode::KEY_VOLUMEUP => Some("volumeUp"),
+         KeyCode::KEY_VOLUMEDOWN => Some("volumeDown"),
+         KeyCode::KEY_ASSISTANT => Some("assist"),
++        KEY_SIDE => Some("side"),
++        KEY_FN => Some("fn"),
+         _ => None,
+     }
+ }
+@@ -790,6 +797,10 @@ fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
+         HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
+         state_changed();
+     }
++    if device.supported_keys().is_some_and(|k| k.contains(KEY_FN)) {
++        HAS_FN_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
++        state_changed();
++    }
+     if device
+         .supported_switches()
+         .is_some_and(|s| s.contains(SwitchCode::SW_MUTE_DEVICE))
+@@ -1645,6 +1656,8 @@ mod tests {
+         assert!(reads(&[KeyCode::KEY_POWER], &[]));
+         assert!(reads(&[KeyCode::KEY_A, KeyCode::KEY_VOLUMEDOWN], &[]));
+         assert!(reads(&[KeyCode::KEY_ASSISTANT], &[]));
++        assert!(reads(&[KeyCode::KEY_A, KEY_FN], &[]));
++        assert!(reads(&[KEY_SIDE], &[]));
+         assert!(reads(&[], &[SwitchCode::SW_LID]));
+         assert!(reads(&[], &[SwitchCode::SW_MUTE_DEVICE]));
+         assert!(!reads(
+@@ -1665,6 +1678,8 @@ mod tests {
+ static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
+ // An input device has KEY_ASSISTANT: Settings offers the key's actions.
+ static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++// The keyboard has KEY_FN: Settings offers the actions of it and of KEY_SIDE.
++static HAS_FN_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ // An input device has the privacy switch: Settings offers what it does.
+ static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =
+     std::sync::atomic::AtomicBool::new(false);
+@@ -1700,6 +1715,10 @@ fn state(power: &Power) -> State {
+             "hasAssistKey".to_owned(),
+             value(HAS_ASSIST_KEY.load(std::sync::atomic::Ordering::Relaxed)),
+         ),
++        (
++            "hasFnKey".to_owned(),
++            value(HAS_FN_KEY.load(std::sync::atomic::Ordering::Relaxed)),
++        ),
+         (
+             "hasPrivacySwitch".to_owned(),
+             value(HAS_PRIVACY_SWITCH.load(std::sync::atomic::Ordering::Relaxed)),
+--- a/crates/marathon-shell-native/src/settings.rs
++++ b/crates/marathon-shell-native/src/settings.rs
+@@ -104,6 +104,10 @@ pub mod qobject {
+         #[qproperty(QString, app_sort_order, cxx_name = "appSortOrder", READ, WRITE = set_app_sort_order, NOTIFY)]
+         #[qproperty(QString, assist_key_press, cxx_name = "assistKeyPress", READ, WRITE = set_assist_key_press, NOTIFY)]
+         #[qproperty(QString, assist_key_hold, cxx_name = "assistKeyHold", READ, WRITE = set_assist_key_hold, NOTIFY)]
++        #[qproperty(QString, fn_key_press, cxx_name = "fnKeyPress", READ, WRITE = set_fn_key_press, NOTIFY)]
++        #[qproperty(QString, fn_key_hold, cxx_name = "fnKeyHold", READ, WRITE = set_fn_key_hold, NOTIFY)]
++        #[qproperty(QString, side_key_press, cxx_name = "sideKeyPress", READ, WRITE = set_side_key_press, NOTIFY)]
++        #[qproperty(QString, side_key_hold, cxx_name = "sideKeyHold", READ, WRITE = set_side_key_hold, NOTIFY)]
+         #[qproperty(QString, privacy_switch, cxx_name = "privacySwitch", READ, WRITE = set_privacy_switch, NOTIFY)]
+         #[qproperty(QString, trackpad_mode, cxx_name = "trackpadMode", READ, WRITE = set_trackpad_mode, NOTIFY)]
+         #[qproperty(bool, trackpad_natural_scroll, cxx_name = "trackpadNaturalScroll", READ, WRITE = set_trackpad_natural_scroll, NOTIFY)]
+@@ -220,6 +224,14 @@ pub mod qobject {
+         fn set_assist_key_press(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setAssistKeyHold"]
+         fn set_assist_key_hold(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setFnKeyPress"]
++        fn set_fn_key_press(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setFnKeyHold"]
++        fn set_fn_key_hold(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setSideKeyPress"]
++        fn set_side_key_press(self: Pin<&mut Settings>, value: &QString);
++        #[cxx_name = "setSideKeyHold"]
++        fn set_side_key_hold(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setPrivacySwitch"]
+         fn set_privacy_switch(self: Pin<&mut Settings>, value: &QString);
+         #[cxx_name = "setTrackpadMode"]
+@@ -570,6 +582,11 @@ properties! {
+     // The key between the volume keys: "camera", "pilot", "pilot-voice" or "none".
+     assist_key_press: QString = QString::from("camera"), "keys/assistPress", "assistKeyPress", assist_key_press_changed, on_assist_key_press_changed, set_assist_key_press(&QString);
+     assist_key_hold: QString = QString::from("pilot-voice"), "keys/assistHold", "assistKeyHold", assist_key_hold_changed, on_assist_key_hold_changed, set_assist_key_hold(&QString);
++    // The Titan 2's Fn and second side key: an action of runKeyAction() in MarathonShell.qml.
++    fn_key_press: QString = QString::from("home"), "keys/fnPress", "fnKeyPress", fn_key_press_changed, on_fn_key_press_changed, set_fn_key_press(&QString);
++    fn_key_hold: QString = QString::from("none"), "keys/fnHold", "fnKeyHold", fn_key_hold_changed, on_fn_key_hold_changed, set_fn_key_hold(&QString);
++    side_key_press: QString = QString::from("appsize"), "keys/sidePress", "sideKeyPress", side_key_press_changed, on_side_key_press_changed, set_side_key_press(&QString);
++    side_key_hold: QString = QString::from("switcher"), "keys/sideHold", "sideKeyHold", side_key_hold_changed, on_side_key_hold_changed, set_side_key_hold(&QString);
+     // The privacy switch: "silent", else what it cuts, of "microphone,camera,location".
+     privacy_switch: QString = QString::from("microphone,camera,location"), "keys/privacySwitch", "privacySwitch", privacy_switch_changed, on_privacy_switch_changed, set_privacy_switch(&QString);
+     // The keyboard's trackpad: "gesture" (scroll, caret, Enter) or "mouse" (pointer).
+--- a/shell/qml/MarathonShell.qml
++++ b/shell/qml/MarathonShell.qml
+@@ -497,6 +497,76 @@ Item {
+             askPilot(action === "pilot-voice");
+     }
+ 
++    // The Titan 2's Fn and second side key, by what Settings gives them. A key
++    // with nothing on its hold acts as it goes down. In a call the side key
++    // declines or ends it.
++    function keyAction(key, held) {
++        if (key === "fn")
++            return held ? SettingsManagerCpp.fnKeyHold : SettingsManagerCpp.fnKeyPress;
++        return held ? SettingsManagerCpp.sideKeyHold : SettingsManagerCpp.sideKeyPress;
++    }
++
++    function keyDown(key) {
++        if (key === "side" && endCall())
++            return;
++        if (keyAction(key, true) === "none") {
++            runKeyAction(keyAction(key, false));
++            return;
++        }
++        keyHoldTimer.key = key;
++        keyHoldTimer.restart();
++    }
++
++    function keyUp(key) {
++        if (!keyHoldTimer.running || keyHoldTimer.key !== key)
++            return;
++        keyHoldTimer.stop();
++        runKeyAction(keyAction(key, false));
++    }
++
++    // `action` is one of SettingsLogic.js's keyActions, or "app:" and an app's
++    // id. Unlike the assistant's they do not wake the screen.
++    function runKeyAction(action) {
++        if (["camera", "pilot", "pilot-voice", "none"].includes(action)) {
++            runAssistAction(action);
++            return;
++        }
++        if (!Display.screenOn || !SettingsManagerCpp.firstRunComplete)
++            return;
++        // libinput drops these keys, so no activity was seen.
++        dimState.restore();
++        idleScreenTimer.rearm();
++        if (action.startsWith("app:")) {
++            const id = action.slice(4);
++            const entry = AppModel.findById(id);
++            launchUnlocked(id, entry && entry.name ? entry.name : id);
++            return;
++        }
++        if (action === "flashlight") {
++            SystemControlStore.toggleFlashlight();
++            return;
++        }
++        if (SessionStore.isLocked)
++            return;
++        switch (action) {
++        case "home":
++            handleHomeKeyPress();
++            break;
++        case "back":
++            handleBackKey();
++            break;
++        case "soundprofiles":
++            soundProfiles.show();
++            break;
++        case "screenshot":
++            handleScreenshotKey();
++            break;
++        default:
++            // appsize, search, switcher, quicksettings
++            handleShortcut(action);
++        }
++    }
++
+     function askPilot(listening) {
+         pilotGlow.light();
+         // The Wayland client is the app itself, not its sandbox or Keel host.
+@@ -1432,6 +1502,10 @@ Item {
+                 assistHoldTimer.restart();
+                 return;
+             }
++            if (key === "fn" || key === "side") {
++                shell.keyDown(key);
++                return;
++            }
+             if (key === "volumeUp") {
+                 shell.volumeUpPressed = true;
+                 if (shell.powerButtonPressed) {
+@@ -1461,10 +1535,14 @@ Item {
+                 }
+                 if (assistHoldTimer.running) {
+                     assistHoldTimer.stop();
+-                    shell.runAssistAction(SettingsManagerCpp.assistKeyPress);
++                    shell.runKeyAction(SettingsManagerCpp.assistKeyPress);
+                 }
+                 return;
+             }
++            if (key === "fn" || key === "side") {
++                shell.keyUp(key);
++                return;
++            }
+             if (key === "volumeUp")
+                 shell.volumeUpPressed = false;
+             if (volumeRepeatTimer.key === key)
+@@ -1490,7 +1568,16 @@ Item {
+         id: assistHoldTimer
+ 
+         interval: 500
+-        onTriggered: shell.runAssistAction(SettingsManagerCpp.assistKeyHold)
++        onTriggered: shell.runKeyAction(SettingsManagerCpp.assistKeyHold)
++    }
++
++    Timer {
++        id: keyHoldTimer
++
++        property string key: ""
++
++        interval: 500
++        onTriggered: shell.runKeyAction(shell.keyAction(key, true))
+     }
+ 
+     // The power key, read from /dev/input whichever window has focus. A

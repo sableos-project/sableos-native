@@ -1,0 +1,43 @@
+pmdomain: mediatek: mfg: don't wait 10 s for a speed
+
+When the GPU is switched on, its performance state is sent to the GPUEB. On a
+Titan 2 one of these requests got no answer, about nine minutes after the
+start, and the screen stood still until the timeout of 10 s. The work that
+sends it again does its job then. Give such a request 200 ms.
+---
+diff --git a/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c b/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c
+index a7a42bf8f..49aff3bb0 100644
+--- a/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c
++++ b/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c
+@@ -164,6 +164,12 @@
+  */
+ #define GPUFREQ_IPI_TIMEOUT_MS		10000
+ #define GPUFREQ_IPI_SLOW_MS		500
++/*
++ * An OPP is only a speed: on a Titan 2 the EB once left such a request without
++ * an answer, and the screen stood still for the whole 10 s. Its answer takes a
++ * few ms, and one that is missing is asked for again.
++ */
++#define GPUFREQ_OPP_TIMEOUT_MS		200
+ /* how often a power request looks at the EB's power count while it waits */
+ #define GPUFREQ_PWR_POLL_MS		10
+ 
+@@ -679,15 +685,15 @@ static int __mtk_mfg_send_ipi(struct mtk_mfg *mfg, struct mtk_mfg_ipi_msg *msg)
+ {
+ 	struct device *dev = &mfg->pdev->dev;
+ 	unsigned long t0 = jiffies;
+-	unsigned int ms;
++	unsigned int ms = le32_to_cpu(msg->cmd) == CMD_COMMIT ?
++		GPUFREQ_OPP_TIMEOUT_MS : GPUFREQ_IPI_TIMEOUT_MS;
+ 	int ret;
+ 
+ 	ret = mtk_mfg_ipi_send(mfg, msg);
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = mtk_mfg_ipi_wait(mfg, msg,
+-			       msecs_to_jiffies(GPUFREQ_IPI_TIMEOUT_MS));
++	ret = mtk_mfg_ipi_wait(mfg, msg, msecs_to_jiffies(ms));
+ 	mtk_mfg_ipi_done(mfg, ret != 0);
+ 	if (ret) {
+ 		dev_err(dev, "No reply to GPUFreq IPI command %u\n", le32_to_cpu(msg->cmd));
