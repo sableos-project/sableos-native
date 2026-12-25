@@ -674,7 +674,7 @@ async fn the_news_comes_from_the_persons_feeds() {
     let r = d.pipeline.ask("news about chess", false).await;
     assert_eq!(r.headline(), "It was a draw.");
     assert_eq!(srv.seen("/v1/search").len(), 1);
-    assert_eq!(*asked.lock().unwrap(), ["|5|true", "chess|5|true"]);
+    assert_eq!(*asked.lock().unwrap(), ["|9|true", "chess|9|true"]);
 
     // Spoken questions may not leave the phone unless switched on: the
     // feeds learn nothing of one, so they are read either way.
@@ -689,5 +689,5 @@ async fn the_news_comes_from_the_persons_feeds() {
     assert_eq!(srv.seen("/v1/search").len(), 1, "no search");
     let r = d.pipeline.ask("news about outage", false).await;
     assert!(r.headline().starts_with("I couldn't read your news feeds"));
-    assert!(asked.lock().unwrap().contains(&"chess|5|true".to_owned()));
+    assert!(asked.lock().unwrap().contains(&"chess|9|true".to_owned()));
 }

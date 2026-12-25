@@ -406,7 +406,7 @@ fn news(text: &str) -> Option<Quick> {
     static ONE: OnceLock<Regex> = OnceLock::new();
     if let Some(c) = re(
         &ONE,
-        r"(?i)^(?:open|show|read)(?: me)? (?:the )?(?:(?:headline|story|number|article) )?(first|second|third|fourth|fifth|[1-5]|one|two|three|four|five)(?: one| headline| story| article)?$",
+        r"(?i)^(?:open|show|read)(?: me)? (?:the )?(?:(?:headline|story|number|article) )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|[1-9]|one|two|three|four|five|six|seven|eight|nine)(?: one| headline| story| article)?$",
     )
     .captures(text)
     {
@@ -417,6 +417,10 @@ fn news(text: &str) -> Option<Quick> {
             ["third", "3", "three"],
             ["fourth", "4", "four"],
             ["fifth", "5", "five"],
+            ["sixth", "6", "six"],
+            ["seventh", "7", "seven"],
+            ["eighth", "8", "eight"],
+            ["ninth", "9", "nine"],
         ]
         .iter()
         .position(|w| w.contains(&word.as_str()))?;
@@ -658,6 +662,7 @@ mod tests {
             Some(Quick::News(Some("Ukraine".into())))
         );
         assert_eq!(quick("open the second one"), Some(Quick::Headline(1)));
+        assert_eq!(quick("open number nine"), Some(Quick::Headline(8)));
         let contact = |n: &str, email| {
             Some(Quick::Contact {
                 name: n.into(),
