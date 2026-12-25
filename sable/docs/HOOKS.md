@@ -112,6 +112,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/notifications.rs` | A mail stands once: an old mail's row takes the place of the one told of before, and repeats kept from before are dropped | Mail told of before the update was in the Hub twice | Yes | 2026-12-25 |
 | `crates/pilotd/src/mail.rs`, `news.rs`, `pipeline.rs`, `lib.rs`, `quick.rs`, `tests/`, `apps/pilot/pages/OnboardingDialog.qml` | Mail is told of with no model, and kept out of what one reads; the news comes for a spoken question whatever its switch says, and a failure is said; speech that arrives after the first run is on | "Any new emails?" took 47 seconds to be refused, and the headlines were | Yes | 2026-12-25 |
 | `apps/pilot/pages/MainPage.qml`, `PilotApp.qml` | A gear beside the field, and Ctrl+S, open the settings | They were in the menu above the whole conversation | Yes | 2026-12-25 |
+| `crates/marathon-shell-native/src/display.rs`, `bus_proxy.rs` | The tests with a bus wait until it answers, not until the socket file is there | One failed now and then | Yes | 2026-12-25 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
