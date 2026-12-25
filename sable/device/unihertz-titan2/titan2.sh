@@ -33,7 +33,8 @@ trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step ab
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
-work=${SABLE_WORK:-$HOME/.cache/sable-titan2}
+# Serlk's scripts compare real paths.
+work=$(realpath -m "${SABLE_WORK:-$HOME/.cache/sable-titan2}")
 tools=$work/titan2-tools
 out=$work/out
 # Serlk's sources as they were tested together (his status page of 2026-11-27).
@@ -234,10 +235,20 @@ image() {
     ls -lh "$out/sableos.img"
 }
 
+# Whether a boot image is Serlk's menu, which is compressed after the first page.
+has_menu() {
+    python3 -I -c '
+import sys, zlib
+boot = open(sys.argv[1], "rb").read()[4096:]
+if boot[:2] == b"\x1f\x8b":
+    boot = zlib.decompressobj(31).decompress(boot)
+sys.exit(b"titan2-boot" not in boot)' "$1"
+}
+
 bootmenu() {
     check_backup "$1"
     [ -f "$tools/out/mainline-build/arch/arm64/boot/Image.gz" ] || die "There is no kernel yet: run $0 kernel"
-    ! grep -qa titan2-boot "$1/boot_a.img" ||
+    ! has_menu "$1/boot_a.img" ||
         die "This backup's boot_a has the start menu in it already: use the backup from before that."
     sources
     # Serlk's script reads it from inside its own folder. On the phone "SableOS"
