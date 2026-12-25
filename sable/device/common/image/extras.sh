@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copies the files of extras.txt's packages, with their licences' names, and
 # the dictionary into SYSTEM, from the arm64 tree they were installed in
-# (shell/Containerfile).
+# (a phone's shell/Containerfile).
 #
 #   extras.sh TREE SYSTEM
 set -eu
