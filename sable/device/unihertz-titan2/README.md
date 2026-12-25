@@ -27,7 +27,8 @@ is here.
 
 Serlk's sources, his camera drivers among them, are fetched at the commits named
 in `titan2.sh`, never copied here: they are GPL, SableOS's own files are
-Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is.
+Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is, and
+`modem/*.patch` are ModemManager's own later fixes, GPL-2.0 or later.
 
 ## What the image has
 
