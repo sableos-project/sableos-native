@@ -398,8 +398,10 @@ def add_settings(image, version, ssh_key):
     ucm = image.tmp / "tools/ucm/Titan2"
     for path in sorted(ucm.iterdir()):
         image.add(path, f"usr/share/alsa/ucm2/Titan2/{path.name}", 0o644)
-    image.links["usr/share/alsa/ucm2/conf.d/mt6878-titan2/Titan2.conf"] = "../../Titan2/Titan2.conf"
-    image.dirs |= {"usr/share/alsa/ucm2/conf.d/mt6878-titan2"}
+    # By the name that the kernel gives the card's driver, in /proc/asound/cards.
+    # Without it apps have no sound at all.
+    image.links["usr/share/alsa/ucm2/conf.d/Titan2/Titan2.conf"] = "../../Titan2/Titan2.conf"
+    image.dirs |= {"usr/share/alsa/ucm2/conf.d/Titan2"}
     image.add(image.tmp / "tools/sensors/90-titan2-sensors.rules", "usr/lib/udev/rules.d/90-titan2-sensors.rules", 0o644)
     image.add(image.tmp / "tools/mm-titan2/60-titan2-wwan.conf", "usr/lib/sysctl.d/70-titan2-wwan.conf", 0o644)
     image.add(image.tmp / "tools/netroot/t2-modem-nvcheck", "usr/libexec/sable/t2-modem-nvcheck", 0o755)
