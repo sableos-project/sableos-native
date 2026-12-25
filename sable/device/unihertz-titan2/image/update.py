@@ -38,8 +38,9 @@ def unpack(stream, target):
     magic, _, _, header, chunk_header, block, blocks, chunks, _ = struct.unpack("<IHHHHIIII", exactly(stream, HEADER))
     if (magic, header, chunk_header) != (0xED26FF3A, HEADER, CHUNK):
         sys.exit("This is not an image from titan2.sh.")
+    shown = -1
     with target.open("wb") as out:
-        for number in range(chunks):
+        for _ in range(chunks):
             kind, _, count, total = struct.unpack("<HHII", exactly(stream, CHUNK))
             size = count * block
             if kind == 0xCAC1:
@@ -47,6 +48,10 @@ def unpack(stream, target):
                     data = exactly(stream, min(size, 1 << 22))
                     out.write(data)
                     size -= len(data)
+                    done = 100 * out.tell() // (blocks * block)
+                    if done != shown:
+                        print(f"\r   {done} %", end="", flush=True)
+                        shown = done
             elif kind == 0xCAC2:
                 fill = exactly(stream, 4)
                 if any(fill):
@@ -57,8 +62,6 @@ def unpack(stream, target):
                 out.seek(size, os.SEEK_CUR)
             else:
                 exactly(stream, total - CHUNK)
-            if number % 200 == 0:
-                print(f"\r   {100 * out.tell() // (blocks * block)} %", end="", flush=True)
         out.truncate(blocks * block)
     print("\r   100 %")
 
