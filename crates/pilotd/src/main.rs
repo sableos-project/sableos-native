@@ -154,6 +154,7 @@ async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     );
     tokio::spawn(Arc::clone(&d).follow_switch(switch, Some(conn.clone())));
     tokio::spawn(Arc::clone(&d).follow_wake(conn.clone()));
+    tokio::spawn(Arc::clone(&d).keep_ready());
     // Proactive triage (spec section 5.3): the notification monitor needs
     // a connection of its own, as a monitor can do nothing else.
     let monitor = zbus::Connection::session().await.ok();

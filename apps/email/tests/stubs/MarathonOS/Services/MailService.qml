@@ -23,6 +23,8 @@ QtObject {
     property var bodies: ({})
     // "account/folder/uid/validity" to the message id it names now.
     property var located: ({})
+    // Each address's servers, as findServers finds them.
+    property var servers: ({})
     property var calls: []
 
     signal oauthAuthUrlReady(string url)
@@ -32,6 +34,7 @@ QtObject {
     signal sendFailed(string reason)
     signal accountSetupSucceeded(string accountId)
     signal accountSetupFailed(string reason)
+    signal serversFound(string email, var servers)
     signal attachmentSaved(string messageId, string location, string path)
     signal attachmentFailed(string messageId, string location)
 
@@ -66,6 +69,7 @@ QtObject {
         fail = false;
         bodies = {};
         located = {};
+        servers = {};
         calls = [];
     }
 
@@ -171,6 +175,13 @@ QtObject {
     function addImapAccount(name, email, imapHost, imapPort, imapEnc, smtpHost, smtpPort, smtpEnc, username, password) {
         log("addImapAccount", [name, email, imapHost, imapPort, imapEnc, smtpHost, smtpPort, smtpEnc, username, password]);
         return !fail;
+    }
+
+    // One marked "later" is answered by the test.
+    function findServers(email) {
+        log("findServers", [email]);
+        if (servers[email] !== "later")
+            serversFound(email, servers[email] || {});
     }
 
     function cancelAccountSetup() {

@@ -47,8 +47,9 @@ Dialog {
     function decide() {
         if (!again) {
             Pilot.setConsent("text_qa", true);
-            if (Conversation.voiceAvailable)
-                Pilot.setConsent("voice_cloud", spoken);
+            // Without the switch, speech is not there yet: once it is, it is
+            // answered like a typed question.
+            Pilot.setConsent("voice_cloud", spoken || !Conversation.voiceAvailable);
         }
     }
 

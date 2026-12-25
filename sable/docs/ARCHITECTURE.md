@@ -79,6 +79,7 @@ timer, and gone when idle. Nothing of it stays in memory.
 | Name on the session bus | Job |
 |---|---|
 | `org.sableos.Contacts1` | Import and merge contacts |
+| `org.sableos.News1` | Headlines from RSS and Atom feeds, for Cosgrove |
 | `org.sableos.Podcasts1` | Podcasts and audiobooks |
 | `org.sableos.Print1` | Print To Go: a printer on the local network that keeps PDFs |
 | `org.sableos.Reader1` | Books, catalogs, dictionary, notes |
@@ -94,6 +95,24 @@ timer, and gone when idle. Nothing of it stays in memory.
 Earlier plans had separate daemons for the Hub, frames, keys and search. The
 shell does these itself, which takes less memory; they come back only if a job
 must go on while the shell does not run.
+
+## How Cosgrove answers
+
+`crates/pilotd` tries the cheapest first and stops at the first that knows:
+
+1. The words alone (`quick.rs`, `intents.rs`, `texts.rs`): clocks, music,
+   switches, sums, people, texts, the calendar, weather and news. No model.
+2. A small model on the phone sorts what is left: something to do, a question, or
+   something for the web.
+3. Something to do is filled in by the phone's language model and shown before it
+   is done.
+4. A question goes to the person's own server, with the web's pages when it needs
+   them. Without one, a question of fact is answered from Wikipedia or a search
+   (`wiki.rs`), and sentences with names or numbers that are in neither are left
+   out. Only advice, writing and talk come from the phone's model alone.
+
+`q25-shell.sh questions` times 30 fixed questions on the phone against how long
+each may take.
 
 ## From source to the phone
 

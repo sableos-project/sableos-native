@@ -4,11 +4,11 @@
 //! memory is its own:
 //!
 //! - `tasks`, `tools`, `reader`, `print`, `work`, `contacts`, `sound`,
-//!   `podcasts`, `apps`: a service on the session bus, `org.sableos.<Name>`,
+//!   `podcasts`, `news`, `apps`: a service on the session bus, `org.sableos.<Name>`,
 //!   started when an app calls it. It leaves once nothing has called it for a
 //!   while.
 //! - `listen`: the same for Cosgrove, as `org.shipwright.Pilot.Voice`.
-//! - `remind`, `morning`, `rain`: run by timers. `arm` sets those timers when
+//! - `remind`, `morning`, `rain`, `news-refresh`: run by timers. `arm` sets those timers when
 //!   the owner signs in.
 //! - `android`: run as root when Vault's rules change or Android starts.
 //! - `android-app`: run as root when `apps` asks about an Android app.
@@ -25,6 +25,7 @@ mod contacts;
 mod copies;
 mod inspect;
 mod listen;
+mod news;
 mod notify;
 mod podcasts;
 mod print;
@@ -51,6 +52,8 @@ async fn run(job: &str) -> Result<(), Fault> {
         "contacts" => contacts::serve().await,
         "tasks" => tasks::serve().await,
         "podcasts" => podcasts::serve().await,
+        "news" => news::serve().await,
+        "news-refresh" => news::refresh().await,
         "print" => print::serve().await,
         "reader" => reader::serve().await,
         "tools" => tools::serve().await,

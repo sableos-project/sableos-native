@@ -114,6 +114,14 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "accountSetupFailed"]
         fn account_setup_failed(self: Pin<&mut MailService>, reason: &QString);
+        /// host, port, security, smtpHost, smtpPort, smtpSecurity, username.
+        #[qsignal]
+        #[cxx_name = "serversFound"]
+        fn servers_found(
+            self: Pin<&mut MailService>,
+            email: &QString,
+            servers: &QMap_QString_QVariant,
+        );
         #[qsignal]
         #[cxx_name = "attachmentSaved"]
         fn attachment_saved(
@@ -199,6 +207,11 @@ pub mod qobject {
             username: &QString,
             password: &QString,
         ) -> bool;
+        /// An address's servers, looked up by its domain; serversFound
+        /// follows, with an empty map where nobody lists them.
+        #[qinvokable]
+        #[cxx_name = "findServers"]
+        fn find_servers(self: &MailService, email: &QString);
         /// gmail or outlook; the oauth signals follow.
         #[qinvokable]
         #[cxx_name = "startOAuthLogin"]
@@ -791,6 +804,18 @@ impl MailService {
         );
         MAIL.ask_now::<_, bool>("AddImapAccount", &args)
             .unwrap_or(false)
+    }
+
+    fn find_servers(&self, email: &QString) {
+        let (qt, email) = (self.qt_thread(), email.to_string());
+        io::spawn(async move {
+            let found = MAIL
+                .ask::<_, std::collections::HashMap<String, OwnedValue>>("FindServers", &(&email,))
+                .await
+                .unwrap_or_default();
+            qt.queue(move |obj| obj.servers_found(&QString::from(&email), &variant::qmap(&found)))
+                .ok();
+        });
     }
 
     fn start_oauth_login(&self, provider: &QString) -> bool {

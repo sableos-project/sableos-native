@@ -4330,6 +4330,7 @@ dependencies = [
  "mail-parser",
  "marathon-rt",
  "oauth2",
+ "roxmltree 0.21.2",
  "rusqlite",
  "secret-service",
  "serde_json",

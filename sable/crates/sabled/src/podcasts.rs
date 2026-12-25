@@ -130,7 +130,7 @@ fn seconds(text: &str) -> u32 {
 }
 
 /// HTML as plain paragraphs.
-fn words(html: &str) -> String {
+pub fn words(html: &str) -> String {
     let text: Vec<String> = markup::blocks(html)
         .iter()
         .map(|b| markup::plain(&b.text))
