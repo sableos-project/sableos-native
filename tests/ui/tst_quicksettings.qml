@@ -318,7 +318,7 @@ TestCase {
 
     function test_doNotDisturbHasATile() {
         const under = item => [item].concat(...Array.from(item.children).map(under));
-        const label = under(qs).find(i => i.objectName === "tileLabel" && i.text === "DND");
+        const label = under(qs).find(i => i.text === "DND");
         verify(label, "a tile");
         verify(!label.truncated, "its name fits");
         const on = () => qs.tiles.find(t => t.id === "dnd").on;

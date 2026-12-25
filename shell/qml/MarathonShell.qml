@@ -1175,9 +1175,12 @@ Item {
         // QML Timer with interval 0 fires on next tick, so gate `running`
         // on a positive interval — otherwise selecting "Never" would
         // blank the screen immediately.
-        readonly property int effectiveInterval: SettingsManagerCpp ? SettingsManagerCpp.screenTimeout : defaultIntervalMs
+        // Setup gets 5 minutes at least: a password has to be looked up.
+        readonly property bool inSetup: SettingsManagerCpp ? !SettingsManagerCpp.firstRunComplete : false
+        readonly property int effectiveInterval: !SettingsManagerCpp ? defaultIntervalMs : inSetup && SettingsManagerCpp.screenTimeout > 0 ? Math.max(300000, SettingsManagerCpp.screenTimeout) : SettingsManagerCpp.screenTimeout
 
-        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && !SessionStore.isLocked && !AlarmManagerCpp.hasActiveAlarm
+        // Setup covers the lock screen, whose own timer rests until it is done.
+        readonly property bool armed: effectiveInterval > 0 && Display.screenOn && (!SessionStore.isLocked || inSetup) && !AlarmManagerCpp.hasActiveAlarm
 
         // restart() on activity would start a timer whose `running` binding
         // says no ("Never", locked, screen off) and break that binding for

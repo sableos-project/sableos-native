@@ -45,6 +45,7 @@ TestCase {
     }
 
     function init() {
+        SettingsManagerCpp.firstRunComplete = true;
         acceptedSpy.clear();
         HapticManager.played = [];
         Security.fingerprintTouching = false;

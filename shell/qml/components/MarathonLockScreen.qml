@@ -170,8 +170,10 @@ Item {
         // "Never" (SettingsManager.screenTimeout == 0) gates the timer off
         // — same logic as MarathonShell.idleScreenTimer. Otherwise a 0
         // interval fires every tick and blanks the lock screen immediately.
-        // Locked covers the PIN pad, which hides the lock screen.
-        readonly property bool armed: (lockScreen.visible || SessionStore.isLocked) && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
+        // Locked covers the PIN pad, which hides the lock screen. Setup covers
+        // both, and typing in it is no use of the lock screen: the shell's
+        // idleScreenTimer has the screen until setup is done.
+        readonly property bool armed: (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.firstRunComplete) && (lockScreen.visible || SessionStore.isLocked) && Display.screenOn && !Display.nightshade && !AlarmManagerCpp.hasActiveAlarm && (typeof SettingsManagerCpp === 'undefined' || SettingsManagerCpp.screenTimeout > 0)
 
         function rearm() {
             if (armed)
