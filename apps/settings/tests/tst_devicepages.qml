@@ -521,6 +521,20 @@ TestCase {
         Settings.trackpadSpeed = 3;
     }
 
+    // On keys that feel touch: what the swipes do, and no pointer to choose.
+    function test_touchKeys() {
+        Settings.trackpadMode = "mouse";
+        Power.hasTouchKeys = true;
+        const s = open("trackpad");
+        verify(child(s.page, "touchKeysHelp").visible);
+        verify(findChild(s.page, "trackpadMode-mouse") === null);
+        verify(child(s.page, "trackpadNaturalScroll").visible);
+        verify(child(s.page, "trackpadSpeed").visible);
+        verify(child(s.page, "trackpadAndroidArrows").description.includes("Enter"));
+        Power.hasTouchKeys = false;
+        Settings.trackpadMode = "gesture";
+    }
+
     function test_trackpadAndroidArrows() {
         Settings.trackpadMode = "gesture";
         const s = open("trackpad");

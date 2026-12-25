@@ -60,6 +60,12 @@ mod ffi {
         /// What a letter is pressed with to open its app anywhere: "assist"
         /// (a convenience key held) or "super".
         speed_key: QString,
+        /// The letters that type 0 to 9 in a PIN without Alt, "" for the
+        /// BlackBerry keyboard's.
+        pin_letters: QString,
+        /// The size in mm of the touch surface under the keys, "55.4x27.7";
+        /// "" when the keys don't feel touch.
+        touch_keys: QString,
         /// Warm spare runners: 0, 1, or 2 (one per sandbox shape).
         runner_pool: i32,
         /// Qt's evdevtouch Kalman filter: even steps, ~60 ms more lag.
@@ -184,6 +190,28 @@ impl Values {
             .unwrap_or_default()
     }
 
+    pub fn pin_letters(&self) -> String {
+        let letters = self.text("MARATHON_PIN_LETTERS", "PIN_LETTERS", "");
+        let valid = letters.len() == 10 && letters.bytes().all(|b| b.is_ascii_uppercase());
+        if valid {
+            letters
+        } else {
+            String::new()
+        }
+    }
+
+    pub fn touch_keys(&self) -> String {
+        let size = self.text("MARATHON_TOUCH_KEYS", "TOUCH_KEYS", "");
+        let mm = |side: &str| {
+            side.parse::<f64>()
+                .is_ok_and(|mm| (10.0..300.0).contains(&mm))
+        };
+        match size.split_once('x') {
+            Some((width, height)) if mm(width) && mm(height) => size,
+            _ => String::new(),
+        }
+    }
+
     pub fn speed_key(&self) -> String {
         let key = self.text("MARATHON_SPEED_KEY", "SPEED_KEY", "super");
         if key == "assist" {
@@ -285,6 +313,8 @@ fn profile() -> Profile {
         wake_on_key: v.flag("MARATHON_WAKE_ON_KEY", "WAKE_ON_KEY", false),
         navigation_keys: v.navigation_keys(),
         speed_key: q(v.speed_key()),
+        pin_letters: q(v.pin_letters()),
+        touch_keys: q(v.touch_keys()),
         runner_pool: v.runner_pool(),
         touch_filter: v.flag("MARATHON_TOUCH_FILTER", "TOUCH_FILTER", false),
         touch_params: q(v.text("MARATHON_TOUCH_PARAMS", "TOUCH_PARAMS", "")),
@@ -462,6 +492,25 @@ mod tests {
             values(&[("DISPLAY_CUTOUT", "notch")]).display_cutout(),
             [0; 4]
         );
+    }
+
+    #[test]
+    fn pin_letters_are_ten_capitals() {
+        assert_eq!(values(&[]).pin_letters(), "");
+        let letters = |text| values(&[("PIN_LETTERS", text)]).pin_letters();
+        assert_eq!(letters("QWERSDFXCV"), "QWERSDFXCV");
+        assert_eq!(letters("QWERSDFXC"), "");
+        assert_eq!(letters("qwersdfxcv"), "");
+    }
+
+    #[test]
+    fn touch_keys_are_a_size() {
+        let keys = |text| values(&[("TOUCH_KEYS", text)]).touch_keys();
+        assert_eq!(values(&[]).touch_keys(), "");
+        assert_eq!(keys("55.4x27.7"), "55.4x27.7");
+        assert_eq!(keys("yes"), "");
+        assert_eq!(keys("55.4"), "");
+        assert_eq!(keys("0x27"), "");
     }
 
     #[test]

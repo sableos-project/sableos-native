@@ -324,7 +324,7 @@ Item {
                 label: qsTr("Vibrate"),
                 on: SystemControlStore.isVibrationOn
             });
-        if (typeof TrackpadInput !== "undefined" && TrackpadInput.available)
+        if (typeof TrackpadInput !== "undefined" && TrackpadInput.available && !TrackpadInput.touchKeys)
             t.push({
                 id: "trackpad",
                 route: "trackpad",

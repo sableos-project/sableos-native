@@ -38,6 +38,8 @@ pub mod qobject {
         #[qproperty(bool, camera_blocked, cxx_name = "cameraBlocked", READ, NOTIFY = state_changed)]
         /// The keyboard has a trackpad.
         #[qproperty(bool, has_trackpad, cxx_name = "hasTrackpad", READ, NOTIFY = state_changed)]
+        /// The keys feel touch: a slide over them is the trackpad's.
+        #[qproperty(bool, has_touch_keys, cxx_name = "hasTouchKeys", READ, NOTIFY = state_changed)]
         /// Back, home and switcher keys: the navigation bar may be hidden.
         #[qproperty(bool, has_navigation_keys, cxx_name = "hasNavigationKeys", READ, NOTIFY = state_changed)]
         /// What a letter is pressed with to open its app anywhere: "assist" or "super".
@@ -106,6 +108,7 @@ pub struct PowerRust {
     has_nfc: bool,
     camera_blocked: bool,
     has_trackpad: bool,
+    has_touch_keys: bool,
     has_navigation_keys: bool,
     speed_key: QString,
     permitted: bool,
@@ -128,6 +131,7 @@ impl Default for PowerRust {
             has_nfc: false,
             camera_blocked: false,
             has_trackpad: false,
+            has_touch_keys: false,
             has_navigation_keys: false,
             speed_key: QString::default(),
             permitted: false,
@@ -161,6 +165,7 @@ impl cxx_qt::Initialize for Power {
                     p.has_nfc = get(&s, "hasNfc");
                     p.camera_blocked = get(&s, "cameraBlocked");
                     p.has_trackpad = get(&s, "hasTrackpad");
+                    p.has_touch_keys = get(&s, "hasTouchKeys");
                     p.has_navigation_keys = get(&s, "hasNavigationKeys");
                     p.speed_key = get(&s, "speedKey");
                 }

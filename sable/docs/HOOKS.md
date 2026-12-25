@@ -87,6 +87,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/tasks.rs`, `tasks/lifecycle.rs`, `apps/settings/pages/AndroidAppDetails.qml`, `apps/settings/tests/` | `android_size.rs`: a density for each Android app, on while it is in front | App compatibility on a square screen | Yes | 2026-12-24 |
 | `crates/marathon-shell-native/src/status_led.rs`, `notifications.rs`, `apps/settings/pages/NotificationsPage.qml` | A colour for each thing the notification light shows; cyan for the battery on the Q25, whose red never lights | The Q25 shows only green, blue and cyan | Yes | 2026-12-24 |
 | `apps/phone/pages/ActiveCallPage.qml` | Keys for mute, speaker and the keypad | Calls without touch | Yes | 2026-12-24 |
+| `shell/qml/core/PinKeys.js`, `crates/marathon-shell-native/src/device.rs`, `shell/main.cpp`, `devices/device.schema.json` | `PIN_LETTERS`: which letters carry 0 to 9 comes from the device's profile | The Titan 2 prints them on other keys | Yes | 2026-12-24 |
+| `shell/src/services/trackpadinput.{h,cpp}`, `shell/CMakeLists.txt`, `shell/main.cpp`, `crates/marathon-shell-native/src/device.rs`, `devices/device.schema.json`, `tests/shell/` | `TOUCH_KEYS` and `touchkeys.{h,cpp}`: keys that feel touch are the trackpad, with quick swipes while typing | The Titan 2 has no trackpad; its keys feel touch | Yes | 2026-12-24 |
+| `shell/qml/MarathonShell.qml` | On such a phone, `SableWordBar` above the keys, and the room apps give it | A quick swipe up takes the word above the finger | In part | 2026-12-24 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

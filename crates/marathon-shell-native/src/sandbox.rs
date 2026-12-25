@@ -193,11 +193,14 @@ fn camera_nodes() -> Vec<String> {
 }
 
 /// The keyboard has a trackpad (the Q25's "BBQX0 trackpad"), as
-/// `TrackpadInput` finds it: an app's runner then knows its wheel scrolling
-/// comes from it.
+/// `TrackpadInput` finds it, or keys that feel touch: an app's runner then
+/// knows its wheel scrolling comes from there.
 fn keyboard_trackpad() -> bool {
     static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FOUND.get_or_init(|| {
+        if !crate::device::VALUES.touch_keys().is_empty() {
+            return true;
+        }
         fs::read_dir("/sys/class/input").is_ok_and(|entries| {
             entries.flatten().any(|e| {
                 fs::read_to_string(e.path().join("device/name"))

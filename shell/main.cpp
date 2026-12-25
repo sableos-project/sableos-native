@@ -448,6 +448,8 @@ static QVariantMap deviceProfileMap(const marathon::device::Profile &device) {
         {QStringLiteral("panelDither"), device.panel_dither},
         {QStringLiteral("navigationKeys"), device.navigation_keys},
         {QStringLiteral("speedKey"), device.speed_key},
+        {QStringLiteral("pinLetters"), device.pin_letters},
+        {QStringLiteral("touchKeys"), !device.touch_keys.isEmpty()},
         {QStringLiteral("liveBlur"), device.live_blur},
         {QStringLiteral("panelDepth"), device.panel_depth},
         {QStringLiteral("panelDpi"), device.panel_dpi},
@@ -1472,7 +1474,8 @@ int main(int argc, char *argv[]) {
         ctx->setContextProperty(QStringLiteral("PlymouthScale"), plymouthDeviceScale());
     }
 #if MARATHON_HAVE_QT_GUI_PRIVATE
-    auto *trackpad = createObject<TrackpadInput>(ctx, "TrackpadInput", &app);
+    auto *trackpad = createObject<TrackpadInput>(ctx, "TrackpadInput",
+                                                 marathon::device::profile().touch_keys, &app);
     // The app in front decides what a trackpad step moves (its runner).
     QObject::connect(trackpad, &TrackpadInput::appStep, tasks,
                      [tasks](int dx, int dy) { tasks->handleTrackpadStep(dx, dy); });

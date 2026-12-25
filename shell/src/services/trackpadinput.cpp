@@ -3,7 +3,9 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QInputMethodQueryEvent>
+#include <QKeyEvent>
 #include <QPointingDevice>
+#include <QScreen>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QWindow>
@@ -46,11 +48,31 @@ namespace {
             return false;
         return QByteArray(name).contains("trackpad") && (rel & (1UL << REL_X));
     }
+
+    // The surface under the keys: feels touch, and is no screen.
+    bool isTouchSurface(int fd) {
+        unsigned long props = 0;
+        unsigned long abs   = 0;
+        return ioctl(fd, EVIOCGPROP(sizeof(props)), &props) >= 0 &&
+            (props & (1UL << INPUT_PROP_POINTER)) && !(props & (1UL << INPUT_PROP_DIRECT)) &&
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), &abs) >= 0 &&
+            (abs & (1UL << ABS_MT_POSITION_X)) && (abs & (1UL << ABS_MT_SLOT));
+    }
+
+    TouchKeys touchKeysOf(const QString &size) {
+        const qreal width  = size.section(u'x', 0, 0).toDouble();
+        const qreal height = size.section(u'x', 1, 1).toDouble();
+        return width > 0 && height > 0 ? TouchKeys(width, height) : TouchKeys();
+    }
 } // namespace
 
-TrackpadInput::TrackpadInput(QObject *parent)
-    : QObject(parent) {
+TrackpadInput::TrackpadInput(const QString &touchKeys, QObject *parent)
+    : QObject(parent)
+    , m_keys(touchKeysOf(touchKeys)) {
     m_clock.start();
+    // Typing and swiping are told apart by when the keys are pressed.
+    if (this->touchKeys())
+        QCoreApplication::instance()->installEventFilter(this);
     m_device =
         new QPointingDevice(QStringLiteral("BBQX0 trackpad"), 0x7470,
                             QInputDevice::DeviceType::Mouse, QPointingDevice::PointerType::Generic,
@@ -80,8 +102,13 @@ void TrackpadInput::applySpeed() {
     const double        scale         = kSpeedScale[qBound(1, m_speed, 5) - 1];
     m_scale                           = scale;
     TrackpadGesture::Tuning tuning;
-    tuning.slowGain *= scale;
-    tuning.gainSlope *= scale;
+    // The tuning's pixels are the Q25's.
+    const double px = pixels();
+    tuning.slowGain *= scale * px;
+    tuning.gainSlope *= scale * px;
+    tuning.flingMinVelocity *= px;
+    tuning.flingMinTravel *= px;
+    tuning.maxFling *= px;
     tuning.stepCounts /= scale;
     tuning.fastStepCounts /= scale;
     m_gesture.tuning() = tuning;
@@ -105,6 +132,14 @@ void TrackpadInput::setNavigation(bool on) {
     emit navigationChanged();
 }
 
+// The touch keys' phone has twice the Q25's pixels on much the same glass.
+qreal TrackpadInput::pixels() const {
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    if (!touchKeys() || !screen)
+        return 1;
+    return qMax(1.0, qMin(screen->size().width(), screen->size().height()) / 720.0);
+}
+
 // A swipe under way ends where it is: its scroll stops, its steps reset.
 void TrackpadInput::stopGestures() {
     scroll(m_gesture.stop());
@@ -119,7 +154,9 @@ TrackpadInput::~TrackpadInput() {
     }
 }
 
-void TrackpadInput::setMode(const QString &mode) {
+void TrackpadInput::setMode(const QString &wanted) {
+    // Touch keys have no press to click a pointer with.
+    const QString mode = touchKeys() ? QStringLiteral("gesture") : wanted;
     if (m_mode == mode)
         return;
     m_mode  = mode;
@@ -145,7 +182,19 @@ void TrackpadInput::open() {
         if (fd < 0)
             continue;
         // Grabbed, so libinput no longer moves Qt's pointer with it.
-        if (isTrackpad(fd) && ioctl(fd, EVIOCGRAB, 1) == 0) {
+        if ((touchKeys() ? isTouchSurface(fd) : isTrackpad(fd)) && ioctl(fd, EVIOCGRAB, 1) == 0) {
+            if (touchKeys()) {
+                input_absinfo x{}, y{}, slot{};
+                ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &x);
+                ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &y);
+                ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot);
+                m_touchMinX = x.minimum;
+                m_touchMinY = y.minimum;
+                m_mmX       = m_keys.width() / qMax(1, x.maximum - x.minimum);
+                m_mmY       = m_keys.height() / qMax(1, y.maximum - y.minimum);
+                m_slot      = slot.value;
+                m_finger    = -1;
+            }
             m_fd       = fd;
             m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
             connect(m_notifier, &QSocketNotifier::activated, this, &TrackpadInput::readEvents);
@@ -175,28 +224,117 @@ void TrackpadInput::readEvents() {
     }
     for (ssize_t i = 0; i < n / ssize_t(sizeof(input_event)); ++i) {
         const input_event &e = events[i];
+        if (touchKeys()) {
+            readTouch(e);
+            continue;
+        }
         // Movement, not the press: a press with nothing selected only shows
         // the selection.
-        if (e.type == EV_REL) {
-            m_idle->start();
-            if (!m_active) {
-                m_active = true;
-                emit activeChanged();
-            }
-        }
+        if (e.type == EV_REL)
+            moved();
         if (e.type == EV_REL && e.code == REL_X) {
             m_frameDx += e.value;
         } else if (e.type == EV_REL && e.code == REL_Y) {
             m_frameDy += e.value;
         } else if (e.type == EV_KEY && e.code == BTN_LEFT && e.value != 2) {
             button(e.value == 1);
-        } else if (e.type == EV_SYN && e.code == SYN_REPORT && (m_frameDx || m_frameDy)) {
-            const qint64 now = m_clock.elapsed();
-            motion(m_frameDx, m_frameDy, now - m_lastFrameMs);
-            m_lastFrameMs = now;
-            m_frameDx = m_frameDy = 0;
+        } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
+            report();
         }
     }
+}
+
+void TrackpadInput::moved() {
+    m_idle->start();
+    if (!m_active) {
+        m_active = true;
+        emit activeChanged();
+    }
+}
+
+void TrackpadInput::report() {
+    if (!m_frameDx && !m_frameDy)
+        return;
+    const qint64 now = m_clock.elapsed();
+    motion(m_frameDx, m_frameDy, now - m_lastFrameMs);
+    m_lastFrameMs = now;
+    m_frameDx = m_frameDy = 0;
+}
+
+// The first finger down is followed until it lifts; the kernel's slots keep
+// it apart from the next thumb on its way to a key.
+void TrackpadInput::readTouch(const input_event &e) {
+    if (e.type == EV_ABS) {
+        if (e.code == ABS_MT_SLOT) {
+            m_slot = e.value;
+        } else if (e.code == ABS_MT_TRACKING_ID && e.value >= 0) {
+            if (m_finger < 0) {
+                m_finger = m_slot;
+                m_landed = true;
+            } else if (m_slot != m_finger) {
+                m_keys.another();
+            }
+        } else if (e.code == ABS_MT_TRACKING_ID && m_slot == m_finger) {
+            m_lifted = true;
+        } else if (e.code == ABS_MT_POSITION_X && m_slot == m_finger) {
+            m_touchX = e.value;
+        } else if (e.code == ABS_MT_POSITION_Y && m_slot == m_finger) {
+            m_touchY = e.value;
+        }
+        return;
+    }
+    if (e.type != EV_SYN)
+        return;
+    if (e.code == SYN_DROPPED) {
+        m_keys.cancel();
+        m_finger = -1;
+        m_landed = m_lifted = false;
+        return;
+    }
+    if (e.code != SYN_REPORT || m_finger < 0)
+        return;
+    const qint64 now = m_clock.elapsed();
+    const qreal  x   = (m_touchX - m_touchMinX) * m_mmX;
+    const qreal  y   = (m_touchY - m_touchMinY) * m_mmY;
+    if (m_landed) {
+        m_keys.down(x, y, now, typing());
+    } else {
+        const TouchKeys::Move move = m_keys.move(x, y, now);
+        m_frameDx += move.dx;
+        m_frameDy += move.dy;
+        if (move.dx || move.dy)
+            moved();
+        report();
+    }
+    m_landed = false;
+    if (!m_lifted)
+        return;
+    m_lifted = false;
+    m_finger = -1;
+    switch (m_keys.up(now)) {
+        case TouchKeys::Swipe::Up:
+            used();
+            emit suggestionSwiped(m_keys.third());
+            break;
+        case TouchKeys::Swipe::Left:
+            used();
+            emit wordSwiped();
+            break;
+        case TouchKeys::Swipe::None: break;
+    }
+}
+
+// Every key comes to the window first. The arrows are the caret's, sent from
+// here as a finger slides.
+bool TrackpadInput::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::KeyPress && event->spontaneous() && watched->isWindowType()) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key < Qt::Key_Left || key > Qt::Key_Down) {
+            m_keys.key(m_clock.elapsed());
+            emit keyTyped();
+        }
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void TrackpadInput::setStrokes(bool on) {
@@ -263,7 +401,7 @@ void TrackpadInput::moveMouse(int dx, int dy, qint64 dtMs) {
     const qreal ms    = dtMs > 100 ? 8.0 : qMax<qreal>(dtMs, 4.0);
     const qreal speed = std::hypot(dx, dy) * 8.0 / ms;
     const qreal gain  = kSlowGain + kGainSlope * qBound<qreal>(0.0, speed - 1.0, kMaxSpeed);
-    m_carry += QPointF(dx, dy) * gain * m_scale;
+    m_carry += QPointF(dx, dy) * gain * m_scale * pixels();
     const QPointF step(std::trunc(m_carry.x()), std::trunc(m_carry.y()));
     m_carry -= step;
     if (step.isNull())
