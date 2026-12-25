@@ -66,12 +66,13 @@ Page {
             GuideSection {
                 step: "gesture"
                 title: qsTr("Bring Pilot up from any app")
-                body: qsTr("Touch and hold the bar at the bottom of the screen. " + "The edges light up and Pilot opens over the app you're in. " + "A swipe up still goes home.")
-                GestureDemo {
+                body: qsTr("Hold Alt and Shift and press C. " + "The edges light up and Pilot opens over the app you're in. " + "The phone's menu has Pilot too: Alt and the BlackBerry key.")
+                KeysDemo {
                     anchors.horizontalCenter: parent.horizontalCenter
+                    keys: [qsTr("Alt"), qsTr("Shift"), qsTr("C")]
                 }
                 SectionNote {
-                    text: qsTr("To close it, tap the cross or the app behind it, or swipe the field down. " + "The arrow continues the conversation here.")
+                    text: qsTr("To close it, press Back. " + "The arrow continues the conversation here.")
                 }
             }
 
@@ -97,7 +98,7 @@ Page {
                 step: "voice"
                 visible: Conversation.voiceAvailable
                 title: qsTr("Talk to Pilot")
-                body: qsTr("Tap the orb and say what you want. Pilot stops listening when you pause. " + "Your speech is turned into text on this phone, and only the text is sent.")
+                body: qsTr("Hold Space, say what you want, and let go. Or tap the orb; Pilot then stops listening when you pause. " + "Your speech is turned into text on this phone, and the audio never leaves it.")
                 Button {
                     objectName: "guideTryVoice"
                     anchors.horizontalCenter: parent.horizontalCenter

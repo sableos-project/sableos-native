@@ -10,6 +10,7 @@ esp=${SABLE_ESP:-/boot}
 carrier=${SABLE_CARRIER:-/.q25-carrier/root}
 updater=${SABLE_UPDATER:-/usr/libexec/marathon/q25-root-install}
 cmdline=${SABLE_CMDLINE:-/proc/cmdline}
+os_release=${SABLE_OS_RELEASE:-/etc/os-release}
 remount=${SABLE_REMOUNT:-1}
 images=$carrier/var/lib/marathon/images
 ours=$carrier/var/lib/marathon/sable-images
@@ -37,13 +38,31 @@ prune() {
 	done <"$ours"
 }
 
+# The updater looks for a newer image under the names in the running system's
+# os-release. Those are Marathon's before the first SableOS that names itself,
+# and an older release's after it, so while it looks the file has the new
+# image's.
+arm() {
+	names=${image%_*}
+	os=$(mktemp)
+	sed -e '/^VARIANT_ID=/d' -e '/^VERSION_ID=/d' "$os_release" >"$os"
+	printf 'VARIANT_ID=sableos\nVERSION_ID=%s\n' "${names##*_}" >>"$os"
+	chmod 644 "$os"
+	mount --bind "$os" "$os_release" || return 1
+	armed=0
+	"$updater" arm || armed=1
+	umount "$os_release"
+	rm -f "$os"
+	return $armed
+}
+
 install() {
 	packed=$1
 	image=${packed##*/}
 	image=${image%.zst}
 	trap 'rm -f "$packed" "$images/.sable-new"' EXIT
 	case $image in
-	zinwa-q25_marathon_edge_[0-9]*.ext4) ;;
+	zinwa-q25_sableos_[0-9]*_[0-9]*.ext4) ;;
 	*) die "$image is not a Q25 image." ;;
 	esac
 	[ ! -e "$images/$image" ] || die "$image is on the phone already. Nothing was changed."
@@ -60,10 +79,16 @@ install() {
 	echo "$image" >>"$ours"
 	mv "$images/.sable-new" "$images/$image"
 	echo "Taking over Wi-Fi, Bluetooth and phone settings, and adding the start entry..."
-	if ! "$updater" arm || ! ls "$entries/marathon-q25-b-${image%.ext4}"+*.conf >/dev/null 2>&1; then
+	if ! arm || ! ls "$entries/marathon-q25-b-${image%.ext4}"+*.conf >/dev/null 2>&1; then
 		rm -f "$images/$image"
 		die "The start entry could not be made, so the phone still starts the system it has now."
 	fi
+	# Its name in the start menu.
+	[ "$remount" = 0 ] || mount -o remount,rw "$esp"
+	version=${image##*_}
+	sed -i "s/^title .*/title SableOS ${names##*_} (${version%.ext4})/" "$entries/marathon-q25-b-${image%.ext4}"+*.conf
+	sync
+	[ "$remount" = 0 ] || mount -o remount,ro "$esp"
 	sync
 }
 

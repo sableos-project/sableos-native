@@ -27,7 +27,7 @@ Glass {
         {
             step: "gesture",
             title: qsTr("Bring Pilot up from any app"),
-            hint: qsTr("Touch and hold the bar at the bottom of the screen")
+            hint: qsTr("Hold Alt and Shift and press C")
         },
         {
             step: "screen",
@@ -37,7 +37,7 @@ Glass {
         {
             step: "voice",
             title: qsTr("Talk to Pilot"),
-            hint: qsTr("Tap the orb and speak")
+            hint: qsTr("Hold Space and speak")
         },
         {
             step: "action",

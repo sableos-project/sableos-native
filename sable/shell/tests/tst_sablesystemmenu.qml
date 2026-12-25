@@ -50,6 +50,7 @@ TestCase {
         shade.on = false;
         shade.locked = false;
         ClipboardManagerCpp.incognito = false;
+        PilotClient.available = true;
         menu.appOpen = true;
         menu.close();
         chosen.clear();
@@ -61,7 +62,7 @@ TestCase {
     function test_theTrackpadAndLettersChoose() {
         menu.show();
         const list = findChild(menu, "systemMenuList");
-        compare(list.count, 8);
+        compare(list.count, 9);
         verify(list.contentHeight <= list.height + 1, "all fit on the Q25");
         if (shots !== "") {
             wait(200);
@@ -69,7 +70,7 @@ TestCase {
         }
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
-        compare(chosen.signalArguments[0][0], "menu");
+        compare(chosen.signalArguments[0][0], "assistant");
         verify(!menu.open);
         menu.show();
         keyClick("q");
@@ -89,7 +90,7 @@ TestCase {
     function test_withNoAppItsLinesAreGone() {
         menu.appOpen = false;
         compare(menu.entries.map(e => e.id).indexOf("close"), -1);
-        compare(menu.entries.length, 6);
+        compare(menu.entries.length, 7);
     }
 
     function test_glyphsAreInTheFont() {

@@ -46,6 +46,31 @@ TestCase {
         settle(app);
     }
 
+    function test_aQuestionAskedAsTheAppOpensIsInView() {
+        const app = makeApp();
+        const list = findChild(app, "conversation");
+        Conversation.send("What's my schedule today?");
+        Pilot.finish(JSON.stringify({
+            cards: [
+                {
+                    kind: "agenda",
+                    range: "today",
+                    events: [
+                        {
+                            title: "Dentist",
+                            start: 1766600000
+                        }
+                    ]
+                }
+            ]
+        }));
+        // Where the menu, showing itself, leaves the list.
+        wait(300);
+        list.contentY = list.originY - 300;
+        verify(list.contentY < list.originY - 1);
+        tryVerify(() => list.contentY >= list.originY - 1);
+    }
+
     function test_backPopsPagesThenMinimises() {
         const app = makeApp();
         push(app, "SettingsPage.qml");
@@ -193,6 +218,14 @@ TestCase {
     function test_coldStartIgnoresAPageForwardCannotOpen() {
         const app = makeApp(stores("", "onboardingDialog"));
         compare(app.pageStack.depth, 1);
+    }
+
+    function test_noArrowsOverTheIntroductionsButtons() {
+        const app = makeApp();
+        push(app, "OnboardingDialog.qml");
+        const arrows = app.pageStack._pageStackIndicator;
+        verify(arrows !== null);
+        tryCompare(arrows, "opacity", 0);
     }
 
     function test_fieldKeepsFocusAndQueuesWhileBusy() {

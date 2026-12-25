@@ -13,8 +13,10 @@ Install path on the phone: `/etc/sableos/`.
 
 ## The shell on the phone, without an image
 
-`q25-shell.sh` builds the shell on an x86_64 Linux PC with Docker or Podman and
-runs it on the phone over ssh until the next restart. Nothing is flashed.
+`q25-shell.sh` builds the shell with Docker or Podman and runs it on the phone
+over ssh until the next restart. Nothing is flashed. The
+[readme](../../../.github/README.md#build-it-and-install-it-on-a-zinwa-q25) sets
+up a Linux, Windows or Mac computer for it.
 
 ```sh
 sable/device/zinwa-q25/q25-shell.sh build
@@ -81,6 +83,21 @@ phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
 before AAC, unless another codec was chosen for the headphones.
 
 `q25-shell.sh update <phone address>` does it all: newest source, image, install.
-There is no update feed; Settings > Software updates finds nothing.
+The phone never updates itself: the image has no update feed, Settings has no
+page for it, and the Store leaves out Marathon's versions of the phone's own
+apps, which would otherwise replace SableOS's by themselves.
 
 The image takes the version from `sable/VERSION`; its build number is the date.
+It is named after both, `zinwa-q25_sableos_1.0.0_26122501.ext4`, on the PC and on
+the phone, and so is its entry in the start menu. To see what a phone runs,
+`cat /etc/os-release` on it, or Settings > About device.
+
+## Pictures of every screen
+
+`q25-shell.sh screenshots <phone address>` opens every app and its tabs on the
+phone, takes a picture of each and copies them to `~/sable-screenshots`, in a
+folder named after the time. Unlock the phone, plug it in and leave it alone
+until it says it is done; open apps are closed. It asks for the phone's password.
+`private/` holds the pages that show your own messages, people and places;
+`share/` the rest. For some apps only, name the folder and then the apps:
+`q25-shell.sh screenshots <phone address> ~/pictures calendar settings`.
