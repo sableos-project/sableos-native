@@ -1,8 +1,8 @@
 feat(shell): Phone and end call in the bar of home, where no key does it
 
 The Titan 2's keyboard has no keys to call and to hang up. The bar of home gets
-a green button left of the Hub and a red one at its end that do what the Q25's
-keys do: answer or open Phone; decline or hang up, else the running apps.
+a green button after the Hub and a red one before the camera that do what the
+Q25's keys do: answer or open Phone; decline or hang up, else the running apps.
 ---
 diff --git a/crates/marathon-shell-native/src/device.rs b/crates/marathon-shell-native/src/device.rs
 index 5be60762..70b98d7d 100644
@@ -52,20 +52,23 @@ index 5be60762..70b98d7d 100644
          pin_letters: q(v.pin_letters()),
          touch_keys: q(v.touch_keys()),
 diff --git a/sable/shell/qml/SableDock.qml b/sable/shell/qml/SableDock.qml
-index 1529e3d4..6df1fde1 100644
+index 1529e3d4..79aedc37 100644
 --- a/sable/shell/qml/SableDock.qml
 +++ b/sable/shell/qml/SableDock.qml
-@@ -4,7 +4,8 @@ import MarathonOS.Shell
+@@ -4,15 +4,18 @@ import MarathonOS.Shell
  import QtQuick
  
  // The bottom of home, one row: the Hub, home, the numbers of two pages of
 -// apps, search and the camera. With more pages than two, dots before and after
-+// apps, search and the camera, between a green and a red button on a phone
-+// whose keyboard has no keys to call and to hang up. With more pages than two, dots before and after
- // the numbers stand for the others. Takes the place of MarathonBottomBar and keeps its
- // interface.
+-// the numbers stand for the others. Takes the place of MarathonBottomBar and keeps its
+-// interface.
++// apps, search and the camera. A phone whose keyboard has no keys to call and
++// to hang up has a green button after the Hub and a red one before the camera.
++// With more pages than two, dots before and after the numbers stand for the
++// others. Takes the place of MarathonBottomBar and keeps its interface.
  Item {
-@@ -13,6 +14,8 @@ Item {
+     id: dock
+ 
      property int currentPage: 0
      property int totalPages: 1
      property bool showNotifications: false
@@ -104,10 +107,10 @@ index 1529e3d4..6df1fde1 100644
          }
          Text {
              anchors.centerIn: parent
-@@ -119,6 +126,14 @@ Item {
-     }
- 
-     Row {
+@@ -134,6 +141,14 @@ Item {
+                 visible: dock.unread
+             }
+         }
 +        DockButton {
 +            objectName: "dockCall"
 +            visible: dock.callButtons
@@ -117,11 +120,11 @@ index 1529e3d4..6df1fde1 100644
 +            onClicked: dock.callPressed()
 +        }
          DockButton {
-             objectName: "dockHub"
-             iconName: "envelope-simple"
-@@ -181,5 +196,13 @@ Item {
-                 "icon": "qrc:/images/camera.svg"
-             })
+             objectName: "dockFrames"
+             iconName: "house-simple"
+@@ -171,6 +186,14 @@ Item {
+             name: qsTr("Search")
+             onClicked: UIStore.openSearch()
          }
 +        DockButton {
 +            objectName: "dockEnd"
@@ -131,8 +134,9 @@ index 1529e3d4..6df1fde1 100644
 +            ink: SableLook.alert
 +            onClicked: dock.endPressed()
 +        }
-     }
- }
+         DockButton {
+             objectName: "dockCamera"
+             iconName: "camera"
 diff --git a/sable/shell/qml/SableLook.qml b/sable/shell/qml/SableLook.qml
 index 2145b6b4..6ec46efa 100644
 --- a/sable/shell/qml/SableLook.qml
@@ -146,7 +150,7 @@ index 2145b6b4..6ec46efa 100644
      property FontLoader _light: FontLoader {
          source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")
 diff --git a/sable/shell/tests/tst_sablehome.qml b/sable/shell/tests/tst_sablehome.qml
-index 18ef626b..95b8aa53 100644
+index 18ef626b..0be136d6 100644
 --- a/sable/shell/tests/tst_sablehome.qml
 +++ b/sable/shell/tests/tst_sablehome.qml
 @@ -121,6 +121,16 @@ TestCase {
@@ -175,19 +179,21 @@ index 18ef626b..95b8aa53 100644
              spy.clear();
      }
  
-@@ -247,6 +257,26 @@ TestCase {
+@@ -247,6 +257,28 @@ TestCase {
          UIStore.searchOpen = false;
      }
  
 +    function test_theDockCallsAndHangsUpWhereNoKeyDoes() {
 +        const call = findChild(dock, "dockCall");
 +        const end = findChild(dock, "dockEnd");
-+        const hub = findChild(dock, "dockHub");
++        const home = findChild(dock, "dockFrames");
++        const camera = findChild(dock, "dockCamera");
 +        verify(!call.visible && !end.visible);
-+        compare(hub.x, 0);
 +        dock.callButtons = true;
-+        tryCompare(hub, "x", call.width);
-+        fuzzyCompare(end.x + end.width, dock.width, 0.5);
++        tryCompare(home, "x", 2 * call.width);
++        compare(call.x, call.width, "between the Hub and home");
++        fuzzyCompare(end.x + end.width, camera.x, 0.5);
++        fuzzyCompare(camera.x + camera.width, dock.width, 0.5);
 +        mouseClick(call);
 +        compare([callPressed.count, endPressed.count], [1, 0]);
 +        mouseClick(end);
