@@ -1,0 +1,144 @@
+Subject: [PATCH] mtk-ccci: data by the second SIM
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+A connection of SIM 2 got its address, then failed: udev gave its data link to
+SIM 1's modem object, while SIM 2's waited for it (2026-12-25). The link's name
+now says whose it is. The modem is also told which SIM data goes by, whenever
+that changes.
+---
+diff -ru a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules
+--- a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules	2026-12-25 23:40:12.940052181 +0000
++++ b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules	2026-12-25 23:40:12.942595002 +0000
+@@ -82,6 +82,8 @@
+ #   ID_MM_MTK_CCCI_SIM2_DATA      1 allows mobile data on SIM2 (default 0)
+ SUBSYSTEM=="wwan", ENV{ID_MM_MTK_CCCI_DUAL_MODEM}="1"
+ SUBSYSTEM=="wwan", KERNEL=="wwan*mipc2", ENV{ID_MM_PHYSDEV_UID}="mtk-ccci-sim2"
++# the data links of the second object's bearers, which waits for them
++SUBSYSTEM=="net", KERNEL=="wwan*-sim2-*", ENV{ID_MM_PHYSDEV_UID}="mtk-ccci-sim2"
+ SUBSYSTEM=="wwan", KERNEL=="wwan*mipc2", ENV{ID_MM_MTK_CCCI_SIM_ANCHOR}="2"
+ SUBSYSTEM=="wwan", KERNEL=="wwan*mipc2", ENV{ID_MM_MTK_CCCI_SPEECHD_SOCKET}="/run/t2-speechd.sock"
+ 
+diff -ru a/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c b/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c	2026-12-25 23:40:12.939477061 +0000
++++ b/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c	2026-12-25 23:40:12.941964197 +0000
+@@ -65,7 +65,7 @@
+     gint      aid;        /* modem PDN id, -1 none */
+     gint      tid;        /* transIntfId, -1 none */
+     gint      link_id;    /* tid mod 100 */
+-    gchar    *link_name;  /* "<wwan device>-<link id>" */
++    gchar    *link_name;  /* "<wwan device>-<link id>", of SIM2 "<wwan device>-sim2-<link id>" */
+     MMPort   *link;       /* the link netdev port, while connected */
+     gboolean  link_created;
+     gboolean  lost;
+@@ -841,7 +841,10 @@
+             return;
+         }
+         wwan_dev = mm_broadband_modem_mtk_ccci_get_wwan_device (ctx->modem);
+-        ctx->link_name = g_strdup_printf ("%s-%d", wwan_dev, ctx->link_id);
++        /* udev gives the link to this SIM's modem object by its name */
++        ctx->link_name = g_strdup_printf ("%s-%s%d", wwan_dev,
++                                          mm_broadband_modem_mtk_ccci_get_mipc_slot (ctx->modem) == MM_MIPC_SLOT_SIM2 ? "sim2-" : "",
++                                          ctx->link_id);
+         if (!mm_wwan_link_add (wwan_dev, (guint) ctx->link_id, ctx->link_name, &existed, &error)) {
+             connect_fail (task, error);
+             return;
+diff -ru a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 23:40:12.939512639 +0000
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 23:40:12.941987299 +0000
+@@ -1926,6 +1926,8 @@
+         g_object_unref (task);
+         return;
+     }
++    if (self->priv->dual && self->priv->shared)
++        mm_mtk_ccci_shared_set_data_slot (self->priv->shared, (guint8) (1u << (self->priv->sim_slot - 1)));
+     if (ims) {
+         mm_mtk_ccci_ims_prepare_data (ims, apn, (GAsyncReadyCallback) ims_prepare_data_ready, task);
+         return;
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c	2026-12-25 23:40:12.939709856 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c	2026-12-25 23:40:12.942198882 +0000
+@@ -945,6 +945,17 @@
+ }
+ 
+ void
++mm_mtk_ccci_shared_set_data_slot (MMMtkCcciShared *self, guint8 slot)
++{
++    MMMtkCcciLteConfig config = self->lte;
++
++    if (!self->lte_configured || config.data_slot == slot)
++        return;
++    config.data_slot = slot;
++    mm_mtk_ccci_shared_set_lte_config (self, &config);
++}
++
++void
+ mm_mtk_ccci_shared_lte_session (MMMtkCcciShared *self, guint8 slots)
+ {
+     if (!self->lte_configured)
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h	2026-12-25 23:40:12.939960366 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h	2026-12-25 23:40:12.942488711 +0000
+@@ -117,6 +117,8 @@
+ } MMMtkCcciLteConfig;
+ 
+ void     mm_mtk_ccci_shared_set_lte_config (MMMtkCcciShared *self, const MMMtkCcciLteConfig *config);
++/* mobile data goes by @slot now: the data SIM of the data allow */
++void     mm_mtk_ccci_shared_set_data_slot  (MMMtkCcciShared *self, guint8 slot);
+ /* enabling with the radio on (warm start): the checks, step 6 and the
+  * session's data-allow for @slots; fire and forget */
+ void     mm_mtk_ccci_shared_lte_session    (MMMtkCcciShared *self, guint8 slots);
+diff -ru a/src/plugins/mtk-ccci/tests/test-bearer-mipc.c b/src/plugins/mtk-ccci/tests/test-bearer-mipc.c
+--- a/src/plugins/mtk-ccci/tests/test-bearer-mipc.c	2026-12-25 23:40:12.939249738 +0000
++++ b/src/plugins/mtk-ccci/tests/test-bearer-mipc.c	2026-12-25 23:40:12.941743731 +0000
+@@ -52,7 +52,7 @@
+ GType test_link_device_get_type (void);
+ G_DEFINE_TYPE (TestLinkDevice, test_link_device, MM_TYPE_KERNEL_DEVICE)
+ static const gchar *test_link_subsystem (MMKernelDevice *self) { return "net"; }
+-static const gchar *test_link_name (MMKernelDevice *self) { return "wwan-test-2"; }
++static const gchar *test_link_name (MMKernelDevice *self) { return "wwan-test-sim2-2"; }
+ static void test_link_device_init (TestLinkDevice *self) { }
+ static void test_link_device_class_init (TestLinkDeviceClass *klass)
+ {
+@@ -123,7 +123,7 @@
+     current->adds++;
+     g_assert_cmpstr (parent, ==, "wwan-test");
+     g_assert_cmpuint (id, ==, 2);
+-    g_assert_cmpstr (name, ==, "wwan-test-2");
++    g_assert_cmpstr (name, ==, "wwan-test-sim2-2");
+     *existed = current->scenario == LINK_EXISTS;
+     if (current->scenario == LINK_ERROR) {
+         g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Injected link creation failure");
+@@ -135,7 +135,7 @@
+ }
+ gboolean mm_wwan_link_del (const gchar *name, GError **error)
+ {
+-    g_assert_cmpstr (name, ==, "wwan-test-2");
++    g_assert_cmpstr (name, ==, "wwan-test-sim2-2");
+     current->deletes++;
+     return TRUE;
+ }
+diff -ru a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-25 23:40:12.939282417 +0000
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-25 23:40:12.941798529 +0000
+@@ -1201,6 +1201,18 @@
+         g_assert_cmpstr (h, ==, ALLOW ("2") "|" ALLOW ("2") "|" ALLOW ("2"));
+     }
+ 
++    /* a bearer of the same SIM changes nothing, one of the other does */
++    mark = peer.history->len;
++    mm_mtk_ccci_shared_set_data_slot (shared, MM_MIPC_SLOT_SIM2);
++    run_ms (100);
++    g_assert_cmpuint (peer.history->len, ==, mark);
++    mm_mtk_ccci_shared_set_data_slot (shared, MM_MIPC_SLOT_SIM1);
++    run_ms (1500);
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_cmpstr (h, ==, ALLOW ("1") "|" ALLOW ("1") "|" ALLOW ("1"));
++    }
++
+     /* step 6 again on SIM2's channel (after the generic <n> = 2): not
+      * offered there, nothing sent; on slot 1 it is sent again */
+     mark = peer.history->len;

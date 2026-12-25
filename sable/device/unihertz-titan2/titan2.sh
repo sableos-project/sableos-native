@@ -61,6 +61,11 @@ camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
 modemmanager_rev=fcc9d19f5ed63eb6ca63e0f9af6d36d755c59a27
 # The first Mesa with the Mali-G615 is 26.3; this one is 26.3.3.
 mesa_rev=fdf425f62482414d8de33b623f2519819b5cb6a0
+# Android's lists of the carriers' APNs, and of what tells their SIMs.
+apns_rev=73f904fbeb872f5675cb5f18cd9dfb15856425a6
+apns_sum=9e44015793ec01d0773123103dca19b181fbc5fdd43cfc1b1d5cfacbda622726
+carriers_rev=bca387f553a4493c88e24455172225fd1049c91f
+carriers_sum=a6a8cc44afb9ad091bda816da98e546c0d8eac86851ee28656ee6802e5ca0825
 ndk=android-ndk-r29
 ndk_sum=87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
 llvm=LLVM-21.1.8-Linux-X64
@@ -95,6 +100,17 @@ fetch() {
         git -C "$2" fetch -q --depth 1 "https://github.com/$repo" "$3"
         git -C "$2" checkout -q --force --detach FETCH_HEAD
     fi
+}
+
+# android_file <repository> <commit> <path> <sha256>, in the folder apns.
+android_file() {
+    local file=$work/apns/${3##*/}
+    echo "$4  $file" | sha256sum -c --status 2>/dev/null && return
+    echo "== ${3##*/}"
+    mkdir -p "$work/apns"
+    curl -fsSL --retry 5 "https://android.googlesource.com/$1/+/$2/$3?format=TEXT" | base64 -d >"$file.new"
+    echo "$4  $file.new" | sha256sum -c --quiet || die "The download is damaged. Run this again."
+    mv "$file.new" "$file"
 }
 
 # patched <folder> <base commit> <patch>...: that commit with these patches,
@@ -227,6 +243,9 @@ modem() {
     fetch titan2-tools "$tools" "$tools_rev"
     fetch linux-mobile-broadband/ModemManager "$folder/source" "$modemmanager_rev"
     patched "$folder/source" "$modemmanager_rev" "$here"/modem/*.patch
+    android_file device/sample "$apns_rev" etc/apns-full-conf.xml "$apns_sum"
+    android_file platform/packages/providers/TelephonyProvider "$carriers_rev" \
+        assets/latest_carrier_id/carrier_list.textpb "$carriers_sum"
     echo "== The modem's software"
     docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$tools/tools:/tools:ro" \
@@ -354,7 +373,9 @@ image() {
     [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
     [ -f "$work/android-mesa/out/lib64/libgallium_dri.so" ] ||
         die "There is no graphics driver for Android apps yet: run $0 android"
-    [ -f "$modem/bin/t2-speechd" ] || die "There is no software for the modem yet: run $0 modem"
+    if [ ! -f "$modem/bin/t2-sensors-cali" ] || [ ! -f "$work/apns/carrier_list.textpb" ]; then
+        die "There is no software for the modem yet, or an old one: run $0 modem"
+    fi
     sources
     docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
 
@@ -369,6 +390,8 @@ image() {
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
     cp -a "$built/modules" "$camera" "$parts/build/"
     cp -a "$modem" "$parts/build/modem/"
+    cp -a "$work/apns" "$here/../common/image/apns.py" "$parts/build/"
+    mv "$parts/build/apns.py" "$parts/build/apns/"
     cp -a "$work/android-mesa/out" "$parts/build/android"
     mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
     cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
