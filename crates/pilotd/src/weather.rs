@@ -21,7 +21,9 @@ const BUS: &str = "org.marathonos.Weather";
 const PATH: &str = "/org/marathonos/Weather";
 const INTERFACE: &str = "org.marathonos.Weather1";
 
-pub struct Weather;
+pub struct Weather {
+    session: Option<zbus::Connection>,
+}
 
 /// The tool's declaration.
 ///
@@ -57,8 +59,8 @@ pub fn spec() -> ToolSpec {
 }
 
 /// Adds `weather.forecast`.
-pub fn register(registry: &mut Registry) {
-    registry.add(spec(), true, Arc::new(Weather));
+pub fn register(registry: &mut Registry, session: Option<zbus::Connection>) {
+    registry.add(spec(), true, Arc::new(Weather { session }));
 }
 
 /// A MET Norway symbol in words: `lightrainshowers_day` -> "light rain
@@ -298,12 +300,73 @@ fn answer(place: &str, f: &Value, units: Units, days: usize) -> String {
     sentences.join(" ")
 }
 
-async fn service() -> Result<zbus::Proxy<'static>, ToolError> {
-    let unavailable = |e: zbus::Error| ToolError::Unavailable(format!("the weather service: {e}"));
-    let bus = zbus::Connection::session().await.map_err(unavailable)?;
-    zbus::Proxy::new(&bus, BUS, PATH, INTERFACE)
-        .await
-        .map_err(unavailable)
+/// The days and months, which are written like names.
+const DATES: [&str; 19] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+/// Whether the model made `place` up: "what's the weather" was asked for in
+/// London, in New York. A place is the person's when one of its words is in
+/// `context` (what they said, asked to remember, or a tool found), when
+/// `asked` has its initials ("nyc"), or when `asked` has a name the model may
+/// have written its own way ("Wien").
+pub fn made_up(place: &str, asked: &str, context: &str) -> bool {
+    let known: Vec<String> = words(asked)
+        .chain(words(context))
+        .map(str::to_lowercase)
+        .collect();
+    let named: Vec<String> = words(place).map(str::to_lowercase).collect();
+    if named.iter().any(|w| known.contains(w)) {
+        return false;
+    }
+    let initials: String = named.iter().filter_map(|w| w.chars().next()).collect();
+    let short = initials.chars().count() >= 2
+        && words(asked).any(|w| w.to_lowercase().starts_with(&initials) && w.chars().count() <= 4);
+    let a_name = words(asked).skip(1).any(|w| {
+        let lower = w.to_lowercase();
+        w.chars().count() > 1
+            && w.chars().next().is_some_and(char::is_uppercase)
+            && !DATES.contains(&lower.as_str())
+            && !["cosgrove", "celsius", "fahrenheit"].contains(&lower.as_str())
+    });
+    !short && !a_name
+}
+
+impl Weather {
+    async fn service(&self) -> Result<zbus::Proxy<'static>, ToolError> {
+        let unavailable =
+            |e: zbus::Error| ToolError::Unavailable(format!("the weather service: {e}"));
+        let bus = match &self.session {
+            Some(bus) => bus.clone(),
+            None => zbus::Connection::session().await.map_err(unavailable)?,
+        };
+        zbus::Proxy::new(&bus, BUS, PATH, INTERFACE)
+            .await
+            .map_err(unavailable)
+    }
 }
 
 #[async_trait]
@@ -323,14 +386,24 @@ impl ToolExecutor for Weather {
             .unwrap_or(3)
             .clamp(1, 10);
         let units = Units::current();
-        let weather = service().await?;
+        let weather = self.service().await?;
         let failed = |e: zbus::Error| ToolError::Failed(format!("the weather service: {e}"));
         let (place, forecast) = match asked {
             None => {
                 let text: String = weather.get_property("Forecast").await.map_err(failed)?;
-                let forecast: Value = serde_json::from_str(&text).map_err(|_empty| {
-                    ToolError::Invalid("the phone's location is unknown; ask which town".into())
-                })?;
+                // Told to the person as it is: asked to ask, the phone's
+                // model named a town of its own instead.
+                let Ok(forecast) = serde_json::from_str::<Value>(&text) else {
+                    return Ok(ToolOutput {
+                        summary: "I don't know where you are yet. Ask with a town, such as \
+                                  \"weather in Boston\", or choose your place in Weather."
+                            .into(),
+                        data: json!({"location": "unknown"}),
+                        private: false,
+                        untrusted: false,
+                        answers: true,
+                    });
+                };
                 let name = forecast["location"]["name"]
                     .as_str()
                     .unwrap_or("Here")
@@ -376,6 +449,22 @@ impl ToolExecutor for Weather {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_nobody_named_is_made_up() {
+        for asked in [
+            "what's the weather",
+            "What is the weather today?",
+            "Hey Cosgrove, will it rain on Saturday? I'm going out",
+        ] {
+            assert!(made_up("London", asked, ""), "{asked}");
+        }
+        assert!(!made_up("London", "weather in london", ""));
+        assert!(!made_up("London", "and tomorrow?", "Is it cold in London?"));
+        assert!(!made_up("New York City", "weather nyc", ""));
+        assert!(!made_up("Vienna", "How is the weather in Wien", ""));
+        assert!(!made_up("St. John's", "rain in st johns", ""));
+    }
 
     #[test]
     fn a_forecast_is_answered_in_words() {

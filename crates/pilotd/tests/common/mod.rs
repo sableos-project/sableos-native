@@ -482,6 +482,15 @@ pub fn daemon(
 /// A daemon with the router in the cloud (scripted at `/v1/jev`) and the
 /// model on the phone: the phone's own prompts with routing a test sets.
 pub fn phone_model_daemon(base: &str, log: &Arc<Log>) -> pilotd::daemon::Daemon {
+    phone_model_daemon_on(base, log, None)
+}
+
+/// The same, with a session bus.
+pub fn phone_model_daemon_on(
+    base: &str,
+    log: &Arc<Log>,
+    session: Option<zbus::Connection>,
+) -> pilotd::daemon::Daemon {
     let config = pilotd::config::Config::parse(&format!(
         r#"
         timeout_secs = 5
@@ -501,7 +510,7 @@ pub fn phone_model_daemon(base: &str, log: &Arc<Log>) -> pilotd::daemon::Daemon 
     pilotd::daemon::build(pilotd::daemon::Options {
         config,
         data_dir: None,
-        session: None,
+        session,
         system: None,
         adapters: Some(fake_adapters(log)),
         credential: Some(pilotd::remote::Credential::None),
