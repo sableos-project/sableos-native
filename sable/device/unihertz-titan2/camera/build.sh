@@ -4,7 +4,7 @@
 set -euo pipefail
 
 rm -rf /src/output /out/*
-meson setup /src/output /src --cross-file /camera/arm64.ini \
+meson setup /src/output /src --cross-file /camera/arm64.cross \
     --prefix=/usr --libdir=lib --sysconfdir=/etc --localstatedir=/var \
     --buildtype=release --wrap-mode=nodownload \
     -Dpipelines=simple,uvcvideo -Dipas=softisp -Dsoftisp-gpu=enabled -Dcam=enabled \

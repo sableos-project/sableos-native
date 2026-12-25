@@ -9,4 +9,4 @@ RUN mkdir -p /arm64/etc/apk \
  && cp /usr/share/apk/keys/aarch64/* /arm64/etc/apk/keys/ \
  && apk --root /arm64 --arch aarch64 --initdb --no-scripts --no-cache add \
       eudev-dev g++ gnutls-dev libevent-dev libunwind-dev linux-headers mesa-dev musl-dev yaml-dev
-COPY arm64.ini build.sh /camera/
+COPY arm64.cross build.sh /camera/
