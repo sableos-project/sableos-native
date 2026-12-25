@@ -265,6 +265,35 @@ TestCase {
         tryCompare(Conversation.model, "count", 0, 10000);
     }
 
+    function test_settingsAreBesideTheField() {
+        const app = makeApp();
+        Conversation.send("hello");
+        answer("hi");
+        const main = app.findMainPage();
+        const button = findChild(main, "openSettingsButton");
+        verify(button.visible);
+        settle(app);
+        // The sheet comes up from the edge.
+        tryVerify(() => button.mapToItem(app.contentItem, 0, button.height).y < app.height);
+        wait(500);
+        if (shots !== "") {
+            grabImage(app).save(shots + "/settings-button.png");
+        }
+        findChild(main, "input").text = "x";
+        verify(!button.visible, "the send button is there now");
+        findChild(main, "input").text = "";
+        waitForRendering(app);
+        mouseClick(button);
+        tryCompare(app.pageStack, "depth", 2);
+        compare(app.pageStack.currentPage.objectName, "settingsPage");
+        settle(app);
+        app.handleBack();
+        settle(app);
+        findChild(main, "input").forceActiveFocus();
+        keyClick(Qt.Key_S, Qt.ControlModifier);
+        compare(app.pageStack.currentPage.objectName, "settingsPage");
+    }
+
     function test_upRecallsTheLastQuestion() {
         const app = makeApp();
         const input = findChild(app.findMainPage(), "input");

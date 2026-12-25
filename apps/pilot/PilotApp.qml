@@ -239,14 +239,17 @@ ApplicationWindow {
         onTriggered: resources => app.receiveShare(resources)
     }
 
-    // Keys no page used: Ctrl+N a new conversation, Ctrl+L the field.
+    // Keys no page used: Ctrl+N a new conversation, Ctrl+L the field,
+    // Ctrl+S the settings.
     Keys.onPressed: function (event) {
-        if (event.modifiers !== Qt.ControlModifier || (event.key !== Qt.Key_N && event.key !== Qt.Key_L))
+        if (event.modifiers !== Qt.ControlModifier || [Qt.Key_N, Qt.Key_L, Qt.Key_S].indexOf(event.key) < 0)
             return;
         event.accepted = true;
         var main = mainPage();
         if (main && event.key === Qt.Key_N)
             main.newConversation();
+        else if (main && event.key === Qt.Key_S)
+            main.openSettings();
         else if (main)
             main.focusField();
     }

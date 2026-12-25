@@ -44,6 +44,10 @@ Page {
         });
     }
 
+    function openSettings() {
+        pageStack.push(Qt.resolvedUrl("SettingsPage.qml"));
+    }
+
     function focusField() {
         sheet.open = true;
         input.forceActiveFocus();
@@ -178,7 +182,7 @@ Page {
             onLook: function (question) {
                 page.openCamera(question);
             }
-            onOpenSettings: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
+            onOpenSettings: page.openSettings()
         }
 
         // While pilotd works: what it is doing, where the answer will appear.
@@ -227,7 +231,7 @@ Page {
             objectName: "mainMenu"
             MenuItem {
                 text: qsTr("Settings")
-                onClicked: pageStack.push(Qt.resolvedUrl("SettingsPage.qml"))
+                onClicked: page.openSettings()
             }
             MenuItem {
                 text: qsTr("Pilot events")
@@ -395,7 +399,7 @@ Page {
                 TextArea {
                     id: input
                     objectName: "input"
-                    width: parent.width - (send.visible ? send.width : 0) - (stop.visible ? stop.width : 0) - (mic.visible ? mic.width : 0)
+                    width: parent.width - (send.visible ? send.width : 0) - (stop.visible ? stop.width : 0) - (settings.visible ? settings.width : 0) - (mic.visible ? mic.width : 0)
                     height: Math.min(implicitHeight, page.height / 4)
                     placeholderText: qsTr("Ask Pilot")
                     labelVisible: false
@@ -437,6 +441,17 @@ Page {
                         input.text = "";
                         input.forceActiveFocus();
                     }
+                }
+                // The menu is at the top of the conversation, a long way up
+                // from here.
+                IconButton {
+                    id: settings
+                    objectName: "openSettingsButton"
+                    Accessible.name: qsTr("Settings")
+                    visible: !send.visible && !stop.visible
+                    anchors.bottom: input.bottom
+                    icon.source: "image://theme/icon-m-setting"
+                    onClicked: page.openSettings()
                 }
                 // While Pilot works: stop it, and the field stays to type
                 // the next question.

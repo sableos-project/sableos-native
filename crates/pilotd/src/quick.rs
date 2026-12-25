@@ -42,7 +42,7 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
 }
 
 /// The request without what is only polite.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     static POLITE: OnceLock<Regex> = OnceLock::new();
     let text = text.trim().replace('\u{2019}', "'");
     let polite = re(
