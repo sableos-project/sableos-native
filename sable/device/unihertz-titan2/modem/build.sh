@@ -30,4 +30,8 @@ for tool in ccci-fsd ccci-rpcd speechd; do
     make -C "/tmp/$tool" CC="$cross" BIN="t2-$tool"
     cp "/tmp/$tool/t2-$tool" /out/usr/bin/
 done
+# The factory's calibration of the sensors, which their hub forgets.
+cp -r /tools/sensors /tmp/
+make -C /tmp/sensors CC="$cross"
+cp /tmp/sensors/t2-sensors-cali /out/usr/bin/
 find /out -type f \( -name '*.so' -o -path '*/bin/*' \) -exec llvm-strip --strip-unneeded {} +
