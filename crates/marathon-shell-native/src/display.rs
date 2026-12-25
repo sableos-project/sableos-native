@@ -2325,7 +2325,8 @@ mod tests {
                     .unwrap(),
             );
             for _ in 0..100 {
-                if dir.join("socket").exists() {
+                // The file is there before anyone listens on it.
+                if std::os::unix::net::UnixStream::connect(dir.join("socket")).is_ok() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(20));
