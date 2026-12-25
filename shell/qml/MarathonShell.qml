@@ -1011,7 +1011,6 @@ Item {
             // The swipe brings it in with the home screen or the PIN pad,
             // still to the touch until the swipe is done.
             PropertyChanges {
-                navBar.visible: Constants.navBarShown && (UIStore.quickSettingsHeight > 0 || lockScreen.swipeProgress > 0)
                 navBar.opacity: UIStore.quickSettingsHeight > 0 ? 1 : Math.pow(lockScreen.swipeProgress, 0.7)
                 navBar.enabled: UIStore.quickSettingsHeight > 0
                 navBar.pinScreenMode: lockScreen.swipeProgress > 0 && !shell.sessionOpen
@@ -1042,7 +1041,6 @@ Item {
             }
 
             PropertyChanges {
-                navBar.visible: Constants.navBarShown
                 navBar.pinScreenMode: true
             }
         },
@@ -1077,7 +1075,6 @@ Item {
             }
 
             PropertyChanges {
-                navBar.visible: Constants.navBarShown
                 navBar.pinScreenMode: false
             }
         },
@@ -1118,7 +1115,6 @@ Item {
             }
 
             PropertyChanges {
-                navBar.visible: Constants.navBarShown
                 navBar.z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
                 navBar.pinScreenMode: false
             }
@@ -2130,6 +2126,9 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         z: shell.promptActive ? permissionDialog.z + 1 : Constants.zIndexNavBarApp
+        // Not from the states: an unlock's transition can keep the lock
+        // screen's value, and a hidden bar then stayed at home.
+        visible: Constants.navBarShown && (shell.state !== "locked" || UIStore.quickSettingsHeight > 0 || lockScreen.swipeProgress > 0)
         isAppOpen: UIStore.appWindowOpen || UIStore.settingsOpen
         shadeOnly: SessionStore.isLocked && shell.state !== "pinEntry" && lockScreen.swipeProgress === 0
         keyboardVisible: virtualKeyboard.active

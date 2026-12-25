@@ -1,0 +1,14 @@
+# Builds what the phone's modem needs on a PC, without emulating the phone, as
+# camera/Containerfile does for the cameras.
+FROM docker.io/library/alpine:edge
+
+RUN apk add --no-cache bash clang coreutils dbus gettext-dev git glib-dev lld llvm make meson patch \
+      pkgconf python3
+RUN mkdir -p /arm64/etc/apk \
+ && cp -r /etc/apk/repositories /etc/apk/keys /arm64/etc/apk/ \
+ && cp /usr/share/apk/keys/aarch64/* /arm64/etc/apk/keys/ \
+ && apk --root /arm64 --arch aarch64 --initdb --no-scripts --no-cache add \
+      alsa-lib-dev dbus-dev elogind-dev gcc glib-dev libgudev-dev libmbim-dev libqmi-dev linux-headers \
+      musl-dev polkit-dev
+COPY arm64.cross build.sh /modem/
+COPY plugin/ /modem/plugin/

@@ -1,0 +1,223 @@
+feat(shell): Phone and end call in the bar of home, where no key does it
+
+The Titan 2's keyboard has no keys to call and to hang up. The bar of home gets
+a green button after the Hub and a red one before the camera that do what the
+Q25's keys do: answer or open Phone; decline or hang up, else the running apps.
+---
+diff --git a/crates/marathon-shell-native/src/device.rs b/crates/marathon-shell-native/src/device.rs
+index 5be60762..70b98d7d 100644
+--- a/crates/marathon-shell-native/src/device.rs
++++ b/crates/marathon-shell-native/src/device.rs
+@@ -57,6 +57,8 @@ mod ffi {
+         wake_on_key: bool,
+         /// Back, home and switcher keys: the navigation bar may be hidden.
+         navigation_keys: bool,
++        /// No keys to call and to hang up: the bottom of home has buttons.
++        call_buttons: bool,
+         /// What a letter is pressed with to open its app anywhere: "assist"
+         /// (a convenience key held) or "super".
+         speed_key: QString,
+@@ -229,6 +231,14 @@ impl Values {
+         )
+     }
+ 
++    pub fn call_buttons(&self) -> bool {
++        self.flag(
++            "MARATHON_CALL_BUTTONS",
++            "CALL_BUTTONS",
++            is_one_of(&NO_CALL_KEYS),
++        )
++    }
++
+     pub fn runner_size(&self) -> (i32, i32) {
+         (
+             self.number("MARATHON_APP_WIDTH", "RUNNER_WIDTH", 540, |n| *n > 0),
+@@ -241,6 +251,10 @@ impl Values {
+ /// their profile says.
+ pub const KEYS_NAVIGATE: [&str; 2] = ["zinwa,q25", "unihertz,titan2"];
+ 
++/// Phones by their device tree with a keyboard that has no keys to call and to
++/// hang up.
++pub const NO_CALL_KEYS: [&str; 1] = ["unihertz,titan2"];
++
+ /// Whether this phone's device tree names one of `models`.
+ pub fn is_one_of(models: &[&str]) -> bool {
+     std::fs::read("/proc/device-tree/compatible").is_ok_and(|names| named(&names, models))
+@@ -312,6 +326,7 @@ fn profile() -> Profile {
+         }),
+         wake_on_key: v.flag("MARATHON_WAKE_ON_KEY", "WAKE_ON_KEY", false),
+         navigation_keys: v.navigation_keys(),
++        call_buttons: v.call_buttons(),
+         speed_key: q(v.speed_key()),
+         pin_letters: q(v.pin_letters()),
+         touch_keys: q(v.touch_keys()),
+diff --git a/sable/shell/qml/SableDock.qml b/sable/shell/qml/SableDock.qml
+index 1529e3d4..79aedc37 100644
+--- a/sable/shell/qml/SableDock.qml
++++ b/sable/shell/qml/SableDock.qml
+@@ -4,15 +4,18 @@ import MarathonOS.Shell
+ import QtQuick
+ 
+ // The bottom of home, one row: the Hub, home, the numbers of two pages of
+-// apps, search and the camera. With more pages than two, dots before and after
+-// the numbers stand for the others. Takes the place of MarathonBottomBar and keeps its
+-// interface.
++// apps, search and the camera. A phone whose keyboard has no keys to call and
++// to hang up has a green button after the Hub and a red one before the camera.
++// With more pages than two, dots before and after the numbers stand for the
++// others. Takes the place of MarathonBottomBar and keeps its interface.
+ Item {
+     id: dock
+ 
+     property int currentPage: 0
+     property int totalPages: 1
+     property bool showNotifications: false
++    property bool callButtons: typeof DeviceProfile !== "undefined" && DeviceProfile.callButtons === true
++    readonly property bool inCall: Modem.callState !== "idle" && Modem.callState !== "terminated"
+     readonly property bool unread: NotificationService.notifications.length > 0
+ 
+     // The first of the two pages with a number: they follow the page on screen.
+@@ -34,6 +37,9 @@ Item {
+     signal appLaunched(var app)
+     // -2 is the Hub, -1 Frames, 0 and up a page of apps.
+     signal pageNavigationRequested(int page)
++    // What a keyboard's green and red keys do.
++    signal callPressed
++    signal endPressed
+ 
+     height: Constants.bottomBarHeight
+ 
+@@ -47,8 +53,9 @@ Item {
+         property string number
+         property string name
+         property bool selected: false
++        property color ink: SableLook.ink
+ 
+-        width: (dock.width - 2 * dock.dotsWidth) / (4 + dock.numbers)
++        width: (dock.width - 2 * dock.dotsWidth) / (4 + dock.numbers + (dock.callButtons ? 2 : 0))
+         height: dock.height
+         Accessible.role: Accessible.Button
+         Accessible.name: name
+@@ -67,7 +74,7 @@ Item {
+             visible: button.iconName !== ""
+             name: button.iconName
+             size: SableLook.dp(32)
+-            color: button.pressed ? SableLook.accent : SableLook.ink
++            color: button.pressed ? SableLook.accent : button.ink
+         }
+         Text {
+             anchors.centerIn: parent
+@@ -134,6 +141,14 @@ Item {
+                 visible: dock.unread
+             }
+         }
++        DockButton {
++            objectName: "dockCall"
++            visible: dock.callButtons
++            iconName: "phone"
++            name: qsTr("Phone")
++            ink: SableLook.call
++            onClicked: dock.callPressed()
++        }
+         DockButton {
+             objectName: "dockFrames"
+             iconName: "house-simple"
+@@ -171,6 +186,14 @@ Item {
+             name: qsTr("Search")
+             onClicked: UIStore.openSearch()
+         }
++        DockButton {
++            objectName: "dockEnd"
++            visible: dock.callButtons
++            iconName: "phone-disconnect"
++            name: dock.inCall ? qsTr("End call") : qsTr("Running apps")
++            ink: SableLook.alert
++            onClicked: dock.endPressed()
++        }
+         DockButton {
+             objectName: "dockCamera"
+             iconName: "camera"
+diff --git a/sable/shell/qml/SableLook.qml b/sable/shell/qml/SableLook.qml
+index 2145b6b4..6ec46efa 100644
+--- a/sable/shell/qml/SableLook.qml
++++ b/sable/shell/qml/SableLook.qml
+@@ -21,6 +21,7 @@ QtObject {
+     readonly property color outline: "#4D4D4D"
+     // Small red text and icons: a missed call.
+     readonly property color alert: "#FF5C52"
++    readonly property color call: "#3DBE5B"
+ 
+     property FontLoader _light: FontLoader {
+         source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")
+diff --git a/sable/shell/tests/tst_sablehome.qml b/sable/shell/tests/tst_sablehome.qml
+index 18ef626b..0be136d6 100644
+--- a/sable/shell/tests/tst_sablehome.qml
++++ b/sable/shell/tests/tst_sablehome.qml
+@@ -121,6 +121,16 @@ TestCase {
+         target: dock
+         signalName: "appLaunched"
+     }
++    SignalSpy {
++        id: callPressed
++        target: dock
++        signalName: "callPressed"
++    }
++    SignalSpy {
++        id: endPressed
++        target: dock
++        signalName: "endPressed"
++    }
+ 
+     function init() {
+         Tasks.clear();
+@@ -128,7 +138,7 @@ TestCase {
+         nav.isAppOpen = false;
+         nav.peekEnabled = true;
+         WeatherClient.forecast = ({});
+-        for (const spy of [peekStarted, peekMoved, peekEnded, swipeRight, swipeBack, shortUp, longUp, minimize, pageAsked, launched])
++        for (const spy of [peekStarted, peekMoved, peekEnded, swipeRight, swipeBack, shortUp, longUp, minimize, pageAsked, launched, callPressed, endPressed])
+             spy.clear();
+     }
+ 
+@@ -247,6 +257,28 @@ TestCase {
+         UIStore.searchOpen = false;
+     }
+ 
++    function test_theDockCallsAndHangsUpWhereNoKeyDoes() {
++        const call = findChild(dock, "dockCall");
++        const end = findChild(dock, "dockEnd");
++        const home = findChild(dock, "dockFrames");
++        const camera = findChild(dock, "dockCamera");
++        verify(!call.visible && !end.visible);
++        dock.callButtons = true;
++        tryCompare(home, "x", 2 * call.width);
++        compare(call.x, call.width, "between the Hub and home");
++        fuzzyCompare(end.x + end.width, camera.x, 0.5);
++        fuzzyCompare(camera.x + camera.width, dock.width, 0.5);
++        mouseClick(call);
++        compare([callPressed.count, endPressed.count], [1, 0]);
++        mouseClick(end);
++        compare([callPressed.count, endPressed.count], [1, 1]);
++        compare(end.name, "Running apps");
++        Modem.callState = "active";
++        compare(end.name, "End call");
++        Modem.callState = "idle";
++        dock.callButtons = false;
++    }
++
+     function test_theDockLightsThePageOnScreen() {
+         for (const [page, name] of [[-2, "dockHub"], [-1, "dockFrames"], [0, "dockApps0"]]) {
+             pages.navigateToPage(page);
+diff --git a/shell/qml/MarathonShell.qml b/shell/qml/MarathonShell.qml
+index b708896a..35131f03 100644
+--- a/shell/qml/MarathonShell.qml
++++ b/shell/qml/MarathonShell.qml
+@@ -1864,6 +1864,8 @@ Item {
+                     totalPages: shell.totalPages
+                     onAppLaunched: app => Tasks.launchApp(app.id)
+                     onPageNavigationRequested: page => pageView.navigateToPage(page)
++                    onCallPressed: shell.handleCallKey()
++                    onEndPressed: shell.handleHangupKey()
+                 }
+ 
+                 // Management's way out, where the thumb already is.

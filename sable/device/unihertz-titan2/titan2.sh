@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # SableOS for the Unihertz Titan 2: builds what goes onto the phone, on this
-# PC. Nothing here writes to a phone. INSTALL.md has the steps that do.
+# PC. Only "update" writes to a phone. INSTALL.md has the first installation.
 #
 #   titan2.sh sources               Serlk's kernel, tools and boot menu
 #   titan2.sh kernel                the Linux kernel, its boards and modules
 #   titan2.sh system                SableOS itself, first as a Q25 image,
 #                                   which "image" makes the Titan 2's out of
+#   titan2.sh camera                Marathon's camera library with the Titan 2's
+#                                   cameras added
+#   titan2.sh modem                 ModemManager with the Titan 2's modem, for
+#                                   calls, texts and mobile data
+#   titan2.sh android               the graphics driver for Android apps: the
+#                                   one in Marathon's Android is too old for
+#                                   this phone's chip
 #   titan2.sh backup <folder>       copy the partitions that matter from a
 #                                   phone in TWRP into a new folder; it only
 #                                   reads the phone
@@ -14,13 +21,17 @@
 #   titan2.sh bootmenu <backup>     the start menu with that phone's Android
 #                                   in it: out/bootmenu.img
 #   titan2.sh all <backup>          all of it
+#   titan2.sh update [address]      put out/sableos.img on a phone that runs
+#                                   SableOS already, over USB or at the given
+#                                   address. Setup, accounts, files and
+#                                   settings stay. The phone restarts
 #
 # The image and the menu have parts of that one phone in them (radio
-# calibration, addresses, its Android's kernel). They are for that phone only
+# calibration, IMEI, addresses, its Android's kernel). They are for that phone only
 # and are not to be shared. "image none" makes an image without them, whose
-# Wi-Fi and loudspeaker do not work.
+# Wi-Fi, loudspeaker and mobile network do not work.
 #
-# Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 60 GB)
+# Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 70 GB)
 #      SSH_KEY     the public key that may sign in as root over USB
 #                  (default ~/.ssh/id_ed25519.pub, if there is one)
 #                  Without one, the rescue entry lets anyone with a cable in
@@ -44,6 +55,14 @@ out=$work/out
 tools_rev=d3f83853e8f01f7ab197faa5756c0a5945d2cd7a
 boot_rev=358b88c8a3c011d0d83d7c8aa285171d324432a7
 linux_rev=fbb73db066ac2a04eaaa7052e6f07fd2b10ea027
+camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
+# The ModemManager that his plugin is written for. The next versions change
+# what the plugin uses of it.
+modemmanager_rev=fcc9d19f5ed63eb6ca63e0f9af6d36d755c59a27
+# The first Mesa with the Mali-G615 is 26.3; this one is 26.3.3.
+mesa_rev=fdf425f62482414d8de33b623f2519819b5cb6a0
+ndk=android-ndk-r29
+ndk_sum=87e2bb7e9be5d6a1c6cdf5ec40dd4e0c6d07c30b
 llvm=LLVM-21.1.8-Linux-X64
 llvm_sum=b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 export CLANG_DIR=$tools/toolchains/$llvm
@@ -66,14 +85,33 @@ need_docker() {
     command -v docker >/dev/null || die "Docker is not installed. Serlk's build scripts need it."
 }
 
-# One commit of a repository of Serlk's, in $2.
+# One commit of a repository, Serlk's unless $1 names another owner, in $2.
 fetch() {
+    local repo=$1
+    [[ $repo == */* ]] || repo=Serlk/$repo
     if [ "$(git -C "$2" rev-parse HEAD 2>/dev/null)" != "$3" ] || [ ! -e "$2/.git" ]; then
         echo "== $1 ${3:0:12}"
         git init -q "$2"
-        git -C "$2" fetch -q --depth 1 "https://github.com/Serlk/$1" "$3"
+        git -C "$2" fetch -q --depth 1 "https://github.com/$repo" "$3"
         git -C "$2" checkout -q --force --detach FETCH_HEAD
     fi
+}
+
+# patched <folder> <base commit> <patch>...: that commit with these patches,
+# made again only when one of them has changed.
+patched() {
+    local tree=$1 base=$2 stamp="$1.patches" patch want
+    shift 2
+    want="$base $(cat "$@" | sha256sum | cut -d' ' -f1)"
+    [ "$(cat "$stamp" 2>/dev/null)" != "$want" ] || return 0
+    echo "== $# patches for $(basename "$tree")"
+    rm -f "$stamp"
+    git -C "$tree" checkout -q --force --detach "$base"
+    git -C "$tree" clean -fdq
+    for patch in "$@"; do
+        git -C "$tree" apply --whitespace=nowarn "$patch" || die "$(basename "$patch") does not fit"
+    done
+    echo "$want" >"$stamp"
 }
 
 sources() {
@@ -82,6 +120,7 @@ sources() {
     fetch titan2-tools "$tools" "$tools_rev"
     fetch titan2-boot "$tools/titan2-boot" "$boot_rev"
     fetch titan2-linux "$tools/linux" "$linux_rev"
+    fetch titan2-camera "$tools/titan2-camera" "$camera_rev"
     if [ ! -x "$CLANG_DIR/bin/clang" ]; then
         echo "== The compiler (2 GB, once; 11 GB unpacked)"
         curl -fL --retry 5 -C - -o "$work/$llvm.tar.xz" \
@@ -96,6 +135,8 @@ sources() {
         rm "${work:?}/${llvm:?}.tar.xz"
     fi
 
+    # The cameras' drivers, and this device's own fixes.
+    patched "$tools/linux" "$linux_rev" "$tools"/titan2-camera/kernel/patches/*.patch "$here"/kernel/patches/*.patch
     # SableOS's boards, and what the start does before systemd takes over.
     cp "$here"/kernel/*.dts "$here"/kernel/*.dtsi "$tools/linux/arch/arm64/boot/dts/mediatek/"
     local lib=$tools/tools/initramfs/rootfs/etc/t2/rootlib.sh
@@ -111,7 +152,8 @@ sources() {
 kernel() {
     sources
     echo "== The kernel"
-    JOBS=${JOBS:-$(nproc)} FRAGMENTS=$here/kernel/sable.config "$tools/scripts/build-mainline.sh"
+    local configs=("$tools/titan2-camera/kernel/titan2-camera.config" "$here/kernel/sable.config")
+    JOBS=${JOBS:-$(nproc)} FRAGMENTS="${configs[*]}" "$tools/scripts/build-mainline.sh"
     local built=$tools/out/mainline-build option missing=0
     # Options that something else turned off again.
     while read -r option; do
@@ -119,16 +161,103 @@ kernel() {
             echo "not in the kernel: $option" >&2
             missing=1
         }
-    done < <(grep '^CONFIG_' "$here/kernel/sable.config")
+    done < <(grep -h '^CONFIG_' "${configs[@]}")
     [ $missing = 0 ] || die "The kernel lacks options that SableOS needs."
 }
 
-system() {
-    # Its own folder, as the Q25's may be on another branch.
+have_ref() {
     [ "$(git -C "$root" cat-file -t "$ref" 2>/dev/null)" = commit ] || git -C "$root" fetch -q origin
+}
+
+# A commit of $ref with the patches in shell/ that it does not have yet. It is
+# in no branch, and the same patches make the same commit again.
+patched_ref() {
+    local index patch tree
+    index=$(mktemp -d)
+    (
+        export GIT_INDEX_FILE=$index/index
+        cd "$root"
+        git read-tree "$ref"
+        for patch in "$here"/shell/*.patch; do
+            git apply --cached --check -R "$patch" 2>/dev/null || git apply --cached "$patch" ||
+                die "$(basename "$patch") does not fit $ref"
+        done
+        tree=$(git write-tree)
+        export GIT_AUTHOR_NAME=titan2.sh GIT_AUTHOR_EMAIL=titan2@localhost GIT_AUTHOR_DATE="@0 +0000"
+        export GIT_COMMITTER_NAME=titan2.sh GIT_COMMITTER_EMAIL=titan2@localhost GIT_COMMITTER_DATE="@0 +0000"
+        git commit-tree "$tree" -p "$ref^{commit}" -m "$(git log -1 --format=%s "$ref"), with the Titan 2's patches"
+    )
+    rm -r "${index:?}"
+}
+
+system() {
+    local with_patches
+    have_ref
+    # Its own folder, as the Q25's may be on another branch.
     git -C "$root" grep -q TOUCH_KEYS "$ref" -- crates/marathon-shell-native/src/device.rs ||
         die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
-    SABLE_WORK=$work/q25 SABLE_REF=$ref SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+    with_patches=$(patched_ref)
+    SABLE_WORK=$work/q25 SABLE_REF=$with_patches SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+}
+
+# Marathon's libcamera, as the image has it, with the Titan 2's cameras.
+camera() {
+    local folder=$work/libcamera recipe=packaging/packages/libcamera commit
+    need_docker
+    have_ref
+    mkdir -p "$folder/out"
+    rm -rf "${folder:?}/packaging"
+    git -C "$root" archive "$ref" "$recipe" | tar -x -C "$folder"
+    commit=$(sed -n 's/^_commit=//p' "$folder/$recipe/APKBUILD")
+    [ -n "$commit" ] || die "Marathon's recipe for libcamera is not as expected"
+    fetch libcamera-org/libcamera "$folder/source" "$commit"
+    patched "$folder/source" "$commit" "$folder/$recipe"/*.patch "$here"/camera/*.patch
+    echo "== The camera library"
+    docker build -q -t sable-titan2-camera -f "$here/camera/Containerfile" "$here/camera" >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-camera /camera/build.sh
+}
+
+# ModemManager with Serlk's plugin for this modem, where the image has
+# Marathon's with one for the Q25's.
+modem() {
+    local folder=$work/modem
+    need_docker
+    mkdir -p "$folder/out"
+    fetch titan2-tools "$tools" "$tools_rev"
+    fetch linux-mobile-broadband/ModemManager "$folder/source" "$modemmanager_rev"
+    patched "$folder/source" "$modemmanager_rev" "$here"/modem/*.patch
+    echo "== The modem's software"
+    docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$tools/tools:/tools:ro" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-modem /modem/build.sh
+}
+
+# Mesa for the Android that runs Android apps.
+android() {
+    local folder=$work/android-mesa
+    need_docker
+    mkdir -p "$folder/out"
+    if [ ! -d "$folder/$ndk" ]; then
+        if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --status 2>/dev/null; then
+            echo "== Google's compiler for Android (750 MB, once)"
+            curl -fL --retry 5 -C - -o "$folder/$ndk.zip" "https://dl.google.com/android/repository/$ndk-linux.zip"
+            if ! echo "$ndk_sum  $folder/$ndk.zip" | sha1sum -c --quiet; then
+                rm -f "${folder:?}/${ndk:?}.zip"
+                die "The download is damaged and was removed. Run this again."
+            fi
+        fi
+    fi
+    fetch chaotic-cx/mesa-mirror "$folder/source" "$mesa_rev"
+    echo "== The graphics driver for Android apps"
+    docker build -q -t sable-titan2-android-mesa -f "$here/android-mesa/Containerfile" "$here/android-mesa" >/dev/null
+    if [ ! -d "$folder/$ndk" ]; then
+        docker run --rm --user "$(id -u):$(id -g)" -v "$folder:/work" sable-titan2-android-mesa \
+            sh -c "unzip -q -o /work/$ndk.zip '$ndk/toolchains/llvm/*' -d /work/new && mv /work/new/$ndk /work/ && rmdir /work/new"
+        rm "${folder:?}/${ndk:?}.zip"
+    fi
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$folder/$ndk:/ndk:ro" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-android-mesa /android-mesa/build.sh
 }
 
 backup() {
@@ -180,16 +309,27 @@ in_container() {
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp "${options[@]}" sable-titan2-image "$@"
 }
 
-# The files of this one phone that Linux loads, from its backup into $2.
+# The files of this one phone that Linux loads, from its backup into $2, and
+# those of its modem.
 phone_files() {
-    local backup vendor=${VENDOR_IMG:-$1/vendor_a.img} to=$2 file
+    local backup vendor=${VENDOR_IMG:-$1/vendor_a.img} to=$2/firmware modem=$2/modem file
     backup=$(realpath "$1")
-    mkdir -p "$to/mediatek/mt6878"
+    mkdir -p "$to/mediatek/mt6878" "$modem"/{nvdata,protect_f,protect_s,nvcfg}
     for file in WIFI BT_Addr; do
         in_container -v "$backup:/backup:ro" -v "$to:/to" -- \
             debugfs -R "dump /APCFG/APRDEB/$file /to/mediatek/mt6878/$file" /backup/nvdata.img 2>/dev/null
         [ -s "$to/mediatek/mt6878/$file" ] || die "The backup's nvdata has no $file"
     done
+    # The folders that Serlk's t2-ccci-fsd serves.
+    # shellcheck disable=SC2016 # for the container's shell to expand
+    in_container -v "$backup:/backup:ro" -v "$modem:/modem" -- sh -euc '
+        for part in "nvdata /md nvdata" "nvdata /md_cmn nvdata" "protect1 /md protect_f" "protect2 /md protect_s" "nvcfg / nvcfg"; do
+            set -- $part
+            debugfs -R "rdump $2 /modem/$3" "/backup/$1.img" 2>/dev/null
+        done
+        rm -rf /modem/nvcfg/lost+found
+        chmod -R u+rwX /modem'
+    [ -d "$modem/nvdata/md/NVRAM" ] || die "The backup's nvdata has no files of the modem"
     if [ -f "$vendor" ]; then
         in_container -v "$(realpath "$vendor"):/vendor.img:ro" -v "$to:/to" -- sh -euc '
             if fsck.erofs --extract=/tmp/vendor /vendor.img >/dev/null 2>&1; then
@@ -203,26 +343,36 @@ phone_files() {
 }
 
 image() {
-    local backup=$1 built=$tools/out/mainline-build q25=${Q25_IMAGE:-} parts version options=()
+    local backup=$1 built=$tools/out/mainline-build camera=$work/libcamera/out/usr modem=$work/modem/out/usr
+    local q25=${Q25_IMAGE:-} parts version options=()
     [ "$backup" = none ] || check_backup "$backup"
     [ -f "$built/arch/arm64/boot/Image.gz" ] || die "There is no kernel yet: run $0 kernel"
     if [ -z "$q25" ]; then
         q25=$(find "$work/q25/images" -name 'zinwa-q25_sableos_*.ext4.zst' 2>/dev/null | sort -V | tail -n 1)
         [ -n "$q25" ] || die "There is no SableOS to put on it yet: run $0 system"
     fi
+    [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
+    [ -f "$work/android-mesa/out/lib64/libgallium_dri.so" ] ||
+        die "There is no graphics driver for Android apps yet: run $0 android"
+    [ -f "$modem/bin/t2-speechd" ] || die "There is no software for the modem yet: run $0 modem"
     sources
-    docker build -q -t sable-titan2-image "$here/image" >/dev/null
+    docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
 
     # Removed at the end: it has the phone's own files in it.
     parts=$(mktemp -d "$work/image.XXXXXX")
     # shellcheck disable=SC2064 # this folder, whatever happens to the name
     trap "rm -rf '${parts:?}'" EXIT
-    mkdir -p "$parts/build/dtbs" "$parts/phone" "$parts/tmp" "$out"
+    mkdir -p "$parts/build/dtbs" "$parts/build/modem" "$parts/phone" "$parts/tmp" "$out"
     "$tools/tools/initramfs/build.sh" "$tools/out/sable-initramfs.gz"
     cp "$tools/out/sable-initramfs.gz" "$parts/build/initramfs"
     cp "$built/arch/arm64/boot/Image.gz" "$parts/build/"
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
-    cp -a "$built/modules" "$parts/build/"
+    cp -a "$built/modules" "$camera" "$parts/build/"
+    cp -a "$modem" "$parts/build/modem/"
+    cp -a "$work/android-mesa/out" "$parts/build/android"
+    cp "$here/../../../packaging/packages/marathon-llm/run" "$parts/build/marathon-llm-run"
+    mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
+    cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
     if [ "$backup" != none ]; then
         phone_files "$backup" "$parts/phone"
         options+=(--phone /parts/phone)
@@ -238,6 +388,15 @@ image() {
         --version "$version" --tools /tools "${options[@]}"
     (cd "$out" && sha256sum sableos.img >sableos.img.sha256)
     ls -lh "$out/sableos.img"
+}
+
+update() {
+    local ssh=(ssh -o "UserKnownHostsFile=$HOME/.ssh/known_hosts_titan2" -o StrictHostKeyChecking=accept-new
+        -o ConnectTimeout=10 "root@${1:-172.16.42.1}")
+    [ -f "$out/sableos.img" ] || die "There is no image yet: run $0 image"
+    "${ssh[@]}" 'cat >/run/sable-titan2-update.py' <"$here/image/update.py" ||
+        die "The phone does not answer. Connect it with the cable and start SableOS on it."
+    "${ssh[@]}" python3 -I /run/sable-titan2-update.py <"$out/sableos.img"
 }
 
 # Whether a boot image is Serlk's menu, which is compressed after the first page.
@@ -263,14 +422,14 @@ bootmenu() {
     cp "$1/boot_a.img" "$tools/backup/boot_a.img"
     ANDROID_BOOT=$tools/backup/boot_a.img OUT=out/sable-bootmenu UFS=1 LINUX_ROOT=part:linux \
         CMDLINE="console=tty0 systemd.gpt_auto=0 systemd.confext=0 systemd.sysext=0 loglevel=7 sable.gpu=off" \
-        VARIANTS=sable-fb DEFAULT=android "$tools/scripts/make-bootmenu.sh"
+        VARIANTS=sable-fb DEFAULT="${MENU_DEFAULT:-android}" TIMEOUT=30 "$tools/scripts/make-bootmenu.sh"
     cp "$tools/out/sable-bootmenu/boot.img" "$out/bootmenu.img"
     (cd "$out" && sha256sum bootmenu.img >bootmenu.img.sha256)
     ls -lh "$out/bootmenu.img"
 }
 
 case "${1:-}" in
-sources | kernel | system)
+sources | kernel | system | camera | modem | android)
     [ $# -eq 1 ] || { usage; exit 2; }
     "$1"
     ;;
@@ -278,11 +437,18 @@ backup | image | bootmenu)
     [ $# -eq 2 ] || { usage; exit 2; }
     "$1" "$2"
     ;;
+update)
+    [ $# -le 2 ] || { usage; exit 2; }
+    update "${2:-}"
+    ;;
 all)
     [ $# -eq 2 ] || { usage; exit 2; }
     check_backup "$2"
     kernel
     [ -n "${Q25_IMAGE:-}" ] || system
+    camera
+    modem
+    android
     bootmenu "$2"
     image "$2"
     echo "Next: sable/device/unihertz-titan2/INSTALL.md"

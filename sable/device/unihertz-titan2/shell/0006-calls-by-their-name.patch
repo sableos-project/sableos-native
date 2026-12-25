@@ -1,0 +1,16 @@
+fix(shell): a call on the Titan 2 is named as one in the privacy panel
+
+Its speech service has another name than the Q25's, which was shown as it is.
+---
+diff --git a/shell/qml/MarathonShell.qml b/shell/qml/MarathonShell.qml
+index f3872c26..b708896a 100644
+--- a/shell/qml/MarathonShell.qml
++++ b/shell/qml/MarathonShell.qml
+@@ -1999,6 +1999,7 @@ Item {
+             const known = {
+                 "deckard-camera": qsTr("Android"),
+                 "q25-speech": qsTr("Phone call"),
++                "t2-speechd": qsTr("Phone call"),
+                 "pipewire": qsTr("An app"),
+                 "wireplumber": qsTr("An app")
+             };

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+# The Titan 2's second rear camera (Hi-847). The colour matrices are Serlk's, from the
+# module's calibration (titan2-camera, patches/libcamera/0005).
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 2812
+          ccm: [ 1.4238, -0.1914, -0.2324,
+                 -0.1895, 1.3438, -0.1543,
+                 -0.0527, -0.5938, 1.6465 ]
+        - ct: 3644
+          ccm: [ 1.4824, -0.5195, 0.0371,
+                 -0.1641, 1.2227, -0.0586,
+                 0.0098, -0.7852, 1.7754 ]
+        - ct: 6500
+          ccm: [ 1.5039, -0.5957, 0.0918,
+                 -0.1348, 1.2754, -0.1406,
+                 0.0684, -0.7520, 1.6836 ]
+  - Adjust:
+  - Agc:
+  # Not measured yet: Serlk's estimate of 90 lens steps per dioptre, with
+  # infinity at 100.
+  - Af:
+      map: [ 0.0, 100, 10.0, 1000 ]
+...

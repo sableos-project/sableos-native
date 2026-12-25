@@ -1,0 +1,13 @@
+[Unit]
+Description=Titan 2 modem: what it asks of Linux
+ConditionPathIsDirectory=/usr/lib/titan2-modem/ro
+After=local-fs.target
+
+[Service]
+# It only reads the modem's partition.
+ExecStart=/usr/bin/t2-ccci-rpcd -m /dev/disk/by-partlabel/modem_a -d /dev/ccci_rpc
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+Restart=on-failure

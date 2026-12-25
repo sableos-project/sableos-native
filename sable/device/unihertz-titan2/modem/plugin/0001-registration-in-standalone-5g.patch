@@ -1,0 +1,479 @@
+Subject: [PATCH] mtk-ccci: registration in standalone 5G
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+On a standalone 5G network the MT6878's modem reports its registration only in
+unsolicited +CREG lines with AcT 11. Neither ModemManager's expressions, which
+take one digit of AcT, nor the plugin recognised them, and AT+CREG?, AT+CGREG?
+and AT+CEREG? answer "not registered", so the phone had no service although it
+was on T-Mobile's network. These lines now set the 5GS state, and lines with
+AcT 13 (LTE with 5G beside it) are read too. AT+CSQ knows no 5G either: the
+signal then comes from AT+CESQ.
+---
+diff -ru a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 20:40:37.204860071 +0000
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 20:40:37.208027851 +0000
+@@ -150,6 +150,8 @@
+     guint       reg_read_timer;  /* the registration read after enabling */
+     guint       reg_read_count;
+     gboolean    reg_read_done;   /* a registration result was read */
++    gboolean    reg_5gs;         /* the 5GS state is another than idle */
++    MMModemAccessTechnology reg_5gs_act;
+ 
+     /* LTE loss diagnostics ("rat-trace" lines) */
+     guint8        trace_pending;      /* slot bits waiting for a snapshot */
+@@ -275,7 +277,7 @@
+ }
+ 
+ static const gchar *trace_commands[] = {
+-    "AT+COPS?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+CGATT?", "AT+CESQ", "AT+CIREG?",
++    "AT+COPS?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+C5GREG?", "AT+CGATT?", "AT+CESQ", "AT+CIREG?",
+ };
+ 
+ static const gchar *
+@@ -347,6 +349,33 @@
+ };
+ static const RegUpdateOps *reg_update = &reg_update_default;
+ 
++/* In standalone 5G this modem reports the registration in unsolicited +CREG
++ * lines with AcT 11, and answers AT+CREG?, AT+CGREG? and AT+CEREG? with "not
++ * registered" (2026-12-25, T-Mobile US). So the state of the 5G core comes
++ * from the unsolicited lines: one with a 5G AcT sets it, and a +CREG without,
++ * or a registration in 2G, 3G or LTE, ends it. Of the read responses only a
++ * registration counts, as not all of them can be believed. */
++static void
++reg_apply_5gs (MMBroadbandModemMtkCcci *self, const gchar *line, gboolean solicited, const MMMtkCcciRegUpdate *u)
++{
++    MMIfaceModem3gpp *iface = MM_IFACE_MODEM_3GPP (self);
++    gboolean          registered = mm_modem_3gpp_registration_state_is_registered (u->state);
++
++    if (u->c5greg) {
++        if (solicited && !registered)
++            return;
++        self->priv->reg_5gs = u->state != MM_MODEM_3GPP_REGISTRATION_STATE_IDLE;
++        if (u->act != MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN)
++            self->priv->reg_5gs_act = u->act;
++        reg_update->nr5g (iface, u->state, FALSE);
++        if (registered || u->state == MM_MODEM_3GPP_REGISTRATION_STATE_DENIED)
++            self->priv->reg_read_done = TRUE;
++    } else if (self->priv->reg_5gs && (registered || (!solicited && strstr (line, "+CREG:")))) {
++        self->priv->reg_5gs = FALSE;
++        reg_update->nr5g (iface, MM_MODEM_3GPP_REGISTRATION_STATE_IDLE, FALSE);
++    }
++}
++
+ /* every registration line of @text into this object's 3GPP state when
+  * @slot is its stack; returns how many were applied */
+ static guint
+@@ -368,10 +397,13 @@
+             reg_update->ps (iface, u.state, FALSE);
+         else if (u.cereg)
+             reg_update->eps (iface, u.state, FALSE);
+-        else if (u.c5greg)
+-            reg_update->nr5g (iface, u.state, FALSE);
+-        else
++        else if (!u.c5greg)
+             reg_update->cs (iface, u.state, FALSE);
++        reg_apply_5gs (self, lines[i], solicited, &u);
++        /* the AcT of "not registered" is no technology in use (a read
++         * response in standalone 5G: 0, GSM) */
++        if (self->priv->reg_5gs && !mm_modem_3gpp_registration_state_is_registered (u.state))
++            u.act = MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN;
+         reg_update->act (iface, u.act);
+         reg_update->location (iface, u.lac, u.tac, u.ci);
+         n++;
+@@ -3457,6 +3489,7 @@
+                          MM_BASE_MODEM_DATA_TTY_SUPPORTED, TRUE,
+                          /* +ECPI/+CLCC give the call states */
+                          MM_IFACE_MODEM_VOICE_PERIODIC_CALL_LIST_CHECK_DISABLED, FALSE,
++                         MM_IFACE_MODEM_3GPP_5GS_NETWORK_SUPPORTED, TRUE,
+                          NULL);
+ }
+ 
+@@ -3503,6 +3536,7 @@
+                          MM_BASE_MODEM_DATA_NET_SUPPORTED, TRUE,
+                          MM_BASE_MODEM_DATA_TTY_SUPPORTED, TRUE,
+                          MM_IFACE_MODEM_VOICE_PERIODIC_CALL_LIST_CHECK_DISABLED, FALSE,
++                         MM_IFACE_MODEM_3GPP_5GS_NETWORK_SUPPORTED, TRUE,
+                          NULL);
+     self->priv->sim2_role = TRUE;
+     self->priv->dual = TRUE;
+@@ -3631,6 +3665,57 @@
+     G_OBJECT_CLASS (mm_broadband_modem_mtk_ccci_parent_class)->finalize (object);
+ }
+ 
++/* AT+CSQ, which the generic code reads, knows no 5G: the signal of standalone
++ * 5G is in AT+CESQ */
++static guint
++modem_load_signal_quality_finish (MMIfaceModem *self, GAsyncResult *res, GError **error)
++{
++    gssize value = g_task_propagate_int (G_TASK (res), error);
++
++    return value < 0 ? 0 : (guint) value;
++}
++
++static void
++parent_load_signal_quality_ready (MMIfaceModem *self, GAsyncResult *res, GTask *task)
++{
++    GError *error = NULL;
++    guint   quality = iface_modem_parent->load_signal_quality_finish (self, res, &error);
++
++    if (error)
++        g_task_return_error (task, error);
++    else
++        g_task_return_int (task, quality);
++    g_object_unref (task);
++}
++
++static void
++signal_cesq_ready (MMBaseModem *self, GAsyncResult *res, GTask *task)
++{
++    const gchar *reply = mm_base_modem_at_command_finish (self, res, NULL);
++    guint        quality;
++
++    if (mm_mtk_ccci_cesq_nr_quality (reply, &quality)) {
++        g_task_return_int (task, quality);
++        g_object_unref (task);
++        return;
++    }
++    iface_modem_parent->load_signal_quality (MM_IFACE_MODEM (self),
++                                             (GAsyncReadyCallback) parent_load_signal_quality_ready, task);
++}
++
++static void
++modem_load_signal_quality (MMIfaceModem *self, GAsyncReadyCallback callback, gpointer user_data)
++{
++    GTask *task = g_task_new (self, NULL, callback, user_data);
++
++    if (MM_BROADBAND_MODEM_MTK_CCCI (self)->priv->reg_5gs) {
++        mm_base_modem_at_command (MM_BASE_MODEM (self), "+CESQ", 3, FALSE,
++                                  (GAsyncReadyCallback) signal_cesq_ready, task);
++        return;
++    }
++    iface_modem_parent->load_signal_quality (self, (GAsyncReadyCallback) parent_load_signal_quality_ready, task);
++}
++
+ static void
+ iface_modem_init (MMIfaceModemInterface *iface)
+ {
+@@ -3642,6 +3727,8 @@
+     iface->modem_power_down_finish = modem_power_down_finish;
+     iface->create_bearer = modem_create_bearer;
+     iface->create_bearer_finish = modem_create_bearer_finish;
++    iface->load_signal_quality = modem_load_signal_quality;
++    iface->load_signal_quality_finish = modem_load_signal_quality_finish;
+     iface->load_sim_slots = modem_load_sim_slots;
+     iface->load_sim_slots_finish = modem_load_sim_slots_finish;
+     iface->set_primary_sim_slot = modem_set_primary_sim_slot;
+@@ -3695,11 +3782,52 @@
+         g_task_new (self, NULL, callback, user_data));
+ }
+ 
++/* the generic registration reads, without AT+C5GREG?: the 5GS state comes from
++ * reg_apply_5gs(), which a "not registered" there would overwrite. The other
++ * three answer "not registered" with AcT 0 in standalone 5G, which the generic
++ * code takes for GSM in use: corrected after them. */
++static gboolean
++modem_3gpp_run_registration_checks_finish (MMIfaceModem3gpp *self, GAsyncResult *res, GError **error)
++{
++    return g_task_propagate_boolean (G_TASK (res), error);
++}
++
++static void
++parent_run_registration_checks_ready (MMIfaceModem3gpp *_self, GAsyncResult *res, GTask *task)
++{
++    MMBroadbandModemMtkCcci *self = MM_BROADBAND_MODEM_MTK_CCCI (_self);
++    GError                  *error = NULL;
++
++    if (self->priv->reg_5gs)
++        reg_update->act (_self, self->priv->reg_5gs_act);
++    if (!iface_modem_3gpp_parent->run_registration_checks_finish (_self, res, &error))
++        g_task_return_error (task, error);
++    else
++        g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
++}
++
++static void
++modem_3gpp_run_registration_checks (MMIfaceModem3gpp    *self,
++                                    gboolean             cs_supported,
++                                    gboolean             ps_supported,
++                                    gboolean             eps_supported,
++                                    gboolean             nr5g_supported,
++                                    GAsyncReadyCallback  callback,
++                                    gpointer             user_data)
++{
++    iface_modem_3gpp_parent->run_registration_checks (self, cs_supported, ps_supported, eps_supported, FALSE,
++                                                      (GAsyncReadyCallback) parent_run_registration_checks_ready,
++                                                      g_task_new (self, NULL, callback, user_data));
++}
++
+ static void
+ iface_modem_3gpp_init (MMIfaceModem3gppInterface *iface)
+ {
+     iface_modem_3gpp_parent = g_type_interface_peek_parent (iface);
+ 
++    iface->run_registration_checks = modem_3gpp_run_registration_checks;
++    iface->run_registration_checks_finish = modem_3gpp_run_registration_checks_finish;
+     iface->enable_unsolicited_registration_events = modem_3gpp_enable_registration_events;
+     iface->enable_unsolicited_registration_events_finish = modem_3gpp_enable_registration_events_finish;
+ 
+diff -ru a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c	2026-12-25 20:40:37.205020736 +0000
++++ b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c	2026-12-25 20:40:37.208130966 +0000
+@@ -307,7 +307,8 @@
+     return g_string_free (s, FALSE);
+ }
+ 
+-/* 3GPP TS 27.007 §7.2 (+CREG), §10.1.20 (+CGREG), §10.1.22 (+CEREG): after
++/* 3GPP TS 27.007 §7.2 (+CREG), §10.1.20 (+CGREG), §10.1.22 (+CEREG), §10.1.47
++ * (+C5GREG; its cause fields come after the NSSAI fields): after
+  * the <n> of the read response, <stat>, two location fields, <AcT>, then
+  * (+CGREG: after <rac>) <cause_type>,<reject_cause> when reporting level 3
+  * or higher gives them */
+@@ -319,6 +320,7 @@
+     { "+CREG:",  "CS",  4 },
+     { "+CGREG:", "PS",  5 },
+     { "+CEREG:", "EPS", 4 },
++    { "+C5GREG:", "5GS", 6 },
+ };
+ 
+ /* comma-separated fields, commas inside quotes kept; spaces trimmed */
+@@ -354,6 +356,20 @@
+     return (gint) v;
+ }
+ 
++/* a quoted hexadecimal field; 0 when it is absent or not one */
++static gulong
++field_hex (GPtrArray *fields, guint i)
++{
++    g_autofree gchar *text = NULL;
++    guint64           v;
++
++    if (i >= fields->len)
++        return 0;
++    text = g_strdup (g_ptr_array_index (fields, i));
++    g_strstrip (g_strdelimit (text, "\"", ' '));
++    return g_ascii_string_to_unsigned (text, 16, 0, G_MAXULONG, &v, NULL) ? (gulong) v : 0;
++}
++
+ gboolean
+ mm_mtk_ccci_reg_parse (const gchar *line, gboolean solicited, MMMtkCcciReg *reg)
+ {
+@@ -377,12 +393,20 @@
+     reg->stat = field_uint (fields, first);
+     if (reg->stat < 0 || (solicited && reg->n < 0))
+         return FALSE;
++    reg->area = field_hex (fields, first + 1);
++    reg->ci = field_hex (fields, first + 2);
+     reg->act = field_uint (fields, first + 3);
+     reg->cause_type = field_uint (fields, first + reg_kinds[i].cause_index);
+     reg->reject_cause = field_uint (fields, first + reg_kinds[i].cause_index + 1);
+     return TRUE;
+ }
+ 
++gboolean
++mm_mtk_ccci_reg_is_5gs (const MMMtkCcciReg *reg)
++{
++    return reg->act >= 10 && reg->act <= 12;
++}
++
+ static const gchar *
+ reg_stat_name (gint stat)
+ {
+@@ -444,6 +468,7 @@
+ {
+     static GPtrArray *regexes[2];
+     g_autofree gchar *text = NULL;
++    MMMtkCcciReg      reg;
+     guint             i;
+ 
+     memset (u, 0, sizeof (*u));
+@@ -467,6 +492,26 @@
+     }
+     if (!regexes[solicited ? 1 : 0])
+         regexes[solicited ? 1 : 0] = mm_3gpp_creg_regex_get (solicited);
++    /* the generic expressions take one digit of <AcT>, and +C5GREG only with
++     * its NSSAI fields: 5G lines are read here */
++    if (mm_mtk_ccci_reg_parse (line, solicited, &reg) && (reg.act >= 10 || g_str_equal (reg.domain, "5GS"))) {
++        if (reg.stat > MM_MODEM_3GPP_REGISTRATION_STATE_ATTACHED_RLOS)
++            return FALSE;
++        u->state = (MMModem3gppRegistrationState) reg.stat;
++        /* AcT 13 is LTE with 5G beside it: registered in the line's own domain */
++        u->c5greg = mm_mtk_ccci_reg_is_5gs (&reg) || g_str_equal (reg.domain, "5GS");
++        u->cgreg = !u->c5greg && g_str_equal (reg.domain, "PS");
++        u->cereg = !u->c5greg && g_str_equal (reg.domain, "EPS");
++        if (reg.act == 10)
++            u->act = MM_MODEM_ACCESS_TECHNOLOGY_LTE;
++        else if (reg.act == 11 || reg.act == 12)
++            u->act = MM_MODEM_ACCESS_TECHNOLOGY_5GNR;
++        else if (reg.act == 13)
++            u->act = MM_MODEM_ACCESS_TECHNOLOGY_LTE | MM_MODEM_ACCESS_TECHNOLOGY_5GNR;
++        u->tac = reg.area;
++        u->ci = reg.ci;
++        return TRUE;
++    }
+     for (i = 0; i < regexes[solicited ? 1 : 0]->len; i++) {
+         g_autoptr(GMatchInfo) match = NULL;
+         gulong                lac = 0, ci = 0;
+@@ -488,6 +533,26 @@
+ }
+ 
+ gboolean
++mm_mtk_ccci_cesq_nr_quality (const gchar *reply, guint *quality)
++{
++    g_autoptr(GPtrArray) fields = NULL;
++    const gchar         *p = reply ? strstr (reply, "+CESQ:") : NULL;
++    gint                 level, dbm;
++
++    if (!p)
++        return FALSE;
++    /* <rxlev>,<ber>,<rscp>,<ecno>,<rsrq>,<rsrp>,<ss_rsrq>,<ss_rsrp>,<ss_sinr> */
++    fields = split_fields (p + strlen ("+CESQ:"));
++    level = field_uint (fields, 7);
++    if (level < 0 || level > 126)
++        return FALSE;
++    /* from -120 dBm, hardly usable, to -70 dBm, next to the mast */
++    dbm = level - 157;
++    *quality = (guint) (CLAMP (dbm, -120, -70) + 120) * 2;
++    return TRUE;
++}
++
++gboolean
+ mm_mtk_ccci_cops_act (const gchar *reply, MMModemAccessTechnology *act)
+ {
+     g_auto(GStrv) lines = NULL;
+diff -ru a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h
+--- a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h	2026-12-25 20:40:37.205052739 +0000
++++ b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h	2026-12-25 20:40:37.208422754 +0000
+@@ -92,15 +92,19 @@
+ /* one +CREG/+CGREG/+CEREG line (3GPP TS 27.007); @solicited: the read
+  * response (<n> first), else the unsolicited form. -1: field absent. */
+ typedef struct {
+-    const gchar *domain;        /* "CS" (+CREG), "PS" (+CGREG), "EPS" (+CEREG) */
++    const gchar *domain;        /* "CS" (+CREG), "PS" (+CGREG), "EPS" (+CEREG), "5GS" (+C5GREG) */
+     gint         n;             /* reporting level, read response only */
+     gint         stat;
+     gint         act;
+     gint         cause_type;    /* registration reject: only when the modem gives it */
+     gint         reject_cause;
++    gulong       area;          /* LAC or TAC, and cell id: 0 when not given */
++    gulong       ci;
+ } MMMtkCcciReg;
+ 
+ gboolean mm_mtk_ccci_reg_parse (const gchar *line, gboolean solicited, MMMtkCcciReg *reg);
++/* registration in the 5G core (AcT 10, 11 or 12), whichever line reports it */
++gboolean mm_mtk_ccci_reg_is_5gs (const MMMtkCcciReg *reg);
+ /* "EPS stat 1 (home) AcT 7, reject cause not reported" */
+ gchar   *mm_mtk_ccci_reg_describe (const MMMtkCcciReg *reg);
+ /* every registration line of @text described, "; "-separated; NULL: none */
+@@ -116,6 +120,10 @@
+     gulong                       lac, tac, ci;
+ } MMMtkCcciRegUpdate;
+ 
++/* the signal of 5G NR in percent from an AT+CESQ reply (<ss_rsrp>, TS 27.007
++ * section 8.69); FALSE when the reply does not have it */
++gboolean mm_mtk_ccci_cesq_nr_quality (const gchar *reply, guint *quality);
++
+ gboolean mm_mtk_ccci_reg_update_parse (const gchar *line, gboolean solicited, MMMtkCcciRegUpdate *u);
+ /* "+CEREG: (0-5)" style test response: whether @n is offered after @prefix */
+ gboolean mm_mtk_ccci_test_range_has (const gchar *reply, const gchar *prefix, guint n);
+diff -ru a/src/plugins/mtk-ccci/tests/test-mipc-proto.c b/src/plugins/mtk-ccci/tests/test-mipc-proto.c
+--- a/src/plugins/mtk-ccci/tests/test-mipc-proto.c	2026-12-25 20:40:37.205571564 +0000
++++ b/src/plugins/mtk-ccci/tests/test-mipc-proto.c	2026-12-25 20:40:37.207874952 +0000
+@@ -595,6 +595,38 @@
+     g_assert_false (mm_mtk_ccci_reg_update_parse ("+COPS: 0,0,\"t2 rus\",7", FALSE, &u));
+     g_assert_false (mm_mtk_ccci_reg_update_parse (NULL, FALSE, &u));
+ 
++    /* 5G: AcT 11 in any line is the 5G core, 13 is LTE with 5G beside it */
++    g_assert_true (mm_mtk_ccci_reg_update_parse ("+CREG: 1,\"1A2B\",\"012345678\",11", FALSE, &u));
++    g_assert_true (u.c5greg && !u.cgreg && !u.cereg);
++    g_assert_cmpuint (u.state, ==, MM_MODEM_3GPP_REGISTRATION_STATE_HOME);
++    g_assert_cmpuint (u.act, ==, MM_MODEM_ACCESS_TECHNOLOGY_5GNR);
++    g_assert_cmpuint (u.tac, ==, 0x1A2B);
++    g_assert_cmpuint (u.lac, ==, 0);
++    g_assert_cmpuint (u.ci, ==, 0x12345678);
++    g_assert_true (mm_mtk_ccci_reg_update_parse ("+CEREG: 5,\"1A2B\",\"01234516\",13", FALSE, &u));
++    g_assert_true (u.cereg && !u.c5greg);
++    g_assert_cmpuint (u.state, ==, MM_MODEM_3GPP_REGISTRATION_STATE_ROAMING);
++    g_assert_cmpuint (u.act, ==, MM_MODEM_ACCESS_TECHNOLOGY_LTE | MM_MODEM_ACCESS_TECHNOLOGY_5GNR);
++    g_assert_true (mm_mtk_ccci_reg_update_parse ("+C5GREG: 2,1,\"01A2B3\",\"012345678\",11,1,\"01\"", TRUE, &u));
++    g_assert_true (u.c5greg);
++    g_assert_cmpuint (u.tac, ==, 0x1A2B3);
++    g_assert_true (mm_mtk_ccci_reg_update_parse ("+C5GREG: 0,0", TRUE, &u));
++    g_assert_true (u.c5greg);
++    g_assert_cmpuint (u.state, ==, MM_MODEM_3GPP_REGISTRATION_STATE_IDLE);
++
++    /* the signal of 5G */
++    {
++        guint q = 0;
++
++        g_assert_true (mm_mtk_ccci_cesq_nr_quality ("+CESQ: 34,99,255,255,255,255,63,68,61\r\nOK", &q));
++        g_assert_cmpuint (q, ==, 62);
++        g_assert_true (mm_mtk_ccci_cesq_nr_quality ("+CESQ: 99,99,255,255,255,255,63,126,61", &q));
++        g_assert_cmpuint (q, ==, 100);
++        g_assert_false (mm_mtk_ccci_cesq_nr_quality ("+CESQ: 99,99,255,255,20,60,255,255,255", &q));
++        g_assert_false (mm_mtk_ccci_cesq_nr_quality ("+CESQ: 99,99,255,255,20,60", &q));
++        g_assert_false (mm_mtk_ccci_cesq_nr_quality (NULL, &q));
++    }
++
+     g_assert_true (mm_mtk_ccci_cops_act ("+COPS: 0,0,\"t2 rus\",7\r\nOK", &act));
+     g_assert_cmpuint (act, ==, MM_MODEM_ACCESS_TECHNOLOGY_LTE);
+     g_assert_true (mm_mtk_ccci_cops_act ("\r\n+COPS: 0,2,\"00101\",6\r\n\r\nOK\r\n", &act));
+diff -ru a/src/plugins/mtk-ccci/tests/test-modem.c b/src/plugins/mtk-ccci/tests/test-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-modem.c	2026-12-25 20:40:37.205597636 +0000
++++ b/src/plugins/mtk-ccci/tests/test-modem.c	2026-12-25 20:40:37.207903620 +0000
+@@ -917,7 +917,7 @@
+         g_main_context_iteration (NULL, TRUE);
+ }
+ 
+-#define SNAPSHOT(s) s":AT+COPS?|" s":AT+CREG?|" s":AT+CGREG?|" s":AT+CEREG?|" s":AT+CGATT?|" s":AT+CESQ|" s":AT+CIREG?"
++#define SNAPSHOT(s) s":AT+COPS?|" s":AT+CREG?|" s":AT+CGREG?|" s":AT+CEREG?|" s":AT+C5GREG?|" s":AT+CGATT?|" s":AT+CESQ|" s":AT+CIREG?"
+ 
+ static void
+ test_rat_trace (void)
+@@ -1245,6 +1245,42 @@
+     peer.cereg_reply = NULL;
+     peer.cops_reply = NULL;
+     reg_calls_take ();
++
++    /* standalone 5G as this modem reports it: only in +CREG with AcT 11, and
++     * the reads say "not registered" */
++    peer.cops_reply = "+COPS: 0,0,\"00101\",11\r\nOK";
++    peer.cereg_reply = "+CEREG: 2,0,\"0000\",\"00000000\",0\r\nOK";
++    reg_prop = MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN;
++    sim1->priv->reg_read_done = FALSE;
++    sys_at_ind (MM_MIPC_SLOT_SIM1, "\r\n+CREG: 1,\"1A2B\",\"012345678\",11\r\n");
++    run_for (50);
++    {
++        g_autofree gchar *e = g_strdup_printf ("1:5gs=%u|1:act=%u|1:tac=%u", MM_MODEM_3GPP_REGISTRATION_STATE_HOME,
++                                               MM_MODEM_ACCESS_TECHNOLOGY_5GNR, 0x1A2B);
++        reg_check (e);
++    }
++    g_assert_true (sim1->priv->reg_read_done);
++    run_for (2000);
++    {
++        g_autofree gchar *calls = reg_calls_take ();
++        g_assert_null (strstr (calls, "5gs="));
++        g_assert_null (strstr (calls, "act="));
++    }
++    g_assert_true (sim1->priv->reg_5gs);
++    /* back to LTE */
++    sys_at_ind (MM_MIPC_SLOT_SIM1, "\r\n+CREG: 1,\"1A2B\",\"01234516\",7\r\n");
++    run_for (50);
++    {
++        g_autofree gchar *e = g_strdup_printf ("1:cs=%u|1:5gs=%u|1:act=%s|1:tac=%u",
++                                               MM_MODEM_3GPP_REGISTRATION_STATE_HOME,
++                                               MM_MODEM_3GPP_REGISTRATION_STATE_IDLE, lte, 0x1A2B);
++        reg_check (e);
++    }
++    g_assert_false (sim1->priv->reg_5gs);
++    run_for (2000);
++    peer.cereg_reply = NULL;
++    peer.cops_reply = NULL;
++    reg_calls_take ();
+ 
+     /* the single-object mode: only the selected stack's URCs */
+     modem_free (sim2);

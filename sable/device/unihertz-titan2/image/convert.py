@@ -8,9 +8,12 @@ titan2.sh, and needs no root: debugfs edits the image file.
 
   convert.py Q25.ext4.zst BUILD_DIR OUT.img --version V [--phone DIR] [--ssh-key FILE]
 
-BUILD_DIR holds Image.gz, initramfs, dtbs/ and modules/lib/modules/<release>.
+BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release>, the
+camera library in usr/, what the modem needs in modem/usr/ and the drivers of
+Android's /vendor in android/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
-backup: an image made with them is for that phone alone.
+backup: firmware/, and the modem's in modem/. An image made with them is for
+that phone alone.
 """
 
 import argparse
@@ -70,7 +73,7 @@ Q25_FILES = [
 ]
 OLD_TREES = ["boot", "usr/lib/modules", "usr/lib/q25", "usr/share/kernel"]
 # The start entries: label, title, board, further kernel arguments.
-ROOT = "t2.root=part:linux"
+ROOT = "t2.root=part:linux mtk_ccci.power_ctrl=1 mtk_ccci.runtime_data=1 mtk_ccci.wwan_ports=1 mtk_ccci.data=1"
 ENTRIES = [
     ("sableos", "SableOS", "sable", f"{ROOT} quiet loglevel=4"),
     ("sableos-log", "SableOS, showing its log", "sable", f"{ROOT} loglevel=7 systemd.show_status=true"),
@@ -156,7 +159,7 @@ class Image:
         elif source.is_dir():
             self.dirs.add(path)
             for child in sorted(source.iterdir()):
-                self.add(child, f"{path}/{child.name}")
+                self.add(child, f"{path}/{child.name}", mode)
             return
         else:
             executable = source.stat().st_mode & 0o111
@@ -343,6 +346,54 @@ def add_kernel(image, build):
     return release
 
 
+def add_camera(image, build):
+    """The camera library in place of Marathon's, whose version it has."""
+    there = image.list("usr/lib")
+    added = [path for path in sorted((build / "usr").rglob("*")) if path.is_symlink() or path.is_file()]
+    for path in added:
+        if path.name.startswith("libcamera") and f"usr/lib/{path.name}" not in there:
+            die(f"the image has another libcamera than {path.name}")
+        image.add(path, str(path.relative_to(build)))
+    return added
+
+
+def add_modem(image, build):
+    """ModemManager with the plugin for this modem in place of Marathon's, whose
+    plugins only fit the program that they were built with."""
+    image.remove(image.list("usr/lib/ModemManager"))
+    files = [path for path in sorted((build / "modem/usr").rglob("*")) if path.is_file()]
+    for path in files:
+        image.add(path, str(path.relative_to(build / "modem")))
+    return files
+
+
+def add_android_mesa(image, build):
+    """Deckard lays these over the /vendor of its Android at each start."""
+    for path in sorted((build / "android").rglob("*.so")):
+        image.add(path, f"usr/share/deckard/overlay/vendor/{path.relative_to(build / 'android')}", 0o644)
+
+
+def add_android_screen(image):
+    """Android's density for this panel: its apps get 480 units across. The size
+    of its screen comes from the shell. The image has these settings twice, and
+    Android starts from the copy in /var."""
+    config = (image.read("usr/share/marathon/deckard.cfg") or b"").decode()
+    config = re.sub(r"^(persist\.deckard\.(width|height) *=|# Android's display is).*\n", "", config, flags=re.M)
+    config, changed = re.subn(r"^(ro\.sf\.lcd_density *= *)\d+$", r"\g<1>480", config, flags=re.M)
+    if changed != 1:
+        die("deckard.cfg is not as expected")
+    for path in ("usr/share/marathon/deckard.cfg", "var/lib/deckard/deckard.cfg"):
+        image.text(path, config)
+
+
+def add_model_script(image, build):
+    """Marathon's image has an older one, whose download waits on a connection
+    that went quiet."""
+    if not image.read("usr/libexec/marathon-llm/run"):
+        die("the image has no marathon-llm")
+    image.add(build / "marathon-llm-run", "usr/libexec/marathon-llm/run", 0o755)
+
+
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -358,6 +409,8 @@ def add_settings(image, version, ssh_key):
     image.links["usr/share/alsa/ucm2/conf.d/mt6878-titan2/Titan2.conf"] = "../../Titan2/Titan2.conf"
     image.dirs |= {"usr/share/alsa/ucm2/conf.d/mt6878-titan2"}
     image.add(image.tmp / "tools/sensors/90-titan2-sensors.rules", "usr/lib/udev/rules.d/90-titan2-sensors.rules", 0o644)
+    image.add(image.tmp / "tools/mm-titan2/60-titan2-wwan.conf", "usr/lib/sysctl.d/70-titan2-wwan.conf", 0o644)
+    image.add(image.tmp / "tools/netroot/t2-modem-nvcheck", "usr/libexec/sable/t2-modem-nvcheck", 0o755)
     if ssh_key:
         image.text("etc/ssh/sable-builder-keys", ssh_key.read_text())
         image.text(
@@ -393,11 +446,16 @@ def main():
         replaced = take_out_the_q25(image)
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
-        check_libraries(image, added)
+        check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build))
+        add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
+        add_android_screen(image)
+        add_model_script(image, args.build)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
-            image.add(args.phone, "usr/lib/firmware")
+            image.add(args.phone / "firmware", "usr/lib/firmware")
+            # Its number and radio calibration: for the modem's service, not for apps.
+            image.add(args.phone / "modem", "usr/lib/titan2-modem/ro", 0o600)
         image.write()
         print(f"== Reading back {len(image.added)} files", flush=True)
         image.verify()

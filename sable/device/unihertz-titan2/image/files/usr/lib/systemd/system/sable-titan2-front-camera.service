@@ -1,0 +1,12 @@
+[Unit]
+Description=Titan 2: the front camera's start-up table, from this phone's Android
+ConditionPathExists=!/usr/lib/firmware/s5kgd1sp_tnp.bin
+ConditionPathExists=/dev/disk/by-partlabel/super
+
+[Service]
+Type=oneshot
+# Without the table only the front camera is missing.
+SuccessExitStatus=1
+RemainAfterExit=yes
+Nice=10
+ExecStart=/usr/libexec/sable/titan2-front-camera

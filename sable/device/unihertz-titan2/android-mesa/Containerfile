@@ -1,0 +1,10 @@
+# Builds Mesa for the small Android that runs Android apps. The programs that
+# compile the GPU's own small shaders run on the PC and come first.
+FROM docker.io/library/ubuntu:26.04
+
+RUN apt-get update -q && apt-get install -qy --no-install-recommends \
+      bison cmake file flex g++ git glslang-tools libclang-21-dev libclang-cpp21-dev libclc-21 libclc-21-dev \
+      libdrm-dev libelf-dev libexpat1-dev libllvmspirvlib-21-dev libxml2-dev libzstd-dev llvm-21-dev \
+      meson patchelf pkgconf python3-mako python3-packaging python3-yaml spirv-tools spirv-tools-dev unzip zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY build.sh /android-mesa/

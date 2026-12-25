@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Takes the front camera's start-up table out of this phone's own Android.
+
+    titan2-front-camera [super partition or image] [table to write]
+
+The front sensor (S5KGD1SP) gives no picture without a table of register
+writes, which only Unihertz's camera driver has. It may not be handed out with
+an image. Android's partitions stay on the phone beside SableOS, so this reads
+it from there, once. Nothing of Android is changed.
+"""
+
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SUPER = "/dev/disk/by-partlabel/super"
+TABLE = "/usr/lib/firmware/s5kgd1sp_tnp.bin"
+SENSOR = b"s5kgd1sp"
+# Pairs of register and value. Serlk counted 1215 of them, nearly all to the
+# sensor's window into its memory.
+PAIRS = 1215
+WINDOW = {0x6F12, 0x602A, 0x6028}
+
+
+def partitions(disk):
+    """{name: [(offset, length)]} of Android's logical partitions, slot A."""
+    disk.seek(4096)
+    magic, _, _, size, _, _ = struct.unpack("<II32sIII", disk.read(52))
+    if magic != 0x616C4467:
+        sys.exit("this is not Android's super partition")
+    disk.seek(4096 * 3)
+    data = disk.read(size)
+    if data[:4] != b"0PLA":
+        sys.exit("super has no list of partitions")
+    header = struct.unpack_from("<I", data, 8)[0]
+    # Offset, number and size of the entries: of partitions, then of extents.
+    parts = struct.unpack_from("<III", data, 80)
+    pieces = struct.unpack_from("<III", data, 92)
+    extents = [
+        struct.unpack_from("<QIQI", data, header + pieces[0] + n * pieces[2]) for n in range(pieces[1])
+    ]
+    found = {}
+    for n in range(parts[1]):
+        name, _, first, count, _ = struct.unpack_from("<36sIIII", data, header + parts[0] + n * parts[2])
+        found[name.rstrip(b"\0").decode()] = [
+            (start * 512, sectors * 512)
+            for sectors, kind, start, _ in extents[first : first + count]
+            if kind == 0
+        ]
+    return found
+
+
+def registers(blob):
+    return [register for register, _ in struct.iter_unpack("<HH", blob)]
+
+
+def through_window(blob):
+    """The share of the writes that go through the window."""
+    names = registers(blob)
+    return sum(name in WINDOW for name in names) / len(names)
+
+
+def by_symbol(module):
+    """[(symbol, contents)] of a 64-bit ELF file's data objects."""
+    at = struct.unpack_from("<Q", module, 40)[0]
+    size, count = struct.unpack_from("<HH", module, 58)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", module, at + n * size) for n in range(count)]
+    found = []
+    for section in sections:
+        if section[1] != 2:
+            continue
+        names = sections[section[6]][4]
+        for entry in range(section[4], section[4] + section[5], 24):
+            name, info, _, index, value, length = struct.unpack_from("<IBBHQQ", module, entry)
+            if info & 15 != 1 or not 0 < index < count or sections[index][1] != 1:
+                continue
+            start = names + name
+            label = module[start : module.index(b"\0", start)].decode(errors="replace")
+            data = sections[index][4] + value
+            found.append((label, module[data : data + length]))
+    return found
+
+
+def by_looks(module):
+    """The long runs of such writes, for a driver without symbols."""
+    window = b"|".join(re.escape(struct.pack("<H", register)) for register in WINDOW)
+    runs = re.finditer(rb"(?:(?:" + window + rb")..){1000,4096}", module, re.S)
+    return [(f"at {run.start():#x}", run.group()) for run in runs]
+
+
+def table_of(module):
+    symbols = by_symbol(module)
+    tables = []
+    for name, blob in symbols:
+        named = "gd1" in name.lower()
+        if named:
+            print(f"  {name}: {len(blob)} bytes")
+        if not 1000 * 4 <= len(blob) <= 4096 * 4 or len(blob) % 4:
+            continue
+        share = through_window(blob)
+        # Other sensors of this maker have such tables too; theirs are longer.
+        if named or len(blob) == PAIRS * 4 or share > 0.9:
+            print(f"  {name}: {len(blob) // 4} writes, {share:.0%} through the window")
+        if share > 0.3:
+            tables.append((named, blob))
+    exact = {blob for _, blob in tables if len(blob) == PAIRS * 4}
+    named = {blob for named, blob in tables if named}
+    choices = [exact & named, exact, named]
+    if not symbols:
+        runs = by_looks(module)
+        print(*(f"  {name}: {len(blob) // 4} writes" for name, blob in runs), sep="\n")
+        choices += [{blob for _, blob in runs if len(blob) == PAIRS * 4}, {blob for _, blob in runs}]
+    for choice in choices:
+        if len(choice) == 1:
+            return choice.pop()
+    return None
+
+
+def drivers(folder):
+    """The camera drivers of a mounted partition that know the sensor."""
+    for path in sorted(Path(folder).rglob("*.ko")):
+        if path.is_file() and not path.is_symlink():
+            module = path.read_bytes()
+            if SENSOR in module.lower():
+                yield path.name, module
+
+
+def search(disk, pieces):
+    """The table in one of Android's partitions, or None."""
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
+        image, folder = Path(tmp, "image"), Path(tmp, "files")
+        folder.mkdir()
+        with image.open("wb") as copy:
+            for offset, length in pieces:
+                disk.seek(offset)
+                while length:
+                    block = disk.read(min(length, 1 << 22))
+                    if not block:
+                        return None
+                    copy.write(block)
+                    length -= len(block)
+        mount = subprocess.run(["mount", "-o", "ro,loop", image, folder], capture_output=True, text=True)
+        if mount.returncode:
+            print(f"  not readable: {mount.stderr.strip()}")
+            return None
+        try:
+            for name, module in drivers(folder):
+                print(f"  {name} knows the sensor")
+                if table := table_of(module):
+                    return table
+        finally:
+            subprocess.run(["umount", folder], check=True)
+    return None
+
+
+def main():
+    source = sys.argv[1] if len(sys.argv) > 1 else SUPER
+    target = Path(sys.argv[2] if len(sys.argv) > 2 else TABLE)
+    with open(source, "rb") as disk:
+        found = partitions(disk)
+        for name in ("vendor_dlkm_a", "vendor_a", "odm_dlkm_a", "system_dlkm_a"):
+            if not found.get(name):
+                continue
+            print(f"{name}, {sum(length for _, length in found[name]) >> 20} MB")
+            if table := search(disk, found[name]):
+                part = target.with_name(target.name + ".part")
+                part.write_bytes(table)
+                os.chmod(part, 0o644)
+                part.rename(target)
+                print(f"The front camera's table is in {target}")
+                return
+    sys.exit("No table for the front camera in this phone's Android.")
+
+
+if __name__ == "__main__":
+    main()
