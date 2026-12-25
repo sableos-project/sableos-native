@@ -375,12 +375,13 @@ His settings are behind the gear beside the field, or Ctrl S.
 | News | "What's in the news?", "News about chess" |
 | Mail | "Any new emails?", "Last email from Anna", "What emails did I get today?" |
 
-**News.** Five headlines from the feeds you choose, with whose they are and when.
+**News.** Nine headlines from the feeds you choose, with whose they are and when.
 Enter on one opens it, and so does "Open the second one". The feeds are read
 every hour the phone is awake, and kept on it. In his settings, *Where the
-headlines come from* has the list: NPR, PBS News and BBC World at first. Add any
-RSS or Atom address, and hold a feed to remove it. When your feeds have nothing
-about a subject, he searches the web.
+headlines come from* has the list: at first NPR, PBS News, Axios, Yahoo News,
+TechCrunch, Ars Technica, Engadget, ESPN and Cricinfo. Add any RSS or Atom
+address, and hold a feed to remove it. When your feeds have nothing about a
+subject, he searches the web.
 
 **Facts.** "How tall is the Eiffel Tower?" is answered from Wikipedia or from
 pages he finds, and the answer names them. When he finds nothing he says so. This

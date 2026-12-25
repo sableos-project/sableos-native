@@ -47,7 +47,19 @@ impl Default for Feeds {
                 "PBS News",
                 "https://www.pbs.org/newshour/feeds/rss/headlines",
             ),
-            feed("BBC World", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+            feed("Axios", "https://api.axios.com/feed/"),
+            feed("Yahoo News", "https://news.yahoo.com/rss/topstories"),
+            feed("TechCrunch", "https://techcrunch.com/feed/"),
+            feed(
+                "Ars Technica",
+                "https://feeds.arstechnica.com/arstechnica/index",
+            ),
+            feed("Engadget", "https://www.engadget.com/rss.xml"),
+            feed("ESPN", "https://www.espn.com/espn/rss/news"),
+            feed(
+                "Cricinfo",
+                "https://www.cricinfo.com/rss/content/story/feeds/0.xml",
+            ),
         ])
     }
 }
@@ -378,6 +390,9 @@ mod tests {
         assert_eq!(rss[0].title, "Ukrainian grain & ships");
         assert_eq!(rss[0].about, "A port opens.");
         assert_eq!(rss[0].date, date("2026-12-24T23:13:24Z"));
+        // As ESPN dates its stories.
+        let day = date("Fri, 25 Dec 2026 01:12:30 EST");
+        assert_eq!(day, date("2026-12-25T06:12:30Z"));
         let (name, atom) = read(ATOM).unwrap();
         assert_eq!(name, "Two");
         assert_eq!(atom[0].url, "https://two.example/1");
