@@ -1,6 +1,7 @@
 #ifndef TRACKPADINPUT_H
 #define TRACKPADINPUT_H
 
+#include "touchkeys.h"
 #include "trackpadgesture.h"
 
 #include <QElapsedTimer>
@@ -12,6 +13,7 @@ class QPointingDevice;
 class QSocketNotifier;
 class QTimer;
 class QWindow;
+struct input_event;
 
 // The keyboard's optical trackpad ("BBQX0 trackpad"), read here rather than by
 // libinput, whose desktop-mouse acceleration suits it badly.
@@ -26,6 +28,8 @@ class QWindow;
 //   navigation:     the shell's own screen in front moves a selection (the
 //                   home grid, Frames): steps are step(), the press
 //                   activated(), and nothing scrolls.
+// On a phone whose keys feel touch (touchKeys), a slide over them is the
+// trackpad's movement and TouchKeys tells it from typing.
 class TrackpadInput : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY modeChanged)
@@ -50,9 +54,13 @@ class TrackpadInput : public QObject {
     Q_PROPERTY(bool androidArrows MEMBER m_androidArrows NOTIFY androidArrowsChanged)
     // How far a swipe goes, 1 to 5 (Settings > Trackpad); 3 is the tuning as is.
     Q_PROPERTY(int speed READ speed WRITE setSpeed NOTIFY speedChanged)
+    // The keys themselves feel touch, and stand in for the trackpad.
+    Q_PROPERTY(bool touchKeys READ touchKeys CONSTANT)
 
   public:
-    explicit TrackpadInput(QObject *parent = nullptr);
+    // `touchKeys` is the size in millimetres of the touch surface under the
+    // keys, "55.4x27.7" (the device profile's), empty for a trackpad.
+    explicit TrackpadInput(const QString &touchKeys = {}, QObject *parent = nullptr);
     ~TrackpadInput() override;
 
     QString mode() const {
@@ -81,8 +89,19 @@ class TrackpadInput : public QObject {
         return m_speed;
     }
     void setSpeed(int speed);
+    bool touchKeys() const {
+        return m_keys.width() > 0;
+    }
+    // What has focus takes text.
+    Q_INVOKABLE bool typing() const;
 
   signals:
+    // A key went down (touchKeys only), before what has focus sees it.
+    void keyTyped();
+    // Quick swipes over the keys while typing: up, from the left, middle or
+    // right third of them (0 to 2), and left.
+    void suggestionSwiped(int third);
+    void wordSwiped();
     void modeChanged();
     void naturalScrollChanged();
     void availableChanged();
@@ -101,6 +120,9 @@ class TrackpadInput : public QObject {
     void appStep(int dx, int dy);
     void activated();
 
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
   private:
     void              open();
     void              readEvents();
@@ -116,7 +138,10 @@ class TrackpadInput : public QObject {
     void              frame();
     void              applySpeed();
     void              strokeMotion(int dx, int dy, qint64 dtMs);
-    bool              typing() const;
+    void              moved();
+    void              report();
+    void              readTouch(const input_event &event);
+    qreal             pixels() const;
     void              key(int qtKey, int evdevCode);
     QWindow          *window() const;
 
@@ -147,6 +172,18 @@ class TrackpadInput : public QObject {
     qint64            m_lastFrameMs = 0;
     int               m_frameDx     = 0;
     int               m_frameDy     = 0;
+    // The touch surface: the contact followed, by its slot, and where it is.
+    TouchKeys m_keys;
+    int       m_slot      = 0;
+    int       m_finger    = -1;
+    bool      m_landed    = false;
+    bool      m_lifted    = false;
+    int       m_touchX    = 0;
+    int       m_touchY    = 0;
+    int       m_touchMinX = 0;
+    int       m_touchMinY = 0;
+    qreal     m_mmX       = 0;
+    qreal     m_mmY       = 0;
 };
 
 #endif
