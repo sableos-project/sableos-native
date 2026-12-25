@@ -7,11 +7,12 @@
 //! fetched only when the owner asks for it.
 
 use std::fs;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use zbus::object_server::SignalEmitter;
 use zbus::{fdo, interface};
@@ -30,6 +31,10 @@ const LONGEST: usize = 1000;
 /// Tapped, not held: this long without a word ends it, 1.3 s and 7 s.
 const PAUSE: usize = 22;
 const NOBODY: usize = 117;
+/// The key let go: the end of the last word is still on its way, 180 ms.
+const TAIL: usize = 3;
+/// A microphone that gives nothing for this long will not.
+const DEAF: Duration = Duration::from_secs(5);
 /// Speech is this much louder than the quietest moment, and never as quiet
 /// as this (of 1).
 const LOUDER: f32 = 3.0;
@@ -162,24 +167,52 @@ fn record(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()?,
+            .spawn()
+            .map_err(|e| format!("pw-cat: {e}"))?,
     );
-    let mut sound = microphone.0.stdout.take().ok_or("no microphone")?;
+    let sound = microphone.0.stdout.take().ok_or("no microphone")?;
+    listen(sound, held, until, level)
+}
+
+/// The same from what the microphone gives. It is read apart, so that one
+/// that gives nothing cannot hold up a key let go; the reading ends with the
+/// microphone.
+fn listen(
+    mut sound: impl Read + Send + 'static,
+    held: bool,
+    until: &AtomicU8,
+    level: &async_channel::Sender<f64>,
+) -> Result<Option<Vec<i16>>, Fault> {
+    let (give, pieces) = mpsc::sync_channel(LONGEST);
+    std::thread::spawn(move || loop {
+        let mut bytes = vec![0; PIECE * 2];
+        let piece = sound.read_exact(&mut bytes).map(|()| bytes);
+        let over = piece.is_err();
+        if give.send(piece).is_err() || over {
+            return;
+        }
+    });
     let mut heard: Vec<i16> = Vec::with_capacity(RATE * 10);
     let mut ear = Ear::default();
-    let mut bytes = vec![0; PIECE * 2];
+    let mut tail = 0;
+    let mut last = Instant::now();
     while ear.pieces < LONGEST {
-        match until.load(Ordering::Relaxed) {
+        let finishing = match until.load(Ordering::Relaxed) {
             CANCEL => return Ok(None),
-            FINISH => break,
-            _ => {}
-        }
-        if !held && ear.over() {
+            FINISH => true,
+            _ => false,
+        };
+        if (finishing && tail >= TAIL) || (!held && ear.over()) {
             break;
         }
-        sound
-            .read_exact(&mut bytes)
-            .map_err(|e| format!("the microphone gave nothing: {e}"))?;
+        let bytes = match pieces.recv_timeout(Duration::from_millis(100)) {
+            Ok(piece) => piece.map_err(|e| format!("the microphone gave nothing: {e}"))?,
+            Err(mpsc::RecvTimeoutError::Timeout) if finishing => break,
+            Err(mpsc::RecvTimeoutError::Timeout) if last.elapsed() < DEAF => continue,
+            Err(_) => return Err("the microphone gave nothing".into()),
+        };
+        last = Instant::now();
+        tail += usize::from(finishing);
         let from = heard.len();
         heard.extend(bytes.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)));
         let loud = loudness(&heard[from..]);
@@ -281,7 +314,8 @@ fn read(sound: &[i16], model: &Path, language: &str, before: &str) -> Result<Str
         .arg("--file")
         .arg(&file.0)
         .stdin(Stdio::null())
-        .output()?;
+        .output()
+        .map_err(|e| format!("whisper-cli: {e}"))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         let last = why.lines().last().unwrap_or("no reason given");
@@ -506,6 +540,43 @@ mod tests {
             ear.hear(if n % 2 == 0 { 0.01 } else { 0.012 });
         }
         assert!(ear.over() && !ear.spoke);
+    }
+
+    /// A quiet moment, then speech for as long as it is read, one piece at
+    /// a time.
+    struct Loud(Duration, u8);
+
+    impl Read for Loud {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.0);
+            into.fill(self.1);
+            self.1 = 0x20;
+            Ok(into.len())
+        }
+    }
+
+    #[test]
+    fn a_key_let_go_ends_it() {
+        let (level, _levels) = async_channel::bounded(8);
+        let until = Arc::new(AtomicU8::new(GO_ON));
+        let key = Arc::clone(&until);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            key.store(FINISH, Ordering::Relaxed);
+        });
+        let heard = listen(Loud(Duration::from_millis(10), 1), true, &until, &level).unwrap();
+        let pieces = heard.unwrap().len() / PIECE;
+        assert!((TAIL..60).contains(&pieces), "{pieces}");
+    }
+
+    #[test]
+    fn a_silent_microphone_does_not_hold_the_key() {
+        let (level, _levels) = async_channel::bounded(8);
+        let until = AtomicU8::new(FINISH);
+        let began = Instant::now();
+        let heard = listen(Loud(Duration::from_secs(2), 1), true, &until, &level).unwrap();
+        assert!(heard.is_none());
+        assert!(began.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

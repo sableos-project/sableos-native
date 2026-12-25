@@ -381,6 +381,7 @@ impl PilotService {
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<String> {
+        self.adapters.voice.hold();
         self.listen_with(true, &header, &emitter).await
     }
 

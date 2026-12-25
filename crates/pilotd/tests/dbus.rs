@@ -16,6 +16,8 @@ use std::time::Duration;
 use common::{chat_text, jev_reply, FakeHttp, Log, Reply};
 use futures_util::StreamExt as _;
 use marathon_rt::testing::PrivateBus;
+use pilotd::adapters::voice::{SystemdVoice, VOICE_BUS_NAME, VOICE_PATH};
+use pilotd::adapters::{AdapterError, VoiceControl as _};
 use pilotd::privacy::{SailfishSwitch, SWITCH_BUS_NAME, SWITCH_PATH};
 use serde_json::Value;
 use zbus::object_server::SignalEmitter;
@@ -430,4 +432,76 @@ async fn stop_ends_the_turn_in_flight() {
     assert_eq!(r["route"], "stopped", "{r}");
     assert_eq!(r["cards"][0]["text"], "Stopped.");
     assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// Stand-in for pilot-voice: listens until `Finish`, or has no model.
+#[derive(Default)]
+struct Ears {
+    model: bool,
+    finished: tokio::sync::Notify,
+}
+
+#[zbus::interface(name = "org.shipwright.Pilot.Voice1")]
+impl Ears {
+    async fn listen_held(&self) -> zbus::fdo::Result<String> {
+        if !self.model {
+            return Err(zbus::fdo::Error::Failed(
+                "NoModel: speech recognition is not downloaded".into(),
+            ));
+        }
+        // A `Finish` before it listens is lost, as in pilot-voice.
+        self.finished.notified().await;
+        Ok(r#"{"text":"hello"}"#.into())
+    }
+
+    fn finish(&self) {
+        self.finished.notify_waiters();
+    }
+
+    #[zbus(signal)]
+    async fn level(emitter: &SignalEmitter<'_>, level: f64) -> zbus::Result<()>;
+}
+
+async fn ears(bus: &PrivateBus, model: bool) -> (zbus::Connection, SystemdVoice) {
+    let service = bus.connect().await.unwrap();
+    let ears = Ears {
+        model,
+        ..Ears::default()
+    };
+    service.object_server().at(VOICE_PATH, ears).await.unwrap();
+    service.request_name(VOICE_BUS_NAME).await.unwrap();
+    let voice = SystemdVoice {
+        session: bus.connect().await.unwrap(),
+        unit: "shoal-pilot-voice.service".into(),
+        released: AtomicBool::default(),
+    };
+    (service, voice)
+}
+
+/// The daemon looks at how the failure begins to offer the download.
+#[tokio::test]
+async fn a_missing_speech_model_is_told_as_such() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let (_service, voice) = ears(&bus, false).await;
+    voice.hold();
+    let heard = voice.listen_held(&|_, _| {}).await;
+    assert!(
+        matches!(&heard, Err(AdapterError::Failed(why)) if why.starts_with("NoModel")),
+        "{heard:?}"
+    );
+}
+
+/// Let go before pilot-voice listens: it does not go on listening.
+#[tokio::test]
+async fn a_key_let_go_early_ends_the_listening() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let (_service, voice) = ears(&bus, true).await;
+    voice.hold();
+    voice.finish().await.unwrap();
+    let heard = tokio::time::timeout(Duration::from_secs(5), voice.listen_held(&|_, _| {})).await;
+    assert_eq!(heard.expect("still listening").unwrap(), "hello");
 }
