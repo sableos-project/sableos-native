@@ -369,9 +369,11 @@ impl Row {
     }
 
     /// On the lock screen while unread: not a resident state, as the USB
-    /// mode while the cable is in, which waits in the Hub.
+    /// mode while the cable is in, nor mail from before, which wait in the Hub.
     fn on_lock_screen(&self) -> bool {
-        !self.read && !self.hint("resident").as_bool().unwrap_or(false)
+        !self.read
+            && dated(&self.hints).is_none()
+            && !self.hint("resident").as_bool().unwrap_or(false)
     }
 
     /// What it lights on the status LED while unread: not a state, nor a
@@ -380,6 +382,7 @@ impl Row {
         let category = self.hint("category").as_str().unwrap_or_default();
         if self.read
             || self.stays_on_clear()
+            || dated(&self.hints).is_some()
             || self.hint("urgency").as_i64() == Some(0)
             || category == "system"
         {
@@ -1036,6 +1039,7 @@ impl Notifications {
                 .collect(),
         );
         let ongoing = n.hints.contains_key("value");
+        let read = n.hints.get("x-marathon-read").and_then(Json::as_bool);
         // An update replaces its row where it stands, as the spec has it:
         // never closed and posted again, which flashed it off the Hub.
         if n.replaces_id > 0 {
@@ -1062,8 +1066,13 @@ impl Notifications {
                     let priority = priority_of(&row.hints);
                     self.as_mut().announce(&row, priority);
                 } else {
+                    row.read = read.unwrap_or(row.read);
                     self.as_mut().update(row, false);
                 }
+                return n.replaces_id;
+            }
+            // Read since, but cleared from the Hub before.
+            if read.is_some() {
                 return n.replaces_id;
             }
         }
@@ -1103,7 +1112,9 @@ impl Notifications {
         if let Some(tag) = n.hints.get("tag").and_then(Json::as_str) {
             self.as_mut().dismiss_tagged(&q(&n.app_id), &q(tag));
         }
-        let seen = seen_at(&n.hints, clock::now());
+        let seen = dated(&n.hints)
+            .map(|at| at.min(clock::now()))
+            .or_else(|| seen_at(&n.hints, clock::now()));
         let now = seen.unwrap_or_else(clock::now);
         let mut hints = n.hints;
         hints.insert("expire_timeout".into(), json!(n.expire_timeout));
@@ -1115,8 +1126,8 @@ impl Notifications {
         let priority = priority_of(&hints);
         let stored = self.store.as_ref().filter(|_| n.keep).and_then(|db| {
             db.execute(
-                "INSERT INTO notifications (app_id, title, body, icon, timestamp, read, dismissed, category, priority, actions, metadata) VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, ?6, ?7, ?8, ?9)",
-                rusqlite::params![n.app_id, n.summary, n.body, n.icon, now, category, priority, actions.to_string(), Json::Object(hints.clone()).to_string()],
+                "INSERT INTO notifications (app_id, title, body, icon, timestamp, read, dismissed, category, priority, actions, metadata) VALUES (?1, ?2, ?3, ?4, ?5, ?10, 0, ?6, ?7, ?8, ?9)",
+                rusqlite::params![n.app_id, n.summary, n.body, n.icon, now, category, priority, actions.to_string(), Json::Object(hints.clone()).to_string(), read.unwrap_or(false)],
             )
             .map_err(|e| log::warn("notifications", format_args!("not kept: {e}")))
             .ok()?;
@@ -1138,7 +1149,7 @@ impl Notifications {
             body: n.body,
             icon: n.icon,
             timestamp_ms: now * 1000,
-            read: false,
+            read: read.unwrap_or(false),
             actions,
             hints,
         };
@@ -1968,6 +1979,13 @@ fn priority_of(hints: &serde_json::Map<String, Json>) -> i32 {
     }
 }
 
+/// When something from before came, such as the mail in an inbox just added,
+/// in seconds (`x-marathon-dated`, ms since the epoch): it goes into the Hub
+/// without calling for attention.
+fn dated(hints: &serde_json::Map<String, Json>) -> Option<i64> {
+    Some(hints.get("x-marathon-dated")?.as_i64()?.max(0) / 1000)
+}
+
 /// When an update arriving at `now` may show, if not at once: `UPDATE_EVERY`
 /// after the last one shown at `last`.
 fn held_until(last: Option<Instant>, now: Instant) -> Option<Instant> {
@@ -2007,8 +2025,8 @@ fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::{
-        app_from_cgroup, edits, held_until, installed_in, plain_text, retain_source_name, seen_at,
-        source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
+        app_from_cgroup, dated, edits, held_until, installed_in, plain_text, retain_source_name,
+        seen_at, source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
     };
     use crate::apps::App;
     use serde_json::json;
@@ -2115,6 +2133,11 @@ mod tests {
         assert!(row(json!({"category": "email.arrived"})).on_lock_screen());
         assert!(row(json!({"resident": false})).on_lock_screen());
         assert!(!row(json!({"resident": true, "tag": "usb"})).on_lock_screen());
+        let before =
+            row(json!({"category": "email.arrived", "x-marathon-dated": 1_700_000_000_500_i64}));
+        assert!(!before.on_lock_screen());
+        assert_eq!(before.light(), None);
+        assert_eq!(dated(&before.hints), Some(1_700_000_000));
         let read = Row {
             read: true,
             ..row(json!({}))
