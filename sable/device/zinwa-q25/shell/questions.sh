@@ -44,6 +44,7 @@ done <<'EOF'
 1|What do I have tomorrow?
 1|When is my next meeting?
 1|What's my week like?
+1|Any new emails?
 1|What's in the news?
 1|Today's headlines
 1|What can you do?

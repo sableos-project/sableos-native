@@ -109,6 +109,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-maild/src/servers.rs`, `main.rs`, `crates/marathon-app-native/src/mail.rs`, `apps/email/MailLogic.js` | `FindServers`: an address's servers from Thunderbird's list, or by where its domain's mail runs | An account by its address alone | Yes | 2026-12-25 |
 | `packaging/packages/marathon-shell/marathon-shell-session` | An empty keyring file, left by a power cut, is made anew, and a new one is flushed | Mail could not store a password | Yes | 2026-12-25 |
 | `crates/marathon-maild/src/main.rs`, `store.rs`, `crates/marathon-shell-native/src/notifications.rs` | An added account's newest 30 mails go into the Hub, dated and quiet (`x-marathon-dated`), and what is read (`x-marathon-read`) or deleted in Mail changes there | The Hub had only mail that came later | Yes | 2026-12-25 |
+| `crates/marathon-shell-native/src/notifications.rs` | A mail stands once: an old mail's row takes the place of the one told of before, and repeats kept from before are dropped | Mail told of before the update was in the Hub twice | Yes | 2026-12-25 |
+| `crates/pilotd/src/mail.rs`, `news.rs`, `pipeline.rs`, `lib.rs`, `quick.rs`, `tests/`, `apps/pilot/pages/OnboardingDialog.qml` | Mail is told of with no model, and kept out of what one reads; the news comes for a spoken question whatever its switch says, and a failure is said; speech that arrives after the first run is on | "Any new emails?" took 47 seconds to be refused, and the headlines were | Yes | 2026-12-25 |
+| `apps/pilot/pages/MainPage.qml`, `PilotApp.qml` | A gear beside the field, and Ctrl+S, open the settings | They were in the menu above the whole conversation | Yes | 2026-12-25 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

@@ -361,6 +361,8 @@ Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
 and answers short questions, with a model that runs on the phone. It is about
 700 MB, and he downloads it when you ask him to.
 
+His settings are behind the gear beside the field, or Ctrl S.
+
 **At once.** What he understands from the words alone he does without the model:
 
 | Ask | Such as |
@@ -371,6 +373,7 @@ and answers short questions, with a model that runs on the phone. It is about
 | People | "What's Anna's number?", "Call Anna" |
 | Weather | "Will it rain tomorrow?", "Weather in Boston" |
 | News | "What's in the news?", "News about chess" |
+| Mail | "Any new emails?", "Last email from Anna", "What emails did I get today?" |
 
 **News.** Five headlines from the feeds you choose, with whose they are and when.
 Enter on one opens it, and so does "Open the second one". The feeds are read
@@ -381,13 +384,15 @@ about a subject, he searches the web.
 
 **Facts.** "How tall is the Eiffel Tower?" is answered from Wikipedia or from
 pages he finds, and the answer names them. When he finds nothing he says so. This
-needs *typed questions* (or *spoken questions*) on in his settings, and a
-connection.
+needs a connection and, when you speak, *Spoken questions* on in his settings.
 
 **Your day.** Ask "What's on my schedule today?" or "Am I free tomorrow
 afternoon?". He answers from every calendar on the phone, marks the work ones
 "(Work)", and adds the tasks that are due. Work is left out while the Work space
 is paused.
+
+**Mail.** He lists what is unread, newest first, with how each begins. It stays on
+the phone: no model reads it, nor does your own server.
 
 **Texts.** Say "Text Anna: running late". He shows the text and who it goes to,
 and sends it only after your yes. "Last message from Anna" and "What did Anna
