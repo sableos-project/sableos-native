@@ -1,0 +1,57 @@
+#!/bin/sh
+# Starts and stops the Titan 2's modem, after Serlk's t2-modem (titan2-tools).
+# The modem has no storage of its own. It works on a copy of this phone's
+# partitions and never writes to them.
+set -eu
+
+shipped=/usr/lib/titan2-modem/ro
+state=/var/lib/titan2-modem
+driver=/sys/kernel/debug/d180000.mddriver/fsm
+
+state_of_modem() {
+    sed -n '1s/^state: //p' "$driver"
+}
+
+case "${1:-}" in
+prepare)
+    # As root, before the files are served. What the modem has written since
+    # stays in rw.
+    if [ ! -d "$state/ro" ]; then
+        rm -rf "$state/ro.new"
+        cp -r "$shipped" "$state/ro.new"
+        chown -R t2fsd "$state/ro.new"
+        mv "$state/ro.new" "$state/ro"
+    fi
+    find "$state" -maxdepth 1 -name journal.log -size +5M -delete
+    chown t2fsd /dev/ccci_fs
+    T2_MODEM_NVCHECK_NOCONF=1 T2_MODEM_NVCHECK_SYSLOG=no T2_MODEM_LOG="$state/log" \
+        /usr/libexec/sable/t2-modem-nvcheck
+    ;;
+start)
+    [ -e "$driver" ] || { echo "There is no modem driver"; exit 1; }
+    [ "$(state_of_modem)" != ready ] || exit 0
+    if ! echo start >"$driver"; then
+        cat "$driver"
+        exit 1
+    fi
+    tries=60
+    while [ "$tries" -gt 0 ]; do
+        case "$(state_of_modem)" in
+        ready) exit 0 ;;
+        failed | off | stopped | *exception*) break ;;
+        esac
+        sleep 1
+        tries=$((tries - 1))
+    done
+    echo "The modem did not start: $(state_of_modem)"
+    exit 1
+    ;;
+stop)
+    # Refused when it is off already.
+    echo stop >"$driver" || true
+    ;;
+*)
+    echo "usage: titan2-modem prepare|start|stop" >&2
+    exit 2
+    ;;
+esac

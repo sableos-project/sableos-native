@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SableOS for the Unihertz Titan 2: builds what goes onto the phone, on this
-# PC. Nothing here writes to a phone. INSTALL.md has the steps that do.
+# PC. Only "update" writes to a phone. INSTALL.md has the first installation.
 #
 #   titan2.sh sources               Serlk's kernel, tools and boot menu
 #   titan2.sh kernel                the Linux kernel, its boards and modules
@@ -8,6 +8,8 @@
 #                                   which "image" makes the Titan 2's out of
 #   titan2.sh camera                Marathon's camera library with the Titan 2's
 #                                   cameras added
+#   titan2.sh modem                 ModemManager with the Titan 2's modem, for
+#                                   calls, texts and mobile data
 #   titan2.sh backup <folder>       copy the partitions that matter from a
 #                                   phone in TWRP into a new folder; it only
 #                                   reads the phone
@@ -16,11 +18,15 @@
 #   titan2.sh bootmenu <backup>     the start menu with that phone's Android
 #                                   in it: out/bootmenu.img
 #   titan2.sh all <backup>          all of it
+#   titan2.sh update [address]      put out/sableos.img on a phone that runs
+#                                   SableOS already, over USB or at the given
+#                                   address. Setup, accounts, files and
+#                                   settings stay. The phone restarts
 #
 # The image and the menu have parts of that one phone in them (radio
-# calibration, addresses, its Android's kernel). They are for that phone only
+# calibration, IMEI, addresses, its Android's kernel). They are for that phone only
 # and are not to be shared. "image none" makes an image without them, whose
-# Wi-Fi and loudspeaker do not work.
+# Wi-Fi, loudspeaker and mobile network do not work.
 #
 # Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 60 GB)
 #      SSH_KEY     the public key that may sign in as root over USB
@@ -47,6 +53,9 @@ tools_rev=d3f83853e8f01f7ab197faa5756c0a5945d2cd7a
 boot_rev=358b88c8a3c011d0d83d7c8aa285171d324432a7
 linux_rev=fbb73db066ac2a04eaaa7052e6f07fd2b10ea027
 camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
+# The ModemManager that his plugin is written for. The next versions change
+# what the plugin uses of it.
+modemmanager_rev=fcc9d19f5ed63eb6ca63e0f9af6d36d755c59a27
 llvm=LLVM-21.1.8-Linux-X64
 llvm_sum=b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 export CLANG_DIR=$tools/toolchains/$llvm
@@ -202,6 +211,21 @@ camera() {
         -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-camera /camera/build.sh
 }
 
+# ModemManager with Serlk's plugin for this modem, where the image has
+# Marathon's with one for the Q25's.
+modem() {
+    local folder=$work/modem
+    need_docker
+    mkdir -p "$folder/out"
+    fetch titan2-tools "$tools" "$tools_rev"
+    fetch linux-mobile-broadband/ModemManager "$folder/source" "$modemmanager_rev"
+    patched "$folder/source" "$modemmanager_rev" "$here"/modem/*.patch
+    echo "== The modem's software"
+    docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$tools/tools:/tools:ro" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-modem /modem/build.sh
+}
+
 backup() {
     local folder=$1 part want
     if [ -e "$folder" ] || [ -e "$folder.part" ]; then
@@ -251,16 +275,27 @@ in_container() {
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp "${options[@]}" sable-titan2-image "$@"
 }
 
-# The files of this one phone that Linux loads, from its backup into $2.
+# The files of this one phone that Linux loads, from its backup into $2, and
+# those of its modem.
 phone_files() {
-    local backup vendor=${VENDOR_IMG:-$1/vendor_a.img} to=$2 file
+    local backup vendor=${VENDOR_IMG:-$1/vendor_a.img} to=$2/firmware modem=$2/modem file
     backup=$(realpath "$1")
-    mkdir -p "$to/mediatek/mt6878"
+    mkdir -p "$to/mediatek/mt6878" "$modem"/{nvdata,protect_f,protect_s,nvcfg}
     for file in WIFI BT_Addr; do
         in_container -v "$backup:/backup:ro" -v "$to:/to" -- \
             debugfs -R "dump /APCFG/APRDEB/$file /to/mediatek/mt6878/$file" /backup/nvdata.img 2>/dev/null
         [ -s "$to/mediatek/mt6878/$file" ] || die "The backup's nvdata has no $file"
     done
+    # The folders that Serlk's t2-ccci-fsd serves.
+    # shellcheck disable=SC2016 # for the container's shell to expand
+    in_container -v "$backup:/backup:ro" -v "$modem:/modem" -- sh -euc '
+        for part in "nvdata /md nvdata" "nvdata /md_cmn nvdata" "protect1 /md protect_f" "protect2 /md protect_s" "nvcfg / nvcfg"; do
+            set -- $part
+            debugfs -R "rdump $2 /modem/$3" "/backup/$1.img" 2>/dev/null
+        done
+        rm -rf /modem/nvcfg/lost+found
+        chmod -R u+rwX /modem'
+    [ -d "$modem/nvdata/md/NVRAM" ] || die "The backup's nvdata has no files of the modem"
     if [ -f "$vendor" ]; then
         in_container -v "$(realpath "$vendor"):/vendor.img:ro" -v "$to:/to" -- sh -euc '
             if fsck.erofs --extract=/tmp/vendor /vendor.img >/dev/null 2>&1; then
@@ -274,7 +309,8 @@ phone_files() {
 }
 
 image() {
-    local backup=$1 built=$tools/out/mainline-build camera=$work/libcamera/out/usr q25=${Q25_IMAGE:-} parts version options=()
+    local backup=$1 built=$tools/out/mainline-build camera=$work/libcamera/out/usr modem=$work/modem/out/usr
+    local q25=${Q25_IMAGE:-} parts version options=()
     [ "$backup" = none ] || check_backup "$backup"
     [ -f "$built/arch/arm64/boot/Image.gz" ] || die "There is no kernel yet: run $0 kernel"
     if [ -z "$q25" ]; then
@@ -282,6 +318,7 @@ image() {
         [ -n "$q25" ] || die "There is no SableOS to put on it yet: run $0 system"
     fi
     [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
+    [ -f "$modem/bin/t2-speechd" ] || die "There is no software for the modem yet: run $0 modem"
     sources
     docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
 
@@ -289,12 +326,13 @@ image() {
     parts=$(mktemp -d "$work/image.XXXXXX")
     # shellcheck disable=SC2064 # this folder, whatever happens to the name
     trap "rm -rf '${parts:?}'" EXIT
-    mkdir -p "$parts/build/dtbs" "$parts/phone" "$parts/tmp" "$out"
+    mkdir -p "$parts/build/dtbs" "$parts/build/modem" "$parts/phone" "$parts/tmp" "$out"
     "$tools/tools/initramfs/build.sh" "$tools/out/sable-initramfs.gz"
     cp "$tools/out/sable-initramfs.gz" "$parts/build/initramfs"
     cp "$built/arch/arm64/boot/Image.gz" "$parts/build/"
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
     cp -a "$built/modules" "$camera" "$parts/build/"
+    cp -a "$modem" "$parts/build/modem/"
     mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
     cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
     if [ "$backup" != none ]; then
@@ -312,6 +350,15 @@ image() {
         --version "$version" --tools /tools "${options[@]}"
     (cd "$out" && sha256sum sableos.img >sableos.img.sha256)
     ls -lh "$out/sableos.img"
+}
+
+update() {
+    local ssh=(ssh -o "UserKnownHostsFile=$HOME/.ssh/known_hosts_titan2" -o StrictHostKeyChecking=accept-new
+        -o ConnectTimeout=10 "root@${1:-172.16.42.1}")
+    [ -f "$out/sableos.img" ] || die "There is no image yet: run $0 image"
+    "${ssh[@]}" 'cat >/run/sable-titan2-update.py' <"$here/image/update.py" ||
+        die "The phone does not answer. Connect it with the cable and start SableOS on it."
+    "${ssh[@]}" python3 -I /run/sable-titan2-update.py <"$out/sableos.img"
 }
 
 # Whether a boot image is Serlk's menu, which is compressed after the first page.
@@ -344,7 +391,7 @@ bootmenu() {
 }
 
 case "${1:-}" in
-sources | kernel | system | camera)
+sources | kernel | system | camera | modem)
     [ $# -eq 1 ] || { usage; exit 2; }
     "$1"
     ;;
@@ -352,12 +399,17 @@ backup | image | bootmenu)
     [ $# -eq 2 ] || { usage; exit 2; }
     "$1" "$2"
     ;;
+update)
+    [ $# -le 2 ] || { usage; exit 2; }
+    update "${2:-}"
+    ;;
 all)
     [ $# -eq 2 ] || { usage; exit 2; }
     check_backup "$2"
     kernel
     [ -n "${Q25_IMAGE:-}" ] || system
     camera
+    modem
     bootmenu "$2"
     image "$2"
     echo "Next: sable/device/unihertz-titan2/INSTALL.md"

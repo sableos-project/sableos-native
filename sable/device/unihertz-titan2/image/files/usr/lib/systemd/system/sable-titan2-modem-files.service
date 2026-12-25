@@ -1,0 +1,17 @@
+[Unit]
+Description=Titan 2 modem: its files, from a copy
+# Only an image made with this phone's backup has them.
+ConditionPathIsDirectory=/usr/lib/titan2-modem/ro
+After=local-fs.target systemd-sysusers.service
+
+[Service]
+User=t2fsd
+ExecStartPre=+/usr/libexec/sable/titan2-modem prepare
+ExecStart=/usr/bin/t2-ccci-fsd -r /var/lib/titan2-modem -d /dev/ccci_fs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+StateDirectory=titan2-modem
+StateDirectoryMode=0700
+Restart=on-failure

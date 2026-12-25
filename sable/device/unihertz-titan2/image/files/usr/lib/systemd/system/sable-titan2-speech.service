@@ -1,0 +1,11 @@
+[Unit]
+Description=Titan 2: the modem's side of the sound in a call
+Requires=sable-titan2-modem.service
+After=sable-titan2-modem.service ModemManager.service sound.target
+
+[Service]
+# The microphones and the earpiece are WirePlumber's, by the card's Voice Call
+# profile (-r 0). ModemManager's plugin says when a call starts and ends.
+ExecStart=/usr/bin/t2-speechd -r 0 -s /run/t2-speechd.sock -d /dev/ccci_aud
+Restart=on-failure
+RestartSec=2

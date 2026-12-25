@@ -1,0 +1,7 @@
+# One modem with two SIM slots, where Serlk's rules make one for each slot: the
+# shell, the phone and the messages take the first that they find.
+ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", ENV{ID_MM_MTK_CCCI_DUAL_MODEM}="0"
+ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", KERNEL=="wwan*mipc2", ENV{ID_MM_PHYSDEV_UID}="mtk-ccci"
+
+# The driver switches a modem off that has failed, and says so.
+ACTION=="change", SUBSYSTEM=="platform", ENV{MODEM_STATE}=="exception", RUN+="/usr/bin/systemctl --no-block restart sable-titan2-modem.service"

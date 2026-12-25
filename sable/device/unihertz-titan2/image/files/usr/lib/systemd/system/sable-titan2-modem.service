@@ -1,0 +1,14 @@
+[Unit]
+Description=Titan 2 modem: start it, for ModemManager to use
+ConditionPathIsDirectory=/usr/lib/titan2-modem/ro
+Requires=sable-titan2-modem-files.service sable-titan2-modem-calls.service
+Wants=sable-titan2-speech.service ModemManager.service
+After=sable-titan2-modem-files.service sable-titan2-modem-calls.service systemd-udev-trigger.service
+Before=ModemManager.service sable-titan2-speech.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sable/titan2-modem start
+ExecStop=/usr/libexec/sable/titan2-modem stop
+TimeoutStartSec=90

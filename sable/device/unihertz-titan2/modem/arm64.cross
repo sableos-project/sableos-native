@@ -1,0 +1,19 @@
+[binaries]
+c = 'clang'
+ar = 'llvm-ar'
+strip = 'llvm-strip'
+pkg-config = 'pkgconf'
+
+[built-in options]
+c_args = ['--target=aarch64-alpine-linux-musl', '--sysroot=/arm64']
+c_link_args = ['--target=aarch64-alpine-linux-musl', '--sysroot=/arm64', '-fuse-ld=lld', '-rtlib=libgcc']
+
+[properties]
+sys_root = '/arm64'
+pkg_config_libdir = '/arm64/usr/lib/pkgconfig:/arm64/usr/share/pkgconfig'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

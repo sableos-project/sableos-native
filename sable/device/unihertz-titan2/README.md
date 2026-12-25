@@ -1,9 +1,9 @@
 # Unihertz Titan 2 backend
 
 1440x1440 at DPI 480 (scale 3, twice the Q25's pixels on much the same glass),
-BlackBerry-style keys that feel touch, two side keys. **On a phone it has run as
-far as the setup screen**, with the GPU; the rest was only tried in an emulator.
-The phone is only written to when its owner says so.
+BlackBerry-style keys that feel touch, two side keys. **It runs on a phone**, with
+the GPU, the keyboard and the power key; what the table below calls untried was
+only built. The phone is only written to when its owner says so.
 
 Underneath is [Serlk's mainline Linux](https://github.com/Serlk/titan2-linux)
 (MT6878, 7.2). Above the kernel the system is the Q25's: `titan2.sh image` takes
@@ -12,7 +12,7 @@ is here.
 
 | Path | What it is |
 |---|---|
-| `titan2.sh` | Builds the kernel, the system image and the start menu on a PC; writes to no phone |
+| `titan2.sh` | Builds the kernel, the system image and the start menu on a PC; `update` puts a newer image on a phone and keeps its data |
 | `INSTALL.md` | Backup, install and the way back |
 | `kernel/sable.config` | Kernel options on top of Serlk's |
 | `kernel/patches/` | Fixes to Serlk's kernel found on the phone (GPL-2.0, as the kernel) |
@@ -20,6 +20,8 @@ is here.
 | `initramfs/sable.sh` | Lets Serlk's start code hand over to systemd |
 | `shell/` | Fixes to the shell that the Q25's branch does not have yet |
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
+| `modem/` | Builds Serlk's ModemManager plugin and the small services that the modem needs |
+| `image/update.py` | The part of `titan2.sh update` that runs on the phone |
 | `image/convert.py` | Turns the Q25's image into this phone's |
 | `image/files/` | This phone's settings, services and keyboard layout |
 
@@ -33,7 +35,8 @@ Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is.
 |---|---|
 | Screen, touch, keys, swipes on the keys, word bar | In, untried |
 | Wi-Fi, Bluetooth, sound, battery, vibration, turning the screen | In, untried |
-| Calls, texts, mobile data | Not yet: Serlk's modem services need systemd units |
+| Calls, texts, mobile data | In, untried here; on Serlk's own system they work on LTE. One SIM at a time, and data only on SIM 1 |
+| Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | In, untried here; they work on Serlk's own system |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
 | GPS, fingerprint, encrypted home, NFC, rear screen, light | Not yet |
@@ -45,12 +48,24 @@ Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is.
 - `kernel/patches/0001`: the log says whether the power key's interrupt works
   after all (`dmesg | grep -E 'RCS|interrupt line'`).
 
+## The modem
+
+`sable-titan2-modem.service` starts it, as Serlk's `t2-modem` does on OpenRC. The
+modem keeps its files (calibration, IMEI) in partitions that Linux never writes:
+`titan2.sh image` puts a copy from the backup in the image, and what the modem
+changes stays in `/var/lib/titan2-modem/rw`.
+
+    systemctl status sable-titan2-modem sable-titan2-speech ModemManager
+    head -1 /sys/kernel/debug/d180000.mddriver/fsm    # state: ready
+    mmcli -m any                                      # the SIM and the network
+    mmcli -m any --set-primary-sim-slot=2             # the other SIM
+
 ## Rules
 
 - Keep Serlk's ModemManager and `mtk-ccci` plugin pair as tested; adapt SableOS
   and Marathon to it, never replace it with the Q25 package.
 - Keep `t2-speechd` and its Voice Call UCM routing for call audio.
-- Keep the start order `t2-modem` -> ModemManager -> `t2-speechd`.
+- Keep the start order `sable-titan2-modem` -> ModemManager -> `t2-speechd`.
 - Android's partitions stay read-only: the kernel lock that the initramfs sets
   before the system starts is never taken out.
 - An image or start menu made for a phone holds that phone's calibration and

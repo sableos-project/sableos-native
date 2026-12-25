@@ -142,19 +142,24 @@ starts.
 
 ## A newer build
 
-Only the system is written again: Android, the menu and the partitions stay. **What is in
-SableOS is erased**: its setup, accounts and files start over.
+With SableOS running on the phone and the phone on the cable:
 
 ```sh
 sable/device/unihertz-titan2/titan2.sh all ~/titan2-backup
+sable/device/unihertz-titan2/titan2.sh update
 ```
 
-Restart the phone, choose **Fastboot** in the menu, and with Google's `fastboot`:
+Setup, accounts, files and settings stay. The old system is kept in `/usr.old` and
+`/boot.old` until the next update. A file in `/etc` that SableOS did not make is left as it is.
+
+If SableOS does not start any more, or to begin anew, write the whole image: **what is in
+SableOS is erased** then, Android stays. Restart the phone, choose **Fastboot** in the menu,
+and with Google's `fastboot`:
 
 ```sh
 fastboot flash linux ~/.cache/sable-titan2/out/sableos.img
 fastboot reboot
-ssh-keygen -R 172.16.42.1     # the new system has a new SSH key
+rm -f ~/.ssh/known_hosts_titan2     # the new system has a new SSH key
 ```
 
 `bootmenu.img` only holds the kernel of the menu's own SableOS entry; flash it to `boot_a`
