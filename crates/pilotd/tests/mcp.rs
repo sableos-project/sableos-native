@@ -912,7 +912,7 @@ async fn the_narrow_round_may_answer_no() {
     d.pipeline
         .attach_mcp(connect(Arc::new(Notes::default())).await)
         .await;
-    d.pipeline.ask("switch the wifi off", false).await;
+    d.pipeline.ask("wifi should be off", false).await;
     let chats = srv.seen("/v1/llm/chat/completions");
     assert_eq!(chats.len(), 2);
     assert_eq!(names(&chats[0].body), ["device_toggle"]);
@@ -940,7 +940,7 @@ async fn no_call_is_required_after_a_narrow_lookup() {
     d.pipeline
         .attach_mcp(connect(Arc::new(Notes::default())).await)
         .await;
-    let r = d.pipeline.ask("ring Anna", false).await;
+    let r = d.pipeline.ask("give Anna a ring", false).await;
     let chats = srv.seen("/v1/llm/chat/completions");
     assert_eq!(chats.len(), 2, "{:?}", r.cards);
     assert_eq!(chats[0].body["tool_choice"], "auto");

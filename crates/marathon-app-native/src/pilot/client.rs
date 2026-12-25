@@ -190,6 +190,21 @@ impl Client {
         self.turn("CheckServer", &())
     }
 
+    /// The news feeds: `[{"name", "url"}]`.
+    pub fn news_feeds(&self) -> Result<String, String> {
+        self.call("NewsFeeds", &())
+    }
+
+    /// Adds one, read first: its name. On the turns' connection, as a slow
+    /// site takes a while.
+    pub fn add_news_feed(&self, url: &str) -> Result<String, Failure> {
+        self.turn("AddNewsFeed", &(url,))
+    }
+
+    pub fn remove_news_feed(&self, url: &str) -> Result<(), String> {
+        self.call("RemoveNewsFeed", &(url,))
+    }
+
     /// Tells pilotd the person's locale (`de_DE`).
     pub fn set_locale(&self, name: &str) -> Result<(), String> {
         self.call("SetLocale", &(name,))

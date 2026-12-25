@@ -133,6 +133,18 @@ pub fn called(name: &str, hits: Vec<Contact>) -> Vec<Contact> {
     }
 }
 
+/// Whether no word of a name the model looks up is in what it was given.
+pub fn named_by_nobody(name: &str, given: &str) -> bool {
+    let given = words(given);
+    let name = words(name);
+    // "Annas number" is Anna's.
+    let alike = |a: &str, b: &str| a.starts_with(b) || b.starts_with(a);
+    !name.is_empty()
+        && !name
+            .iter()
+            .any(|n| given.iter().any(|g| g.chars().count() > 2 && alike(g, n)))
+}
+
 /// With its first letter a capital.
 fn capital(s: &str) -> String {
     let mut chars = s.chars();

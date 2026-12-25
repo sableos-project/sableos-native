@@ -162,6 +162,27 @@ fn local_health_urls(config: &Config) -> Vec<String> {
         .collect()
 }
 
+/// Whether the battery in `supplies` (`/sys/class/power_supply`) is on the
+/// charger.
+fn on_charger(supplies: &std::path::Path) -> bool {
+    std::fs::read_dir(supplies).is_ok_and(|all| {
+        all.flatten().any(|s| {
+            std::fs::read_to_string(s.path().join("status"))
+                .is_ok_and(|s| matches!(s.trim(), "Charging" | "Full"))
+        })
+    })
+}
+
+/// `MemAvailable` of `/proc/meminfo`, in MiB.
+fn memory_left(meminfo: &str) -> u64 {
+    meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|kib| kib.parse::<u64>().ok())
+        .map_or(0, |kib| kib / 1024)
+}
+
 /// The models local mode answers with, when the chat model is the phone's.
 fn local_models(config: &Config, system: Option<zbus::Connection>) -> crate::models::Models {
     let run = PathBuf::from(&config.local.models_command);
@@ -419,6 +440,7 @@ pub fn local_mode(cfg: &mut Config) -> Result<crate::direct::Direct, StartError>
         }
     };
     cfg.web_search_url.clone_from(&l.web_search_url);
+    cfg.wikipedia_url.clone_from(&l.wikipedia_url);
     cfg.timeout_secs = cfg.timeout_secs.max(l.timeout_secs);
     Ok(crate::direct::Direct {
         jev: crate::direct::Upstream {
@@ -509,8 +531,11 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
     let mut registry = Registry::new();
     system_tools::register(&mut registry, &tools);
     crate::web::register(&mut registry, remote.clone(), &config.web_search_url);
-    crate::weather::register(&mut registry, session);
+    crate::weather::register(&mut registry, session.clone());
     crate::memory::register(&mut registry, Arc::clone(&store));
+
+    let news = crate::news::News(session);
+    let wikipedia = crate::wiki::Wikipedia::new(remote.clone(), &config.wikipedia_url);
 
     let chosen = settings_file.current.backend.clone();
     let cfg = Arc::new(config);
@@ -535,6 +560,8 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
         max_rounds: cfg.max_tool_rounds.max(1),
         now,
         adapters: Arc::clone(&adapters),
+        news,
+        wikipedia,
     }));
     let server = cosgrove.to(&settings_file.current.cosgrove).ok();
     pipeline.set_cosgrove(server.map(Arc::new));
@@ -704,7 +731,46 @@ impl Daemon {
     }
 }
 
+/// How often the phone's model is looked after on the charger: well inside
+/// the ten minutes marathon-llm keeps it for.
+const LOOK_AFTER: std::time::Duration = std::time::Duration::from_mins(4);
+/// The memory, in MiB, that has to be left to load the model unasked, and
+/// to keep it.
+const ROOM_TO_LOAD: u64 = 2200;
+const ROOM_TO_KEEP: u64 = 700;
+
 impl Daemon {
+    /// On the charger the phone's model reads its instructions before
+    /// anyone asks (40 seconds on the Q25 the first time after an update)
+    /// and stays in memory while there is room.
+    pub async fn keep_ready(self: Arc<Self>) {
+        if self.warm.is_empty() {
+            return;
+        }
+        // After signing in, the phone has enough to do.
+        tokio::time::sleep(std::time::Duration::from_mins(2)).await;
+        loop {
+            let kept = self.pipeline.model_kept();
+            let room = std::fs::read_to_string("/proc/meminfo").map_or(0, |m| memory_left(&m));
+            if on_charger(std::path::Path::new("/sys/class/power_supply"))
+                && self.models.present()
+                && room > if kept { ROOM_TO_KEEP } else { ROOM_TO_LOAD }
+            {
+                let mut up = true;
+                for url in &self.warm {
+                    let wake = self.http.get(url).timeout(LOOK_AFTER / 2);
+                    up &= wake.send().await.is_ok_and(|r| r.status().is_success());
+                }
+                if up && kept {
+                    self.pipeline.model_used();
+                } else if up {
+                    self.pipeline.warm().await;
+                }
+            }
+            tokio::time::sleep(LOOK_AFTER).await;
+        }
+    }
+
     /// Triages each incoming event (spec section 5.3) and announces the
     /// result with `TriageAdded` on `conn`.
     pub async fn run_triage(
@@ -919,4 +985,28 @@ pub async fn listen_turn(
         adapters.speech.say(&say);
     }
     result
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_charger_and_the_memory_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let battery = dir.path().join("battery");
+        std::fs::create_dir_all(&battery).unwrap();
+        std::fs::create_dir_all(dir.path().join("usb")).unwrap();
+        for (status, charging) in [
+            ("Charging\n", true),
+            ("Full\n", true),
+            ("Discharging\n", false),
+        ] {
+            std::fs::write(battery.join("status"), status).unwrap();
+            assert_eq!(on_charger(dir.path()), charging, "{status}");
+        }
+        let left = memory_left("MemTotal: 9 kB\nMemAvailable:    2097152 kB\n");
+        assert_eq!((left, memory_left("")), (2048, 0));
+    }
 }

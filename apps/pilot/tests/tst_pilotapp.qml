@@ -14,6 +14,8 @@ TestCase {
     visible: true
     width: 540
     height: 1140
+    // A folder for pictures of the pages, when wanted.
+    property string shots
 
     Component {
         id: appComponent
@@ -716,6 +718,66 @@ TestCase {
         });
         verify(!address.visible);
         verify(findChild(page, "keyField").visible);
+    }
+
+    function test_headlinesOpenTheirStories() {
+        const app = makeApp();
+        Conversation.send("What's in the news?");
+        Pilot.finish(JSON.stringify({
+            via: "feeds",
+            cards: [
+                {
+                    kind: "news",
+                    text: "One: Snow in Albany.",
+                    items: [
+                        {
+                            title: "Snow in Albany",
+                            url: "https://one.example/1",
+                            source: "One",
+                            at: 1766600000
+                        },
+                        {
+                            title: "A tie",
+                            url: "https://two.example/2",
+                            source: "Two",
+                            at: 0
+                        }
+                    ]
+                }
+            ]
+        }));
+        settle(app);
+        tryVerify(() => findChild(app, "headline1") !== null);
+        if (shots !== "") {
+            wait(800);
+            grabImage(app).save(shots + "/headlines.png");
+        }
+        findChild(app, "headline1").clicked(null);
+        compare(Pilot.opened, "https://two.example/2");
+    }
+
+    function test_newsFeedsAreYours() {
+        const app = makeApp();
+        push(app, "NewsFeedsPage.qml");
+        const page = app.pageStack.currentPage;
+        compare(page.feeds.length, 1);
+        const address = findChild(page, "feedAddress");
+        address.text = "https://two.example/about";
+        page.add();
+        verify(findChild(page, "feedOutcome").visible);
+        compare(page.feeds.length, 1);
+        address.text = "https://two.example/rss";
+        page.add();
+        compare(page.feeds.length, 2);
+        compare(address.text, "");
+        if (shots !== "") {
+            wait(800);
+            grabImage(app).save(shots + "/feeds.png");
+        }
+        verify(findChild(page, "feed1"));
+        Pilot.removeNewsFeed("https://two.example/rss");
+        page.reload();
+        compare(page.feeds.length, 1);
     }
 
     function test_backClosesTheOverlayFirst() {
