@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{chat_text, jev_reply, FakeHttp, Log, Reply};
+use common::{chat_text, chat_tool, jev_reply, FakeHttp, Log, Reply};
 use futures_util::StreamExt as _;
 use marathon_rt::testing::PrivateBus;
+use pilotd::adapters::voice::{SystemdVoice, VOICE_BUS_NAME, VOICE_PATH};
+use pilotd::adapters::{AdapterError, VoiceControl as _};
 use pilotd::privacy::{SailfishSwitch, SWITCH_BUS_NAME, SWITCH_PATH};
 use serde_json::Value;
 use zbus::object_server::SignalEmitter;
@@ -430,4 +432,175 @@ async fn stop_ends_the_turn_in_flight() {
     assert_eq!(r["route"], "stopped", "{r}");
     assert_eq!(r["cards"][0]["text"], "Stopped.");
     assert!(took < Duration::from_secs(5), "{took:?}");
+}
+
+/// Stand-in for pilot-voice: listens until `Finish`, or has no model.
+#[derive(Default)]
+struct Ears {
+    model: bool,
+    finished: tokio::sync::Notify,
+}
+
+#[zbus::interface(name = "org.shipwright.Pilot.Voice1")]
+impl Ears {
+    async fn listen_held(&self) -> zbus::fdo::Result<String> {
+        if !self.model {
+            return Err(zbus::fdo::Error::Failed(
+                "NoModel: speech recognition is not downloaded".into(),
+            ));
+        }
+        // A `Finish` before it listens is lost, as in pilot-voice.
+        self.finished.notified().await;
+        Ok(r#"{"text":"hello"}"#.into())
+    }
+
+    fn finish(&self) {
+        self.finished.notify_waiters();
+    }
+
+    #[zbus(signal)]
+    async fn level(emitter: &SignalEmitter<'_>, level: f64) -> zbus::Result<()>;
+}
+
+async fn ears(bus: &PrivateBus, model: bool) -> (zbus::Connection, SystemdVoice) {
+    let service = bus.connect().await.unwrap();
+    let ears = Ears {
+        model,
+        ..Ears::default()
+    };
+    service.object_server().at(VOICE_PATH, ears).await.unwrap();
+    service.request_name(VOICE_BUS_NAME).await.unwrap();
+    let voice = SystemdVoice {
+        session: bus.connect().await.unwrap(),
+        unit: "shoal-pilot-voice.service".into(),
+        released: AtomicBool::default(),
+    };
+    (service, voice)
+}
+
+/// The daemon looks at how the failure begins to offer the download.
+#[tokio::test]
+async fn a_missing_speech_model_is_told_as_such() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let (_service, voice) = ears(&bus, false).await;
+    voice.hold();
+    let heard = voice.listen_held(&|_, _| {}).await;
+    assert!(
+        matches!(&heard, Err(AdapterError::Failed(why)) if why.starts_with("NoModel")),
+        "{heard:?}"
+    );
+}
+
+/// Let go before pilot-voice listens: it does not go on listening.
+#[tokio::test]
+async fn a_key_let_go_early_ends_the_listening() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let (_service, voice) = ears(&bus, true).await;
+    voice.hold();
+    voice.finish().await.unwrap();
+    let heard = tokio::time::timeout(Duration::from_secs(5), voice.listen_held(&|_, _| {})).await;
+    assert_eq!(heard.expect("still listening").unwrap(), "hello");
+}
+
+/// Stand-in for marathon-weatherd: 5 °C in Albany, where the phone is, and
+/// anywhere asked for.
+struct Sky {
+    here: bool,
+    searched: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[zbus::interface(name = "org.marathonos.Weather1")]
+impl Sky {
+    #[zbus(property)]
+    fn forecast(&self) -> String {
+        if self.here {
+            serde_json::json!({
+                "location": {"name": "Albany"},
+                "current": {"temperature": 5.0, "symbol": "cloudy"}
+            })
+            .to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    fn search(&self, query: &str) -> String {
+        self.searched.lock().unwrap().push(query.to_owned());
+        serde_json::json!([{"name": query, "latitude": 1.0, "longitude": 2.0}]).to_string()
+    }
+
+    #[allow(clippy::unused_self, reason = "a D-Bus method")]
+    fn forecast_at(&self, latitude: f64, longitude: f64) -> String {
+        assert_eq!((latitude, longitude), (1.0, 2.0));
+        r#"{"current": {"temperature": 5.0, "symbol": "cloudy"}}"#.into()
+    }
+}
+
+/// The weather is for where the phone is unless a town is named: plain
+/// questions are answered with no model, and a town the model makes up
+/// ("London", in New York) is left out.
+#[tokio::test]
+async fn the_weather_is_for_here_unless_a_town_is_named() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let srv = FakeHttp::start(|req: &common::Seen, i| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("weather", 0.9)], 0.1, 0.1)),
+        _ if i == 0 => Reply::stamped(
+            chat_tool("weather_forecast", r#"{"place": "London"}"#),
+            "device",
+        ),
+        _ => Reply::stamped(chat_text("Cold."), "device"),
+    })
+    .await;
+    let searched = Arc::default();
+    let service = bus.connect().await.unwrap();
+    let sky = Sky {
+        here: true,
+        searched: Arc::clone(&searched),
+    };
+    service
+        .object_server()
+        .at("/org/marathonos/Weather", sky)
+        .await
+        .unwrap();
+    service
+        .request_name("org.marathonos.Weather")
+        .await
+        .unwrap();
+    let session = bus.connect().await.unwrap();
+    let d = common::phone_model_daemon_on(&srv.base, &Arc::new(Log::default()), Some(session));
+    let ask = async |text: &str| {
+        let r = d.pipeline.ask(text, false).await;
+        serde_json::to_value(r.cards.last().unwrap()).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    assert!(ask("What's the weather?").await.starts_with("Albany: "));
+    let there = ask("what's the weather in Boston").await;
+    assert!(there.starts_with("Boston: "), "{there}");
+    assert!(srv.seen("/v1/llm/chat/completions").is_empty(), "no model");
+    assert_eq!(*searched.lock().unwrap(), ["Boston"]);
+
+    let guessed = ask("should I wear something warm to go out").await;
+    assert!(guessed.starts_with("Albany: "), "{guessed}");
+    assert_eq!(*searched.lock().unwrap(), ["Boston"], "no London");
+
+    let place = service
+        .object_server()
+        .interface::<_, Sky>("/org/marathonos/Weather")
+        .await
+        .unwrap();
+    place.get_mut().await.here = false;
+    let unknown = ask("What's the weather?").await;
+    assert!(
+        unknown.starts_with("I don't know where you are"),
+        "{unknown}"
+    );
 }

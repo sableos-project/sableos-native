@@ -232,6 +232,7 @@ fn sailfish_adapters(
             Some(c) => Box::new(adapters::voice::SystemdVoice {
                 session: c.clone(),
                 unit: cfg.adapters.voice_unit.clone(),
+                released: std::sync::atomic::AtomicBool::default(),
             }),
             None => Box::new(Missing("voice")),
         },
@@ -274,6 +275,7 @@ fn marathon_adapters(cfg: &Config, session: &zbus::Connection) -> Adapters {
         voice: Box::new(adapters::voice::SystemdVoice {
             session: session.clone(),
             unit: cfg.adapters.voice_unit.clone(),
+            released: std::sync::atomic::AtomicBool::default(),
         }),
         speech: match adapters::voice::TtsSocket::default_path() {
             Some(path) => Box::new(adapters::voice::TtsSocket::new(path)),
@@ -507,7 +509,7 @@ pub fn build(opts: Options) -> Result<Daemon, StartError> {
     let mut registry = Registry::new();
     system_tools::register(&mut registry, &tools);
     crate::web::register(&mut registry, remote.clone(), &config.web_search_url);
-    crate::weather::register(&mut registry);
+    crate::weather::register(&mut registry, session);
     crate::memory::register(&mut registry, Arc::clone(&store));
 
     let chosen = settings_file.current.backend.clone();

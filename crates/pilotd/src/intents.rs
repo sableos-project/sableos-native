@@ -640,6 +640,68 @@ pub fn parse_calendar_query(text: &str) -> Slots {
     Slots::CalendarQuery(range, DayPart::named_in(text))
 }
 
+/// The weather asked for in plain words, which needs no model: the place, if
+/// one is named, and how many days it is about. Anything more ("should I
+/// cycle to work?", a day further off) is not taken.
+pub fn asks_weather(text: &str) -> Option<(Option<String>, u64)> {
+    static ASKED: OnceLock<Regex> = OnceLock::new();
+    let asked = re(
+        &ASKED,
+        r"(?ix)^
+        (?:(?:hey|hi|ok|okay)\s+)? (?:cosgrove[\s,]+)? (?:please\s+)?
+        (?:
+          (?:(?:what(?:['’]?s|\s+is|\s+will)|how(?:['’]?s|\s+is|\s+will)|tell\s+me|show\s+me|give\s+me|check|get)\s+)?
+          (?:(?:the|my)\s+)? (?:(?:current|local|today['’]?s|tomorrow['’]?s)\s+)?
+          (?:weather|temperature|forecast) (?:\s+(?:forecast|report))?
+          (?:\s+(?:going\s+to\s+be|be))? (?:\s+like)?
+          | (?:is\s+it|will\s+it|is\s+it\s+going\s+to)\s+
+            (?:be\s+)? (?:rain(?:ing)?|snow(?:ing)?|cold|hot|warm|windy|sunny)
+          | (?:do|will)\s+i\s+need\s+(?:an?\s+)?(?:umbrella|coat|jacket)
+        )
+        (?:\s+(?:outside|out|here))?
+        (?P<early>\s+(?:right\s+now|now|today|tonight|tomorrow))?
+        (?:\s+(?:in|for|at)\s+(?P<place>[^,.?!]{2,60}?(?:,\s*[^,.?!]{2,40}?)?))?
+        (?P<late>\s+(?:right\s+now|now|today|tonight|tomorrow))?
+        (?:\s+please)? [\s.?!]*$",
+    )
+    .captures(text.trim())?;
+    let lower = text.to_lowercase();
+    let place = asked.name("place").map(|m| m.as_str().trim().to_owned());
+    if let Some(place) = &place {
+        // "in the morning", "for my trip", "for Saturday": not a town.
+        let first = place.split_whitespace().next()?.to_lowercase();
+        let time = place.to_lowercase();
+        let when = [
+            "now",
+            "today",
+            "tonight",
+            "tomorrow",
+            "next",
+            "weekend",
+            "week",
+            "hour",
+            "hours",
+            "day",
+            "days",
+            "minutes",
+            "morning",
+            "afternoon",
+            "evening",
+            "night",
+            "and",
+        ];
+        if ["the", "my", "a", "an", "this", "here", "me", "our", "all"].contains(&first.as_str())
+            || time.contains(|c: char| c.is_ascii_digit())
+            || time
+                .split_whitespace()
+                .any(|w| when.contains(&w) || WEEKDAYS.contains(&w))
+        {
+            return None;
+        }
+    }
+    Some((place, if lower.contains("tomorrow") { 2 } else { 1 }))
+}
+
 /// Slots for a Jev-chosen intent.
 pub fn slots_for(intent: &str, text: &str) -> Result<Slots, Missing> {
     match intent {
@@ -1227,6 +1289,46 @@ mod tests {
             clock_cancel("cancel the timer and set a new one for 5 minutes"),
             None
         );
+    }
+
+    #[test]
+    fn plain_weather_questions_need_no_model() {
+        let here = |text: &str, days| assert_eq!(asks_weather(text), Some((None, days)), "{text}");
+        here("What's the weather?", 1);
+        here("Hey Cosgrove, what's the weather like today?", 1);
+        here("How is the weather outside right now", 1);
+        here("weather", 1);
+        here("What's tomorrow's weather?", 2);
+        here("What will the weather be like tomorrow?", 2);
+        here("Will it rain tomorrow?", 2);
+        here("Do I need an umbrella today?", 1);
+        let there = |text: &str, place: &str, days| {
+            assert_eq!(
+                asks_weather(text),
+                Some((Some(place.into()), days)),
+                "{text}"
+            );
+        };
+        there("weather in boston", "boston", 1);
+        there(
+            "What's the weather in Portland, Maine tomorrow?",
+            "Portland, Maine",
+            2,
+        );
+        there("What is the weather like today in New York?", "New York", 1);
+        for text in [
+            "what's the weather on Saturday",
+            "weather for the weekend",
+            "weather for Saturday",
+            "will it rain in the morning",
+            "will it rain in 2 hours",
+            "what's the weather in Boston and what's my schedule",
+            "what can you do about the weather in Cork tomorrow",
+            "is it cold on Mars",
+            "text Anna the weather",
+        ] {
+            assert_eq!(asks_weather(text), None, "{text}");
+        }
     }
 
     #[test]

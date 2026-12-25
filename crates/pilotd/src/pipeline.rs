@@ -2346,6 +2346,7 @@ impl Pipeline {
             result.cards.push(card);
         }
         result.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        log::info!("{} answered in {} ms", result.route, result.ms);
         result.via = via(&result, self.backends().llm.provider() == "local").into();
         result.spoken = spoken;
         if spoken {
@@ -2644,6 +2645,13 @@ impl Pipeline {
                 (false, true, true) => "no-voice-consent",
             };
             return self.local_only(turn, text, why).await;
+        }
+        // The weather in plain words: the phone's model took the Q25 half a
+        // minute to ask the weather service the same.
+        if let Some((place, days)) = intents::asks_weather(text) {
+            if let Some(card) = self.weather_card(turn, place, days).await {
+                return mk("handler", vec![card]);
+            }
         }
         let redacted = self.redactor.redact(text);
         let now = (self.now)();
@@ -3095,6 +3103,48 @@ impl Pipeline {
             }
         }
         result
+    }
+
+    /// The weather, from its tool alone; None leaves it to the model.
+    async fn weather_card(&self, turn: &str, place: Option<String>, days: u64) -> Option<Card> {
+        let registry = self.registry();
+        let entry = registry.get(crate::weather::TOOL).filter(|e| e.available)?;
+        let mut args = json!({ "days": days });
+        if let Some(place) = place {
+            args["place"] = place.into();
+        }
+        let out = entry
+            .run(&args)
+            .await
+            .inspect_err(|e| log::info!("the weather: {e}"))
+            .ok()?;
+        self.outcome(turn, "done");
+        // "And tomorrow?" is about it.
+        *lock(&self.last_domains) = Some((vec![entry.spec.domain.clone()], Instant::now()));
+        Some(Card::Response {
+            text: out.summary,
+            source: "device".into(),
+        })
+    }
+
+    /// Where a place the model names may come from: what the person said in
+    /// this conversation and asked to remember, and earlier answers, but not
+    /// one about the weather, whose town may have been made up.
+    fn places_said(&self) -> String {
+        let mut said = String::new();
+        for e in lock(&self.history).iter() {
+            said += &e.question;
+            said.push('\n');
+            if !e.used.iter().any(|u| u.contains("Weather")) {
+                said += &e.answer;
+                said.push('\n');
+            }
+        }
+        for m in self.store.memories().unwrap_or_default() {
+            said += &m.fact;
+            said.push('\n');
+        }
+        said
     }
 
     /// Opens the settings page `text` is about, chosen by meaning, when the
@@ -4554,6 +4604,18 @@ impl Pipeline {
                 } else {
                     map.restore_json(&args)
                 };
+                // Without a town in the question the phone's model put one
+                // in ("London", in New York): the weather is for here then.
+                if entry.spec.name == crate::weather::TOOL
+                    && real.get("place").and_then(Value::as_str).is_some_and(|p| {
+                        let context = format!("{}\n{tool_data}", self.places_said());
+                        crate::weather::made_up(p, &map.restore(redacted), &context)
+                    })
+                {
+                    if let Some(o) = real.as_object_mut() {
+                        o.remove("place");
+                    }
+                }
                 let key = format!("{} {real}", entry.spec.name);
                 if made.contains(&key) {
                     messages.push(Message::tool_result(

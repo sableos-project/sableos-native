@@ -60,15 +60,14 @@ done
 while read -r file; do
 	mode=644 from=$system/${file#./}
 	case $file in
-	*/bin/* | *.so | */libexec/* | */lib/ssh/*)
-		mode=755
-		# Scripts among them stay as they are.
-		if [ "$(head -c 4 "$from" | tail -c 3)" = ELF ]; then
-			llvm-strip -o "$tmp/stripped" "$from"
-			from=$tmp/stripped
-		fi
-		;;
+	*/bin/* | */libexec/* | */lib/ssh/*) mode=755 ;;
 	esac
+	# Programs and libraries run wherever they lie; scripts stay as they are.
+	if [ "$(head -c 4 "$from" | tail -c 3)" = ELF ]; then
+		mode=755
+		llvm-strip -o "$tmp/stripped" "$from"
+		from=$tmp/stripped
+	fi
 	put "$from" "${file#.}" "$mode"
 done <"$tmp/files"
 (cd "$system" && find . -type l | sort) >"$tmp/links"

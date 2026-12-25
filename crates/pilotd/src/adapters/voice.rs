@@ -10,7 +10,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +26,8 @@ pub const VOICE_INTERFACE: &str = "org.shipwright.Pilot.Voice1";
 pub struct SystemdVoice {
     pub session: zbus::Connection,
     pub unit: String,
+    /// The key held to talk was let go.
+    pub released: AtomicBool,
 }
 
 #[async_trait]
@@ -54,7 +56,12 @@ impl VoiceControl for SystemdVoice {
         Ok(p.call::<_, _, ()>("Expect", &(names,)).await?)
     }
 
+    fn hold(&self) {
+        self.released.store(false, Ordering::SeqCst);
+    }
+
     async fn finish(&self) -> Result<(), AdapterError> {
+        self.released.store(true, Ordering::SeqCst);
         self.running("Finish").await
     }
 
@@ -159,9 +166,21 @@ impl SystemdVoice {
         report("listening", 0.0);
         let call = p.call::<_, _, String>(method, &());
         tokio::pin!(call);
+        // A key let go while pilot-voice was still starting: `Finish` had
+        // nobody to go to, and the microphone would have stayed open. It is
+        // told again until it no longer listens.
+        let held = method == "ListenHeld";
+        let mut reading = false;
+        let mut again = tokio::time::interval(Duration::from_millis(100));
+        again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let answered = loop {
             tokio::select! {
                 r = &mut call => break r,
+                _ = again.tick(), if held && !reading => {
+                    if self.released.load(Ordering::SeqCst) {
+                        self.running("Finish").await.ok();
+                    }
+                }
                 Some(m) = levels.next() => {
                     if let Ok(l) = m.body().deserialize::<f64>() {
                         report("level", l);
@@ -170,6 +189,7 @@ impl SystemdVoice {
                 Some(c) = states.next() => {
                     if let Ok(s) = c.get().await {
                         if s == "transcribing" {
+                            reading = true;
                             report("transcribing", 0.0);
                         }
                     }

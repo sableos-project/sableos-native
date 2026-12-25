@@ -224,6 +224,9 @@ pub trait VoiceControl: Send + Sync {
     async fn expect(&self, _names: &[String]) -> Result<(), AdapterError> {
         Ok(())
     }
+    /// A key goes down: [`finish`](Self::finish) from now on is for what
+    /// [`listen_held`](Self::listen_held) is about to hear.
+    fn hold(&self) {}
     /// The key was let go: what was said is read now.
     async fn finish(&self) -> Result<(), AdapterError> {
         Ok(())
