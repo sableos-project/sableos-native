@@ -122,6 +122,27 @@ impl VoiceControl for SystemdVoice {
     }
 }
 
+/// Why nothing was heard, in pilot-voice's own words: what it says first
+/// (`NoModel`, `NoCpu`) decides what the person is told, so the D-Bus error's
+/// name does not stay in front of it.
+fn not_heard(e: zbus::Error) -> AdapterError {
+    use zbus::DBusError as _;
+    match e {
+        zbus::Error::MethodError(_, Some(msg), _) => AdapterError::Failed(msg),
+        zbus::Error::FDO(error) => match *error {
+            zbus::fdo::Error::ServiceUnknown(_) => {
+                AdapterError::Unavailable("voice recognition (pilot-voice)".into())
+            }
+            ref other => AdapterError::Failed(
+                other
+                    .description()
+                    .map_or_else(|| other.to_string(), str::to_owned),
+            ),
+        },
+        other => AdapterError::Failed(other.to_string()),
+    }
+}
+
 impl SystemdVoice {
     /// One `method` of pilot-voice's, `Listen` or `ListenHeld`.
     async fn hear<'s>(
@@ -155,13 +176,7 @@ impl SystemdVoice {
                 }
             }
         };
-        let json: String = answered.map_err(|e| match e {
-            zbus::Error::FDO(error) if matches!(*error, zbus::fdo::Error::ServiceUnknown(_)) => {
-                AdapterError::Unavailable("voice recognition (pilot-voice)".into())
-            }
-            zbus::Error::MethodError(_, Some(msg), _) => AdapterError::Failed(msg),
-            other => AdapterError::Failed(other.to_string()),
-        })?;
+        let json: String = answered.map_err(not_heard)?;
         let v: serde_json::Value =
             serde_json::from_str(&json).map_err(|e| AdapterError::Failed(e.to_string()))?;
         Ok(v.get("text")
@@ -268,6 +283,19 @@ impl Speech for TtsSocket {
 mod tests {
     use super::*;
     use std::io::{BufRead as _, BufReader};
+
+    /// The reason comes first, where the daemon looks for it.
+    #[test]
+    fn a_failure_is_in_pilot_voices_words() {
+        let error = zbus::Error::FDO(Box::new(zbus::fdo::Error::Failed("NoModel: none".into())));
+        assert!(matches!(not_heard(error), AdapterError::Failed(why) if why == "NoModel: none"));
+    }
+
+    #[test]
+    fn a_missing_service_is_unavailable() {
+        let gone = zbus::Error::FDO(Box::new(zbus::fdo::Error::ServiceUnknown("gone".into())));
+        assert!(matches!(not_heard(gone), AdapterError::Unavailable(_)));
+    }
 
     #[test]
     fn tts_socket_sends_json_lines() {
