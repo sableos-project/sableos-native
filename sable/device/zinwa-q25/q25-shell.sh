@@ -138,6 +138,10 @@ build() {
                 -DCMAKE_INSTALL_RPATH="\$ORIGIN" -DMARATHON_REQUIRE_INPUT_SUPPORT=ON \
                 -DQT_QML_GENERATE_QMLLS_INI=OFF -DBUILD_TESTING=OFF \
                 -DMARATHON_CARGO_PROFILE="$2" -DMARATHON_VERSION="$1"
+            # Cargo first, on its own: it writes C++ headers that ninja does not
+            # know it makes. In one run ninja looks at them before they change
+            # and keeps the files compiled with the old ones, which crash.
+            cmake --build /work/build --target marathon_shell_native_cargo marathon_app_native_cargo
             cmake --build /work/build --target marathon-shell-bin
             if [ "$2" = release ]; then
                 # Mail'"'"'s Outlook sign-in; public, as in any app for a phone.
