@@ -46,7 +46,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
 | GPS, fingerprint, encrypted home, NFC, light | Not yet |
-| Rear screen | Its driver is in, untried: `titan2-back-screen` shows a test picture. Its touch and something of use on it are still to come |
+| Rear screen | Drivers for it and its touch are in, untried: `titan2-back-screen` shows a test picture and prints touches. Something of use on it is still to come |
 
 ## Settings to look at again
 
