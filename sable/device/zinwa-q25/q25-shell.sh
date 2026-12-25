@@ -150,7 +150,11 @@ build() {
                     export MARATHON_DEFAULT_GOOGLE_CLIENT_ID MARATHON_DEFAULT_GOOGLE_CLIENT_SECRET
                 fi
                 cmake --build /work/build --target marathon-app-runner marathonsilicaplugin \
-                    marathon_crates_cargo
+                    $(if grep -q "add_custom_target(marathon_crates_cargo" /src/crates/CMakeLists.txt; then
+                        echo marathon_crates_cargo
+                    else
+                        echo marathon-radiod_cargo marathon-maild_cargo marathon-davd_cargo
+                    fi)
                 cmake -S /src/apps -B /work/build-apps -G Ninja -DCMAKE_TOOLCHAIN_FILE=/toolchain.cmake \
                     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="$o" -DCMAKE_INSTALL_PREFIX=/usr \
                     -DMARATHON_APPS_DIR=/usr/share/marathon-apps -DCMAKE_SKIP_BUILD_RPATH=TRUE \

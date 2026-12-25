@@ -4,7 +4,7 @@
 #
 #   titan2.sh sources               Serlk's kernel, tools and boot menu
 #   titan2.sh kernel                the Linux kernel, its boards and modules
-#   titan2.sh system                SableOS from this branch, as a Q25 image,
+#   titan2.sh system                SableOS itself, first as a Q25 image,
 #                                   which "image" makes the Titan 2's out of
 #   titan2.sh backup <folder>       copy the partitions that matter from a
 #                                   phone in TWRP into a new folder; it only
@@ -27,6 +27,7 @@
 #      VENDOR_IMG  the stock vendor partition, for the loudspeaker's file
 #                  (default: vendor_a.img in the backup)
 #      Q25_IMAGE   a finished Q25 image to use instead of building "system"
+#      SABLE_REF   branch or commit that "system" builds (default: the Q25's)
 #      JOBS        how many compilers at once (default: one per core)
 set -Eeuo pipefail
 trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
@@ -35,6 +36,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
 # Serlk's scripts compare real paths.
 work=$(realpath -m "${SABLE_WORK:-$HOME/.cache/sable-titan2}")
+# SableOS on the Marathon release that the image starts from, as on the Q25.
+ref=${SABLE_REF:-origin/q25/26121101-first-slice}
 tools=$work/titan2-tools
 out=$work/out
 # Serlk's sources as they were tested together (his status page of 2026-11-27).
@@ -121,9 +124,11 @@ kernel() {
 }
 
 system() {
-    # Its own folder, as the Q25's is on another branch.
-    SABLE_WORK=$work/q25 SABLE_REF=$(git -C "$root" rev-parse HEAD) SABLE_DPI=480 \
-        "$here/../zinwa-q25/q25-shell.sh" image
+    # Its own folder, as the Q25's may be on another branch.
+    [ "$(git -C "$root" cat-file -t "$ref" 2>/dev/null)" = commit ] || git -C "$root" fetch -q origin
+    git -C "$root" grep -q TOUCH_KEYS "$ref" -- crates/marathon-shell-native/src/device.rs ||
+        die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
+    SABLE_WORK=$work/q25 SABLE_REF=$ref SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
 }
 
 backup() {
