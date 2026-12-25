@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use marathon_rt::log;
 use zbus::object_server::SignalEmitter;
 use zbus::{fdo, interface};
 
@@ -305,6 +306,9 @@ fn read(sound: &[i16], model: &Path, language: &str, before: &str) -> Result<Str
         .args(["--no-prints", "--no-timestamps", "--suppress-nst"])
         // Once: trying again hotter only makes things up, slowly.
         .arg("--no-fallback")
+        // The likeliest word each time: weighing five sentences at once took
+        // a quarter longer and heard the same.
+        .args(["--beam-size", "1", "--best-of", "1"])
         .args(["--prompt", before])
         .args(["--language", language])
         .args(["--threads", &fast_cores().to_string()])
@@ -385,7 +389,11 @@ impl Voice {
             ("en", _) => format!("What's my schedule? Text {names}."),
             _ => names,
         };
-        blocking::unblock(move || read(&sound, &model, &language, &before)).await
+        let started = Instant::now();
+        let heard = blocking::unblock(move || read(&sound, &model, &language, &before)).await;
+        let took = started.elapsed().as_millis();
+        log::warn("listen", format_args!("heard it in {took} ms"));
+        heard
     }
 }
 
