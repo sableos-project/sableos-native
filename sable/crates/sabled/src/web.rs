@@ -52,11 +52,17 @@ fn is_web(url: &str) -> Result<(), Fault> {
 
 /// The page at `url`.
 pub fn text(url: &str) -> Result<String, Fault> {
+    text_within(url, Duration::from_secs(60))
+}
+
+/// The same while somebody waits for it.
+pub fn page(url: &str) -> Result<String, Fault> {
+    text_within(url, Duration::from_secs(8))
+}
+
+fn text_within(url: &str, whole: Duration) -> Result<String, Fault> {
     is_web(url)?;
-    let mut response = agent(Some(Duration::from_secs(60)))
-        .get(url)
-        .call()
-        .map_err(told)?;
+    let mut response = agent(Some(whole)).get(url).call().map_err(told)?;
     let bytes = response
         .body_mut()
         .with_config()

@@ -9,17 +9,24 @@ import "ui"
 import "ui/Look.js" as Look
 
 // An account by its address and password. The servers of the big providers
-// are known; another's are guessed from the address, for one to check.
+// are known; another's are looked up by the address, and guessed where nobody
+// lists them, for one to check.
 SablePage {
     id: page
 
     property var app
     property string provider: "other"
+    property string address: ""
     readonly property var mail: app.mail
     readonly property bool known: Logic.presets[provider] !== undefined
     readonly property string email: emailField.text.trim()
     readonly property string password: known ? Logic.appPassword(passwordField.text) : passwordField.text
-    property bool showServers: !known
+    property bool showServers: false
+    // The address whose servers are being looked up, the one they were last
+    // looked up for, and whether to sign in once they are there.
+    property string finding: ""
+    property string sought: ""
+    property bool waiting: false
     property bool pop: false
     property bool deletes: false
     property int incomingSecurity: 1
@@ -29,7 +36,8 @@ SablePage {
     // What was filled in for the address, to tell it from what was typed.
     property var guessed: ({
             incoming: "",
-            outgoing: ""
+            outgoing: "",
+            username: ""
         })
 
     readonly property var securities: ({
@@ -58,8 +66,12 @@ SablePage {
 
     objectName: "signInPage"
     onStatusChanged: if (status === PageStatus.Active && !passwordField.activeFocus)
-        emailField.forceActiveFocus()
-    Component.onCompleted: usePreset(provider)
+        (address === "" ? emailField : passwordField).forceActiveFocus()
+    Component.onCompleted: {
+        usePreset(provider);
+        emailField.text = address;
+        find();
+    }
     Component.onDestruction: if (busy)
         mail.cancelAccountSetup()
     onEmailChanged: {
@@ -68,6 +80,40 @@ SablePage {
             usePreset(preset);
         else if (!known)
             guess();
+    }
+
+    // Asks once for each address, and only for one nobody here knows.
+    function find() {
+        if (known || !Logic.emailValid(email) || email === sought || Logic.outlookPersonal(email))
+            return;
+        finding = sought = email;
+        mail.findServers(email);
+    }
+
+    function useFound(s) {
+        const ours = Logic.presetForHost(s.host || "");
+        if (ours !== "")
+            return usePreset(ours);
+        // What was typed meanwhile stays.
+        if (!s.host || pop || incomingHost.text !== guessed.incoming || outgoingHost.text !== guessed.outgoing) {
+            showServers = true;
+            return;
+        }
+        pop = s.security >= 10;
+        incomingHost.text = s.host;
+        incomingPort.text = s.port;
+        incomingSecurity = s.security % 10;
+        outgoingHost.text = s.smtpHost;
+        outgoingPort.text = s.smtpPort;
+        outgoingSecurity = s.smtpSecurity;
+        const name = s.username === email ? "" : s.username;
+        if (userField.text === guessed.username)
+            userField.text = name;
+        guessed = {
+            incoming: s.host,
+            outgoing: s.smtpHost,
+            username: name
+        };
     }
 
     function usePreset(id) {
@@ -86,14 +132,17 @@ SablePage {
 
     // Only where nothing else was typed.
     function guess() {
-        const g = Mail.guess(email, pop) || {
+        const g = Object.assign({
             incoming: "",
-            outgoing: ""
-        };
+            outgoing: "",
+            username: ""
+        }, Mail.guess(email, pop));
         if (incomingHost.text === guessed.incoming)
             incomingHost.text = g.incoming;
         if (outgoingHost.text === guessed.outgoing)
             outgoingHost.text = g.outgoing;
+        if (userField.text === guessed.username)
+            userField.text = "";
         guessed = g;
     }
 
@@ -125,6 +174,10 @@ SablePage {
     }
 
     function submit() {
+        if (waiting) {
+            waiting = false;
+            return;
+        }
         if (busy) {
             mail.cancelAccountSetup();
             return;
@@ -136,6 +189,11 @@ SablePage {
             return complain(qsTr("Outlook, Hotmail and Live take no passwords here. Their sign-in comes in an update."), emailField);
         if (password === "" || (provider === "gmail" && password.length !== 16))
             return complain(provider === "gmail" ? qsTr("Enter the 16 letters of the app password.") : qsTr("Enter your password."), passwordField);
+        find();
+        if (finding !== "") {
+            waiting = true;
+            return;
+        }
         if (incomingHost.text.trim() === "" || outgoingHost.text.trim() === "") {
             showServers = true;
             return complain(qsTr("Enter your provider's servers. Their help pages list them."), incomingHost.text.trim() === "" ? incomingHost : outgoingHost);
@@ -186,6 +244,16 @@ SablePage {
         target: page.mail
         ignoreUnknownSignals: true
 
+        function onServersFound(email, servers) {
+            if (email !== page.finding)
+                return;
+            page.finding = "";
+            page.useFound(servers);
+            if (!page.waiting)
+                return;
+            page.waiting = false;
+            page.submit();
+        }
         function onAccountSetupSucceeded(accountId) {
             page.busy = false;
             passwordField.text = "";
@@ -194,6 +262,8 @@ SablePage {
         }
         function onAccountSetupFailed(reason) {
             page.busy = false;
+            if (!page.known)
+                page.showServers = true;
             if (reason !== "cancelled")
                 page.trouble = Logic.setupFailureText(reason, page.provider);
         }
@@ -210,7 +280,7 @@ SablePage {
                 "icloud": qsTr("iCloud"),
                 "fastmail": qsTr("Fastmail")
             })[page.provider] || qsTr("Another provider")
-        note: page.busy ? qsTr("Signing in…") : ""
+        note: page.busy ? qsTr("Signing in…") : page.finding !== "" ? qsTr("Finding the servers…") : ""
     }
     SilicaFlickable {
         id: sheet
@@ -227,7 +297,7 @@ SablePage {
             id: form
 
             width: parent.width
-            enabled: !page.busy
+            enabled: !page.busy && !page.waiting
             // Before the page scrolls by them.
             Keys.onDownPressed: event => event.accepted = page.move(1)
             Keys.onUpPressed: event => event.accepted = page.move(-1)
@@ -263,6 +333,8 @@ SablePage {
                 label: qsTr("Email address")
                 hint: "name@example.com" // i18n: literal
                 input.inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                input.onActiveFocusChanged: if (!input.activeFocus)
+                    page.find()
             }
             Entry {
                 id: passwordField
@@ -281,8 +353,8 @@ SablePage {
             }
             Switch {
                 objectName: "serverSwitch"
-                visible: page.known
                 title: qsTr("Server settings")
+                detail: page.showServers ? "" : incomingHost.text
                 on: page.showServers
                 onToggled: page.showServers = !page.showServers
             }
@@ -402,8 +474,8 @@ SablePage {
         actions: [
             {
                 id: "submit",
-                icon: page.busy ? "close" : "check",
-                name: page.busy ? qsTr("Cancel") : qsTr("Sign in"),
+                icon: page.busy || page.waiting ? "close" : "check",
+                name: page.busy || page.waiting ? qsTr("Cancel") : qsTr("Sign in"),
                 main: true
             }
         ]

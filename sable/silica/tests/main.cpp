@@ -7,6 +7,8 @@
 #include <QQuickView>
 #include <QTest>
 
+#include <algorithm>
+
 static QList<QQuickItem *> named(QQuickItem *in, const QString &name) {
     QList<QQuickItem *> found;
     if (in->objectName() == name)
@@ -35,6 +37,14 @@ class TestSableSilica : public QObject {
         QCOMPARE(toggles.size(), 4);
         QCOMPARE(named(root, "sableHandle").size(), 1);
         QCOMPARE(named(root, "sableProgress").size(), 1);
+        const auto shown = [root](const char *name) {
+            const auto items = named(root, QLatin1String(name));
+            return std::count_if(items.begin(), items.end(),
+                                 [](QQuickItem *item) { return item->isVisible(); });
+        };
+        QCOMPARE(shown("sableCheck"), 2);
+        QCOMPARE(shown("sableCheckMark"), 1);
+        QCOMPARE(shown("sableDot"), 1);
         if (const QString shot = qEnvironmentVariable("SABLE_SHOT"); !shot.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(shot);

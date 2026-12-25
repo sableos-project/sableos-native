@@ -287,6 +287,14 @@ impl PilotService {
     }
 }
 
+fn no_news(e: zbus::Error) -> fdo::Error {
+    log::info!("the news feeds: {e}");
+    fdo::Error::Failed(match e {
+        zbus::Error::MethodError(_, Some(why), _) => why,
+        e => e.to_string(),
+    })
+}
+
 /// Whether Lipstick's home screen has Pilot's gesture (the gesture patch is
 /// applied: its call to `ShowSheetFor` is in Lipstick's compositor).
 fn gesture_installed() -> bool {
@@ -912,6 +920,34 @@ impl PilotService {
                 .set_cosgrove(self.cosgrove.to(&server).ok().map(Arc::new));
         }
         Ok(found.to_string())
+    }
+
+    /// The feeds the news is read from: `[{"name", "url"}]`.
+    async fn news_feeds(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<String> {
+        self.admit(&header).await?;
+        self.pipeline.news().feeds().await.map_err(no_news)
+    }
+
+    /// Adds a feed once it has been read; its name.
+    async fn add_news_feed(
+        &self,
+        url: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<String> {
+        self.admit(&header).await?;
+        self.pipeline.news().add(&url).await.map_err(no_news)
+    }
+
+    async fn remove_news_feed(
+        &self,
+        url: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> fdo::Result<()> {
+        self.admit(&header).await?;
+        self.pipeline.news().remove(&url).await.map_err(no_news)
     }
 
     /// The person's locale as the app has it (`de_DE`, from Settings >

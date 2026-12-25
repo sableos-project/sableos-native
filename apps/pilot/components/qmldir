@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 singleton Conversation 1.0 Conversation.qml
 AgendaCard 1.0 AgendaCard.qml
+HeadlinesCard 1.0 HeadlinesCard.qml
 AnswerCard 1.0 AnswerCard.qml
 Cards 1.0 Cards.qml
 Chip 1.0 Chip.qml

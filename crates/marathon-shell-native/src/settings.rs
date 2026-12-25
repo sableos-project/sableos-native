@@ -684,6 +684,7 @@ fn tiles() -> Vec<String> {
         "bluetooth",
         "airplane",
         "silent",
+        "dnd",
         "torch",
         "location",
         "hotspot",
@@ -1436,6 +1437,33 @@ fn split_silent(ini: &mut Ini) -> bool {
     true
 }
 
+/// Once: a tile list saved before gets Do not disturb, after Silent, which had
+/// that name until `split_silent`.
+fn add_dnd_tile(ini: &mut Ini) -> bool {
+    if ini
+        .0
+        .get("quicksettings/dndTileAdded")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return false;
+    }
+    if let Some(mut tiles) = ini.0.get("quicksettings/tiles").map(Value::as_list) {
+        if !tiles.iter().any(|t| t == "dnd") {
+            let at = tiles
+                .iter()
+                .position(|t| t == "silent")
+                .map_or(tiles.len(), |at| at + 1);
+            tiles.insert(at, "dnd".to_owned());
+            ini.0
+                .insert("quicksettings/tiles".into(), Value::List(tiles));
+        }
+    }
+    ini.0
+        .insert("quicksettings/dndTileAdded".into(), Value::Bool(true));
+    true
+}
+
 /// The built-in browser is gone: a saved choice of it falls back to Pacific.
 fn forget_built_in_browser(ini: &mut Ini) -> bool {
     let saved = ini.0.get("apps/defaultBrowser").and_then(Value::as_text);
@@ -1524,6 +1552,7 @@ fn migrate(ini: &mut Ini) -> bool {
         changed = true;
     }
     changed |= split_silent(ini);
+    changed |= add_dnd_tile(ini);
     changed |= drop_old_screen_timeout(ini);
     // Once only: the bar started hidden on phones with navigation keys,
     // saved as if chosen; it starts shown again.
@@ -1982,15 +2011,18 @@ mod tests {
             (
                 ini.0.get("audio/audioProfile").and_then(Value::as_text),
                 ini.0.get("audio/dndEnabled").and_then(Value::as_bool),
-                ini.0.get("quicksettings/tiles").map(|t| {
-                    t.as_list().contains(&"silent".to_owned())
-                        && !t.as_list().contains(&"dnd".to_owned())
-                }),
+                ini.0
+                    .get("quicksettings/tiles")
+                    .map(|t| t.as_list().join(" ")),
             )
         };
         assert_eq!(
             migrated("[audio]\ndndEnabled=true\n[quicksettings]\ntiles=wifi, dnd\n"),
-            (Some("silent".to_owned()), Some(false), Some(true))
+            (
+                Some("silent".to_owned()),
+                Some(false),
+                Some("wifi silent dnd trackpad".to_owned())
+            )
         );
         assert_eq!(
             migrated("[audio]\ndndEnabled=false\n"),
@@ -1999,6 +2031,14 @@ mod tests {
         assert_eq!(
             migrated("[audio]\ndndEnabled=true\nsilentSplit=true\n"),
             (None, Some(true), None)
+        );
+        // Switched off since, the tile stays off.
+        assert_eq!(
+            migrated(
+                "[audio]\nsilentSplit=true\n[quicksettings]\ndndTileAdded=true\n\
+                 trackpadTileAdded=true\ntiles=wifi, silent\n"
+            ),
+            (None, None, Some("wifi silent".to_owned()))
         );
     }
 

@@ -101,3 +101,9 @@ until it says it is done; open apps are closed. It asks for the phone's password
 `private/` holds the pages that show your own messages, people and places;
 `share/` the rest. For some apps only, name the folder and then the apps:
 `q25-shell.sh screenshots <phone address> ~/pictures calendar settings`.
+
+## How fast Cosgrove answers
+
+`q25-shell.sh questions <phone address>` asks Cosgrove on the phone 30 fixed
+questions, which change nothing, and prints how long each took against how long
+it may take. Your own server is used if Cosgrove is set up with one.

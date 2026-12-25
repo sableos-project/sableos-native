@@ -190,6 +190,12 @@ pub enum Card {
         part: Option<String>,
         events: Vec<crate::adapters::CalendarEvent>,
     },
+    /// Headlines from the person's feeds, to open one of. `text` has them
+    /// all in words.
+    News {
+        text: String,
+        items: Vec<crate::news::Headline>,
+    },
     /// What Pilot remembers: `action` is "remembered", "forgotten",
     /// "list" or "none" (nothing matched); `facts` the ones concerned.
     Memory {
@@ -373,6 +379,7 @@ impl TurnResult {
                 | Card::Reminder { text, .. }
                 | Card::Agenda { text, .. }
                 | Card::Answer { text, .. }
+                | Card::News { text, .. }
                 | Card::Memory { text, .. } => text.clone(),
                 Card::Confirm { title, detail, .. } => format!("{title}: {detail}"),
             })
@@ -386,6 +393,9 @@ const SERVED: &str = "cosgrove";
 /// The step of an answer the phone gave because that server did not.
 const UNREACHED: &str = "unreached";
 
+/// The route of an answer about the person's mail.
+const MAIL: &str = "mail";
+
 /// Where a turn's answer came from, for the provenance line. `local`: the
 /// model runs on the phone.
 fn via(r: &TurnResult, local: bool) -> &'static str {
@@ -393,7 +403,9 @@ fn via(r: &TurnResult, local: bool) -> &'static str {
         .cards
         .iter()
         .any(|c| matches!(c, Card::Answer { sources, .. } if !sources.is_empty()));
-    if web {
+    if r.cards.iter().any(|c| matches!(c, Card::News { .. })) {
+        "feeds"
+    } else if web {
         "web"
     } else if r.route == SERVED {
         "server"
@@ -759,8 +771,22 @@ fn unscoped_tools(registry: &Registry, local: bool) -> Vec<crate::llm::ToolDef> 
         .collect();
     own.sort();
     own.dedup();
-    registry.defs(Some(&own))
+    let mut tools = registry.defs(Some(&own));
+    let later: Vec<&str> = PHONE_LATER
+        .iter()
+        .filter_map(|n| registry.get(n))
+        .map(|e| e.model_name.as_str())
+        .collect();
+    tools.retain(|t| !later.contains(&t.name.as_str()));
+    tools
 }
+
+/// Tools the phone's model reads only when the router took the request for
+/// theirs: the phone does most of what they are for with no model, and with
+/// the calculator among the others it looked up "the Thai restaurant we
+/// talked about" as a contact. Left out of the warm-up's prompt too: with
+/// one tool more there than a turn has, all after it was read again.
+const PHONE_LATER: &[&str] = &["math.evaluate", "device.status", "settings.open"];
 
 /// Below this confidence in an intent the router is unsure what was asked.
 const UNSURE_BELOW: f64 = 0.4;
@@ -1104,6 +1130,28 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// No data: null, or an empty object or array.
+/// The step of an answer the web was searched for.
+fn searched_step(redacted: &str) -> HowStep {
+    how(
+        "web",
+        format!(
+            "Searched the web for \u{201c}{}\u{201d}",
+            crate::web::clean_query(redacted)
+        ),
+    )
+}
+
+/// What the model was given to go on this turn, with the person's details
+/// back in: not the instructions, whose examples name places.
+fn read_so_far(messages: &[Message], map: &PlaceholderMap) -> String {
+    let given: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.role != Role::System)
+        .filter_map(|m| m.content.as_deref())
+        .collect();
+    map.restore(&given.join("\n"))
+}
+
 fn is_empty(v: &Value) -> bool {
     match v {
         Value::Null => true,
@@ -1299,6 +1347,13 @@ pub struct Pipeline {
     max_rounds: u32,
     now: fn() -> LocalNow,
     adapters: Arc<crate::adapters::Adapters>,
+    news: crate::news::News,
+    wikipedia: crate::wiki::Wikipedia,
+    /// The headlines shown last, for "open the second one".
+    headlines: Mutex<Vec<crate::news::Headline>>,
+    /// The last web search and what it found: the phone's model reads the
+    /// same pages when Cosgrove's server does not answer from them.
+    searched: Mutex<Option<(String, crate::tools::ToolOutput, Instant)>>,
     /// The person's own server, when set up.
     cosgrove: Mutex<Option<Arc<Cosgrove>>>,
     pending: Mutex<HashMap<String, PendingCall>>,
@@ -1349,6 +1404,8 @@ pub struct PipelineParts {
     pub max_rounds: u32,
     pub now: fn() -> LocalNow,
     pub adapters: Arc<crate::adapters::Adapters>,
+    pub news: crate::news::News,
+    pub wikipedia: crate::wiki::Wikipedia,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1716,6 +1773,10 @@ impl Pipeline {
             max_rounds: p.max_rounds,
             now: p.now,
             adapters: p.adapters,
+            news: p.news,
+            wikipedia: p.wikipedia,
+            headlines: Mutex::default(),
+            searched: Mutex::new(None),
             cosgrove: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             clarifying: Mutex::new(None),
@@ -1895,8 +1956,9 @@ impl Pipeline {
         *lock(&self.cosgrove) = server;
     }
 
-    /// Asks Cosgrove's server. It gets the question and the turns it
-    /// answered before, nothing else; off the person's own network, with
+    /// Asks Cosgrove's server. It gets the question, the turns it answered
+    /// before and the web's `pages` (a search's data, null without one),
+    /// nothing else; off the person's own network, with
     /// names and numbers replaced.
     async fn ask_cosgrove(
         &self,
@@ -1904,6 +1966,7 @@ impl Pipeline {
         text: &str,
         redacted: &Redacted,
         server: &Cosgrove,
+        pages: &Value,
     ) -> Served {
         if !server.ready() {
             return Served::Unreached;
@@ -1928,6 +1991,7 @@ impl Pipeline {
             server.persona(
                 &format!("{} on {}", now.hhmm(), now.long_date_in(&written)),
                 &crate::lang::reply_language_line(text, &phone),
+                !pages.is_null(),
             ),
         )];
         {
@@ -1940,7 +2004,15 @@ impl Pipeline {
                 messages.push(Message::text(Role::Assistant, hide(&e.answer)));
             }
         }
-        messages.push(Message::text(Role::User, hide(text)));
+        let found = sources_of(pages);
+        messages.push(Message::text(
+            Role::User,
+            if pages.is_null() {
+                hide(text)
+            } else {
+                hide(&format!("{text}\n\n{UNTRUSTED_NOTE}\n{pages}"))
+            },
+        ));
         self.stage(turn, "thinking", "");
         let sink = self.answer_stream(turn, &map);
         let reply = server
@@ -1963,19 +2035,24 @@ impl Pipeline {
             log::debug!("Cosgrove's server: something for the phone");
             return Served::Phone;
         }
-        let mut steps = vec![how(
+        let mut steps = Vec::new();
+        if !pages.is_null() {
+            steps.push(searched_step(&redacted.text));
+        }
+        steps.push(how(
             "cloud",
             format!(
                 "{} answered with {} on {}",
                 server.name, server.model, server.place
             ),
-        )];
+        ));
         if !server.own_network && !redacted.map.is_empty() {
             steps.push(how("private", "Replaced personal details before sending"));
         }
+        let text = plain_punctuation(&map.restore(&reply).replace("**", ""));
         Served::Answer(Card::Answer {
-            text: plain_punctuation(&map.restore(&reply).replace("**", "")),
-            sources: Vec::new(),
+            sources: pick_sources(&text, &found),
+            text,
             followups: Vec::new(),
             how: steps,
         })
@@ -2046,6 +2123,22 @@ impl Pipeline {
         true
     }
 
+    /// Whether the phone's model has its instructions read and is still
+    /// loaded.
+    pub fn model_kept(&self) -> bool {
+        self.warm_read.load(Ordering::SeqCst)
+            && lock(&self.last_model_use).is_some_and(|t| t.elapsed() < MODEL_KEPT)
+    }
+
+    /// It was used: marathon-llm keeps it loaded from now.
+    pub fn model_used(&self) {
+        *lock(&self.last_model_use) = Some(Instant::now());
+    }
+
+    pub fn news(&self) -> &crate::news::News {
+        &self.news
+    }
+
     async fn warm_once(&self) {
         let backends = self.backends();
         if backends.jev.provider() != "local" {
@@ -2071,9 +2164,7 @@ impl Pipeline {
         // go too, as a turn offers them: 2,700 of 3,000 tokens on the Q25.
         // Read already and the model still loaded: nothing to do; reading
         // it again would hold up the next question.
-        let still_read = self.warm_read.load(Ordering::SeqCst)
-            && lock(&self.last_model_use).is_some_and(|t| t.elapsed() < MODEL_KEPT);
-        if backends.llm.provider() == "local" && !still_read {
+        if backends.llm.provider() == "local" && !self.model_kept() {
             let mut tools = unscoped_tools(&registry, true);
             if !self.may_leave() {
                 if let Some(web) = registry.get(crate::web::TOOL) {
@@ -2360,15 +2451,20 @@ impl Pipeline {
     /// in. Turns with nothing said back (errors, offline notes) are left out.
     fn remember_exchange(&self, question: &str, result: &TurnResult) {
         if !matches!(result.route.as_str(), "none" | "error" | "offline") {
-            let answer = result
-                .cards
-                .iter()
-                .filter_map(|c| serde_json::to_value(c).ok())
-                .filter(|v| !matches!(v["kind"].as_str(), Some("error" | "offline")))
-                .filter_map(|v| v["text"].as_str().map(str::to_owned))
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let answer = if result.route == MAIL {
+                // What others wrote to them stays out of what a model reads.
+                crate::mail::TOLD.to_owned()
+            } else {
+                result
+                    .cards
+                    .iter()
+                    .filter_map(|c| serde_json::to_value(c).ok())
+                    .filter(|v| !matches!(v["kind"].as_str(), Some("error" | "offline")))
+                    .filter_map(|v| v["text"].as_str().map(str::to_owned))
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             let used: Vec<String> = result
                 .cards
                 .iter()
@@ -2568,6 +2664,9 @@ impl Pipeline {
         // A reply that is a request in its own right ("what is on my
         // calendar today?") starts afresh: joined to the question, it came
         // out as nonsense, or as the old request ("Cancelled.").
+        if clarifying.is_some() && intents::takes_back(text) {
+            return mk("handler", vec![self.cancel(turn)]);
+        }
         let mut joined = None;
         if let Some(c) = clarifying.filter(|_| intents::answers_a_question(text)) {
             if c.at.elapsed() < PENDING_TTL {
@@ -2602,6 +2701,23 @@ impl Pipeline {
                 self.run_slots(turn, "calendar_query", slots, "handler")
                     .await,
             );
+        }
+        // Their mail, read here with no model: before texts, which "the
+        // last message from Anna" is about.
+        if let Some(asked) = crate::mail::command(&crate::quick::plain(text)) {
+            let db = marathon_rt::dirs::data().join("marathon/mail/mail.db");
+            if let Some(text) =
+                crate::mail::answer(&db, &asked, &(self.now)(), crate::localtime::at)
+            {
+                self.outcome(turn, "done");
+                return mk(
+                    MAIL,
+                    vec![Card::Response {
+                        text,
+                        source: "device".into(),
+                    }],
+                );
+            }
         }
         // Texts by name: read, looked up and confirmed here, with no model.
         if let Some(cmd) = crate::texts::command(text) {
@@ -2645,6 +2761,12 @@ impl Pipeline {
                 (false, true, true) => "no-voice-consent",
             };
             return self.local_only(turn, text, why).await;
+        }
+        // What is understood whole is done with no model.
+        if let Some(quick) = crate::quick::read(text, &(self.now)()) {
+            if let Some(cards) = self.quick(turn, text, quick).await {
+                return mk("handler", cards);
+            }
         }
         // The weather in plain words: the phone's model took the Q25 half a
         // minute to ask the weather service the same.
@@ -2968,12 +3090,27 @@ impl Pipeline {
             }
         }
         // An open question goes to Cosgrove's server, once the person has set
-        // one up; the phone's model takes it when that can't be reached.
+        // one up, with the web's pages when it needs them; the phone's model
+        // takes it when that can't be reached.
+        let on_phone = backends.llm.provider() == "local";
+        let in_words = matches!(route, Route::Qwen | Route::QwenWithHints { .. })
+            && (plain || (web_first && on_phone && screen.is_none() && !several && !recall));
         let mut unreached = None;
-        if plain && matches!(route, Route::Qwen | Route::QwenWithHints { .. }) {
-            let server = lock(&self.cosgrove).clone();
-            if let Some(server) = server.filter(|c| !c.model.is_empty()) {
-                match self.ask_cosgrove(turn, text, &redacted, &server).await {
+        let server = lock(&self.cosgrove)
+            .clone()
+            .filter(|c| in_words && !c.model.is_empty());
+        if let Some(server) = server {
+            let pages = if plain || !server.ready() {
+                None
+            } else {
+                self.search_first(turn, &redacted.text, place_plan).await
+            };
+            if plain || !server.ready() || pages.is_some() {
+                let pages = pages.map_or(Value::Null, |(_, out)| out.data);
+                match self
+                    .ask_cosgrove(turn, text, &redacted, &server, &pages)
+                    .await
+                {
                     Served::Answer(card) => {
                         self.outcome(turn, "done");
                         return mk(SERVED, vec![card]);
@@ -2983,6 +3120,23 @@ impl Pipeline {
                 }
             }
         }
+        // The phone's model makes up who, when and how many: it gets an
+        // article or pages to answer from, or it is not asked.
+        let fact = in_words
+            && on_phone
+            && !place_plan
+            && !yes(&answers, REFERS)
+            && !yes(&answers, FOLLOWUP)
+            && crate::quick::asks_fact(text);
+        if fact {
+            if let Some(result) = self
+                .fact(turn, text, &redacted.text, plain, &backends, &mk)
+                .await
+            {
+                return result;
+            }
+        }
+        let (plain, web_first) = (plain && !fact, web_first || fact);
         let mut result = match route {
             Route::Handler { intent } if intents::DETERMINISTIC.contains(&intent.as_str()) => {
                 match intents::slots_for(&intent, text) {
@@ -3105,6 +3259,319 @@ impl Pipeline {
         result
     }
 
+    /// Does what [`crate::quick::read`] understood; None leaves it to the
+    /// router and the models.
+    async fn quick(&self, turn: &str, text: &str, quick: crate::quick::Quick) -> Option<Vec<Card>> {
+        use crate::quick::Quick;
+        let say = |text: String| {
+            self.outcome(turn, "done");
+            Some(vec![Card::Response {
+                text,
+                source: "device".into(),
+            }])
+        };
+        let now = (self.now)();
+        match quick {
+            Quick::Handler(intent, slots) => {
+                Some(self.run_slots(turn, intent, slots, "handler").await)
+            }
+            Quick::DayPart(intent, hour, minute) => {
+                let missing = Some(Missing::DayPart { hour, minute });
+                Some(vec![self.clarify(intent, text, missing)])
+            }
+            Quick::Tool(name, args) => {
+                let registry = self.registry();
+                let entry = registry.get(name).filter(|e| e.available)?;
+                if entry.spec.needs_confirmation(&args) {
+                    let card = self.confirm_card(turn, entry, args, None, &HashMap::new(), None);
+                    return Some(vec![card]);
+                }
+                let out = entry
+                    .run(&args)
+                    .await
+                    .inspect_err(|e| log::info!("{name}: {e}"))
+                    .ok()?;
+                let mut said = out.summary.replace("wifi", "Wi-Fi");
+                if let Some(first) = said.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                say(said)
+            }
+            Quick::Time => say(format!("It's {}.", now.hhmm())),
+            Quick::Date => {
+                let written = crate::lang::written_in(text).unwrap_or_else(crate::lang::current);
+                say(format!("It's {}.", now.long_date_in(&written)))
+            }
+            Quick::Contact { name, email } => {
+                let hits = self.adapters.contacts.lookup(&name, 20).ok()?;
+                let mut found = crate::texts::called(&name, hits);
+                found.retain(|c| !(if email { &c.emails } else { &c.phones }).is_empty());
+                found.truncate(5);
+                if found.is_empty() {
+                    let what = if email {
+                        "an e-mail address"
+                    } else {
+                        "a number"
+                    };
+                    return say(format!("I found no {name} with {what} in your contacts."));
+                }
+                say(found
+                    .iter()
+                    .map(|c| {
+                        let values = if email { &c.emails } else { &c.phones };
+                        format!("{}: {}", c.name, values.join(", "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            Quick::Call(name) => {
+                let number = match crate::adapters::telephony::dialable(&name)
+                    .filter(|n| n.chars().filter(char::is_ascii_digit).count() >= 3)
+                {
+                    Some(number) => number,
+                    None => match self.text_partner(&name) {
+                        Ok(c) => c.phones.first()?.clone(),
+                        Err(several) => return several.and_then(say),
+                    },
+                };
+                let registry = self.registry();
+                let entry = registry.get("call.dial").filter(|e| e.available)?;
+                let args = json!({ "number": number });
+                let card = self.confirm_card(turn, entry, args, None, &HashMap::new(), None);
+                Some(vec![card])
+            }
+            Quick::News(about) => {
+                let card = self.news_card(turn, about.as_deref().unwrap_or("")).await?;
+                Some(vec![card])
+            }
+            Quick::Headline(n) => {
+                let headline = lock(&self.headlines).get(n)?.clone();
+                if !self.news.open(&headline.url).await {
+                    return None;
+                }
+                say(format!("Opening it from {}.", headline.source))
+            }
+        }
+    }
+
+    /// The headlines, or why there are none; None leaves it to a web search:
+    /// nothing in them about it, or no feeds on this system. The feeds may
+    /// always be read: they learn nothing of the question.
+    async fn news_card(&self, turn: &str, about: &str) -> Option<Card> {
+        self.stage(turn, "reading", "");
+        let online = !self.offline.is_offline() && lock(&self.settings).onboarded;
+        let none = |text: String| {
+            self.outcome(turn, "done");
+            Some(Card::Response {
+                text,
+                source: "device".into(),
+            })
+        };
+        let items = match self.news.headlines(about, online).await {
+            Ok(items) => items,
+            Err(e) => {
+                log::warn!("the headlines: {e}");
+                if !crate::news::unread(&e) {
+                    return None;
+                }
+                return none(
+                    "I couldn't read your news feeds. Check the internet connection and ask again."
+                        .into(),
+                );
+            }
+        };
+        if items.is_empty() {
+            return match about {
+                "" if !online => none("I can't get the news while the phone is offline.".into()),
+                "" => none("There are no headlines in your news feeds.".into()),
+                _ if self.may_leave() => None,
+                _ => none(format!(
+                    "There is nothing about {about} in your news feeds."
+                )),
+            };
+        }
+        self.outcome(turn, "done");
+        lock(&self.headlines).clone_from(&items);
+        Some(Card::News {
+            text: crate::news::said(&items),
+            items,
+        })
+    }
+
+    /// Searches the web for `redacted` before any model answers: the call
+    /// as the model would have made it, and what it found. Asked twice in a
+    /// turn, it searches once.
+    async fn search_first(
+        &self,
+        turn: &str,
+        redacted: &str,
+        trip: bool,
+    ) -> Option<(Value, crate::tools::ToolOutput)> {
+        if !self.may_leave() {
+            return None;
+        }
+        let registry = self.registry();
+        let entry = registry.get(crate::web::TOOL).filter(|e| e.available)?;
+        // The question as asked, dated, so "the last final" or "the
+        // latest version" finds this year's pages. A trip is about where it
+        // goes, not where the phone is, and its pages are guides, not news;
+        // dated, "Plan a day in Helsinki (as of Monday 12 October 2026)"
+        // found October 2026 tours of Estonia and a handball feed.
+        let asked = crate::web::clean_query(redacted);
+        let query = if trip {
+            asked.clone()
+        } else {
+            let place = crate::localtime::zone_name()
+                .map_or_default(|z| format!(", {}", crate::localtime::zone_city(&z)));
+            format!("{asked} (as of {}{place})", (self.now)().long_date())
+        };
+        let args = json!({"query": query, "fresh": !trip});
+        let before = lock(&self.searched)
+            .take()
+            .filter(|(q, _, at)| *q == query && at.elapsed() < Duration::from_mins(2));
+        if let Some((_, out, _)) = before {
+            return Some((args, out));
+        }
+        self.stage(turn, "searching", &asked);
+        let out = entry
+            .run(&args)
+            .await
+            .inspect_err(|e| log::info!("web first: {e}"))
+            .ok()?;
+        *lock(&self.searched) = Some((query, out.clone(), Instant::now()));
+        Some((args, out))
+    }
+
+    /// A question of fact: from Wikipedia, or said not to be found. None:
+    /// the web has pages, for the phone's model to answer from.
+    async fn fact(
+        &self,
+        turn: &str,
+        text: &str,
+        redacted: &str,
+        wikipedia: bool,
+        backends: &Backends,
+        result: &(dyn Fn(&str, Vec<Card>) -> TurnResult + Sync),
+    ) -> Option<TurnResult> {
+        let not_found = |text: &str| {
+            self.outcome(turn, "done");
+            let card = Card::Response {
+                text: text.into(),
+                source: "device".into(),
+            };
+            Some(result("not_found", vec![card]))
+        };
+        if self.offline.is_offline() {
+            return not_found("I can't look that up while the phone is offline.");
+        }
+        if !self.may_leave() {
+            return not_found(if self.spoken.load(Ordering::Relaxed) {
+                "I'd have to look that up. To let me do that when you speak, turn on Spoken \
+                 questions in my settings."
+            } else {
+                "I'd have to look that up, and looking things up is off in my settings."
+            });
+        }
+        if wikipedia {
+            let card = self.wikipedia_card(turn, text, redacted, backends).await;
+            if let Some(card) = card {
+                return Some(result("wikipedia", vec![card]));
+            }
+        }
+        match self.search_first(turn, redacted, false).await {
+            Some((args, out)) if !sources_of(&out.data).is_empty() => {
+                // For the phone's model, which reads them next.
+                if let Some(query) = args["query"].as_str() {
+                    *lock(&self.searched) = Some((query.to_owned(), out, Instant::now()));
+                }
+            }
+            _ => return not_found("I looked, but I couldn't find that out."),
+        }
+        None
+    }
+
+    /// A question of fact answered from Wikipedia: by the phone's model from
+    /// the article alone, or in the article's own words when it adds names
+    /// or numbers. None: no article, or it does not say.
+    async fn wikipedia_card(
+        &self,
+        turn: &str,
+        text: &str,
+        redacted: &str,
+        backends: &Backends,
+    ) -> Option<Card> {
+        self.stage(turn, "searching", &crate::web::clean_query(redacted));
+        let page = self
+            .wikipedia
+            .page(redacted)
+            .await
+            .inspect_err(|e| log::info!("Wikipedia: {e}"))
+            .ok()??;
+        self.stage(turn, "reading", "wikipedia.org");
+        let req = ChatRequest {
+            messages: vec![
+                // As the warm-up read it.
+                Message::text(Role::System, self.plain_system_prompt(false, false, "")),
+                Message::text(
+                    Role::User,
+                    format!(
+                        "From an encyclopedia, \"{}\": {}\n\nOnly from that, in one or two \
+                         short sentences: {text}\nIf it does not say, reply with only the word \
+                         NO.",
+                        page.title, page.opening
+                    ),
+                ),
+            ],
+            tools: Vec::new(),
+            json_mode: false,
+            effort: Effort::Off,
+            purpose: "answer".into(),
+            require: false,
+            max_tokens: Some(120),
+            stream: None,
+        };
+        let read = format!("{} {} {text}", page.title, page.opening);
+        let written = match backends.llm.chat(&req).await {
+            Ok(reply) => {
+                *lock(&self.last_model_use) = Some(Instant::now());
+                let said = strip_reasoning(reply.content.as_deref().unwrap_or(""));
+                let first = said
+                    .split(|c: char| !c.is_alphanumeric())
+                    .find(|w| !w.is_empty());
+                if first.is_none_or(|w| w == "NO") {
+                    return None;
+                }
+                crate::wiki::kept(&plain_punctuation(&said.replace("**", "")), &read)
+            }
+            Err(e) => {
+                log::info!("the model, from Wikipedia: {e}");
+                None
+            }
+        };
+        let mut steps = vec![how(
+            "web",
+            format!("Read \u{201c}{}\u{201d} on Wikipedia", page.title),
+        )];
+        let text = written.map_or_else(
+            || crate::wiki::lead(&page.opening),
+            |text| {
+                steps.push(how("phone", "Wrote the answer on the phone"));
+                text
+            },
+        );
+        self.outcome(turn, "done");
+        Some(Card::Answer {
+            text,
+            sources: vec![Source {
+                site: site_of(&page.url),
+                title: page.title,
+                url: page.url,
+            }],
+            followups: Vec::new(),
+            how: steps,
+        })
+    }
+
     /// The weather, from its tool alone; None leaves it to the model.
     async fn weather_card(&self, turn: &str, place: Option<String>, days: u64) -> Option<Card> {
         let registry = self.registry();
@@ -3125,6 +3592,15 @@ impl Pipeline {
             text: out.summary,
             source: "device".into(),
         })
+    }
+
+    /// `asked` with the exchange before it, which it may go on from.
+    fn said_last(&self, asked: &str) -> String {
+        let history = lock(&self.history);
+        history.back().map_or_else(
+            || asked.to_owned(),
+            |e| format!("{}\n{}\n{asked}", e.question, e.answer),
+        )
     }
 
     /// Where a place the model names may come from: what the person said in
@@ -3650,8 +4126,8 @@ impl Pipeline {
         apps.sort();
         apps.dedup();
         let mut s = String::from(
-            "I can set timers, alarms and reminders, read your calendar, find contacts, make \
-             calls, draft texts and e-mails for you to send, take notes, check or switch Wi-Fi, \
+            "I can set timers, alarms and reminders, read your calendar, tell you about new \
+             mail, find contacts, make calls, draft texts and e-mails for you to send, take notes, check or switch Wi-Fi, \
              Bluetooth, mobile data and flight mode, open a settings page, control music, tell \
              you the weather, search the web, look at a photo you take, and remember things \
              you ask me to.",
@@ -4003,8 +4479,14 @@ impl Pipeline {
                 let narrow: Vec<crate::llm::ToolDef> = names
                     .iter()
                     .filter_map(|n| registry.get(n).filter(|e| e.available))
-                    .filter_map(|e| tools.iter().find(|t| t.name == e.model_name).cloned())
+                    .map(|e| registry.def(e))
                     .collect();
+                // After the others: what was read of them stands.
+                for def in &narrow {
+                    if !tools.iter().any(|t| t.name == def.name) {
+                        tools.push(def.clone());
+                    }
+                }
                 if !names.is_empty() && narrow.len() == names.len() {
                     let ask = messages.last().cloned();
                     if let Some(ask) = ask {
@@ -4025,18 +4507,6 @@ impl Pipeline {
                     }
                 }
             }
-        }
-        // The calculator only for what the router took for a sum: offered
-        // it among all the tools, the phone's model looked up "the Thai
-        // restaurant we talked about" as a contact instead of its memory.
-        if backends.llm.provider() == "local" && hints.first().is_none_or(|(i, _)| i != "calculate")
-        {
-            let calculator = registry.get("math.evaluate").map(|e| e.model_name.clone());
-            let whole = match wide.as_mut() {
-                Some((_, whole)) => whole,
-                None => &mut tools,
-            };
-            whole.retain(|t| Some(&t.name) != calculator.as_ref());
         }
         // A tool call is required in the first round with the whole prompt,
         // not in the narrow ones: there a required call makes llama.cpp's
@@ -4060,75 +4530,42 @@ impl Pipeline {
         // Jev says the answer needs the web: search before the model
         // answers, as if it had asked. A small model is unreliable at
         // deciding to look things up and answers from memory instead.
-        if web_first && may_leave {
-            if let Some(entry) = registry.get(crate::web::TOOL).filter(|e| e.available) {
-                // The question as asked, dated, so "the last final" or "the
-                // latest version" finds this year's pages.
-                let now = (self.now)();
-                // A trip is about where it goes, not where the phone is, and
-                // its pages are guides, not news.
-                let trip = yes(answers, PLACE_PLAN);
-                let query = if trip {
-                    // Undated: "Plan a day in Helsinki (as of Monday 12
-                    // October 2026)" found October 2026 tours of Estonia and
-                    // a handball feed.
-                    crate::web::clean_query(redacted)
+        if web_first {
+            if let Some((args, out)) = self.search_first(turn, redacted, composed).await {
+                log::debug!(
+                    "web first {args}: {}",
+                    sources_of(&out.data)
+                        .iter()
+                        .map(|s| format!("{} <{}>", s.title, s.url))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+                // The pages the model reads: the phone's sees fewer.
+                let data = if backends.llm.provider() == "local" {
+                    web_for_phone(&out.data)
                 } else {
-                    let place = crate::localtime::zone_name()
-                        .map_or_default(|z| format!(", {}", crate::localtime::zone_city(&z)));
-                    format!(
-                        "{} (as of {}{place})",
-                        crate::web::clean_query(redacted),
-                        now.long_date()
-                    )
+                    out.data.clone()
                 };
-                let args = json!({"query": query, "fresh": !trip});
-                self.stage(turn, "searching", &crate::web::clean_query(redacted));
-                match entry.run(&args).await {
-                    Ok(out) => {
-                        log::debug!(
-                            "web first {query:?}: {}",
-                            sources_of(&out.data)
-                                .iter()
-                                .map(|s| format!("{} <{}>", s.title, s.url))
-                                .collect::<Vec<_>>()
-                                .join("; ")
-                        );
-                        // The pages the model reads: the phone's sees fewer.
-                        let data = if backends.llm.provider() == "local" {
-                            web_for_phone(&out.data)
-                        } else {
-                            out.data.clone()
-                        };
-                        found.extend(sources_of(&data));
-                        steps.push(how(
-                            "web",
-                            format!(
-                                "Searched the web for \u{201c}{}\u{201d}",
-                                crate::web::clean_query(redacted)
-                            ),
-                        ));
-                        self.stage(turn, "reading", &sites_line(&found));
-                        let id = "pilot-web-first".to_owned();
-                        messages.push(Message {
-                            role: Role::Assistant,
-                            content: None,
-                            tool_calls: vec![crate::llm::ToolCall {
-                                id: id.clone(),
-                                name: entry.model_name.clone(),
-                                arguments: args.to_string(),
-                            }],
-                            tool_call_id: None,
-                            images: Vec::new(),
-                        });
-                        let reply = json!({"ok": true, "summary": out.summary,
-                            "untrusted_content": data, "note": UNTRUSTED_NOTE});
-                        let text = self.redactor.redact_with(&reply.to_string(), &mut map);
-                        messages.push(Message::tool_result(&id, text));
-                        tainted = true;
-                    }
-                    Err(e) => log::info!("web first: {e}"),
-                }
+                found.extend(sources_of(&data));
+                steps.push(searched_step(redacted));
+                self.stage(turn, "reading", &sites_line(&found));
+                let id = "pilot-web-first".to_owned();
+                messages.push(Message {
+                    role: Role::Assistant,
+                    content: None,
+                    tool_calls: vec![crate::llm::ToolCall {
+                        id: id.clone(),
+                        name: crate::tools::model_safe(crate::web::TOOL),
+                        arguments: args.to_string(),
+                    }],
+                    tool_call_id: None,
+                    images: Vec::new(),
+                });
+                let reply = json!({"ok": true, "summary": out.summary,
+                    "untrusted_content": data, "note": UNTRUSTED_NOTE});
+                let text = self.redactor.redact_with(&reply.to_string(), &mut map);
+                messages.push(Message::tool_result(&id, text));
+                tainted = true;
             }
         }
         // Opened over an app: what it showed then (read at the gesture, for
@@ -4428,7 +4865,7 @@ impl Pipeline {
                 let narrow: Vec<crate::llm::ToolDef> = intent_tools(intent)
                     .iter()
                     .filter_map(|n| registry.get(n).filter(|e| e.available))
-                    .filter_map(|e| tools.iter().find(|t| t.name == e.model_name).cloned())
+                    .map(|e| registry.def(e))
                     .collect();
                 if !narrow.is_empty() {
                     // The request and what was found, without the model's
@@ -4519,6 +4956,24 @@ impl Pipeline {
                 )));
                 // Nothing more done after the allowed call: its confirmation.
                 let text = canned.take().filter(|_| !acted).unwrap_or(text);
+                let mut sources = pick_sources(&text, &found);
+                // Names and numbers that were in none of the pages are the
+                // phone's model's own.
+                let text = if web_first
+                    && !composed
+                    && !text.is_empty()
+                    && !found.is_empty()
+                    && backends.llm.provider() == "local"
+                    && crate::lang::current().is_english()
+                {
+                    let read = read_so_far(&messages, &map);
+                    crate::wiki::kept(&text, &read).unwrap_or_else(|| {
+                        sources = found.iter().take(3).cloned().collect();
+                        "I couldn't find a sure answer. These pages are about it.".into()
+                    })
+                } else {
+                    text
+                };
                 self.outcome(turn, "done");
                 let mut cards = std::mem::take(&mut private_cards);
                 cards.append(&mut action_cards);
@@ -4544,7 +4999,7 @@ impl Pipeline {
                 }
                 cards.push(Card::Answer {
                     how: steps,
-                    sources: pick_sources(&text, &found),
+                    sources,
                     text: if text.is_empty() {
                         "Sorry, I didn't come up with an answer to that. Could you ask again?"
                             .into()
@@ -4615,6 +5070,34 @@ impl Pipeline {
                     if let Some(o) = real.as_object_mut() {
                         o.remove("place");
                     }
+                }
+                // A time nobody said is asked for, not made up.
+                let clock = match entry.spec.name.as_str() {
+                    "timer.set" => Some("timer"),
+                    "alarm.set" => Some("alarm"),
+                    "reminder.create" => Some("reminder"),
+                    _ => None,
+                };
+                if let Some(intent) = clock {
+                    let asked = map.restore(redacted);
+                    let said = format!("{}\n{tool_data}", self.said_last(&asked));
+                    if crate::lang::current().is_english() && !intents::says_a_time(&said) {
+                        return vec![self.clarify(intent, &asked, Some(Missing::Time))];
+                    }
+                }
+                let nobody = entry.spec.name == "contacts.lookup"
+                    && real.get("query").and_then(Value::as_str).is_some_and(|q| {
+                        crate::texts::named_by_nobody(q, &read_so_far(&messages[..asked], &map))
+                    });
+                if nobody && !rejected_once {
+                    rejected_once = true;
+                    messages.push(Message::tool_result(
+                        &call.id,
+                        json!({"error": "The person did not say that name. Look up the name \
+                                         they said, or ask who they mean."})
+                        .to_string(),
+                    ));
+                    continue;
                 }
                 let key = format!("{} {real}", entry.spec.name);
                 if made.contains(&key) {

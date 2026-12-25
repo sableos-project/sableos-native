@@ -97,6 +97,13 @@ DelegateChooser {
             events: c.events
         }
     }
+    DelegateChoice {
+        roleValue: "news"
+        HeadlinesCard {
+            required property string payload
+            items: JSON.parse(payload).items
+        }
+    }
     // Pilot's plain replies (a handler's confirmation, an error from
     // an action) look like its answers.
     DelegateChoice {

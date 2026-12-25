@@ -195,6 +195,25 @@ Page {
             }
 
             SectionHeader {
+                text: qsTr("News")
+            }
+            BackgroundItem {
+                id: feedsLink
+                objectName: "feedsLink"
+                width: parent.width
+                height: Theme.itemSizeSmall
+                onClicked: pageStack.push(Qt.resolvedUrl("NewsFeedsPage.qml"))
+                Label {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * x
+                    anchors.verticalCenter: parent.verticalCenter
+                    truncationMode: TruncationMode.Fade
+                    color: feedsLink.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    text: qsTr("Where the headlines come from")
+                }
+            }
+
+            SectionHeader {
                 id: memoriesHeader
                 text: qsTr("What Pilot remembers")
             }
