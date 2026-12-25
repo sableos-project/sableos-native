@@ -29,7 +29,15 @@ const smtpPorts = { 0: 25, 1: 465, 2: 587 };
 
 function presetForEmail(email) {
     const domain = String(email).split("@")[1] || "";
-    return domainPresets[domain.trim().toLowerCase()] || "";
+    const name = domain.trim().toLowerCase();
+    if (/^(yahoo|ymail|rocketmail|myyahoo)\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(name))
+        return "yahoo";
+    return domainPresets[name] || "";
+}
+
+// A company's own domain may have its mail at one of them.
+function presetForHost(host) {
+    return Object.keys(presets).find(id => presets[id].imapHost === host) || "";
 }
 
 // Outlook.com, Hotmail, Live and MSN take no passwords over IMAP; work and

@@ -7,8 +7,9 @@ import "../MailLogic.js" as Logic
 import "ui"
 import "ui/Look.js" as Look
 
-// Whose mail to add. Google and Microsoft sign in through the browser where
-// the mail service can; the others take an app password.
+// The address is enough: its provider and servers follow from it. Or whose mail
+// to add. Google and Microsoft sign in through the browser where the mail
+// service can; the others take an app password.
 SablePage {
     id: page
 
@@ -49,9 +50,7 @@ SablePage {
     Component.onDestruction: if (waitingFor !== "")
         mail.cancelOAuthLogin()
     onStatusChanged: if (status === PageStatus.Active) {
-        list.currentIndex = Math.max(0, list.currentIndex);
-        list.forceActiveFocus();
-        list.currentItem.forceActiveFocus();
+        address.forceActiveFocus();
     }
 
     function browser(id) {
@@ -89,6 +88,23 @@ SablePage {
         }
     }
 
+    function goOn() {
+        const email = address.text.trim();
+        if (waitingFor === "" && !Logic.emailValid(email)) {
+            trouble = qsTr("Enter your whole email address, like name@example.com.");
+            return;
+        }
+        const id = Logic.outlookPersonal(email) ? "outlook" : Logic.presetForEmail(email) || "other";
+        if (waitingFor !== "" || id === "outlook" || browser(id))
+            return choose(id);
+        trouble = "";
+        pageStack.push(Qt.resolvedUrl("SignInPage.qml"), {
+            app: app,
+            provider: id,
+            address: email
+        });
+    }
+
     Connections {
         target: page.mail
         ignoreUnknownSignals: true
@@ -113,12 +129,42 @@ SablePage {
         u: page.u
         title: qsTr("Add an account")
     }
+    Field {
+        id: address
+
+        objectName: "address"
+        anchors.top: title.bottom
+        width: parent.width
+        u: page.u
+        label: qsTr("Email address")
+        hint: qsTr("Then press Enter")
+        input.inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+        Keys.onDownPressed: {
+            list.currentIndex = 0;
+            list.currentItem.forceActiveFocus();
+        }
+        onEntered: page.goOn()
+    }
+    ListHeading {
+        id: heading
+
+        anchors.top: address.bottom
+        width: parent.width
+        u: page.u
+        text: qsTr("Or choose")
+    }
     SilicaListView {
         id: list
 
         objectName: "providers"
+        // Up from the first goes back to the address.
+        Keys.onUpPressed: event => {
+            event.accepted = currentIndex <= 0;
+            if (event.accepted)
+                address.forceActiveFocus();
+        }
         anchors {
-            top: title.bottom
+            top: heading.bottom
             bottom: problem.top
         }
         width: parent.width

@@ -300,12 +300,15 @@ TestCase {
         keyClick(Qt.Key_Return);
         shown(app, "addAccountPage");
         shot(app, "add");
-        for (let i = 0; i < 5; ++i)
+        for (let i = 0; i < 6; ++i)
             keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         const page = shown(app, "signInPage");
+        verify(!page.showServers);
         type("me@post.example");
         keyClick(Qt.Key_Return);
+        compare(MailService.called("findServers").length, 1);
+        verify(page.showServers, "nobody lists them");
         type("secret");
         page.setPop(true);
         compare(findChild(page, "incomingHost").text, "pop.post.example");
@@ -326,6 +329,9 @@ TestCase {
         const app = start();
         app.addAccount();
         shown(app, "addAccountPage");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         const page = shown(app, "signInPage");
         type("me@gmail.com");
@@ -340,6 +346,89 @@ TestCase {
         const args = MailService.called("addImapAccount")[0].args;
         compare(args.slice(2, 5), ["imap.gmail.com", 993, 1]);
         compare(args[9], "abcdefghijklmnop");
+        compare(MailService.called("findServers").length, 0);
+    }
+
+    function test_theAddressIsEnough() {
+        const app = start();
+        MailService.servers = {
+            "me@isp.example": "later"
+        };
+        app.addAccount();
+        const add = shown(app, "addAccountPage");
+        type("me");
+        keyClick(Qt.Key_Return);
+        verify(findChild(add, "problem").text !== "");
+        type("@isp.example");
+        shot(app, "address");
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        tryVerify(() => findChild(page, "passwordField").activeFocus);
+        compare(MailService.called("findServers")[0].args, ["me@isp.example"]);
+        type("secret");
+        page.submit();
+        compare(MailService.called("addImapAccount").length, 0, "waits for the servers");
+        verify(page.waiting);
+        MailService.serversFound("me@isp.example", {
+            host: "in.isp.example",
+            port: 995,
+            security: 11,
+            smtpHost: "out.isp.example",
+            smtpPort: 587,
+            smtpSecurity: 2,
+            username: "me"
+        });
+        compare(MailService.called("addImapAccount")[0].args, ["me@isp.example", "me@isp.example", "in.isp.example", 995, 11, "out.isp.example", 587, 2, "me", "secret"]);
+        verify(!page.showServers);
+        MailService.accountSetupFailed("login");
+        verify(page.showServers, "to check them");
+        shot(app, "found");
+    }
+
+    function test_aCompanyAtGoogle() {
+        const app = start();
+        MailService.servers = {
+            "me@firm.example": {
+                host: "imap.gmail.com",
+                port: 993,
+                security: 1,
+                smtpHost: "smtp.gmail.com",
+                smtpPort: 465,
+                smtpSecurity: 1,
+                username: "me@firm.example"
+            }
+        };
+        app.addAccount();
+        shown(app, "addAccountPage");
+        type("me@firm.example");
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        compare(page.provider, "gmail");
+        verify(findChild(page, "help").visible);
+        shot(app, "firm");
+        type("abcdefghijklmnop");
+        page.submit();
+        compare(MailService.called("addImapAccount")[0].args.slice(1, 4), ["me@firm.example", "imap.gmail.com", 993]);
+    }
+
+    function test_typedServersStay() {
+        const app = start();
+        MailService.servers = {
+            "me@isp.example": "later"
+        };
+        app.addAccount();
+        shown(app, "addAccountPage");
+        type("me@isp.example");
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        findChild(page, "incomingHost").text = "mine.isp.example";
+        MailService.serversFound("me@other.example", {});
+        verify(page.finding !== "");
+        MailService.serversFound("me@isp.example", {
+            host: "in.isp.example"
+        });
+        compare(findChild(page, "incomingHost").text, "mine.isp.example");
+        verify(page.showServers);
     }
 
     function test_wordsForPeople() {
