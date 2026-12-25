@@ -27,7 +27,12 @@ messages. Android can be set up again afterwards.
 
 ## 1. Backup
 
-Start TWRP and cancel its password question. Choose Mount, then Vendor. On the PC:
+Start TWRP: with the phone off, hold Power and the upper side key, move to Recovery with
+the side keys and confirm with Volume Up. Do not use `adb reboot recovery` while the phone
+still has Android's own recovery (a robot on its back): the phone then returns to it at
+every start, until you hold Power, tap Volume Up and choose "Reboot system now" there.
+
+Cancel TWRP's password question. Choose Mount, then Vendor. On the PC:
 
 ```sh
 sable/device/unihertz-titan2/titan2.sh backup ~/titan2-backup
@@ -35,6 +40,9 @@ sable/device/unihertz-titan2/titan2.sh backup ~/titan2-backup
 
 It only reads the phone, and compares every copy with the original. Copy the folder to
 a second place. It has the IMEI and keys in it: share it with nobody.
+
+Leave TWRP with Reboot, then System, and not in its first 20 seconds: it is still
+clearing the note that sends the phone to recovery.
 
 ## 2. Build
 
