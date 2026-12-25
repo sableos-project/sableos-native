@@ -211,7 +211,7 @@ image() {
         [ -n "$q25" ] || die "There is no SableOS to put on it yet: run $0 system"
     fi
     sources
-    docker build -q -t sable-titan2-image "$here/image" >/dev/null
+    docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
 
     # Removed at the end: it has the phone's own files in it.
     parts=$(mktemp -d "$work/image.XXXXXX")
