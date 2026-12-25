@@ -37,6 +37,11 @@ const ASK: Duration = Duration::from_mins(15);
 /// IDLE is re-issued within the servers' 29-minute limit.
 const IDLE: Duration = Duration::from_mins(25);
 
+/// New mails that make a sound when many come at once.
+const LOUD: usize = 5;
+/// How much of a new account's mail goes into the Hub.
+const FIRST: u32 = 30;
+
 fn failed(e: impl std::fmt::Display) -> fdo::Error {
     fdo::Error::Failed(e.to_string())
 }
@@ -87,6 +92,7 @@ impl Core {
         MailService::changed(&self.emitter(), &account.to_string())
             .await
             .ok();
+        self.hub(account).await;
     }
 
     /// A session for one operation, its failure shown as the account's state.
@@ -259,8 +265,8 @@ impl Core {
         loop {
             let fresh = imap::sync(&mut s, &self.store, a.id, &inbox).await?;
             self.state(a.id, "idle", String::new()).await;
-            self.changed(a.id).await;
             self.notify(&fresh).await;
+            self.changed(a.id).await;
             self.flush().await;
             let mut idle = s.idle();
             idle.init().await?;
@@ -279,71 +285,132 @@ impl Core {
         }
     }
 
+    /// New mail: a notification for each, the first few with a sound.
     async fn notify(&self, ids: &[i64]) {
-        for id in ids.iter().take(5) {
-            let id = *id;
-            let found = self
-                .store
-                .with(move |s| Ok::<_, rusqlite::Error>(s.raw(id)?.zip(s.reference(id)?)))
-                .await;
-            let (raw, (account, folder, uid, validity)) = match found {
-                Ok(Some(found)) => found,
-                Ok(None) => continue,
-                Err(e) => {
-                    log::warn(
-                        "Mail",
-                        format_args!("cannot read message {id} for notification: {e}"),
-                    );
-                    continue;
-                }
-            };
-            let m = store::summarise(&raw);
-            let summary = if m.sender.is_empty() {
-                "Mail".to_owned()
-            } else {
-                m.sender
-            };
-            let body = if m.subject.is_empty() {
-                "(No subject)".to_owned()
-            } else {
-                m.subject
-            };
-            // Its id may be reused once it is gone; the route names it by
-            // what does not change.
-            let params = HashMap::from([
-                ("messageId", id.to_string()),
-                ("accountId", account.to_string()),
-                ("folder", folder),
-                ("uid", uid.to_string()),
-                ("validity", validity.to_string()),
-            ]);
-            let hints = HashMap::from([
-                ("category", Value::from("email.arrived")),
-                ("desktop-entry", Value::from("email")),
-                ("route", Value::from("message")),
-                ("routeParams", Value::from(params)),
-            ]);
-            let sent = self
-                .bus
+        for (n, id) in ids.iter().enumerate() {
+            self.post(*id, 0, n < LOUD).await;
+        }
+    }
+
+    /// Puts the Hub right: the newest mail of an account it does not have
+    /// yet, and what was read or went away since, here or on the server.
+    async fn hub(&self, account: i64) {
+        let found = self
+            .store
+            .with(move |s| {
+                Ok::<_, rusqlite::Error>((s.hub_changes(account)?, s.hub_first(account, FIRST)?))
+            })
+            .await;
+        let ((gone, turned), first) = match found {
+            Ok(found) => found,
+            Err(e) => return log::warn("Mail", format_args!("the Hub's mail: {e}")),
+        };
+        for note in gone {
+            self.bus
                 .call_method(
                     Some("org.freedesktop.Notifications"),
                     "/org/freedesktop/Notifications",
                     Some("org.freedesktop.Notifications"),
-                    "Notify",
-                    &(
-                        "Mail",
-                        0u32,
-                        "mail-unread",
-                        summary,
-                        body,
-                        vec!["default", "Open"],
-                        hints,
-                        -1i32,
-                    ),
+                    "CloseNotification",
+                    &(note,),
                 )
-                .await;
-            if let Err(e) = sent {
+                .await
+                .ok();
+        }
+        for (note, id) in turned {
+            self.post(id, note, false).await;
+        }
+        for id in first {
+            if !self.post(id, 0, false).await {
+                self.store.with(move |s| s.hub_again(account)).await.ok();
+                return;
+            }
+        }
+    }
+
+    /// A message's notification, in place of `note` when that is not 0. A
+    /// quiet one only goes into the Hub, as of the message's date. False when
+    /// the shell did not take it.
+    async fn post(&self, id: i64, note: u32, loud: bool) -> bool {
+        let found = self
+            .store
+            .with(move |s| {
+                let (raw, reference) = (s.raw(id)?, s.reference(id)?);
+                Ok::<_, rusqlite::Error>(raw.zip(reference).zip(s.seen(id)?))
+            })
+            .await;
+        let ((raw, (account, folder, uid, validity)), (seen, date)) = match found {
+            Ok(Some(found)) => found,
+            Ok(None) => return true,
+            Err(e) => {
+                log::warn(
+                    "Mail",
+                    format_args!("cannot read message {id} for notification: {e}"),
+                );
+                return true;
+            }
+        };
+        let m = store::summarise(&raw);
+        let summary = if m.sender.is_empty() {
+            "Mail".to_owned()
+        } else {
+            m.sender
+        };
+        let body = if m.subject.is_empty() {
+            "(No subject)".to_owned()
+        } else {
+            m.subject
+        };
+        // Its id may be reused once it is gone; the route names it by
+        // what does not change.
+        let params = HashMap::from([
+            ("messageId", id.to_string()),
+            ("accountId", account.to_string()),
+            ("folder", folder),
+            ("uid", uid.to_string()),
+            ("validity", validity.to_string()),
+        ]);
+        let mut hints = HashMap::from([
+            ("category", Value::from("email.arrived")),
+            ("desktop-entry", Value::from("email")),
+            ("route", Value::from("message")),
+            ("routeParams", Value::from(params)),
+        ]);
+        if !loud {
+            hints.insert("suppress-sound", Value::from(true));
+            hints.insert("x-marathon-dated", Value::from(date));
+            hints.insert("x-marathon-read", Value::from(seen));
+        }
+        let sent = self
+            .bus
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &(
+                    "Mail",
+                    note,
+                    "mail-unread",
+                    summary,
+                    body,
+                    vec!["default", "Open"],
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await
+            .and_then(|reply| reply.body().deserialize::<u32>());
+        match sent {
+            Ok(note) => self
+                .store
+                .with(move |s| s.hub_shows(id, note))
+                .await
+                .map_err(|e| log::warn("Mail", format_args!("the Hub's mail: {e}")))
+                .is_ok(),
+            Err(e) => {
                 log::warn("Mail", format_args!("Notify: {e}"));
+                false
             }
         }
     }

@@ -45,6 +45,10 @@ impl Account {
     }
 }
 
+/// Notifications of messages gone, and those of messages read or unread since
+/// with the message each is for.
+pub type HubChanges = (Vec<u32>, Vec<(u32, i64)>);
+
 /// A message's list entry, from its headers and first text.
 pub struct Summary {
     pub subject: String,
@@ -146,6 +150,8 @@ impl Store {
                  snippet TEXT, attachment INTEGER, raw BLOB, UNIQUE (account, folder, uid));
              CREATE INDEX IF NOT EXISTS messages_folder ON messages (account, folder, date);
              CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY, account INTEGER, raw BLOB, recipients TEXT);
+             CREATE TABLE IF NOT EXISTS hub (note INTEGER PRIMARY KEY, account INTEGER,
+                 folder TEXT, uid INTEGER, seen INTEGER);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);",
         )?;
         db.execute_batch(pop::TABLE)?;
@@ -172,7 +178,7 @@ impl Store {
             self.db
                 .execute(&format!("DELETE FROM {table} = ?1"), [id])?;
         }
-        Ok(())
+        self.hub_again(id)
     }
 
     pub fn accounts(&self) -> rusqlite::Result<Vec<Account>> {
@@ -356,6 +362,88 @@ impl Store {
             params![account, folder, uid, seen, s.subject, s.sender, s.address, s.date, s.snippet, s.attachment, raw],
         )?;
         Ok((added > 0).then(|| self.db.last_insert_rowid()))
+    }
+
+    /// Notification `note` shows message `id` in the Hub.
+    pub fn hub_shows(&self, id: i64, note: u32) -> rusqlite::Result<()> {
+        self.db
+            .execute(
+                "INSERT OR REPLACE INTO hub (note, account, folder, uid, seen)
+                 SELECT ?2, account, folder, uid, seen FROM messages WHERE id = ?1",
+                params![id, note],
+            )
+            .map(drop)
+    }
+
+    /// The account's newest Inbox messages, oldest first, the first time;
+    /// nothing after that.
+    pub fn hub_first(&self, account: i64, most: u32) -> rusqlite::Result<Vec<i64>> {
+        let key = format!("hub-{account}");
+        if self.setting(&key)?.is_some() {
+            return Ok(Vec::new());
+        }
+        let mut q = self.db.prepare(
+            "SELECT id FROM messages m JOIN folders f ON f.account = m.account AND f.path = m.folder
+             WHERE m.account = ?1 AND f.kind = 'inbox' AND NOT EXISTS (SELECT 1 FROM hub h
+                 WHERE h.account = m.account AND h.folder = m.folder AND h.uid = m.uid)
+             ORDER BY date DESC, id DESC LIMIT ?2",
+        )?;
+        let mut ids: Vec<i64> = q
+            .query_map(params![account, most], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        ids.reverse();
+        if !ids.is_empty() {
+            self.set_setting(&key, "1")?;
+        }
+        Ok(ids)
+    }
+
+    /// `hub_first` starts over, with those the Hub does not show yet.
+    pub fn hub_again(&self, account: i64) -> rusqlite::Result<()> {
+        self.db
+            .execute(
+                "DELETE FROM settings WHERE key = ?1",
+                [format!("hub-{account}")],
+            )
+            .map(drop)
+    }
+
+    /// What the Hub shows of the account that is no longer so: the
+    /// notifications of messages gone, and those of messages read or unread
+    /// since, with which message each is. They count as put right.
+    pub fn hub_changes(&self, account: i64) -> rusqlite::Result<HubChanges> {
+        let mut q = self.db.prepare(
+            "SELECT h.note, m.id, m.seen != h.seen FROM hub h LEFT JOIN messages m
+             ON m.account = h.account AND m.folder = h.folder AND m.uid = h.uid
+             WHERE h.account = ?1",
+        )?;
+        let shown: Vec<(u32, Option<i64>, Option<bool>)> = q
+            .query_map([account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let (mut gone, mut turned) = (Vec::new(), Vec::new());
+        for (note, message, differs) in shown {
+            match message {
+                None => {
+                    self.db.execute("DELETE FROM hub WHERE note = ?1", [note])?;
+                    gone.push(note);
+                }
+                Some(id) if differs == Some(true) => {
+                    self.hub_shows(id, note)?;
+                    turned.push((note, id));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok((gone, turned))
+    }
+
+    /// Whether a message is read, and when it was sent.
+    pub fn seen(&self, id: i64) -> rusqlite::Result<Option<(bool, i64)>> {
+        self.db
+            .query_row("SELECT seen, date FROM messages WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
     }
 
     pub fn set_seen(&self, id: i64, seen: bool) -> rusqlite::Result<()> {
@@ -708,5 +796,43 @@ Content-Transfer-Encoding: base64\r\n\r\nAAEC/w==\r\n--root--\r\n";
         assert!(store.locate(1).is_err());
         assert!(store.raw(1).is_err());
         assert!(store.setting("account").is_err());
+    }
+
+    #[test]
+    fn the_hub_follows_the_inbox() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        store
+            .set_folders(1, &[("INBOX".into(), "inbox"), ("Junk".into(), "junk")])
+            .unwrap();
+        let mail = |day: u32| format!("Date: {day} Dec 2026 10:00:00 +0000\r\nSubject: s\r\n\r\nb");
+        let add = |store: &Store, folder: &str, uid: u32, day: u32| {
+            store
+                .insert(1, folder, uid, false, mail(day).as_bytes())
+                .unwrap()
+                .unwrap()
+        };
+        assert!(store.hub_first(1, 2).unwrap().is_empty(), "no mail yet");
+        let (new, old, middle) = (
+            add(&store, "INBOX", 1, 20),
+            add(&store, "INBOX", 2, 1),
+            add(&store, "INBOX", 3, 10),
+        );
+        add(&store, "Junk", 1, 21);
+        let told = add(&store, "INBOX", 4, 22);
+        store.hub_shows(told, 9).unwrap();
+        assert_eq!(store.hub_first(1, 2).unwrap(), [middle, new]);
+        assert!(store.hub_first(1, 2).unwrap().is_empty(), "only once");
+        store.hub_again(1).unwrap();
+        store.hub_shows(new, 7).unwrap();
+        assert_eq!(store.hub_first(1, 2).unwrap(), [old, middle]);
+
+        assert_eq!(store.hub_changes(1).unwrap(), (vec![], vec![]));
+        store.set_seen(new, true).unwrap();
+        store.delete(told).unwrap();
+        assert_eq!(store.hub_changes(1).unwrap(), (vec![9], vec![(7, new)]));
+        assert_eq!(store.hub_changes(1).unwrap(), (vec![], vec![]));
+        assert!(store.seen(new).unwrap().unwrap().0);
+        store.remove_account(1).unwrap();
+        assert_eq!(store.hub_changes(1).unwrap(), (vec![7], vec![]));
     }
 }
