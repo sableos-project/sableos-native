@@ -279,6 +279,22 @@ TestCase {
         compare(app.drafts.length, 1);
     }
 
+    function test_theMenuKeepsADraft() {
+        mail();
+        const app = start();
+        shown(app, "inboxPage");
+        app.compose({
+            defaultSubject: "Later"
+        });
+        const page = shown(app, "composePage");
+        page.showMenu();
+        const menu = findChild(page, "menuList");
+        const row = menu.model.findIndex(item => item.name === "Keep as a draft");
+        menu.model[row].act();
+        shown(app, "inboxPage");
+        compare(app.drafts[0].subject, "Later");
+    }
+
     function test_foldersOpen() {
         mail();
         const app = start();

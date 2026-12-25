@@ -146,7 +146,7 @@ SablePage {
                 name: qsTr("Keep as a draft"),
                 act: () => {
                     page.persistDraft();
-                    page.pageStack.pop();
+                    pageStack.pop();
                 }
             },
             {
