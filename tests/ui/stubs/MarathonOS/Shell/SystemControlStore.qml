@@ -23,6 +23,9 @@ QtObject {
     property real volume: 50
     property string hotspotSsid: ""
     property string hotspotPassword: ""
+    function toggleDndMode() {
+        isDndMode = !isDndMode;
+    }
     function shown(id, actual) {
         return actual;
     }
