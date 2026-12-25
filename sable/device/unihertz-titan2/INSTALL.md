@@ -10,8 +10,7 @@ messages. Android can be set up again afterwards.
 
 ## Before
 
-- Titan 2 with 512 GB, firmware V01.00.14, bootloader unlocked, verification off in
-  `vbmeta_a`, slot A, and [TWRP](https://github.com/Serlk/titan2-twrp) in
+- Titan 2 with 512 GB, firmware V01.00.14, bootloader unlocked, slot A, and [TWRP](https://github.com/Serlk/titan2-twrp) in
   `vendor_boot_a`. Battery above 50 %.
 - Your photos, messages and files copied off the phone.
 - The full matching stock firmware on the PC, as the last way back.
@@ -72,6 +71,21 @@ in it, and the image your phone's Wi-Fi calibration.
 ## 3. The start menu alone
 
 Nothing is erased here.
+
+First switch off the check of what is in `boot_a`: with it on, the bootloader can refuse
+the menu, which does not have Android's signature. Use the stock `vbmeta.img` of the
+phone's own firmware, which `stock-files.py` finds:
+
+```sh
+adb shell getprop ro.boot.veritymode    # empty or disabled: it is off already
+adb reboot bootloader
+fastboot getvar current-slot            # must say: a
+fastboot --disable-verity --disable-verification flash vbmeta_a ~/titan2-twrp/stock/vbmeta.img
+fastboot reboot
+```
+
+Android must start with everything still in it. If not, flash the same file without the two
+options. Then the menu:
 
 ```sh
 adb reboot bootloader
