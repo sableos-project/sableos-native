@@ -368,6 +368,29 @@ impl Row {
         self.ongoing() || self.hint("resident").as_bool().unwrap_or(false)
     }
 
+    /// Whether `other` tells of the same mail: the message its route names,
+    /// or, for a row from before mail had a route, the one an old mail's row
+    /// repeats: same sender and subject, told of within a day of its date.
+    fn same_mail(&self, other: &Self) -> bool {
+        let named = |r: &Self| {
+            let of = |key| r.hint("routeParams").get(key).cloned();
+            Some((of("accountId")?, of("folder")?, of("uid")?, of("validity")?))
+        };
+        let is_mail = |r: &Self| r.hint("category").as_str() == Some("email.arrived");
+        if !is_mail(self) || !is_mail(other) {
+            return false;
+        }
+        match (named(self), named(other)) {
+            (Some(a), Some(b)) => a == b,
+            (Some(_), None) => {
+                dated(&self.hints).is_some()
+                    && (&self.title, &self.body) == (&other.title, &other.body)
+                    && (-600_000..86_400_000).contains(&(other.timestamp_ms - self.timestamp_ms))
+            }
+            _ => false,
+        }
+    }
+
     /// On the lock screen while unread: not a resident state, as the USB
     /// mode while the cable is in, nor mail from before, which wait in the Hub.
     fn on_lock_screen(&self) -> bool {
@@ -527,10 +550,24 @@ fn load(db: &rusqlite::Connection) -> Vec<Row> {
         })?;
         rows.collect()
     };
-    query().unwrap_or_else(|e| {
+    let mut rows = query().unwrap_or_else(|e| {
         log::warn("notifications", format_args!("history: {e}"));
         Vec::new()
-    })
+    });
+    for id in repeated_mail(&rows) {
+        db.execute("UPDATE notifications SET dismissed = 1 WHERE id = ?1", [id])
+            .ok();
+        rows.retain(|r| r.id != id);
+    }
+    rows
+}
+
+/// The rows a later one repeats: the mail service knows the later one.
+fn repeated_mail(rows: &[Row]) -> Vec<i64> {
+    rows.iter()
+        .filter(|r| rows.iter().any(|o| o.id > r.id && o.same_mail(r)))
+        .map(|r| r.id)
+        .collect()
 }
 
 fn q(s: &str) -> QString {
@@ -1040,6 +1077,28 @@ impl Notifications {
         );
         let ongoing = n.hints.contains_key("value");
         let read = n.hints.get("x-marathon-read").and_then(Json::as_bool);
+        // Mail told of before stands once: an old mail's row takes the place
+        // of the one it has, and stays news if it was.
+        if n.replaces_id == 0 {
+            let mail = Row {
+                title: n.summary.clone(),
+                body: n.body.clone(),
+                timestamp_ms: dated(&n.hints).unwrap_or_default() * 1000,
+                hints: n.hints.clone(),
+                ..Row::default()
+            };
+            let had = self.rows.iter().find(|r| mail.same_mail(r));
+            if let Some((id, news)) = had.map(|r| (r.id, dated(&r.hints).is_none())) {
+                if dated(&n.hints).is_none() {
+                    self.as_mut().dismiss(id, None);
+                } else if let Ok(id) = u32::try_from(id) {
+                    n.replaces_id = id;
+                    if news {
+                        n.hints.remove("x-marathon-dated");
+                    }
+                }
+            }
+        }
         // An update replaces its row where it stands, as the spec has it:
         // never closed and posted again, which flashed it off the Hub.
         if n.replaces_id > 0 {
@@ -2025,8 +2084,8 @@ fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::{
-        app_from_cgroup, dated, edits, held_until, installed_in, plain_text, retain_source_name,
-        seen_at, source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
+        app_from_cgroup, dated, edits, held_until, installed_in, plain_text, repeated_mail,
+        retain_source_name, seen_at, source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
     };
     use crate::apps::App;
     use serde_json::json;
@@ -2101,6 +2160,40 @@ mod tests {
         assert!(!row(json!({"resident": true})).alerts_again());
         assert!(!row(json!({"value": 40})).alerts_again());
         assert!(!row(json!({"suppress-sound": true})).alerts_again());
+    }
+
+    #[test]
+    fn a_mail_stands_once() {
+        let mail = |id, at, hints: serde_json::Value| Row {
+            id,
+            title: "Ann".into(),
+            body: "Test".into(),
+            timestamp_ms: at,
+            hints: hints.as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        let route = |uid: &str, dated: Option<i64>| {
+            let mut hints = json!({"category": "email.arrived", "routeParams":
+                {"messageId": "1", "accountId": "1", "folder": "INBOX", "uid": uid, "validity": "7"}});
+            if let Some(at) = dated {
+                hints["x-marathon-dated"] = json!(at);
+            }
+            hints
+        };
+        let at = 1_700_000_000_000;
+        let plain = || json!({"category": "email.arrived"});
+        let day = 86_400_000;
+        let rows = [
+            mail(1, at + 5_000, plain()),
+            mail(2, at + 2 * day, plain()),
+            mail(3, at, json!({"category": "im.received"})),
+            mail(4, at, route("8", None)),
+            mail(5, at, route("9", Some(at))),
+            mail(6, at, route("8", Some(at))),
+        ];
+        assert_eq!(repeated_mail(&rows), [1, 4]);
+        let news = mail(7, at, route("10", None));
+        assert!(!news.same_mail(&rows[0]), "the same subject again is news");
     }
 
     #[test]
