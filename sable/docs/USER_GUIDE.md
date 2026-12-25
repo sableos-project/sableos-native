@@ -35,6 +35,7 @@ A blue star means something new.
 | Search | Start typing on home |
 | Open an app with one key | Hold its letter on home. Set the letters in Settings > Keyboard |
 | Open quick settings | Swipe down from the top |
+| Do not disturb | **DND** in quick settings; hold it for its settings |
 | Change the sound profile | Press the speaker at the top right of home, or hold **Q** |
 
 There is no bar under the apps. Marathon's, with its swipes for back, home and the

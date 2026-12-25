@@ -23,6 +23,9 @@ fn main() {
         // cannot `new` a QObject from Rust.
         .cpp_file("cpp/factory.cpp")
         .include_dir(sailfishapp_include)
+        // SableOS's switches in place of Silica's.
+        .include_dir(repo.join("sable/silica"))
+        .qrc(repo.join("sable/silica/silica.qrc"))
         .cpp_file("cpp/launcher.cpp");
     // GCC 16 warns (-Wsfinae-incomplete) inside Qt's own headers (qchar.h,
     // qmetatype.h probe completeness on purpose); older compilers ignore

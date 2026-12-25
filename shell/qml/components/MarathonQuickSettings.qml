@@ -363,6 +363,13 @@ Item {
             icon: "bell-slash",
             label: qsTr("Silent"),
             on: SystemControlStore.isSilent
+        }, {
+            id: "dnd",
+            route: "notifications",
+            icon: "minus-circle",
+            //: Quick settings tile: Do not disturb, short, as there is room for about ten letters
+            label: qsTr("DND"),
+            on: SystemControlStore.isDndMode
         });
         if (FlashlightManagerCpp.available)
             t.push({
@@ -1128,6 +1135,9 @@ Item {
             break;
         case "silent":
             SystemControlStore.toggleSilent();
+            break;
+        case "dnd":
+            SystemControlStore.toggleDndMode();
             break;
         case "torch":
             SystemControlStore.toggleFlashlight();
