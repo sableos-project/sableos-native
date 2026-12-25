@@ -211,6 +211,9 @@ build() {
                 done
                 install -D -m 755 /src/packaging/packages/marathon-shell/marathon-shell-session \
                     /work/system/usr/bin/marathon-shell-session
+                # What downloads the assistant'"'"'s model and starts it.
+                install -D -m 755 /src/packaging/packages/marathon-llm/run \
+                    /work/system/usr/libexec/marathon-llm/run
                 install -D -m 755 "$(find /work/build -name marathon-app-runner -type f | head -n 1)" \
                     /work/system/usr/bin/marathon-app-runner
                 (cd /sable/sable/crates && CARGO_TARGET_DIR=/work/build-sabled \
