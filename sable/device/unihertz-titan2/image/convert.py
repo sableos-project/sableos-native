@@ -73,7 +73,7 @@ Q25_FILES = [
 ]
 OLD_TREES = ["boot", "usr/lib/modules", "usr/lib/q25", "usr/share/kernel"]
 # The start entries: label, title, board, further kernel arguments.
-ROOT = "t2.root=part:linux mtk_ccci.power_ctrl=1 mtk_ccci.runtime_data=1 mtk_ccci.wwan_ports=1"
+ROOT = "t2.root=part:linux mtk_ccci.power_ctrl=1 mtk_ccci.runtime_data=1 mtk_ccci.wwan_ports=1 mtk_ccci.data=1"
 ENTRIES = [
     ("sableos", "SableOS", "sable", f"{ROOT} quiet loglevel=4"),
     ("sableos-log", "SableOS, showing its log", "sable", f"{ROOT} loglevel=7 systemd.show_status=true"),

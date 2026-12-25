@@ -6,6 +6,9 @@ set -euo pipefail
 
 rm -rf /src/output /out/*
 /tools/mm-titan2/apply.sh /src
+for change in /modem/plugin/*.patch; do
+    patch -d /src -p1 <"$change"
+done
 meson setup /src/output /src --cross-file /modem/arm64.cross \
     --prefix=/usr --sbindir=sbin --libdir=lib --sysconfdir=/etc --localstatedir=/var --buildtype=release \
     --wrap-mode=nodownload -Dsystemdsystemunitdir=/usr/lib/systemd/system \

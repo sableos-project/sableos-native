@@ -11,3 +11,4 @@ RUN mkdir -p /arm64/etc/apk \
       alsa-lib-dev dbus-dev elogind-dev gcc glib-dev libgudev-dev libmbim-dev libqmi-dev linux-headers \
       musl-dev polkit-dev
 COPY arm64.cross build.sh /modem/
+COPY plugin/ /modem/plugin/
