@@ -1,2 +1,5 @@
+# The screen on the back by name; the shell sets how bright it is.
+ACTION!="remove", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="titan2-rear", SYMLINK+="dri/titan2-back", RUN+="/bin/chgrp video /sys/class/drm/%k/device/brightness", RUN+="/bin/chmod 0664 /sys/class/drm/%k/device/brightness"
 # Touches on the back are not touches on the main screen.
 ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Hynitron cst92xx Touchscreen", ENV{ID_INPUT}="", ENV{ID_INPUT_TOUCHSCREEN}="", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{name}=="Hynitron cst92xx Touchscreen", SYMLINK+="input/titan2-back-touch"
