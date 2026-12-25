@@ -7,6 +7,8 @@
 #   make-image.sh BASE.ext4.zst SHELL SYSTEM QT_VERSION VERSION DPI COMMIT OUT_DIR
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+# What every phone's image gets, ../../common/image.
+common=/common
 base=$1 shell=$2 system=$3 qt=$4 version=$5 dpi=$6 commit=$7 out=$8
 release=${SABLE_RELEASE:?the SableOS release, from sable/VERSION}
 # IMAGE_ID, VARIANT_ID, VERSION_ID and IMAGE_VERSION of its os-release, below:
@@ -123,12 +125,12 @@ grep -q "^ro.sf.lcd_density = $((dpi * 3 / 4))\$" "$tmp/deckard.cfg" || die "dec
 put "$tmp/deckard.cfg" /usr/share/marathon/deckard.cfg 644
 
 # Sound: music at its own sample rate, and the best Bluetooth codec.
-put "$here/50-sable-rates.conf" /usr/share/pipewire/pipewire.conf.d/50-sable-rates.conf 644
+put "$common/sound/50-sable-rates.conf" /usr/share/pipewire/pipewire.conf.d/50-sable-rates.conf 644
 for app in client pipewire-pulse; do
 	debugfs -w -R "mkdir /usr/share/pipewire/$app.conf.d" "$root" >/dev/null 2>&1
-	put "$here/50-sable-resample.conf" "/usr/share/pipewire/$app.conf.d/50-sable-resample.conf" 644
+	put "$common/sound/50-sable-resample.conf" "/usr/share/pipewire/$app.conf.d/50-sable-resample.conf" 644
 done
-put "$here/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.conf.d/64-sable-bluetooth.conf 644
+put "$common/sound/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.conf.d/64-sable-bluetooth.conf 644
 
 # The panel's supplies as this phone needs them (README.md). The base's
 # file must be the one the change was made to.
@@ -146,7 +148,7 @@ get $theme/marathon.script
 sed -i 's/Image\.Text("M A R A T H O N", \(.*\), "Sans 14")/Image.Text("SableOS", \1, "Sans 20")/' "$tmp/marathon.script"
 grep -q '"SableOS".*"Sans 20"' "$tmp/marathon.script" || die "the startup screen is not as expected"
 mkdir -p "$tmp/early$theme"
-cp "$here"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
+cp "$common"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
 for file in "$tmp/early$theme"/*; do
 	put "$file" "$theme/${file##*/}" 644
 done

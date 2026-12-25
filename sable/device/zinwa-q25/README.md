@@ -34,7 +34,7 @@ whole build and test locally.
 
 `q25-shell.sh image` makes a root image out of the Marathon release the phone
 runs, with the SableOS shell, apps, services and configuration in it; `image/make-image.sh` lists
-the changes. `q25-shell.sh install <phone address>` copies it over ssh and
+the changes. What is not the Q25's alone is in [`../common`](../common). `q25-shell.sh install <phone address>` copies it over ssh and
 installs it the way a Marathon update installs: next to the system on the phone,
 with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
 over. After three starts that fail the phone goes back to the system before.
@@ -58,7 +58,7 @@ starts the phone with it once, `keep` makes it stay, and `off` ends it.
 made from then on. Android Auto works only as a privileged app, which one
 installed from Aurora Store alone is not; the full app from there goes on top of
 the stub and keeps its rights. It is off unless asked for, and
-`image/android-auto/add.sh` downloads it, as nothing of Google's is kept here.
+`../common/image/android-auto/add.sh` downloads it, as nothing of Google's is kept here.
 
 ### Google sign-in
 
@@ -76,7 +76,7 @@ their own, once and free:
 Google has not checked the app, so its page warns at sign-in; go on with
 **Advanced**. The file is kept in the build folder, never in git.
 
-The startup screen shows the SableOS shield (`image/splash/`).
+The startup screen shows the SableOS shield (`../common/image/splash/`).
 
 Sound: music plays at its own sample rate (44.1, 48, 96 or 192 kHz on the
 phone's headphone output), and Bluetooth takes LDAC, aptX HD, aptX, then SBC-XQ
