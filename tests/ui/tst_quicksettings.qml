@@ -378,6 +378,19 @@ TestCase {
         compare(pager.currentIndex, 1);
     }
 
+    function test_doNotDisturbHasATile() {
+        const under = item => [item].concat(...Array.from(item.children).map(under));
+        const label = under(qs).find(i => i.objectName === "tileLabel" && i.text === "DND");
+        verify(label, "a tile");
+        verify(!label.truncated, "its name fits");
+        const on = () => qs.tiles.find(t => t.id === "dnd").on;
+        verify(!on());
+        qs.toggle("dnd");
+        verify(on());
+        qs.toggle("dnd");
+        verify(!on());
+    }
+
     // The value shown, the value set and the OSD's percentage agree.
     function test_sliderSetsWholeValues() {
         fit.height = 5000;
