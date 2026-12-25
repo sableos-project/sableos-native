@@ -22,6 +22,7 @@ is here.
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
 | `modem/` | Builds Serlk's ModemManager plugin and the small services that the modem needs |
 | `android-mesa/` | Builds Mesa for the Android that runs Android apps |
+| `image/rear-screen.py` | Collects what Android's kernel says about the rear screen, for its driver here |
 | `image/update.py` | The part of `titan2.sh update` that runs on the phone |
 | `image/convert.py` | Turns the Q25's image into this phone's |
 | `image/files/` | This phone's settings, services and keyboard layout |
