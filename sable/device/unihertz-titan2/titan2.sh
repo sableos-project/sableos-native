@@ -23,6 +23,7 @@
 # Env: SABLE_WORK  build folder (default ~/.cache/sable-titan2; about 60 GB)
 #      SSH_KEY     the public key that may sign in as root over USB
 #                  (default ~/.ssh/id_ed25519.pub, if there is one)
+#                  Without one, the rescue entry lets anyone with a cable in
 #      VENDOR_IMG  the stock vendor partition, for the loudspeaker's file
 #                  (default: vendor_a.img in the backup)
 #      Q25_IMAGE   a finished Q25 image to use instead of building "system"
@@ -42,6 +43,8 @@ linux_rev=fbb73db066ac2a04eaaa7052e6f07fd2b10ea027
 llvm=LLVM-21.1.8-Linux-X64
 llvm_sum=b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 export CLANG_DIR=$tools/toolchains/$llvm
+# May sign in to the rescue system and the installed one; Serlk's scripts read it.
+export AUTHORIZED_KEYS=${SSH_KEY:-$HOME/.ssh/id_ed25519.pub}
 # What the backup holds, and what a menu and an image need of it.
 partitions=(boot_a init_boot_a vendor_boot_a dtbo_a vbmeta_a misc
     protect1 protect2 nvdata nvcfg nvram proinfo seccfg)
@@ -194,7 +197,7 @@ phone_files() {
 }
 
 image() {
-    local backup=$1 built=$tools/out/mainline-build q25=${Q25_IMAGE:-} parts version key options=()
+    local backup=$1 built=$tools/out/mainline-build q25=${Q25_IMAGE:-} parts version options=()
     [ "$backup" = none ] || check_backup "$backup"
     [ -f "$built/arch/arm64/boot/Image.gz" ] || die "There is no kernel yet: run $0 kernel"
     if [ -z "$q25" ]; then
@@ -218,9 +221,8 @@ image() {
         phone_files "$backup" "$parts/phone"
         options+=(--phone /parts/phone)
     fi
-    key=${SSH_KEY:-$HOME/.ssh/id_ed25519.pub}
-    if [ -f "$key" ]; then
-        cp "$key" "$parts/ssh-key"
+    if [ -f "$AUTHORIZED_KEYS" ]; then
+        cp "$AUTHORIZED_KEYS" "$parts/ssh-key"
         options+=(--ssh-key /parts/ssh-key)
     fi
     version=$(basename "$q25" | sed -n 's/.*_\([0-9]*\)\.ext4\.zst$/\1/p')
