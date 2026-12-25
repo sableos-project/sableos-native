@@ -15,7 +15,7 @@ messages. Android can be set up again afterwards.
   `vendor_boot_a`. Battery above 50 %.
 - Your photos, messages and files copied off the phone.
 - The full matching stock firmware on the PC, as the last way back.
-- On the PC: Docker, git, `adb`, `fastboot`, about 60 GB free.
+- On the PC: Docker, git, `adb`, `fastboot`, about 90 GB free.
 
 **Never:**
 
