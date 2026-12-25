@@ -27,6 +27,8 @@
 #                                   the folder (default ~/sable-screenshots).
 #                                   It closes the open apps. With names, such
 #                                   as "calendar settings", only those
+#   q25-shell.sh questions <phone>  ask Cosgrove 30 questions on the phone
+#                                   and print how long each took and may take
 #   q25-shell.sh android-auto on|off
 #                                   put Google's Android Auto stub, which it
 #                                   downloads, into the images made from now
@@ -201,6 +203,8 @@ build() {
                 for daemon in marathon-radiod marathon-maild marathon-davd; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
                 done
+                install -D -m 755 /src/packaging/packages/marathon-shell/marathon-shell-session \
+                    /work/system/usr/bin/marathon-shell-session
                 install -D -m 755 "$(find /work/build -name marathon-app-runner -type f | head -n 1)" \
                     /work/system/usr/bin/marathon-app-runner
                 (cd /sable/sable/crates && CARGO_TARGET_DIR=/work/build-sabled \
@@ -353,6 +357,12 @@ screenshots() {
     echo "   private/ shows your own messages, people and places. Look at share/ too before you post it."
 }
 
+questions() {
+    connect "$1"
+    echo "== Leave the phone alone. This takes a few minutes; the first long answer is the slowest."
+    on_phone "sh -s" <"$here/shell/questions.sh"
+}
+
 android_auto() {
     case $1 in
     on)
@@ -410,6 +420,10 @@ screenshots)
     [ $# -ge 2 ] || { usage; exit 2; }
     shift
     screenshots "$@"
+    ;;
+questions)
+    [ $# -eq 2 ] || { usage; exit 2; }
+    questions "$2"
     ;;
 update | update-pulled)
     [ $# -eq 2 ] || { usage; exit 2; }

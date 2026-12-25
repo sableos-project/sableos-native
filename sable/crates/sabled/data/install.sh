@@ -39,6 +39,7 @@ service Work "Work space"
 service Contacts "contact files"
 service Sound "sound outputs and equalizer"
 service Podcasts "podcasts"
+service News "headlines"
 service Apps "what Android apps can do"
 
 # What Cosgrove hears, by the names pilotd knows it by.
@@ -87,6 +88,24 @@ cat >"$units/sable-rain.timer" <<-EOF
 	OnUnitActiveSec=1h
 	RandomizedDelaySec=5min
 EOF
+cat >"$units/sable-news-refresh.service" <<-EOF
+	[Unit]
+	Description=SableOS headlines, read ahead
+
+	[Service]
+	Type=oneshot
+	ExecStart=/usr/bin/sabled news-refresh
+EOF
+cat >"$units/sable-news-refresh.timer" <<-EOF
+	[Unit]
+	Description=SableOS headlines, every hour the phone is awake
+	PartOf=graphical-session.target
+
+	[Timer]
+	OnActiveSec=15min
+	OnUnitActiveSec=1h
+	RandomizedDelaySec=5min
+EOF
 # The equalizer: sabled writes its file, starts it and stops it.
 cat >"$units/sable-equalizer.service" <<-EOF
 	[Unit]
@@ -100,7 +119,7 @@ cat >"$units/sable-equalizer.service" <<-EOF
 	Restart=on-failure
 	RestartSec=2
 EOF
-for unit in sable-arm.service sable-rain.timer; do
+for unit in sable-arm.service sable-rain.timer sable-news-refresh.timer; do
 	ln -sf "../$unit" "$units/graphical-session.target.wants/$unit"
 done
 

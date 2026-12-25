@@ -41,7 +41,8 @@ There is no bar under the apps. Marathon's, with its swipes for back, home and t
 Hub, comes back with Settings > Display > Navigation bar.
 
 In the Hub, the button at the top left lists its parts: Priority, Messages, Mail,
-Phone and Calendar. Hold a row for what can be done with it. **R** replies, **O**
+Phone and Calendar. A new mail account's newest 30 mails are there from the
+start, and what you read or delete in Mail changes there too. Hold a row for what can be done with it. **R** replies, **O**
 marks it read or unread.
 
 ## Keys that work everywhere
@@ -168,6 +169,9 @@ delete it, or to open a link in it.
 </p>
 
 Mail works with Gmail, Yahoo, iCloud, Fastmail and any IMAP or POP3 address.
+For a new account, type your address and press Enter. Mail finds the servers
+itself, in the list Thunderbird uses; only the part after the @ is sent. If
+nobody lists them, it asks you for them.
 Google, Yahoo, Apple and Fastmail want an app password; the page for a new
 account opens the right place to make one. Outlook.com sign-in is not in this
 version.
@@ -357,6 +361,29 @@ Cosgrove is the assistant. He sets timers, alarms and reminders, looks things up
 and answers short questions, with a model that runs on the phone. It is about
 700 MB, and he downloads it when you ask him to.
 
+**At once.** What he understands from the words alone he does without the model:
+
+| Ask | Such as |
+|---|---|
+| Timers, alarms, reminders | "Timer for 10 minutes", "Wake me at 7 am", "Remind me to call the bank at 3 pm" |
+| Music and switches | "Skip this song", "Turn off Wi-Fi", "Is Bluetooth on?", "Open display settings" |
+| Time and sums | "What time is it?", "What's 15% of 80?" |
+| People | "What's Anna's number?", "Call Anna" |
+| Weather | "Will it rain tomorrow?", "Weather in Boston" |
+| News | "What's in the news?", "News about chess" |
+
+**News.** Five headlines from the feeds you choose, with whose they are and when.
+Enter on one opens it, and so does "Open the second one". The feeds are read
+every hour the phone is awake, and kept on it. In his settings, *Where the
+headlines come from* has the list: NPR, PBS News and BBC World at first. Add any
+RSS or Atom address, and hold a feed to remove it. When your feeds have nothing
+about a subject, he searches the web.
+
+**Facts.** "How tall is the Eiffel Tower?" is answered from Wikipedia or from
+pages he finds, and the answer names them. When he finds nothing he says so. This
+needs *typed questions* (or *spoken questions*) on in his settings, and a
+connection.
+
 **Your day.** Ask "What's on my schedule today?" or "Am I free tomorrow
 afternoon?". He answers from every calendar on the phone, marks the work ones
 "(Work)", and adds the tasks that are due. Work is left out while the Work space
@@ -376,7 +403,7 @@ it is held, and the speech becomes text on the phone. The first time, he asks to
 download the speech model, about 60 MB. With text in the box, Space is a space.
 
 **Bigger questions.** In his settings, under *Your own server*, choose who answers
-open questions: Ollama or LM Studio on your own computer, or a company's service
+open questions, and writes answers from the web pages he finds: Ollama or LM Studio on your own computer, or a company's service
 with your own key. *Try it* tells you what is wrong if it does not work. Every
 answer says who gave it, and when the server can't be reached the phone answers
 and says so.
