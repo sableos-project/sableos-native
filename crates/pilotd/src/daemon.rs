@@ -232,6 +232,7 @@ fn sailfish_adapters(
             Some(c) => Box::new(adapters::voice::SystemdVoice {
                 session: c.clone(),
                 unit: cfg.adapters.voice_unit.clone(),
+                released: std::sync::atomic::AtomicBool::default(),
             }),
             None => Box::new(Missing("voice")),
         },
@@ -274,6 +275,7 @@ fn marathon_adapters(cfg: &Config, session: &zbus::Connection) -> Adapters {
         voice: Box::new(adapters::voice::SystemdVoice {
             session: session.clone(),
             unit: cfg.adapters.voice_unit.clone(),
+            released: std::sync::atomic::AtomicBool::default(),
         }),
         speech: match adapters::voice::TtsSocket::default_path() {
             Some(path) => Box::new(adapters::voice::TtsSocket::new(path)),
