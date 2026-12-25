@@ -386,14 +386,6 @@ def add_android_screen(image):
         image.text(path, config)
 
 
-def add_model_script(image, build):
-    """Marathon's image has an older one, whose download waits on a connection
-    that went quiet."""
-    if not image.read("usr/libexec/marathon-llm/run"):
-        die("the image has no marathon-llm")
-    image.add(build / "marathon-llm-run", "usr/libexec/marathon-llm/run", 0o755)
-
-
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -450,7 +442,6 @@ def main():
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
         add_android_screen(image)
-        add_model_script(image, args.build)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
             image.add(args.phone / "firmware", "usr/lib/firmware")
