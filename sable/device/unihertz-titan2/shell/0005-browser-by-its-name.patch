@@ -1,0 +1,356 @@
+fix(pacific): the Browser calls itself Browser, and starts on its page
+
+The launcher already said Browser, but the app's own pages still said Pacific.
+Its welcome page is gone: the choices on it were the defaults, and are in
+Settings.
+---
+diff --git a/apps/pacific/README.md b/apps/pacific/README.md
+index db4b2977..e2186494 100644
+--- a/apps/pacific/README.md
++++ b/apps/pacific/README.md
+@@ -38,7 +38,7 @@ Pacific is a Marathon app that `marathon-app-runner` hosts, like Camera: the run
+ - **Freeze and thaw** (`handleFreeze`, `handleThaw`): before the runner is frozen the session is saved and marked a clean exit, so a kill for memory brings the tabs back without "closed unexpectedly"; tabs behind give their web processes back under memory pressure; and `org.shipwright.pacific.ui` is released, so `openUrl` bus-activates the app (the shell thaws it) instead of timing out on a frozen process. Thawed, it takes the name back and wakes the tab in front.
+ - **In the switcher** Pacific has no cover: its card is the page as it was left, the picture the shell takes of the window as it shrinks onto the card, so nothing changes or crossfades once it is there.
+ - **Background work.** A download or a page playing sound holds a runner background task (`download`, `audio-playback`), so the app is not frozen meanwhile.
+-- **Links from elsewhere.** `/usr/bin/shipwright-pacific URL...` calls `openUrl`; `mimeapps.list`'s `shipwright-pacific.desktop` (hidden from the app grid) runs it. The share sheet's "Open in Pacific" opens a shared link or searches shared text, and search's deep links open a new or private tab, bookmarks, history or downloads.
++- **Links from elsewhere.** `/usr/bin/shipwright-pacific URL...` calls `openUrl`; `mimeapps.list`'s `shipwright-pacific.desktop` (hidden from the app grid) runs it. The share sheet's "Open in Browser" opens a shared link or searches shared text, and search's deep links open a new or private tab, bookmarks, history or downloads.
+ - "Add to app grid" is hidden in the runner: the sandbox's home is in memory, and the shell has no call yet to add a launcher entry for an app.
+ 
+ ## Browser: core, app and UI
+diff --git a/apps/pacific/app/src/dbus.rs b/apps/pacific/app/src/dbus.rs
+index 48efc45c..57111257 100644
+--- a/apps/pacific/app/src/dbus.rs
++++ b/apps/pacific/app/src/dbus.rs
+@@ -106,7 +106,7 @@ impl MprisRoot {
+     }
+     #[zbus(property)]
+     fn identity(&self) -> &'static str {
+-        "Pacific"
++        "Browser"
+     }
+     #[zbus(property)]
+     fn desktop_entry(&self) -> &'static str {
+diff --git a/apps/pacific/manifest.json b/apps/pacific/manifest.json
+index d96cd0d7..6eacc255 100644
+--- a/apps/pacific/manifest.json
++++ b/apps/pacific/manifest.json
+@@ -22,15 +22,15 @@
+   "handlesUriSchemes": ["http", "https"],
+   "defaultFor": ["browser"],
+   "shareMethods": [
+-    { "name": "link", "title": "Open in Pacific", "mimeTypes": ["text/x-url", "text/plain"] }
++    { "name": "link", "title": "Open in Browser", "mimeTypes": ["text/x-url", "text/plain"] }
+   ],
+   "searchKeywords": ["browser", "web", "internet", "search", "url", "bookmarks", "history", "pacific"],
+   "deepLinks": {
+-    "new-tab": { "title": "New tab", "description": "Open a new tab in Pacific", "keywords": ["tab", "open"] },
++    "new-tab": { "title": "New tab", "description": "Open a new tab in the browser", "keywords": ["tab", "open"] },
+     "private": { "title": "New private tab", "description": "Browse without keeping history", "keywords": ["incognito", "private"] },
+-    "bookmarks": { "title": "Bookmarks", "description": "Pages you saved in Pacific", "keywords": ["favourites", "saved"] },
+-    "history": { "title": "History", "description": "Pages you visited in Pacific", "keywords": ["visited", "recent"] },
+-    "downloads": { "title": "Downloads", "description": "Files you downloaded in Pacific", "keywords": ["files"] }
++    "bookmarks": { "title": "Bookmarks", "description": "Pages you saved in the browser", "keywords": ["favourites", "saved"] },
++    "history": { "title": "History", "description": "Pages you visited in the browser", "keywords": ["visited", "recent"] },
++    "downloads": { "title": "Downloads", "description": "Files you downloaded in the browser", "keywords": ["files"] }
+   },
+   "backgroundCapabilities": ["download", "audio-playback"],
+   "webEngine": "webkit",
+diff --git a/apps/pacific/shipwright-pacific.desktop b/apps/pacific/shipwright-pacific.desktop
+index 5a6bd642..e40aee17 100644
+--- a/apps/pacific/shipwright-pacific.desktop
++++ b/apps/pacific/shipwright-pacific.desktop
+@@ -1,6 +1,6 @@
+ [Desktop Entry]
+ Type=Application
+-Name=Pacific
++Name=Browser
+ Comment=Browse the web
+ Icon=shipwright-pacific
+ Exec=/usr/bin/shipwright-pacific %U
+diff --git a/apps/pacific/tests/tst_pacific.qml b/apps/pacific/tests/tst_pacific.qml
+index b7b9f658..3e0b955d 100644
+--- a/apps/pacific/tests/tst_pacific.qml
++++ b/apps/pacific/tests/tst_pacific.qml
+@@ -42,12 +42,9 @@ TestCase {
+             height: data.height
+         });
+         tryVerify(() => Pacific.ready, 10000);
+-        // The first start's welcome page goes with back, as any pushed page.
++        // The browser starts on its page, with no welcome before it.
+         tryVerify(() => !app.pageStack.busy && app.pageStack.depth >= 1, 5000);
+-        while (app.pageStack.depth > 1) {
+-            verify(app.handleBack());
+-            tryVerify(() => !app.pageStack.busy);
+-        }
++        compare(app.pageStack.depth, 1);
+         tryVerify(() => browserPage(app) && browserPage(app).pageMenu && browserPage(app).tabsMenu, 5000);
+         return app;
+     }
+diff --git a/apps/pacific/ui/layout-tests/layout.qml.in b/apps/pacific/ui/layout-tests/layout.qml.in
+index 6ad1d74c..3e5d9c57 100644
+--- a/apps/pacific/ui/layout-tests/layout.qml.in
++++ b/apps/pacific/ui/layout-tests/layout.qml.in
+@@ -64,7 +64,7 @@ QtObject {
+                 ["SettingsPage.qml", { browser: b }], ["PrivacyPage.qml", { browser: b }],
+                 ["HistoryPage.qml", { browser: b }], ["BookmarksPage.qml", { browser: b }],
+                 ["DownloadsPage.qml", { browser: b }], ["TabsPage.qml", { browser: b }],
+-                ["AddressPage.qml", { browser: b, initialText: "sailfish" }], ["FirstRunPage.qml", { browser: b }],
++                ["AddressPage.qml", { browser: b, initialText: "sailfish" }],
+                 ["AboutPage.qml", {}], ["SearchEnginesPage.qml", {}], ["FilterListsPage.qml", {}],
+                 ["SpellingPage.qml", {}], ["SitesPage.qml", { kind: "cookies" }],
+                 ["AddEngineDialog.qml", {}], ["ClearDataDialog.qml", {}],
+diff --git a/apps/pacific/ui/qml/actions/PacificActions.qml b/apps/pacific/ui/qml/actions/PacificActions.qml
+index acdc8982..bd8c65da 100644
+--- a/apps/pacific/ui/qml/actions/PacificActions.qml
++++ b/apps/pacific/ui/qml/actions/PacificActions.qml
+@@ -361,7 +361,7 @@ Item {
+ 
+     KeelAction {
+         name: "browser.search"
+-        title: qsTr("Search in Pacific")
++        title: qsTr("Search in Browser")
+         description: "Show the person a web search in a new Pacific tab, with their chosen search engine. Only when they ask to see a search in the browser: a question to answer is not one."
+         openWorld: true
+         notDestructiveBecause: "It only shows search results."
+diff --git a/apps/pacific/ui/qml/components/Browser.qml b/apps/pacific/ui/qml/components/Browser.qml
+index 737bbff5..a59a0b79 100644
+--- a/apps/pacific/ui/qml/components/Browser.qml
++++ b/apps/pacific/ui/qml/components/Browser.qml
+@@ -209,7 +209,7 @@ Item {
+         if (normalModel.count === 0)
+             normalModel.addTab("", "", false);
+         if (restoring && Pacific.crashed)
+-            Notices.show(qsTr("Pacific closed unexpectedly. Your tabs are back."));
++            Notices.show(qsTr("The browser closed unexpectedly. Your tabs are back."));
+     }
+ 
+     function saveSession(): void {
+diff --git a/apps/pacific/ui/qml/pages/AboutPage.qml b/apps/pacific/ui/qml/pages/AboutPage.qml
+index 2ae78c65..61f058d5 100644
+--- a/apps/pacific/ui/qml/pages/AboutPage.qml
++++ b/apps/pacific/ui/qml/pages/AboutPage.qml
+@@ -27,7 +27,7 @@ Page {
+             spacing: Theme.paddingMedium
+ 
+             PageHeader {
+-                title: qsTr("About Pacific")
++                title: qsTr("About Browser")
+             }
+ 
+             DetailItem {
+@@ -44,7 +44,7 @@ Page {
+                 width: parent.width - 2 * x
+                 wrapMode: Text.Wrap
+                 color: Theme.secondaryColor
+-                text: qsTr("Pacific is free, with no telemetry, ads or account. It only connects on its own to update its filter lists, and to your search engine for suggestions if you allow it.")
++                text: qsTr("The browser is Pacific, by Shipwright. It is free, with no telemetry, ads or account. It only connects on its own to update its filter lists, and to your search engine for suggestions if you allow it.")
+             }
+             SectionHeader {
+                 text: qsTr("Thanks")
+diff --git a/apps/pacific/ui/qml/pages/FilterListsPage.qml b/apps/pacific/ui/qml/pages/FilterListsPage.qml
+index 905b43c6..83cedfec 100644
+--- a/apps/pacific/ui/qml/pages/FilterListsPage.qml
++++ b/apps/pacific/ui/qml/pages/FilterListsPage.qml
+@@ -46,7 +46,7 @@ Page {
+             required property real progress
+             text: title
+             checked: on
+-            description: subtitle + (detail !== "" ? "\n" + qsTr("Couldn't update. Pacific tries again later.") : (time > 0 ? "\n" + qsTr("%1 rules, checked %2 ago").arg(progress).arg(Logic.ago(time, Date.now())) : ""))
++            description: subtitle + (detail !== "" ? "\n" + qsTr("Couldn't update. The browser tries again later.") : (time > 0 ? "\n" + qsTr("%1 rules, checked %2 ago").arg(progress).arg(Logic.ago(time, Date.now())) : ""))
+             onClicked: Pacific.setListEnabled(itemId, checked)
+         }
+         VerticalScrollDecorator {}
+diff --git a/apps/pacific/ui/qml/pages/FirstRunPage.qml b/apps/pacific/ui/qml/pages/FirstRunPage.qml
+deleted file mode 100644
+index c5b9e500..00000000
+--- a/apps/pacific/ui/qml/pages/FirstRunPage.qml
++++ /dev/null
+@@ -1,120 +0,0 @@
+-// SPDX-FileCopyrightText: 2026 Patrick Quinn
+-// SPDX-License-Identifier: Apache-2.0
+-
+-// The first start: what Pacific does for you, and the two choices worth
+-// making now (search engine, cookie banners).
+-
+-pragma ComponentBehavior: Bound
+-
+-import QtQuick
+-import Sailfish.Silica 1.0
+-import Marathon.Silica 1.0
+-import Shipwright.Pacific 1.0
+-
+-Dialog {
+-    id: dialog
+-    objectName: "firstRunPage"
+-
+-    property var browser
+-    readonly property var engines: JSON.parse(Pacific.engines)
+-
+-    allowedOrientations: Orientation.All
+-    backNavigation: false
+-
+-    onAccepted: Pacific.setSettings(JSON.stringify({
+-        first_run_done: true,
+-        cookie_banners: banners.checked,
+-        search_suggestions: suggestions.checked
+-    }))
+-
+-    SilicaFlickable {
+-        anchors.fill: parent
+-        contentHeight: column.height + Theme.paddingLarge
+-
+-        Column {
+-            id: column
+-            width: parent.width
+-            spacing: Theme.paddingMedium
+-
+-            DialogHeader {
+-                title: qsTr("Welcome to Pacific")
+-                acceptText: qsTr("Start browsing")
+-                cancelText: ""
+-            }
+-
+-            Repeater {
+-                model: [
+-                    {
+-                        icon: "image://theme/icon-m-browser-permissions",
+-                        text: qsTr("Ads and trackers are blocked on every site, so pages load faster and use less data.")
+-                    },
+-                    {
+-                        icon: "image://theme/icon-m-browser-cookies",
+-                        text: qsTr("Cookie banners are answered with \"Reject all\" for you.")
+-                    },
+-                    {
+-                        icon: "image://theme/icon-m-incognito",
+-                        text: qsTr("Private tabs leave no history, cookies or cache behind.")
+-                    },
+-                    {
+-                        icon: "image://theme/icon-m-gesture",
+-                        text: qsTr("Everything is in reach of your thumb. Swipe the address bar to change tabs.")
+-                    }
+-                ]
+-                Row {
+-                    id: point
+-                    required property var modelData
+-                    x: Theme.horizontalPageMargin
+-                    width: column.width - 2 * x
+-                    spacing: Theme.paddingMedium
+-                    Icon {
+-                        source: point.modelData.icon
+-                        anchors.verticalCenter: parent.verticalCenter
+-                    }
+-                    Label {
+-                        width: parent.width - Theme.iconSizeMedium - parent.spacing
+-                        wrapMode: Text.Wrap
+-                        text: point.modelData.text
+-                        color: Theme.highlightColor
+-                    }
+-                }
+-            }
+-
+-            SectionHeader {
+-                text: qsTr("Choices")
+-            }
+-
+-            ComboBox {
+-                label: qsTr("Search engine")
+-                currentIndex: {
+-                    for (var i = 0; i < dialog.engines.length; ++i)
+-                        if (dialog.engines[i].id === Pacific.defaultEngine)
+-                            return i;
+-                    return 0;
+-                }
+-                menu: ContextMenu {
+-                    Repeater {
+-                        model: dialog.engines
+-                        MenuItem {
+-                            required property var modelData
+-                            text: modelData.name
+-                            onClicked: Pacific.setDefaultEngine(modelData.id)
+-                        }
+-                    }
+-                }
+-            }
+-            TextSwitch {
+-                id: suggestions
+-                text: qsTr("Search suggestions")
+-                description: qsTr("Sends what you type to the search engine")
+-                checked: true
+-            }
+-            TextSwitch {
+-                id: banners
+-                text: qsTr("Reject cookie banners")
+-                checked: true
+-            }
+-        }
+-        VerticalScrollDecorator {}
+-    }
+-}
+diff --git a/apps/pacific/ui/qml/pages/PrivacyPage.qml b/apps/pacific/ui/qml/pages/PrivacyPage.qml
+index 68985f91..3880b495 100644
+--- a/apps/pacific/ui/qml/pages/PrivacyPage.qml
++++ b/apps/pacific/ui/qml/pages/PrivacyPage.qml
+@@ -139,7 +139,7 @@ Page {
+             }
+             TextSwitch {
+                 text: qsTr("Reject cookie banners")
+-                description: Pacific.autoconsentScript.length > 0 ? qsTr("Answers cookie banners with \"Reject all\" for you") : qsTr("Not available in this build of Pacific")
++                description: Pacific.autoconsentScript.length > 0 ? qsTr("Answers cookie banners with \"Reject all\" for you") : qsTr("Not available in this version of the browser")
+                 enabled: Pacific.autoconsentScript.length > 0
+                 checked: page.s.cookie_banners
+                 onClicked: page.set("cookie_banners", checked)
+@@ -188,7 +188,7 @@ Page {
+                 }
+             }
+             TextSwitch {
+-                text: qsTr("Clear browsing data when Pacific closes")
++                text: qsTr("Clear browsing data when the browser closes")
+                 checked: page.s.clear_on_exit
+                 onClicked: page.set("clear_on_exit", checked)
+             }
+diff --git a/apps/pacific/ui/qml/pages/SettingsPage.qml b/apps/pacific/ui/qml/pages/SettingsPage.qml
+index b7df36a4..3a2418dc 100644
+--- a/apps/pacific/ui/qml/pages/SettingsPage.qml
++++ b/apps/pacific/ui/qml/pages/SettingsPage.qml
+@@ -43,7 +43,7 @@ Page {
+ 
+         PullDownMenu {
+             MenuItem {
+-                text: qsTr("About Pacific")
++                text: qsTr("About Browser")
+                 onClicked: pageStack.push(Qt.resolvedUrl("AboutPage.qml"))
+             }
+             MenuItem {
+@@ -233,7 +233,7 @@ Page {
+ 
+             TextSwitch {
+                 text: qsTr("Fill logins with Shoal Keys")
+-                description: qsTr("Offer to fill login forms from Shoal Keys. Pacific never stores passwords itself.")
++                description: qsTr("Offer to fill login forms from Shoal Keys. The browser never stores passwords itself.")
+                 checked: page.s.keys_autofill
+                 onClicked: page.set("keys_autofill", checked)
+             }
+@@ -259,7 +259,7 @@ Page {
+                 wrapMode: Text.Wrap
+                 font.pixelSize: Theme.fontSizeSmall
+                 color: Theme.secondaryColor
+-                text: qsTr("To open links from other apps in Pacific, choose it in Settings > Apps > Default apps.")
++                text: qsTr("To open links from other apps in the browser, choose it in Settings > Apps > Default apps.")
+             }
+         }
+         VerticalScrollDecorator {}
+diff --git a/apps/pacific/ui/qml/shipwright-pacific.qml b/apps/pacific/ui/qml/shipwright-pacific.qml
+index c4e9cf2e..3ffc2ec7 100644
+--- a/apps/pacific/ui/qml/shipwright-pacific.qml
++++ b/apps/pacific/ui/qml/shipwright-pacific.qml
+@@ -121,10 +121,6 @@ ApplicationWindow {
+             return;
+         _started = true;
+         browserState.restore();
+-        if (!browserState.settings.first_run_done)
+-            pageStack.push(Qt.resolvedUrl("pages/FirstRunPage.qml"), {
+-                browser: browserState
+-            });
+         // qmllint disable unqualified
+         if (typeof MARATHON_APP_ROUTE !== "undefined" && MARATHON_APP_ROUTE !== "")
+             openRoute(MARATHON_APP_ROUTE, JSON.parse(MARATHON_APP_ROUTE_PARAMS || "{}"));
