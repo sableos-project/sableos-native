@@ -11,8 +11,8 @@ const BUS: &str = "org.sableos.News";
 const PATH: &str = "/org/sableos/News";
 const INTERFACE: &str = "org.sableos.News1";
 
-/// How many are shown at a time.
-pub const SHOWN: u32 = 5;
+/// How many are shown at a time: one of each feed there is at first.
+pub const SHOWN: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Headline {
