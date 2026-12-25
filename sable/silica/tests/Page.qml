@@ -44,6 +44,16 @@ ApplicationWindow {
                     icon.source: "image://theme/icon-m-wlan"
                     checked: true
                 }
+                Row {
+                    // As a filter chosen, one that is not, and a mark.
+                    GlassItem {
+                        backgroundColor: palette.backgroundGlowColor
+                    }
+                    GlassItem {
+                        dimmed: true
+                    }
+                    GlassItem {}
+                }
                 Slider {
                     width: parent.width
                     label: "Volume"

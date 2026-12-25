@@ -44,6 +44,7 @@
 
 #include <keellauncher.h>
 #include <sailfishapp.h>
+#include <sablesilica.h>
 
 namespace {
 
@@ -272,6 +273,7 @@ bool keel_show_main_view(const QString &qmlPath) {
     QObject::connect(view->engine(), &QQmlEngine::quit, app, &QCoreApplication::quit);
     QObject::connect(view->engine(), &QQmlEngine::exit, app, &QCoreApplication::exit);
     view->engine()->setNetworkAccessManagerFactory(&imageCacheFactory);
+    new SableSilica(view->engine());
 
     // Created here rather than with setSource() so that a root that is not
     // an Item (a test harness's QtObject, a Window) still loads: QQuickView
