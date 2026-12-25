@@ -1,0 +1,216 @@
+Titan 2: its three cameras in the simple pipeline handler
+
+On top of Marathon's patches (packaging/packages/libcamera). From Serlk's
+patches 0001 to 0004 for libcamera 0.7.1 (titan2-camera), less what Marathon's
+libcamera has already: the MT6878's capture engine, which signals the start of
+a frame on its video node, and the Hi-847 and S5KGD1SP sensors. The IMX766's
+delays are the ones Serlk uses with his driver for it.
+
+From: serlk <22211586+Serlk@users.noreply.github.com>
+SPDX-License-Identifier: LGPL-2.1-or-later
+---
+diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
+index e05b7bb..5214a70 100644
+--- a/src/ipa/libipa/camera_sensor_helper.cpp
++++ b/src/ipa/libipa/camera_sensor_helper.cpp
+@@ -543,6 +543,19 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("gc08a3", CameraSensorHelperGc08a3)
+ 
++class CameraSensorHelperHi847 : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperHi847()
++	{
++		/* Pedestal 64 at 10 bits. */
++		blackLevel_ = 4096;
++		/* 1x .. 15.5x in 1/16 steps, code 0 = 1x. */
++		gain_ = AnalogueGainLinear{ 1, 16, 0, 16 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("hi847", CameraSensorHelperHi847)
++
+ class CameraSensorHelperHm1246 : public CameraSensorHelper
+ {
+ public:
+@@ -1008,6 +1021,19 @@ public:
+ };
+ REGISTER_CAMERA_SENSOR_HELPER("s5kjn1", CameraSensorHelperS5kjn1)
+ 
++class CameraSensorHelperS5kgd1sp : public CameraSensorHelper
++{
++public:
++	CameraSensorHelperS5kgd1sp()
++	{
++		/* Pedestal 64 at 10 bits. */
++		blackLevel_ = 4096;
++		/* gain = code / 32, 1x (0x20) .. 16x (0x200). */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 32 };
++	}
++};
++REGISTER_CAMERA_SENSOR_HELPER("s5kgd1sp", CameraSensorHelperS5kgd1sp)
++
+ class CameraSensorHelperVd55g1 : public CameraSensorHelper
+ {
+ public:
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index c356845..92f7350 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -280,6 +280,7 @@ static const SimplePipelineInfo supportedDevices[] = {
+ 	{ "intel-ipu6", {}, true },
+ 	{ "intel-ipu7", {}, true },
+ 	{ "j721e-csi2rx", {}, true },
++	{ "mtk-camsv", {}, true },
+ 	{ "mtk-seninf", { { "mtk-mdp", 3 } }, true },
+ 	{ "mxc-isi", {}, false },
+ 	{ "qcom-camss", {}, true },
+@@ -361,7 +362,7 @@ public:
+ 	std::list<Entity> entities_;
+ 	std::unique_ptr<CameraSensor> sensor_;
+ 	V4L2VideoDevice *video_;
+-	V4L2Subdevice *frameStartEmitter_;
++	V4L2Device *frameStartEmitter_;
+ 
+ 	std::vector<Configuration> configs_;
+ 	std::map<PixelFormat, std::vector<const Configuration *>> formats_;
+@@ -712,6 +713,17 @@ int SimpleCameraData::init()
+ 		break;
+ 	}
+ 
++	/*
++	 * Otherwise, the capture video node may signal the frame start
++	 * itself, when the receiver and the DMA engine are one device.
++	 */
++	if (!frameStartEmitter_ && video_->supportsFrameStartEvent()) {
++		LOG(SimplePipeline, Debug)
++			<< "Using frameStart signal from video node "
++			<< video_->deviceNode();
++		frameStartEmitter_ = video_;
++	}
++
+ 	return 0;
+ }
+ 
+@@ -1761,7 +1773,7 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ {
+ 	SimpleCameraData *data = cameraData(camera);
+ 	V4L2VideoDevice *video = data->video_;
+-	V4L2Subdevice *frameStartEmitter = data->frameStartEmitter_;
++	V4L2Device *frameStartEmitter = data->frameStartEmitter_;
+ 	int ret;
+ 
+ 	const MediaPad *pad = acquirePipeline(data);
+@@ -1837,7 +1849,7 @@ void SimplePipelineHandler::stopDevice(Camera *camera)
+ {
+ 	SimpleCameraData *data = cameraData(camera);
+ 	V4L2VideoDevice *video = data->video_;
+-	V4L2Subdevice *frameStartEmitter = data->frameStartEmitter_;
++	V4L2Device *frameStartEmitter = data->frameStartEmitter_;
+ 
+ 	if (frameStartEmitter) {
+ 		frameStartEmitter->setFrameStartEnabled(false);
+diff --git a/src/libcamera/sensor/camera_sensor_legacy.cpp b/src/libcamera/sensor/camera_sensor_legacy.cpp
+index 0e2085d..38f368f 100644
+--- a/src/libcamera/sensor/camera_sensor_legacy.cpp
++++ b/src/libcamera/sensor/camera_sensor_legacy.cpp
+@@ -496,7 +496,8 @@ void CameraSensorLegacy::initStaticProperties()
+ 		return;
+ 
+ 	/* Register the properties retrieved from the sensor database. */
+-	properties_.set(properties::UnitCellSize, staticProps_->unitCellSize);
++	if (!staticProps_->unitCellSize.isNull())
++		properties_.set(properties::UnitCellSize, staticProps_->unitCellSize);
+ 
+ 	initTestPatternModes();
+ }
+diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
+index 79702bb..119884d 100644
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -151,6 +151,33 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 			},
+ 			.sensorDelays = { },
+ 		} },
++		{ "hi847", {
++			/*
++			 * The unit cell size is not known: it is left empty
++			 * and not reported.
++			 */
++			.unitCellSize = { },
++			.testPatternModes = {
++				{ controls::draft::TestPatternModeOff, 0 },
++				{ controls::draft::TestPatternModeSolidColor, 1 },
++				{ controls::draft::TestPatternModeColorBars, 2 },
++				{ controls::draft::TestPatternModeColorBarsFadeToGray, 3 },
++				{ controls::draft::TestPatternModePn9, 4 },
++				/*
++				 * No corresponding test pattern mode for:
++				 * 5: "Horizontal Gradient Pattern"
++				 * 6: "Vertical Gradient Pattern"
++				 * 7: "Check Board"
++				 * 8: "Slant Pattern"
++				 */
++			},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "hm1246", {
+ 			.unitCellSize = { 3000, 3000 },
+ 			.testPatternModes =  {
+@@ -414,9 +441,9 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 			},
+ 			.sensorDelays = {
+ 				.exposureDelay = 2,
+-				.gainDelay = 1,
+-				.vblankDelay = 2,
+-				.hblankDelay = 2
++				.gainDelay = 2,
++				.vblankDelay = 3,
++				.hblankDelay = 3
+ 			},
+ 		} },
+ 		{ "ov08d10", {
+@@ -630,6 +657,24 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
+ 				.hblankDelay = 2
+ 			},
+ 		} },
++		{ "s5kgd1sp", {
++			/*
++			 * The unit cell size is not known: it is left empty
++			 * and not reported.
++			 */
++			.unitCellSize = { },
++			.testPatternModes = {
++				{ controls::draft::TestPatternModeOff, 0 },
++				{ controls::draft::TestPatternModeSolidColor, 1 },
++				{ controls::draft::TestPatternModeColorBars, 2 },
++			},
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
++		} },
+ 		{ "vd55g1", {
+ 			.unitCellSize = { 2160, 2160 },
+ 			.testPatternModes = {
+diff --git a/src/libcamera/sensor/camera_sensor_raw.cpp b/src/libcamera/sensor/camera_sensor_raw.cpp
+index 5caa912..d8fc5c9 100644
+--- a/src/libcamera/sensor/camera_sensor_raw.cpp
++++ b/src/libcamera/sensor/camera_sensor_raw.cpp
+@@ -682,7 +682,8 @@ void CameraSensorRaw::initStaticProperties()
+ 		return;
+ 
+ 	/* Register the properties retrieved from the sensor database. */
+-	properties_.set(properties::UnitCellSize, staticProps_->unitCellSize);
++	if (!staticProps_->unitCellSize.isNull())
++		properties_.set(properties::UnitCellSize, staticProps_->unitCellSize);
+ 
+ 	initTestPatternModes();
+ }

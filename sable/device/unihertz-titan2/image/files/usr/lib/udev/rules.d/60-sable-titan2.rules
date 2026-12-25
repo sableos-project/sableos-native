@@ -1,3 +1,5 @@
 # The panel and the GPU by name, whichever card numbers they get.
 SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="mediatek-drm", SYMLINK+="dri/titan2-display"
 SUBSYSTEM=="drm", KERNEL=="renderD*", DRIVERS=="panthor", SYMLINK+="dri/titan2-gpu"
+# libcamera's software ISP allocates its output from the system heap.
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"

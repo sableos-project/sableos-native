@@ -140,6 +140,26 @@ fastboot reboot
 In the menu choose **Linux partition**, then **SableOS**. The volume keys move, Power
 starts.
 
+## A newer build
+
+Only the system is written again: Android, the menu and the partitions stay. **What is in
+SableOS is erased**: its setup, accounts and files start over.
+
+```sh
+sable/device/unihertz-titan2/titan2.sh all ~/titan2-backup
+```
+
+Restart the phone, choose **Fastboot** in the menu, and with Google's `fastboot`:
+
+```sh
+fastboot flash linux ~/.cache/sable-titan2/out/sableos.img
+fastboot reboot
+ssh-keygen -R 172.16.42.1     # the new system has a new SSH key
+```
+
+`bootmenu.img` only holds the kernel of the menu's own SableOS entry; flash it to `boot_a`
+again when that entry should have the new one too.
+
 ## If it does not start
 
 Hold Power for 15 seconds, and choose another entry under **Linux partition**:

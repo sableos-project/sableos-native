@@ -1,0 +1,168 @@
+Titan 2: keep the power key working when the PMIC's interrupt line is silent
+
+On the phone the MT6363 latched every press of the power key, and not one
+interrupt came out of the SPMI controller, so the screen never woke. Until the
+line has delivered once, read the latched status every 30 ms. The first
+start with this also says in the log what the controller's registers held.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/mfd/mtk-spmi-pmic.c
++++ b/drivers/mfd/mtk-spmi-pmic.c
+@@ -27,12 +27,15 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/of_irq.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/regmap.h>
+ #include <linux/spmi.h>
++#include <linux/workqueue.h>
+ 
+ #define MTK_SPMI_PMIC_SWCID		0x0b
+ #define MTK_SPMI_PMIC_RCS_INT_DONE	0x41b
+ #define MTK_SPMI_PMIC_IRQS_PER_REG	8
++#define MTK_SPMI_PMIC_POLL_MS		30
+ 
+ /* The enable registers come with SET and CLR companions: CON, SET, CLR */
+ #define MTK_SPMI_PMIC_INT_CON_STRIDE	3
+@@ -70,6 +73,7 @@
+ 	unsigned int num_irqs;
+ 	u16 top_int_status_reg;
+ 	unsigned int max_register;
++	bool poll_until_irq;
+ };
+ 
+ struct mtk_spmi_pmic {
+@@ -82,6 +86,9 @@
+ 	struct mutex irq_lock;
+ 	unsigned long *irq_enable;
+ 	unsigned long *irq_enable_cur;
++	struct mutex handle_lock;	/* the interrupt's thread and the polling */
++	struct delayed_work poll;	/* until the RCS line has delivered */
++	bool line_works;
+ };
+ 
+ static const struct resource mt6363_keys_resources[] = {
+@@ -251,12 +258,13 @@
+ 	}
+ }
+ 
+-static irqreturn_t mtk_spmi_pmic_irq_thread(int irq, void *data)
++static irqreturn_t mtk_spmi_pmic_handle(struct mtk_spmi_pmic *pmic)
+ {
+-	struct mtk_spmi_pmic *pmic = data;
+ 	unsigned int i, top_status;
+ 	int ret;
+ 
++	guard(mutex)(&pmic->handle_lock);
++
+ 	ret = regmap_read(pmic->regmap, pmic->data->top_int_status_reg, &top_status);
+ 	if (ret) {
+ 		dev_err(pmic->dev, "Cannot read top IRQ status: %d\n", ret);
+@@ -278,6 +286,55 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++static irqreturn_t mtk_spmi_pmic_irq_thread(int irq, void *data)
++{
++	struct mtk_spmi_pmic *pmic = data;
++
++	if (pmic->data->poll_until_irq && !READ_ONCE(pmic->line_works)) {
++		WRITE_ONCE(pmic->line_works, true);
++		dev_info(pmic->dev, "interrupt line works, no more polling\n");
++		pm_relax(pmic->dev);
++	}
++
++	return mtk_spmi_pmic_handle(pmic);
++}
++
++/*
++ * On some starts the PMIC latches its interrupts, but its request never comes
++ * out of the SPMI controller, and the power key is dead. Look at the latched
++ * status until the line has delivered once. Handling it here also tells the
++ * PMIC that it may send its next request. The system stays awake meanwhile:
++ * nothing could wake it with the power key.
++ */
++static void mtk_spmi_pmic_poll(struct work_struct *work)
++{
++	struct mtk_spmi_pmic *pmic = container_of(to_delayed_work(work),
++						  struct mtk_spmi_pmic, poll);
++	unsigned int top_status;
++
++	if (READ_ONCE(pmic->line_works))
++		return;
++
++	if (!regmap_read(pmic->regmap, pmic->data->top_int_status_reg, &top_status) &&
++	    top_status) {
++		dev_info_once(pmic->dev, "status 0x%02x without an interrupt, polling\n",
++			      top_status);
++		mtk_spmi_pmic_handle(pmic);
++	}
++
++	queue_delayed_work(system_freezable_wq, &pmic->poll,
++			   msecs_to_jiffies(MTK_SPMI_PMIC_POLL_MS));
++}
++
++static void mtk_spmi_pmic_poll_stop(void *data)
++{
++	struct mtk_spmi_pmic *pmic = data;
++
++	WRITE_ONCE(pmic->line_works, true);
++	cancel_delayed_work_sync(&pmic->poll);
++	pm_relax(pmic->dev);
++}
++
+ static int mtk_spmi_pmic_irq_translate(struct irq_domain *d, struct irq_fwspec *fwspec,
+ 				       unsigned long *hwirq, unsigned int *type)
+ {
+@@ -336,6 +393,7 @@
+ 		return dev_err_probe(dev, -ENXIO, "Cannot map IRQ\n");
+ 
+ 	mutex_init(&pmic->irq_lock);
++	mutex_init(&pmic->handle_lock);
+ 
+ 	pmic->irq_enable = devm_bitmap_zalloc(dev, data->num_irqs, GFP_KERNEL);
+ 	pmic->irq_enable_cur = devm_bitmap_zalloc(dev, data->num_irqs, GFP_KERNEL);
+@@ -442,6 +500,19 @@
+ 			return dev_err_probe(dev, ret, "Cannot add %s\n", cell->name);
+ 	}
+ 
++	if (pmic->data->poll_until_irq) {
++		INIT_DELAYED_WORK(&pmic->poll, mtk_spmi_pmic_poll);
++		ret = devm_device_init_wakeup(dev);
++		if (ret)
++			return ret;
++		ret = devm_add_action_or_reset(dev, mtk_spmi_pmic_poll_stop, pmic);
++		if (ret)
++			return ret;
++		pm_stay_awake(dev);
++		queue_delayed_work(system_freezable_wq, &pmic->poll,
++				   msecs_to_jiffies(MTK_SPMI_PMIC_POLL_MS));
++	}
++
+ 	return 0;
+ }
+ 
+@@ -453,6 +524,7 @@
+ 	.num_irqs = MT6363_IRQ_NR,
+ 	.top_int_status_reg = MT6363_TOP_INT_STATUS1,
+ 	.max_register = 0x1fff,
++	.poll_until_irq = true,
+ };
+ 
+ static const struct mtk_spmi_pmic_data mt6369_data = {
+--- a/drivers/spmi/spmi-mtk-pmif.c
++++ b/drivers/spmi/spmi-mtk-pmif.c
+@@ -665,6 +665,12 @@
+ 	if (!pbus->dom)
+ 		return -ENOMEM;
+ 
++	dev_info(&pbus->ctrl->dev, "RCS: requests 0x%x, control 0x%x, pending 0x%08x 0x%08x\n",
++		 mtk_spmi_readl(arb, pbus, SPMI_MST_REQ_EN),
++		 mtk_spmi_readl(arb, pbus, SPMI_MST_RCS_CTRL),
++		 mtk_spmi_readl(arb, pbus, SPMI_SLV_3_0_EINT),
++		 mtk_spmi_readl(arb, pbus, SPMI_SLV_7_4_EINT));
++
+ 	/* Clear possible unhandled interrupts coming from bootloader SPMI init */
+ 	for (i = SPMI_SLV_3_0_EINT; i <= SPMI_SLV_F_C_EINT; i++)
+ 		mtk_spmi_writel(arb, pbus, GENMASK(31, 0), i);

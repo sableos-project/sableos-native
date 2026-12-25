@@ -6,6 +6,8 @@
 #   titan2.sh kernel                the Linux kernel, its boards and modules
 #   titan2.sh system                SableOS itself, first as a Q25 image,
 #                                   which "image" makes the Titan 2's out of
+#   titan2.sh camera                Marathon's camera library with the Titan 2's
+#                                   cameras added
 #   titan2.sh backup <folder>       copy the partitions that matter from a
 #                                   phone in TWRP into a new folder; it only
 #                                   reads the phone
@@ -44,6 +46,7 @@ out=$work/out
 tools_rev=d3f83853e8f01f7ab197faa5756c0a5945d2cd7a
 boot_rev=358b88c8a3c011d0d83d7c8aa285171d324432a7
 linux_rev=fbb73db066ac2a04eaaa7052e6f07fd2b10ea027
+camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
 llvm=LLVM-21.1.8-Linux-X64
 llvm_sum=b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
 export CLANG_DIR=$tools/toolchains/$llvm
@@ -66,14 +69,33 @@ need_docker() {
     command -v docker >/dev/null || die "Docker is not installed. Serlk's build scripts need it."
 }
 
-# One commit of a repository of Serlk's, in $2.
+# One commit of a repository, Serlk's unless $1 names another owner, in $2.
 fetch() {
+    local repo=$1
+    [[ $repo == */* ]] || repo=Serlk/$repo
     if [ "$(git -C "$2" rev-parse HEAD 2>/dev/null)" != "$3" ] || [ ! -e "$2/.git" ]; then
         echo "== $1 ${3:0:12}"
         git init -q "$2"
-        git -C "$2" fetch -q --depth 1 "https://github.com/Serlk/$1" "$3"
+        git -C "$2" fetch -q --depth 1 "https://github.com/$repo" "$3"
         git -C "$2" checkout -q --force --detach FETCH_HEAD
     fi
+}
+
+# patched <folder> <base commit> <patch>...: that commit with these patches,
+# made again only when one of them has changed.
+patched() {
+    local tree=$1 base=$2 stamp="$1.patches" patch want
+    shift 2
+    want="$base $(cat "$@" | sha256sum | cut -d' ' -f1)"
+    [ "$(cat "$stamp" 2>/dev/null)" != "$want" ] || return 0
+    echo "== $# patches for $(basename "$tree")"
+    rm -f "$stamp"
+    git -C "$tree" checkout -q --force --detach "$base"
+    git -C "$tree" clean -fdq
+    for patch in "$@"; do
+        git -C "$tree" apply --whitespace=nowarn "$patch" || die "$(basename "$patch") does not fit"
+    done
+    echo "$want" >"$stamp"
 }
 
 sources() {
@@ -82,6 +104,7 @@ sources() {
     fetch titan2-tools "$tools" "$tools_rev"
     fetch titan2-boot "$tools/titan2-boot" "$boot_rev"
     fetch titan2-linux "$tools/linux" "$linux_rev"
+    fetch titan2-camera "$tools/titan2-camera" "$camera_rev"
     if [ ! -x "$CLANG_DIR/bin/clang" ]; then
         echo "== The compiler (2 GB, once; 11 GB unpacked)"
         curl -fL --retry 5 -C - -o "$work/$llvm.tar.xz" \
@@ -96,6 +119,8 @@ sources() {
         rm "${work:?}/${llvm:?}.tar.xz"
     fi
 
+    # The cameras' drivers, and this device's own fixes.
+    patched "$tools/linux" "$linux_rev" "$tools"/titan2-camera/kernel/patches/*.patch "$here"/kernel/patches/*.patch
     # SableOS's boards, and what the start does before systemd takes over.
     cp "$here"/kernel/*.dts "$here"/kernel/*.dtsi "$tools/linux/arch/arm64/boot/dts/mediatek/"
     local lib=$tools/tools/initramfs/rootfs/etc/t2/rootlib.sh
@@ -111,7 +136,8 @@ sources() {
 kernel() {
     sources
     echo "== The kernel"
-    JOBS=${JOBS:-$(nproc)} FRAGMENTS=$here/kernel/sable.config "$tools/scripts/build-mainline.sh"
+    local configs=("$tools/titan2-camera/kernel/titan2-camera.config" "$here/kernel/sable.config")
+    JOBS=${JOBS:-$(nproc)} FRAGMENTS="${configs[*]}" "$tools/scripts/build-mainline.sh"
     local built=$tools/out/mainline-build option missing=0
     # Options that something else turned off again.
     while read -r option; do
@@ -119,16 +145,38 @@ kernel() {
             echo "not in the kernel: $option" >&2
             missing=1
         }
-    done < <(grep '^CONFIG_' "$here/kernel/sable.config")
+    done < <(grep -h '^CONFIG_' "${configs[@]}")
     [ $missing = 0 ] || die "The kernel lacks options that SableOS needs."
 }
 
-system() {
-    # Its own folder, as the Q25's may be on another branch.
+have_ref() {
     [ "$(git -C "$root" cat-file -t "$ref" 2>/dev/null)" = commit ] || git -C "$root" fetch -q origin
+}
+
+system() {
+    have_ref
+    # Its own folder, as the Q25's may be on another branch.
     git -C "$root" grep -q TOUCH_KEYS "$ref" -- crates/marathon-shell-native/src/device.rs ||
         die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
     SABLE_WORK=$work/q25 SABLE_REF=$ref SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+}
+
+# Marathon's libcamera, as the image has it, with the Titan 2's cameras.
+camera() {
+    local folder=$work/libcamera recipe=packaging/packages/libcamera commit
+    need_docker
+    have_ref
+    mkdir -p "$folder/out"
+    rm -rf "${folder:?}/packaging"
+    git -C "$root" archive "$ref" "$recipe" | tar -x -C "$folder"
+    commit=$(sed -n 's/^_commit=//p' "$folder/$recipe/APKBUILD")
+    [ -n "$commit" ] || die "Marathon's recipe for libcamera is not as expected"
+    fetch libcamera-org/libcamera "$folder/source" "$commit"
+    patched "$folder/source" "$commit" "$folder/$recipe"/*.patch "$here"/camera/*.patch
+    echo "== The camera library"
+    docker build -q -t sable-titan2-camera -f "$here/camera/Containerfile" "$here/camera" >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" \
+        -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-camera /camera/build.sh
 }
 
 backup() {
@@ -203,13 +251,14 @@ phone_files() {
 }
 
 image() {
-    local backup=$1 built=$tools/out/mainline-build q25=${Q25_IMAGE:-} parts version options=()
+    local backup=$1 built=$tools/out/mainline-build camera=$work/libcamera/out/usr q25=${Q25_IMAGE:-} parts version options=()
     [ "$backup" = none ] || check_backup "$backup"
     [ -f "$built/arch/arm64/boot/Image.gz" ] || die "There is no kernel yet: run $0 kernel"
     if [ -z "$q25" ]; then
         q25=$(find "$work/q25/images" -name 'zinwa-q25_sableos_*.ext4.zst' 2>/dev/null | sort -V | tail -n 1)
         [ -n "$q25" ] || die "There is no SableOS to put on it yet: run $0 system"
     fi
+    [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
     sources
     docker build -q -t sable-titan2-image -f "$here/image/Containerfile" "$here/image" >/dev/null
 
@@ -222,7 +271,9 @@ image() {
     cp "$tools/out/sable-initramfs.gz" "$parts/build/initramfs"
     cp "$built/arch/arm64/boot/Image.gz" "$parts/build/"
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
-    cp -a "$built/modules" "$parts/build/"
+    cp -a "$built/modules" "$camera" "$parts/build/"
+    mkdir -p "$parts/build/usr/share/libcamera/ipa/softisp"
+    cp "$here"/camera/tuning/*.yaml "$parts/build/usr/share/libcamera/ipa/softisp/"
     if [ "$backup" != none ]; then
         phone_files "$backup" "$parts/phone"
         options+=(--phone /parts/phone)
@@ -270,7 +321,7 @@ bootmenu() {
 }
 
 case "${1:-}" in
-sources | kernel | system)
+sources | kernel | system | camera)
     [ $# -eq 1 ] || { usage; exit 2; }
     "$1"
     ;;
@@ -283,6 +334,7 @@ all)
     check_backup "$2"
     kernel
     [ -n "${Q25_IMAGE:-}" ] || system
+    camera
     bootmenu "$2"
     image "$2"
     echo "Next: sable/device/unihertz-titan2/INSTALL.md"

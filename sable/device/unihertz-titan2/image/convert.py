@@ -8,7 +8,8 @@ titan2.sh, and needs no root: debugfs edits the image file.
 
   convert.py Q25.ext4.zst BUILD_DIR OUT.img --version V [--phone DIR] [--ssh-key FILE]
 
-BUILD_DIR holds Image.gz, initramfs, dtbs/ and modules/lib/modules/<release>.
+BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release> and
+the camera library in usr/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
 backup: an image made with them is for that phone alone.
 """
@@ -343,6 +344,17 @@ def add_kernel(image, build):
     return release
 
 
+def add_camera(image, build):
+    """The camera library in place of Marathon's, whose version it has."""
+    there = image.list("usr/lib")
+    added = [path for path in sorted((build / "usr").rglob("*")) if path.is_symlink() or path.is_file()]
+    for path in added:
+        if path.name.startswith("libcamera") and f"usr/lib/{path.name}" not in there:
+            die(f"the image has another libcamera than {path.name}")
+        image.add(path, str(path.relative_to(build)))
+    return added
+
+
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -393,7 +405,7 @@ def main():
         replaced = take_out_the_q25(image)
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
-        check_libraries(image, added)
+        check_libraries(image, added + add_camera(image, args.build))
         release = add_kernel(image, args.build)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:

@@ -19,6 +19,11 @@
 	linux,code = <KEY_HANGUP_PHONE>;
 };
 
+&{/soc@0/i2c@11e01000/keyboard@58} {
+	/* Without it the shell takes this for a few buttons and shows its own keyboard. */
+	autorepeat;
+};
+
 &mt6363 {
 	keys {
 		home {

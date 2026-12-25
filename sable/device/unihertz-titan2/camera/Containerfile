@@ -1,0 +1,12 @@
+# Builds the phone's libcamera on a PC, without emulating the phone: clang and
+# Meson for the PC, and the arm64 libraries that it is linked with.
+FROM docker.io/library/alpine:edge
+
+RUN apk add --no-cache bash clang coreutils git lld llvm meson openssl patch pkgconf \
+      py3-jinja2 py3-ply py3-yaml
+RUN mkdir -p /arm64/etc/apk \
+ && cp -r /etc/apk/repositories /etc/apk/keys /arm64/etc/apk/ \
+ && cp /usr/share/apk/keys/aarch64/* /arm64/etc/apk/keys/ \
+ && apk --root /arm64 --arch aarch64 --initdb --no-scripts --no-cache add \
+      eudev-dev g++ gnutls-dev libevent-dev libunwind-dev linux-headers mesa-dev musl-dev yaml-dev
+COPY arm64.ini build.sh /camera/

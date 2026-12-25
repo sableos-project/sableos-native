@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: CC0-1.0
+%YAML 1.1
+---
+# The Titan 2's front camera (S5KGD1SP). The colour matrices are Serlk's, from the
+# module's calibration (titan2-camera, patches/libcamera/0005).
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 2832
+          ccm: [ 1.8867, -0.6348, -0.2520,
+                 -0.2910, 1.7109, -0.4199,
+                 -0.0469, -0.5488, 1.5957 ]
+        - ct: 3617
+          ccm: [ 1.5020, -0.4160, -0.0859,
+                 -0.1797, 1.2715, -0.0918,
+                 0.0000, -0.7734, 1.7734 ]
+        - ct: 6500
+          ccm: [ 1.7422, -0.6445, -0.0977,
+                 -0.1445, 1.4043, -0.2598,
+                 0.0703, -0.7246, 1.6543 ]
+  - Adjust:
+  - Agc:
+...
