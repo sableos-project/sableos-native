@@ -3,5 +3,8 @@
 ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", ENV{ID_MM_MTK_CCCI_DUAL_MODEM}="0"
 ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", KERNEL=="wwan*mipc2", ENV{ID_MM_PHYSDEV_UID}="mtk-ccci"
 
+# The modem starts when its driver is there.
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="ccci_fs", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sable-titan2-modem.service"
+
 # The driver switches a modem off that has failed, and says so.
 ACTION=="change", SUBSYSTEM=="platform", ENV{MODEM_STATE}=="exception", RUN+="/usr/bin/systemctl --no-block restart sable-titan2-modem.service"

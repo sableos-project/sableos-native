@@ -22,13 +22,19 @@ prepare)
         chown -R t2fsd "$state/ro.new"
         mv "$state/ro.new" "$state/ro"
     fi
-    find "$state" -maxdepth 1 -name journal.log -size +5M -delete
+    find "$state" -maxdepth 1 -name journal.log -size +5120k -delete
     chown t2fsd /dev/ccci_fs
     T2_MODEM_NVCHECK_NOCONF=1 T2_MODEM_NVCHECK_SYSLOG=no T2_MODEM_LOG="$state/log" \
         /usr/libexec/sable/t2-modem-nvcheck
     ;;
 start)
-    [ -e "$driver" ] || { echo "There is no modem driver"; exit 1; }
+    # The driver makes this file last.
+    tries=10
+    until [ -e "$driver" ]; do
+        [ "$tries" -gt 0 ] || { echo "There is no modem driver"; exit 1; }
+        sleep 1
+        tries=$((tries - 1))
+    done
     [ "$(state_of_modem)" != ready ] || exit 0
     if ! echo start >"$driver"; then
         cat "$driver"
