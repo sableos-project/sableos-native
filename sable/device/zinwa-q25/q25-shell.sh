@@ -52,6 +52,8 @@ set -Eeuo pipefail
 trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
 
 here=$(cd "$(dirname "$0")" && pwd)
+# What every phone gets; this folder has only what is the Q25's.
+common=$(cd "$here/../common" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
 work=${SABLE_WORK:-$HOME/.cache/sable-q25}
 # SableOS on the Marathon release the phone runs, so that the shell matches
@@ -109,7 +111,7 @@ prepare() {
 
     local context
     context=$(mktemp -d)
-    cp "$here/shell/"* "$here/image/extras.txt" "$work/src/scripts/ci/build-and-test.sh" \
+    cp "$here/shell/"* "$common/image/extras.txt" "$work/src/scripts/ci/build-and-test.sh" \
         "$work/src/packaging/packages/marathon-shell/APKBUILD" "$context/"
     echo "== Container image $image (the first time downloads the packages)"
     "$engine" build "${tag[@]}" -f "$context/Containerfile" "$context"
@@ -118,7 +120,7 @@ prepare() {
 
 # $1 is the Rust profile: dev-fast, or release for an image, which takes
 # longer to build, is smaller and faster, and has the apps, sabled and the
-# packages of image/extras.txt too, installed into $work/system.
+# packages of ../common/image/extras.txt too, installed into $work/system.
 build() {
     local profile=$1
     prepare
@@ -129,7 +131,7 @@ build() {
     version=$(apkbuild pkgver)-r$(apkbuild pkgrel)
     "$engine" run --rm "${as_user[@]}" -e HOME=/work -e CARGO_HOME=/work/cargo \
         -v "$work/src:/src" -v "$work:/work" -v "$here/shell/toolchain.cmake:/toolchain.cmake:ro" \
-        -v "$here/image:/image:ro" -v "$root:/sable:ro" \
+        -v "$here/image:/image:ro" -v "$common/image:/common:ro" -v "$root:/sable:ro" \
         "$image" sh -euc '
             # The phone package'"'"'s flags.
             o="-O3 -DNDEBUG -ftree-vectorize -ffp-contract=fast"
@@ -218,7 +220,8 @@ build() {
                     /usr/local/bin/cargo-aarch64 build --release --locked -p sabled)
                 install -D -m 755 /work/build-sabled/release/sabled /work/system/usr/bin/sabled
                 sh /sable/sable/crates/sabled/data/install.sh /work/system
-                sh /image/extras.sh /extras /work/system
+                sh /common/extras.sh /extras /work/system
+                cp -r /image/files/. /work/system/
             fi
             sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version" "$profile"
     echo "== Built in $(($(date +%s) - start)) s: $bin"
@@ -294,7 +297,7 @@ make_image() {
         mv "$images/$base.part" "$images/$base"
     fi
     build release
-    [ ! -e "$work/android-auto" ] || sh "$here/image/android-auto/add.sh" "$work/system" "$work/downloads"
+    [ ! -e "$work/android-auto" ] || sh "$common/image/android-auto/add.sh" "$work/system" "$work/downloads"
 
     # Newer than Marathon's, and than the images made today.
     while version=$(date +%y%m%d)$(printf %02d "$n") &&
@@ -303,7 +306,8 @@ make_image() {
     done
     start=$(date +%s)
     "$engine" run --rm "${as_user[@]}" -e HOME=/tmp \
-        -e SABLE_RELEASE="$(cat "$root/sable/VERSION")" -v "$here/image:/image:ro" -v "$work:/work" "$image" \
+        -e SABLE_RELEASE="$(cat "$root/sable/VERSION")" -v "$here/image:/image:ro" \
+        -v "$common/image:/common:ro" -v "$work:/work" "$image" \
         sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin /work/system \
         "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
     # Only the newest is ever installed.
@@ -355,7 +359,7 @@ screenshots() {
     folder=$folder/$(date +%Y-%m-%d-%H%M)
     connect "$phone_address"
     there=$(on_phone 'mktemp -d /tmp/sable-screenshots.XXXXXX')
-    on_phone "cat >$there.sh" <"$here/shell/screenshots.sh"
+    on_phone "cat >$there.sh" <"$common/phone/screenshots.sh"
     echo "== Unlock the phone, plug it in and leave it alone. This takes several minutes."
     ssh -t "${ssh_opts[@]}" "user@$phone" "\$(command -v sudo || command -v doas) sh $there.sh $there '$*'"
     mkdir -p "$folder"
@@ -367,7 +371,7 @@ screenshots() {
 questions() {
     connect "$1"
     echo "== Leave the phone alone. This takes a few minutes; the first long answer is the slowest."
-    on_phone "sh -s" <"$here/shell/questions.sh"
+    on_phone "sh -s" <"$common/phone/questions.sh"
 }
 
 android_auto() {

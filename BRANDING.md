@@ -20,7 +20,7 @@ New SableOS names use `org.sableos.*` (D-Bus) and `sable-*` (packages, crates).
 
 | Where | Status |
 |---|---|
-| Boot splash and logo | Done on the Q25 (`sable/device/zinwa-q25/image/splash`) |
+| Boot splash and logo | Done on the Q25 (`sable/device/common/image/splash`) |
 | OOBE (setup) welcome text | To do |
 | Settings > About device: product name | Done |
 | OS release file (`/usr/lib/os-release` NAME, PRETTY_NAME) | Done; ID is still Marathon's |
