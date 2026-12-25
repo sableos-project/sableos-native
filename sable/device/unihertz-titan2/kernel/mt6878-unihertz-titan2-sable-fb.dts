@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * The same on the bootloader's framebuffer, drawn by the CPU: for a phone whose
+ * screen stays dark with the board above.
+ */
+#include "mt6878-unihertz-titan2-all-fb.dts"
+#include "mt6878-unihertz-titan2-sable-keys.dtsi"

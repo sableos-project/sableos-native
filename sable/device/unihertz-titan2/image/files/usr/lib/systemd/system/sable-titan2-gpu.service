@@ -1,0 +1,8 @@
+[Unit]
+Description=Titan 2: the display and the GPU for the shell
+After=systemd-udev-trigger.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sable/titan2-gpu

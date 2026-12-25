@@ -1,0 +1,15 @@
+#!/bin/sh
+# Waits for the panel's display driver and the GPU before the shell starts.
+# /run/sable-titan2/gpu tells the session that both are there.
+set -eu
+mkdir -p /run/sable-titan2
+rm -f /run/sable-titan2/gpu
+fail() { echo "titan2-gpu: $*; the CPU draws the screen" >&2; exit 0; }
+case " $(cat /proc/cmdline) " in *' sable.gpu=off '*) fail 'turned off for this start' ;; esac
+modprobe panthor || fail 'no GPU driver'
+udevadm wait --timeout=20 /dev/dri/titan2-display /dev/dri/titan2-gpu || fail 'the display or the GPU did not come up'
+# At its lowest clock the GPU misses frames; Serlk measured 664 MHz as the floor
+# that keeps 60 a second. It costs nothing while the GPU sleeps.
+floor=/sys/class/devfreq/13000000.gpu/min_freq
+[ ! -w $floor ] || echo 664000000 >$floor || true
+touch /run/sable-titan2/gpu

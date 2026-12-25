@@ -8,7 +8,7 @@ configuration. Nothing else under `sable/` may depend on a specific phone.
 | Folder | Phone | Platform | Status |
 |---|---|---|---|
 | `zinwa-q25/` | Zinwa Q25 | Marathon (MT6789, Linux 7.0 fork) | Runs 1.0.0 |
-| `unihertz-titan2/` | Unihertz Titan 2 | Serlk's mainline Linux (MT6878, 7.2) | Next; not started |
+| `unihertz-titan2/` | Unihertz Titan 2 | Serlk's mainline Linux (MT6878, 7.2) | In work; nothing has run on the phone |
 | `pixel7/` (to be added) | Google Pixel 7 | To be decided | Planned, after the Titan 2 |
 
 Stock firmware, vendor blobs and backups of a phone stay out of Git. A kernel gets

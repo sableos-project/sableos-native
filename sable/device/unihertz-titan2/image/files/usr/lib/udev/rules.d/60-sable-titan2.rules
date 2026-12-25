@@ -1,0 +1,3 @@
+# The panel and the GPU by name, whichever card numbers they get.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="mediatek-drm", SYMLINK+="dri/titan2-display"
+SUBSYSTEM=="drm", KERNEL=="renderD*", DRIVERS=="panthor", SYMLINK+="dri/titan2-gpu"

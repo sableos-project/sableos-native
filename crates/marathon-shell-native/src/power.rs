@@ -1711,6 +1711,10 @@ fn state(power: &Power) -> State {
             value(HAS_TRACKPAD.load(std::sync::atomic::Ordering::Relaxed)),
         ),
         (
+            "hasTouchKeys".to_owned(),
+            value(!crate::device::VALUES.touch_keys().is_empty()),
+        ),
+        (
             "hasNavigationKeys".to_owned(),
             value(crate::device::VALUES.navigation_keys()),
         ),

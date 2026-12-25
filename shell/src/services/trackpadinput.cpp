@@ -154,7 +154,9 @@ TrackpadInput::~TrackpadInput() {
     }
 }
 
-void TrackpadInput::setMode(const QString &mode) {
+void TrackpadInput::setMode(const QString &wanted) {
+    // Touch keys have no press to click a pointer with.
+    const QString mode = touchKeys() ? QStringLiteral("gesture") : wanted;
     if (m_mode == mode)
         return;
     m_mode  = mode;
