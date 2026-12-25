@@ -25,10 +25,23 @@ messages. Android can be set up again afterwards.
 - switch to slot B, or install an Android system update, which does that;
 - lock the bootloader.
 
+## TWRP, if the phone does not have it
+
+It goes into the phone's own `vendor_boot`, which without root comes from the stock
+firmware. This finds the one the phone runs, with Android started, and copies its files:
+
+```sh
+sable/device/unihertz-titan2/stock-files.py <folder with firmware> ~/titan2-twrp/stock
+```
+
+Then follow [TWRP's own steps](https://github.com/Serlk/titan2-twrp/blob/main/docs/INSTALL.md)
+with those `vendor_boot.img` and `init_boot.img`. The stock `vendor_boot.img`, flashed to
+`vendor_boot_a`, undoes it.
+
 ## 1. Backup
 
 Start TWRP: with the phone off, hold Power and the upper side key, move to Recovery with
-the side keys and confirm with Volume Up. Do not use `adb reboot recovery` while the phone
+the keys the screen names. Do not use `adb reboot recovery` while the phone
 still has Android's own recovery (a robot on its back): the phone then returns to it at
 every start, until you hold Power, tap Volume Up and choose "Reboot system now" there.
 
