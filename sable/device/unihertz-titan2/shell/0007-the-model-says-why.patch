@@ -1,0 +1,42 @@
+fix(pilot): the model that was never downloaded says why
+
+A first download refused before it began (offline, or on mobile data without a
+yes) showed as "didn't start" with only Try again. It stays "not downloaded"
+with its reason, so that the card names it and offers mobile data.
+---
+diff --git a/crates/pilotd/src/models.rs b/crates/pilotd/src/models.rs
+index 901629c6..0c73f0de 100644
+--- a/crates/pilotd/src/models.rs
++++ b/crates/pilotd/src/models.rs
+@@ -22,7 +22,8 @@ const MARGIN: u64 = 256 << 20;
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+ pub struct Status {
+     /// "none" (no model on the phone in this mode), "absent",
+-    /// "downloading", "loading", "ready" or "failed".
++    /// "downloading", "loading", "ready" or "failed" (`run` names none).
++    /// A download that was refused leaves it "absent", with the `error`.
+     pub state: &'static str,
+     /// Downloaded so far, of `total`.
+     pub bytes: u64,
+@@ -112,7 +113,7 @@ impl Models {
+             "loading"
+         } else if complete {
+             "ready"
+-        } else if error.is_some() || plan.is_empty() {
++        } else if plan.is_empty() {
+             "failed"
+         } else {
+             "absent"
+@@ -306,6 +307,12 @@ mod tests {
+         assert_eq!((s.state, s.bytes, s.total), ("absent", 0, 14));
+         assert!(!m.present());
+ 
++        // Refused on mobile data: still the offer, with the reason.
++        m.fail(Some("metered"));
++        let s = m.status();
++        assert_eq!((s.state, s.error), ("absent", Some("metered")));
++        m.fail(None);
++
+         std::fs::write(dir.path().join("chat.gguf.part"), [0; 6]).unwrap();
+         assert_eq!(m.status().bytes, 6);
+         std::fs::write(&chat, [0; 10]).unwrap();

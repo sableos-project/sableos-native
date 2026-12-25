@@ -20,8 +20,12 @@ from pathlib import Path
 WORK = Path("/var/lib/sable-titan2")
 IMAGE = WORK / "new.ext4"
 MOUNT = Path("/run/sable-titan2-new")
-# What of /etc is SableOS's and not the person's. The rest is only added to.
+# What of /etc is SableOS's and not the person's. Of the rest, what the phone changed stays.
 OURS = ("greetd", "marathon", "wireplumber")
+# /etc as the last update brought it, to tell what was changed on the phone.
+SHIPPED = WORK / "etc"
+# Users and names the phone keeps, changed or not: their files belong together.
+THE_PHONES = ("passwd", "group", "shadow", "gshadow", "subuid", "subgid", "machine-id", "hostname")
 HEADER = 28
 CHUNK = 12
 
@@ -78,19 +82,43 @@ def copy(source, target):
     subprocess.run(["cp", "-a", source, target], check=True)
 
 
+def same(one, other):
+    if one.is_symlink() or other.is_symlink():
+        return one.is_symlink() and other.is_symlink() and os.readlink(one) == os.readlink(other)
+    return one.is_file() and other.is_file() and one.read_bytes() == other.read_bytes()
+
+
 def update_etc(new):
+    """New files, SableOS's own, and those nobody changed since the last update."""
     for path in sorted(new.rglob("*")):
         name = path.relative_to(new)
         target = Path("/etc") / name
         if path.is_dir() and not path.is_symlink():
             if not os.path.lexists(target):
                 copy(path, target)
-        elif name.parts[0] in OURS or not os.path.lexists(target):
+        elif (
+            name.parts[0] in OURS
+            or not os.path.lexists(target)
+            or (name.name not in THE_PHONES and same(target, SHIPPED / name))
+        ):
             if target.is_dir() and not target.is_symlink():
                 continue
             part = target.with_name(f"{target.name}.sable-new")
             copy(path, part)
             part.replace(target)
+    # Beside the old one first: half a copy would lose what it is for.
+    shipped = SHIPPED.with_name("etc.new")
+    shutil.rmtree(shipped, ignore_errors=True)
+    copy(new, shipped)
+    shutil.rmtree(SHIPPED, ignore_errors=True)
+    shipped.rename(SHIPPED)
+
+
+def update_android():
+    """Android starts from its settings in /var, which only a first start copies."""
+    settings = Path("/var/lib/deckard/deckard.cfg")
+    if settings.exists():
+        copy("/usr/share/marathon/deckard.cfg", settings)
 
 
 def main():
@@ -122,6 +150,7 @@ def main():
             shutil.copytree(MOUNT / fonts, "/" / fonts, dirs_exist_ok=True)
             swap("/usr.new", "/usr")
             swap("/boot.new", "/boot")
+            update_android()
             os.rename("/usr.new", "/usr.old")
             os.rename("/boot.new", "/boot.old")
             os.sync()

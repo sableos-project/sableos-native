@@ -40,6 +40,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Screen, touch, keys, swipes on the keys, word bar | In, untried |
 | Wi-Fi, Bluetooth, sound, battery, vibration, turning the screen | In, untried |
 | Calls, texts, mobile data | In, untried here; on Serlk's own system they work on LTE. One SIM at a time, and data only on SIM 1 |
+| Phone and end call in the bar of home, as no key does it | In, untried |
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | In, untried here; they work on Serlk's own system |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
