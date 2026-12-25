@@ -77,6 +77,16 @@ impl News {
     }
 }
 
+/// Whether the service answered that no feed could be read, not that there
+/// is no such service.
+pub fn unread(e: &zbus::Error) -> bool {
+    match e {
+        zbus::Error::MethodError(name, ..) => name.as_str() == "org.freedesktop.DBus.Error.Failed",
+        zbus::Error::FDO(e) => matches!(**e, zbus::fdo::Error::Failed(_)),
+        _ => false,
+    }
+}
+
 /// The headlines in words, for speech and the conversation.
 pub fn said(headlines: &[Headline]) -> String {
     headlines

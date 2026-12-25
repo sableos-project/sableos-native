@@ -393,6 +393,9 @@ const SERVED: &str = "cosgrove";
 /// The step of an answer the phone gave because that server did not.
 const UNREACHED: &str = "unreached";
 
+/// The route of an answer about the person's mail.
+const MAIL: &str = "mail";
+
 /// Where a turn's answer came from, for the provenance line. `local`: the
 /// model runs on the phone.
 fn via(r: &TurnResult, local: bool) -> &'static str {
@@ -2448,15 +2451,20 @@ impl Pipeline {
     /// in. Turns with nothing said back (errors, offline notes) are left out.
     fn remember_exchange(&self, question: &str, result: &TurnResult) {
         if !matches!(result.route.as_str(), "none" | "error" | "offline") {
-            let answer = result
-                .cards
-                .iter()
-                .filter_map(|c| serde_json::to_value(c).ok())
-                .filter(|v| !matches!(v["kind"].as_str(), Some("error" | "offline")))
-                .filter_map(|v| v["text"].as_str().map(str::to_owned))
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let answer = if result.route == MAIL {
+                // What others wrote to them stays out of what a model reads.
+                crate::mail::TOLD.to_owned()
+            } else {
+                result
+                    .cards
+                    .iter()
+                    .filter_map(|c| serde_json::to_value(c).ok())
+                    .filter(|v| !matches!(v["kind"].as_str(), Some("error" | "offline")))
+                    .filter_map(|v| v["text"].as_str().map(str::to_owned))
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             let used: Vec<String> = result
                 .cards
                 .iter()
@@ -2693,6 +2701,23 @@ impl Pipeline {
                 self.run_slots(turn, "calendar_query", slots, "handler")
                     .await,
             );
+        }
+        // Their mail, read here with no model: before texts, which "the
+        // last message from Anna" is about.
+        if let Some(asked) = crate::mail::command(&crate::quick::plain(text)) {
+            let db = marathon_rt::dirs::data().join("marathon/mail/mail.db");
+            if let Some(text) =
+                crate::mail::answer(&db, &asked, &(self.now)(), crate::localtime::at)
+            {
+                self.outcome(turn, "done");
+                return mk(
+                    MAIL,
+                    vec![Card::Response {
+                        text,
+                        source: "device".into(),
+                    }],
+                );
+            }
         }
         // Texts by name: read, looked up and confirmed here, with no model.
         if let Some(cmd) = crate::texts::command(text) {
@@ -3329,18 +3354,41 @@ impl Pipeline {
         }
     }
 
-    /// The headlines; None when there are none about it, or no feeds: then
-    /// the web is searched.
+    /// The headlines, or why there are none; None leaves it to a web search:
+    /// nothing in them about it, or no feeds on this system. The feeds may
+    /// always be read: they learn nothing of the question.
     async fn news_card(&self, turn: &str, about: &str) -> Option<Card> {
         self.stage(turn, "reading", "");
-        let items = self
-            .news
-            .headlines(about, self.may_leave())
-            .await
-            .inspect_err(|e| log::info!("the headlines: {e}"))
-            .ok()?;
+        let online = !self.offline.is_offline() && lock(&self.settings).onboarded;
+        let none = |text: String| {
+            self.outcome(turn, "done");
+            Some(Card::Response {
+                text,
+                source: "device".into(),
+            })
+        };
+        let items = match self.news.headlines(about, online).await {
+            Ok(items) => items,
+            Err(e) => {
+                log::warn!("the headlines: {e}");
+                if !crate::news::unread(&e) {
+                    return None;
+                }
+                return none(
+                    "I couldn't read your news feeds. Check the internet connection and ask again."
+                        .into(),
+                );
+            }
+        };
         if items.is_empty() {
-            return None;
+            return match about {
+                "" if !online => none("I can't get the news while the phone is offline.".into()),
+                "" => none("There are no headlines in your news feeds.".into()),
+                _ if self.may_leave() => None,
+                _ => none(format!(
+                    "There is nothing about {about} in your news feeds."
+                )),
+            };
         }
         self.outcome(turn, "done");
         lock(&self.headlines).clone_from(&items);
@@ -3417,9 +3465,12 @@ impl Pipeline {
             return not_found("I can't look that up while the phone is offline.");
         }
         if !self.may_leave() {
-            return not_found(
-                "I'd have to look that up, and looking things up is off in my settings.",
-            );
+            return not_found(if self.spoken.load(Ordering::Relaxed) {
+                "I'd have to look that up. To let me do that when you speak, turn on Spoken \
+                 questions in my settings."
+            } else {
+                "I'd have to look that up, and looking things up is off in my settings."
+            });
         }
         if wikipedia {
             let card = self.wikipedia_card(turn, text, redacted, backends).await;
@@ -4075,8 +4126,8 @@ impl Pipeline {
         apps.sort();
         apps.dedup();
         let mut s = String::from(
-            "I can set timers, alarms and reminders, read your calendar, find contacts, make \
-             calls, draft texts and e-mails for you to send, take notes, check or switch Wi-Fi, \
+            "I can set timers, alarms and reminders, read your calendar, tell you about new \
+             mail, find contacts, make calls, draft texts and e-mails for you to send, take notes, check or switch Wi-Fi, \
              Bluetooth, mobile data and flight mode, open a settings page, control music, tell \
              you the weather, search the web, look at a photo you take, and remember things \
              you ask me to.",

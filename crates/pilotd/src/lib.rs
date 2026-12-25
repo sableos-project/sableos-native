@@ -20,6 +20,7 @@ pub mod lang;
 pub mod llm;
 pub mod localtime;
 pub mod logger;
+pub mod mail;
 pub mod mcp;
 pub mod memory;
 pub mod models;

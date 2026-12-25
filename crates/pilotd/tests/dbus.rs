@@ -611,7 +611,11 @@ struct Feeds(Arc<std::sync::Mutex<Vec<String>>>);
 
 #[zbus::interface(name = "org.sableos.News1")]
 impl Feeds {
-    fn headlines(&self, about: &str, most: u32, online: bool) -> String {
+    #[allow(clippy::unwrap_in_result, reason = "tests")]
+    fn headlines(&self, about: &str, most: u32, online: bool) -> zbus::fdo::Result<String> {
+        if about == "outage" {
+            return Err(zbus::fdo::Error::Failed("no feed could be read".into()));
+        }
         self.0
             .lock()
             .unwrap()
@@ -625,7 +629,7 @@ impl Feeds {
                 {"title": "Who is it?", "url": "https://two.example/2", "about": "",
                  "source": "Two", "date": 0}])
         };
-        serde_json::json!({"fetched": 9, "headlines": all}).to_string()
+        Ok(serde_json::json!({"fetched": 9, "headlines": all}).to_string())
     }
 }
 
@@ -671,4 +675,19 @@ async fn the_news_comes_from_the_persons_feeds() {
     assert_eq!(r.headline(), "It was a draw.");
     assert_eq!(srv.seen("/v1/search").len(), 1);
     assert_eq!(*asked.lock().unwrap(), ["|5|true", "chess|5|true"]);
+
+    // Spoken questions may not leave the phone unless switched on: the
+    // feeds learn nothing of one, so they are read either way.
+    d.live.lock().unwrap().consent.voice_cloud = false;
+    let r = d
+        .pipeline
+        .ask("Give me today's news headlines.", true)
+        .await;
+    assert_eq!(r.via, "feeds", "{:?}", r.cards);
+    let r = d.pipeline.ask("news about chess", true).await;
+    assert!(r.headline().starts_with("There is nothing about chess"));
+    assert_eq!(srv.seen("/v1/search").len(), 1, "no search");
+    let r = d.pipeline.ask("news about outage", false).await;
+    assert!(r.headline().starts_with("I couldn't read your news feeds"));
+    assert!(asked.lock().unwrap().contains(&"chess|5|true".to_owned()));
 }

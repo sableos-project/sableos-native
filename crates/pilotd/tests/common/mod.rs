@@ -501,6 +501,7 @@ pub fn phone_model_daemon_on(
         [backends.standard.jev]
         kind = "jev"
         url = "{base}/v1/jev"
+        provider = "local"
         [backends.standard.llm]
         url = "{base}/v1/llm/chat/completions"
         provider = "local"
