@@ -268,9 +268,9 @@ SPDX-License-Identifier: GPL-2.0-only
  obj-$(CONFIG_TINYDRM_REPAPER)		+= repaper.o
  obj-$(CONFIG_TINYDRM_SHARP_MEMORY)	+= sharp-memory.o
 +obj-$(CONFIG_DRM_UNIHERTZ_TITAN2_REAR)	+= titan2-rear.o
---- a/drivers/gpu/drm/tiny/titan2-rear.c
+--- /dev/null
 +++ b/drivers/gpu/drm/tiny/titan2-rear.c
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,587 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * The back screen of the Unihertz Titan 2: a 410x502 AMOLED behind a CO5300
@@ -330,8 +330,9 @@ SPDX-License-Identifier: GPL-2.0-only
 +
 +	struct mipi_dsi_device *dsi;
 +	struct regulator *vio;
-+	struct gpio_desc *vci;
-+	struct gpio_desc *vddio;
++	/* the touch layer runs on these two as well */
++	struct regulator *vci;
++	struct regulator *vddio;
 +	struct gpio_desc *vdd;
 +	struct gpio_desc *reset;
 +
@@ -369,9 +370,9 @@ SPDX-License-Identifier: GPL-2.0-only
 +	fsleep(5000);
 +	gpiod_set_value_cansleep(rear->vdd, 0);
 +	fsleep(5000);
-+	gpiod_set_value_cansleep(rear->vddio, 0);
++	regulator_disable(rear->vddio);
 +	fsleep(5000);
-+	gpiod_set_value_cansleep(rear->vci, 0);
++	regulator_disable(rear->vci);
 +	fsleep(1000);
 +	regulator_disable(rear->vio);
 +}
@@ -386,9 +387,13 @@ SPDX-License-Identifier: GPL-2.0-only
 +		return ret;
 +	fsleep(1000);
 +
-+	gpiod_set_value_cansleep(rear->vci, 1);
++	ret = regulator_enable(rear->vci);
++	if (ret)
++		goto err_vio;
 +	fsleep(1000);
-+	gpiod_set_value_cansleep(rear->vddio, 1);
++	ret = regulator_enable(rear->vddio);
++	if (ret)
++		goto err_vci;
 +	fsleep(5000);
 +	gpiod_set_value_cansleep(rear->vdd, 1);
 +	fsleep(15000);
@@ -400,6 +405,12 @@ SPDX-License-Identifier: GPL-2.0-only
 +	fsleep(15000);
 +
 +	return 0;
++
++err_vci:
++	regulator_disable(rear->vci);
++err_vio:
++	regulator_disable(rear->vio);
++	return ret;
 +}
 +
 +static void rear_window(struct mipi_dsi_multi_context *ctx, u16 top, u16 rows)
@@ -764,12 +775,12 @@ SPDX-License-Identifier: GPL-2.0-only
 +	rear->vio = devm_regulator_get(dev, "vio");
 +	if (IS_ERR(rear->vio))
 +		return dev_err_probe(dev, PTR_ERR(rear->vio), "vio supply\n");
-+	rear->vci = devm_gpiod_get(dev, "vci", GPIOD_OUT_LOW);
++	rear->vci = devm_regulator_get(dev, "vci");
 +	if (IS_ERR(rear->vci))
-+		return dev_err_probe(dev, PTR_ERR(rear->vci), "vci switch\n");
-+	rear->vddio = devm_gpiod_get(dev, "vddio", GPIOD_OUT_LOW);
++		return dev_err_probe(dev, PTR_ERR(rear->vci), "vci supply\n");
++	rear->vddio = devm_regulator_get(dev, "vddio");
 +	if (IS_ERR(rear->vddio))
-+		return dev_err_probe(dev, PTR_ERR(rear->vddio), "vddio switch\n");
++		return dev_err_probe(dev, PTR_ERR(rear->vddio), "vddio supply\n");
 +	rear->vdd = devm_gpiod_get(dev, "vdd", GPIOD_OUT_LOW);
 +	if (IS_ERR(rear->vdd))
 +		return dev_err_probe(dev, PTR_ERR(rear->vdd), "vdd switch\n");
@@ -847,7 +858,7 @@ SPDX-License-Identifier: GPL-2.0-only
 +
 +MODULE_DESCRIPTION("Back screen of the Unihertz Titan 2");
 +MODULE_LICENSE("GPL");
---- a/include/drm/mtk_dsi_direct.h
+--- /dev/null
 +++ b/include/drm/mtk_dsi_direct.h
 @@ -0,0 +1,19 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */

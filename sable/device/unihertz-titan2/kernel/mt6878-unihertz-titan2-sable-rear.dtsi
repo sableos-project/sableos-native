@@ -10,10 +10,24 @@
 		dsi1 = &dsi1;
 	};
 
+	/* the screen and its touch both run on the first two */
+	rear_vci: regulator-rear-vci {
+		compatible = "regulator-fixed";
+		regulator-name = "rear_vci";
+		gpio = <&pio 77 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	rear_vddio: regulator-rear-vddio {
+		compatible = "regulator-fixed";
+		regulator-name = "rear_vddio";
+		gpio = <&pio 82 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
 	rear_touch_vdd: regulator-rear-touch {
 		compatible = "regulator-fixed";
 		regulator-name = "rear_touch_vdd";
-		vin-supply = <&mt6369_vmc>;
 		gpio = <&pio 81 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 		startup-delay-us = <5000>;
@@ -49,8 +63,8 @@
 			compatible = "unihertz,titan2-rear-panel";
 			reg = <0>;
 			vio-supply = <&mt6369_vmc>;
-			vci-gpios = <&pio 77 GPIO_ACTIVE_HIGH>;
-			vddio-gpios = <&pio 82 GPIO_ACTIVE_HIGH>;
+			vci-supply = <&rear_vci>;
+			vddio-supply = <&rear_vddio>;
 			vdd-gpios = <&pio 35 GPIO_ACTIVE_HIGH>;
 			reset-gpios = <&pio 30 GPIO_ACTIVE_LOW>;
 		};
@@ -74,6 +88,10 @@
 		reg = <0x5a>;
 		interrupts-extended = <&pio 13 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&pio 31 GPIO_ACTIVE_LOW>;
+		/* asks for power itself, so it works with the screen dark too */
+		vio-supply = <&mt6369_vmc>;
+		vci-supply = <&rear_vci>;
+		vddio-supply = <&rear_vddio>;
 		vdd-supply = <&rear_touch_vdd>;
 		touchscreen-size-x = <410>;
 		touchscreen-size-y = <502>;
