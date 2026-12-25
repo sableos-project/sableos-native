@@ -2,7 +2,8 @@
 
 1440x1440 at DPI 480 (scale 3, twice the Q25's pixels on much the same glass),
 BlackBerry-style keys that feel touch, two side keys. **Nothing here has run on
-a Titan 2 yet.** The phone is only written to when its owner says so.
+a Titan 2 yet.** In an emulator, with this kernel, the image starts to the
+lock screen, and the app pages, search, word bar and Settings work. The phone is only written to when its owner says so.
 
 Underneath is [Serlk's mainline Linux](https://github.com/Serlk/titan2-linux)
 (MT6878, 7.2). Above the kernel the system is the Q25's: `titan2.sh image` takes
