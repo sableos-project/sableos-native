@@ -75,7 +75,9 @@ QtObject {
     }
     function clearOnScreen() {
     }
+    property string opened: ""
     function openUrl(url) {
+        opened = url;
     }
     function clearConversation() {
     }
@@ -105,6 +107,31 @@ QtObject {
     }
     function checkServer() {
         serverChecks++;
+    }
+    property var feeds: [
+        {
+            name: "One News",
+            url: "https://one.example/rss"
+        }
+    ]
+    signal newsFeedAdded(string name)
+    function newsFeeds() {
+        return JSON.stringify(feeds);
+    }
+    function addNewsFeed(url) {
+        const bad = url.indexOf("rss") < 0;
+        if (!bad)
+            feeds = feeds.concat([
+                {
+                    name: "Two",
+                    url: url
+                }
+            ]);
+        newsFeedAdded(bad ? "" : "Two");
+    }
+    function removeNewsFeed(url) {
+        feeds = feeds.filter(f => f.url !== url);
+        return "";
     }
     function egressLog(limit) {
         return "[]";

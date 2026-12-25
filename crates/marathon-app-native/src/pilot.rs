@@ -96,6 +96,22 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "serverChecked"]
         fn server_checked(self: Pin<&mut Pilot>, json: QString);
+        /// The feeds the news is read from: `[{"name", "url"}]`.
+        #[qinvokable]
+        #[cxx_name = "newsFeeds"]
+        fn news_feeds(self: &Pilot) -> QString;
+        /// Reads and adds one; `newsFeedAdded` follows.
+        #[qinvokable]
+        #[cxx_name = "addNewsFeed"]
+        fn add_news_feed(self: Pin<&mut Pilot>, url: &QString);
+        /// The feed's name, "" when it could not be read.
+        #[qsignal]
+        #[cxx_name = "newsFeedAdded"]
+        fn news_feed_added(self: Pin<&mut Pilot>, name: QString);
+        /// "" or an error.
+        #[qinvokable]
+        #[cxx_name = "removeNewsFeed"]
+        fn remove_news_feed(self: &Pilot, url: &QString) -> QString;
         /// Newest first, as JSON; `[]` on error.
         #[qinvokable]
         #[cxx_name = "egressLog"]
@@ -617,6 +633,28 @@ impl qobject::Pilot {
                 o.server_checked(q(&r.unwrap_or_else(|e| e)));
             },
         );
+    }
+
+    pub fn news_feeds(&self) -> QString {
+        self.with(client::Client::news_feeds)
+            .map_or_else(|_| q("[]"), |s| q(&s))
+    }
+
+    pub fn add_news_feed(self: Pin<&mut Self>, url: &QString) {
+        let url = url.to_string();
+        self.background(
+            move |client| {
+                client
+                    .add_news_feed(&url)
+                    .map_err(|f| err_code_json(f.code))
+            },
+            |o, r| o.news_feed_added(q(&r.unwrap_or_default())),
+        );
+    }
+
+    pub fn remove_news_feed(&self, url: &QString) -> QString {
+        let url = url.to_string();
+        Self::status(self.with(|c| c.remove_news_feed(&url)))
     }
 
     pub fn egress_log(&self, limit: i32) -> QString {

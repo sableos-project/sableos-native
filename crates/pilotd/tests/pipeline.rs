@@ -50,6 +50,7 @@ fn text_of(card: &Card) -> String {
         | Card::Reminder { text, .. }
         | Card::Agenda { text, .. }
         | Card::Answer { text, .. }
+        | Card::News { text, .. }
         | Card::Memory { text, .. } => text.clone(),
         Card::Confirm { detail, .. } => detail.clone(),
     }
@@ -64,24 +65,30 @@ async fn confident_intent_runs_the_handler_without_an_llm() {
     .await;
     let log = Arc::new(Log::default());
     let d = daemon(&srv.base, &log, None);
-    let r = d.pipeline.ask("Remind me to ring Anna at 7pm", false).await;
+    let r = d
+        .pipeline
+        .ask("Remind me to ring Anna before dinner at 7pm", false)
+        .await;
     assert_eq!(r.route, "handler");
     assert_eq!(
         text_of(&r.cards[0]),
-        "I'll remind you to ring Anna at 19:00."
+        "I'll remind you to ring Anna before dinner at 19:00."
     );
     // Original text, on the device, for the reminder itself.
     let midnight = 1_790_966_550 - (18 * 3600 + 42 * 60 + 30);
     assert_eq!(
         log.all(),
-        [format!("reminder ring Anna @{}", midnight + 19 * 3600)]
+        [format!(
+            "reminder ring Anna before dinner @{}",
+            midnight + 19 * 3600
+        )]
     );
     // Redacted text on the wire, in the section 5.1 shape.
     let sent = &srv.seen("/v1/jev")[0].body;
     assert_eq!(sent["model"], "jev-latest");
     assert_eq!(
         sent["state"]["utterance"],
-        "Remind me to ring <CONTACT_1> at 7pm"
+        "Remind me to ring <CONTACT_1> before dinner at 7pm"
     );
     assert!(sent["state"]["local_time"]
         .as_str()
@@ -444,7 +451,10 @@ async fn outbound_call_waits_for_a_confirmation_card() {
     .await;
     let log = Arc::new(Log::default());
     let d = daemon(&srv.base, &log, None);
-    let r = d.pipeline.ask("call +358 40 123 4567", false).await;
+    let r = d
+        .pipeline
+        .ask("please ring +358 40 123 4567 for me", false)
+        .await;
     let Card::Confirm {
         id,
         title,
@@ -475,7 +485,10 @@ async fn outbound_call_waits_for_a_confirmation_card() {
     let again = d.pipeline.confirm(id, true).await;
     assert!(matches!(again.cards[0], Card::Error { .. }));
 
-    let r = d.pipeline.ask("call +358 40 123 4567", false).await;
+    let r = d
+        .pipeline
+        .ask("please ring +358 40 123 4567 for me", false)
+        .await;
     let Card::Confirm { id, .. } = &r.cards[0] else {
         panic!()
     };
@@ -586,7 +599,10 @@ async fn jev_down_still_sets_a_timer() {
     .await;
     let log = Arc::new(Log::default());
     let d = daemon(&srv.base, &log, None);
-    let r = d.pipeline.ask("timer for 90 seconds", false).await;
+    let r = d
+        .pipeline
+        .ask("timer for 90 seconds, starting now", false)
+        .await;
     assert_eq!(r.route, "local");
     assert_eq!(text_of(&r.cards[0]), "Timer set for 1 minute 30 seconds.");
     assert_eq!(d.store.egress(0).unwrap()[0].result, "http-503");
@@ -620,6 +636,7 @@ fn local_daemon_logged(base: &str, timeout_secs: u64, log: &Arc<Log>) -> pilotd:
         r#"
         timeout_secs = {timeout_secs}
         web_search_url = "{base}/v1/search"
+        wikipedia_url = "{base}/w/api.php"
         [privacy]
         source = "none"
         [backends.standard.jev]
@@ -666,13 +683,13 @@ async fn an_answer_before_action_stands_unless_it_is_an_earlier_one() {
     ))
     .await;
     let d = phone_model_daemon(&srv.base, &Arc::new(Log::default()));
-    d.pipeline.ask("What is the capital of Japan?", false).await;
+    d.pipeline.ask("The capital of Japan?", false).await;
     let r = d.pipeline.ask("Make a note", false).await;
     assert_eq!(
         text_of(r.cards.last().unwrap()),
         "What should the note say?"
     );
-    let r = d.pipeline.ask("How far is the moon?", false).await;
+    let r = d.pipeline.ask("And the moon, how far?", false).await;
     assert_eq!(text_of(r.cards.last().unwrap()), "About 384,400 km.");
 }
 
@@ -709,10 +726,7 @@ async fn consent_off_keeps_the_model_on_the_phone() {
     .await;
     let d = local_daemon(&srv.base, 5);
     d.live.lock().unwrap().consent.text_qa = false;
-    let r = d
-        .pipeline
-        .ask("what is the latest news about the marathon", false)
-        .await;
+    let r = d.pipeline.ask("the marathon, in a few words", false).await;
     assert_ne!(r.route, "no-consent");
     assert_eq!(text_of(&r.cards[0]), "A footrace of 42.195 km.");
     let chats = srv.seen("/v1/llm/chat/completions");
@@ -1118,7 +1132,7 @@ async fn lighthouse_scorer_drives_the_same_routing() {
     let log = Arc::new(Log::default());
     let d = daemon(&srv.base, &log, None);
     d.pipeline.set_backends((d.factory)("lighthouse").unwrap());
-    let r = d.pipeline.ask("15 minute timer", false).await;
+    let r = d.pipeline.ask("15 minute timer, starting now", false).await;
     assert_eq!(r.route, "handler");
     assert_eq!(log.all(), ["timer 900 None"]);
     let calls = srv.seen("/v1/score");
@@ -1140,7 +1154,7 @@ async fn cancel_marks_the_previous_turn_corrected() {
     })
     .await;
     let d = daemon(&srv.base, &Arc::new(Log::default()), None);
-    let first = d.pipeline.ask("alarm at 6", false).await;
+    let first = d.pipeline.ask("alarm at 6 pm sharp", false).await;
     let r = d.pipeline.ask("no, cancel that", false).await;
     assert_eq!(text_of(&r.cards[0]), "Cancelled.");
     let decisions = d.store.decisions(0).unwrap();
@@ -1334,7 +1348,7 @@ async fn a_question_after_a_narrow_lookup_is_the_answer() {
     })
     .await;
     let d = common::phone_model_daemon(&srv.base, &Arc::new(Log::default()));
-    let r = d.pipeline.ask("ring Anna", false).await;
+    let r = d.pipeline.ask("give Anna a ring", false).await;
     assert_eq!(text_of(r.cards.last().unwrap()), "Which Anna?");
     assert_eq!(srv.seen("/v1/llm/chat/completions").len(), 2);
 }
@@ -1376,7 +1390,7 @@ async fn only_the_narrow_action_ends_the_turn_at_once() {
     })
     .await;
     let d = common::phone_model_daemon(&srv.base, &Arc::new(Log::default()));
-    d.pipeline.ask("turn off wifi", false).await;
+    d.pipeline.ask("wifi should be off", false).await;
     assert_eq!(srv.seen("/v1/llm/chat/completions").len(), 1);
 }
 
@@ -1392,7 +1406,7 @@ async fn the_narrow_prompt_knows_the_last_answer() {
     })
     .await;
     let d = common::phone_model_daemon(&srv.base, &Arc::new(Log::default()));
-    d.pipeline.ask("what is the capital of japan", false).await;
+    d.pipeline.ask("the capital of japan", false).await;
     d.pipeline.ask("make a note of that", false).await;
     let narrow = &srv.seen("/v1/llm/chat/completions")[1].body["messages"];
     let texts: Vec<&str> = narrow
@@ -1402,7 +1416,7 @@ async fn the_narrow_prompt_knows_the_last_answer() {
         .map(|m| m["content"].as_str().unwrap_or(""))
         .collect();
     assert_eq!(texts.len(), 4, "{texts:?}");
-    assert_eq!(texts[1], "what is the capital of japan");
+    assert_eq!(texts[1], "the capital of japan");
     assert!(texts[2].starts_with("Tokyo."), "{texts:?}");
     assert!(texts[3].ends_with("make a note of that"), "{texts:?}");
 }
@@ -1827,4 +1841,169 @@ async fn texts_by_name_need_a_yes_and_no_model() {
     assert!(text_of(&r.cards[0]).starts_with("You last texted Anna Virtanen yesterday"));
     assert_eq!(srv.seen("/v1/jev").len(), 0);
     assert_eq!(srv.seen("/v1/llm/chat/completions").len(), 0);
+}
+
+/// What is understood whole asks no router and no model: the turn costs
+/// what the phone's own work does.
+#[tokio::test]
+async fn plain_requests_ask_no_model() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| panic!("asked {}", req.path)).await;
+    let log = Arc::new(Log::default());
+    let d = phone_model_daemon(&srv.base, &log);
+    for (asked, said) in [
+        ("Set a timer for 10 minutes", "Timer set for 10 minutes."),
+        ("wake me up at 7 am", "Alarm set for 07:00."),
+        ("turn off wifi", "Wi-Fi off."),
+        ("What's 15% of 80?", "15 / 100 * 80 = 12"),
+        ("what time is it?", "It's 18:42."),
+        ("What's Anna's number?", "Anna Virtanen: +358 40 123 4567"),
+        (
+            "What's Zed's email?",
+            "I found no Zed with an e-mail address in your contacts.",
+        ),
+    ] {
+        let r = d.pipeline.ask(asked, false).await;
+        assert_eq!(text_of(&r.cards[0]), said, "{asked}");
+        assert_eq!((r.route.as_str(), r.via.as_str()), ("handler", "phone"));
+    }
+    let before = log.all().len();
+    for (asked, tool) in [
+        ("call Anna", "call.dial"),
+        ("turn on flight mode", "device.toggle"),
+    ] {
+        let r = d.pipeline.ask(asked, false).await;
+        assert!(
+            matches!(&r.cards[0], Card::Confirm { tool: t, .. } if t == tool),
+            "{asked}: {:?}",
+            r.cards
+        );
+    }
+    let r = d.pipeline.ask("set an alarm for 6:30", false).await;
+    assert!(matches!(&r.cards[0], Card::Clarify { .. }));
+    let r = d.pipeline.ask("no, cancel that", false).await;
+    assert_eq!(text_of(&r.cards[0]), "Cancelled.");
+    assert_eq!(log.all().len(), before, "nothing done without a yes");
+}
+
+/// A question of fact is answered from an article, or not at all: what the
+/// phone's model adds to it is left out.
+#[tokio::test]
+async fn facts_come_from_a_source_or_not_at_all() {
+    for (model, shown) in [
+        ("It is 330 metres tall.", "It is 330 metres tall."),
+        (
+            "It is 330 metres tall. Renoir painted it in 1912.",
+            "It is 330 metres tall.",
+        ),
+        (
+            "It is 312 metres tall.",
+            "The Eiffel Tower is a tower in Paris.",
+        ),
+    ] {
+        let srv = FakeHttp::start(move |req: &common::Seen, _| {
+            if req.path.starts_with("/w/api.php") {
+                assert!(req.path.contains("tall"), "{}", req.path);
+                return Reply::ok(json!({"query": {"pages": [{
+                    "title": "Eiffel Tower", "index": 1,
+                    "extract": "The Eiffel Tower is a tower in Paris.\nIt is 330 metres tall.",
+                    "fullurl": "https://en.wikipedia.org/wiki/Eiffel_Tower"}]}}));
+            }
+            match req.path.as_str() {
+                "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+                "/v1/llm/chat/completions" => Reply::stamped(chat_text(model), "device"),
+                other => panic!("asked {other}"),
+            }
+        })
+        .await;
+        let d = phone_model_daemon(&srv.base, &Arc::new(Log::default()));
+        let r = d.pipeline.ask("How tall is the Eiffel Tower?", false).await;
+        assert!(text_of(&r.cards[0]).starts_with(shown), "{:?}", r.cards);
+        assert_eq!(r.via, "web");
+    }
+
+    // Nothing found: said so, and the model is not asked to guess.
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.95)], 0.9, 0.0)),
+        "/v1/llm/chat/completions" => panic!("no model"),
+        _ => Reply::ok(json!({"items": []})),
+    })
+    .await;
+    let d = phone_model_daemon(&srv.base, &Arc::new(Log::default()));
+    let r = d.pipeline.ask("Who won the Zed Cup in 1931?", false).await;
+    let said = text_of(&r.cards[0]);
+    assert_eq!(said, "I looked, but I couldn't find that out.");
+
+    // Looking things up is off: the phone's own router and model go on.
+    let srv = FakeHttp::start(|req: &common::Seen, _| {
+        assert_eq!(req.path, "/v1/embeddings", "nothing leaves, no guess");
+        Reply::ok(json!({"data": []}))
+    })
+    .await;
+    let d = local_daemon(&srv.base, 5);
+    d.live.lock().unwrap().consent.text_qa = false;
+    let r = d.pipeline.ask("Who won the Zed Cup in 1931?", false).await;
+    let said = text_of(&r.cards[0]);
+    assert!(said.starts_with("I'd have to look that up"), "{said}");
+}
+
+/// With a server of the person's own, it writes the answer from the pages
+/// the phone found; without it, the phone's model reads the same ones.
+#[tokio::test]
+async fn cosgroves_server_answers_from_the_web() {
+    let serve = |up: bool| {
+        move |req: &common::Seen, _: usize| match req.path.as_str() {
+            "/v1/jev" => {
+                let mut said = jev_reply(&[("open_ended", 0.95)], 0.9, 0.1);
+                said["answers"]["needs_web"]["noul"] = 0.95.into();
+                Reply::ok(said)
+            }
+            "/v1/search" => Reply::ok(json!({"items": [{
+                "title": "Galway wins the final", "link": "https://www.rte.ie/1",
+                "url": "https://www.rte.ie/1", "description": "Galway beat Kerry."}]})),
+            "/home/v1/chat/completions" if up => {
+                Reply::ok(chat_text("Galway beat Kerry, RTE says."))
+            }
+            "/v1/llm/chat/completions" => {
+                Reply::stamped(chat_text("Galway won. Third was Dublin."), "device")
+            }
+            _ => Reply {
+                status: 500,
+                headers: vec![],
+                body: json!({}),
+                delay: Duration::ZERO,
+            },
+        }
+    };
+    let srv = FakeHttp::start(serve(true)).await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    let r = d.pipeline.ask("the final, who won?", false).await;
+    assert_eq!((r.route.as_str(), r.via.as_str()), ("cosgrove", "web"));
+    assert_eq!(text_of(&r.cards[0]), "Galway beat Kerry, RTE says.");
+    let sent = srv.seen("/home/v1/chat/completions")[0].body.to_string();
+    assert!(sent.contains("Galway beat Kerry."), "the pages go along");
+    assert!(srv.seen("/v1/llm/chat/completions").is_empty());
+
+    let srv = FakeHttp::start(serve(false)).await;
+    let d = with_cosgrove(&srv, &format!("{}/home/v1", srv.base));
+    let r = d.pipeline.ask("the final, who won?", false).await;
+    assert_eq!(text_of(&r.cards[0]), "Galway won.", "Dublin is in no page");
+    assert_eq!(srv.seen("/v1/search").len(), 1, "searched once");
+}
+
+/// A time nobody said is asked for.
+#[tokio::test]
+async fn a_time_the_model_makes_up_is_asked_for() {
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => Reply::ok(jev_reply(&[("open_ended", 0.6)], 0.1, 0.0)),
+        _ => Reply::stamped(chat_tool("alarm_set", r#"{"time": "08:00"}"#), "device"),
+    })
+    .await;
+    let log = Arc::new(Log::default());
+    let d = phone_model_daemon(&srv.base, &log);
+    let r = d.pipeline.ask("get me up for the match", false).await;
+    assert_eq!(
+        text_of(&r.cards[0]),
+        "What time should I set the alarm for?"
+    );
+    assert_eq!(log.all().len(), 0);
 }

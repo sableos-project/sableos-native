@@ -471,6 +471,17 @@ fn evening(lower: &str) -> bool {
     has("afternoon") || has("evening") || has("tonight") || has("night")
 }
 
+/// Whether `text` says when, or for how long, in any way: a model that sets
+/// a clock for a request that does not has made the time up.
+pub fn says_a_time(text: &str) -> bool {
+    static TIME: OnceLock<Regex> = OnceLock::new();
+    re(
+        &TIME,
+        r"(?i)\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|ninety|noon|midday|midnight|half|quarter|hours?|minutes?|seconds?|now|tonight|tomorrow|morning|afternoon|evening|lunch\w*|dinner\w*)\b",
+    )
+    .is_match(text)
+}
+
 /// A clock time in `text` that could be morning or evening: an hour from 1
 /// to 11 with no "am"/"pm", no part of the day and not "wake me" (a morning).
 pub fn open_day_part(text: &str) -> Option<(u32, u32)> {
@@ -731,6 +742,16 @@ pub fn clock_cancel(text: &str) -> Option<Option<&'static str>> {
         "reminder" => Some("reminder"),
         _ => None,
     })
+}
+
+/// Whether `text`, after a clarifying question, says to leave it.
+pub fn takes_back(text: &str) -> bool {
+    static BACK: OnceLock<Regex> = OnceLock::new();
+    re(
+        &BACK,
+        r"(?i)^\s*(no|nope|(no,? )?(cancel|never ?mind|forget|stop|leave)( (it|that|this))?)[.!]?\s*$",
+    )
+    .is_match(text)
 }
 
 /// Whether `text` reads as the answer to a clarifying question ("evening",

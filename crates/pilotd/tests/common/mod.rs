@@ -495,6 +495,7 @@ pub fn phone_model_daemon_on(
         r#"
         timeout_secs = 5
         web_search_url = "{base}/v1/search"
+        wikipedia_url = "{base}/w/api.php"
         [privacy]
         source = "none"
         [backends.standard.jev]

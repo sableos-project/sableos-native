@@ -284,6 +284,8 @@ pub struct LocalConfig {
     /// The `web.search` tool (`POST /v1/search`, marathon-websearch).
     /// Empty: not offered.
     pub web_search_url: String,
+    /// The Wikipedia API facts are looked up in. Empty: not asked.
+    pub wikipedia_url: String,
     /// OpenAI-compatible embeddings on this machine, which pick the tools.
     pub embed_url: String,
     /// marathon-llm's `run`, which names and downloads the models.
@@ -299,6 +301,7 @@ impl Default for LocalConfig {
             max_completion_tokens: 1024,
             timeout_secs: 120,
             web_search_url: "http://127.0.0.1:8089/v1/search".into(),
+            wikipedia_url: "https://en.wikipedia.org/w/api.php".into(),
             embed_url: "http://127.0.0.1:8087/v1/embeddings".into(),
             models_command: "/usr/libexec/marathon-llm/run".into(),
         }
@@ -311,6 +314,8 @@ pub struct Config {
     /// `POST /v1/search` for the `web.search` tool: local mode's, else empty,
     /// and then the tool is not offered.
     pub web_search_url: String,
+    /// The Wikipedia API: local mode's, else empty and not asked.
+    pub wikipedia_url: String,
     /// Per-request timeout.
     pub timeout_secs: u64,
     /// Model rounds per turn before giving up.
@@ -352,6 +357,7 @@ impl Default for Config {
         );
         Config {
             web_search_url: String::new(),
+            wikipedia_url: String::new(),
             timeout_secs: 20,
             max_tool_rounds: 5,
             thresholds: Thresholds::default(),
@@ -451,6 +457,8 @@ impl Config {
         }
         for (name, x) in [
             ("web_search_url", &self.web_search_url),
+            ("wikipedia_url", &self.wikipedia_url),
+            ("local.wikipedia_url", &self.local.wikipedia_url),
             ("direct.jev_url", &self.direct.jev_url),
             ("direct.llm_url", &self.direct.llm_url),
         ] {

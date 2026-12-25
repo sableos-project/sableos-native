@@ -99,7 +99,7 @@ async fn service_round_trip_and_privacy_switch() {
     let () = p.call("SetConsent", &("text_qa", true)).await.unwrap();
 
     let json: String = p
-        .call("Ask", &("set a timer for 3 minutes", false))
+        .call("Ask", &("set a timer for 3 minutes, starting now", false))
         .await
         .unwrap();
     let r: Value = serde_json::from_str(&json).unwrap();
@@ -317,7 +317,9 @@ async fn on_marathon_only_pilot_and_the_shell_may_call() {
 
     let app = bus.connect().await.unwrap();
     let p = pilot(&app).await;
-    let asked: zbus::Result<String> = p.call("Ask", &("set a timer for 3 minutes", false)).await;
+    let asked: zbus::Result<String> = p
+        .call("Ask", &("set a timer for 3 minutes, starting now", false))
+        .await;
     assert!(denied(&asked), "{asked:?}");
     let memories: zbus::Result<String> = p.call("Memories", &()).await;
     assert!(denied(&memories), "{memories:?}");
@@ -329,7 +331,7 @@ async fn on_marathon_only_pilot_and_the_shell_may_call() {
     shell.request_name("org.marathonos.Shell").await.unwrap();
     let json: String = pilot(&shell)
         .await
-        .call("Ask", &("set a timer for 3 minutes", false))
+        .call("Ask", &("set a timer for 3 minutes, starting now", false))
         .await
         .unwrap();
     let r: Value = serde_json::from_str(&json).unwrap();
@@ -603,4 +605,70 @@ async fn the_weather_is_for_here_unless_a_town_is_named() {
         unknown.starts_with("I don't know where you are"),
         "{unknown}"
     );
+}
+
+struct Feeds(Arc<std::sync::Mutex<Vec<String>>>);
+
+#[zbus::interface(name = "org.sableos.News1")]
+impl Feeds {
+    fn headlines(&self, about: &str, most: u32, online: bool) -> String {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("{about}|{most}|{online}"));
+        let all = if about == "chess" {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([
+                {"title": "Snow in Albany", "url": "https://one.example/1", "about": "",
+                 "source": "One", "date": 5},
+                {"title": "Who is it?", "url": "https://two.example/2", "about": "",
+                 "source": "Two", "date": 0}])
+        };
+        serde_json::json!({"fetched": 9, "headlines": all}).to_string()
+    }
+}
+
+/// The news is the headlines of the person's feeds, with no model; about
+/// something they do not have, the web is searched as before.
+#[tokio::test]
+async fn the_news_comes_from_the_persons_feeds() {
+    let Some(bus) = PrivateBus::start() else {
+        return;
+    };
+    let srv = FakeHttp::start(|req: &common::Seen, _| match req.path.as_str() {
+        "/v1/jev" => {
+            let mut said = jev_reply(&[("open_ended", 0.9)], 0.9, 0.1);
+            said["answers"]["needs_web"]["noul"] = 0.95.into();
+            Reply::ok(said)
+        }
+        "/v1/search" => Reply::ok(serde_json::json!({"items": [
+            {"title": "Chess today", "url": "https://chess.example/", "description": "A draw."}]})),
+        _ => Reply::stamped(chat_text("It was a draw."), "device"),
+    })
+    .await;
+    let asked = Arc::default();
+    let service = bus.connect().await.unwrap();
+    service
+        .object_server()
+        .at("/org/sableos/News", Feeds(Arc::clone(&asked)))
+        .await
+        .unwrap();
+    service.request_name("org.sableos.News").await.unwrap();
+    let session = bus.connect().await.unwrap();
+    let d = common::phone_model_daemon_on(&srv.base, &Arc::new(Log::default()), Some(session));
+
+    let r = d.pipeline.ask("What's in the news?", false).await;
+    assert_eq!((r.route.as_str(), r.via.as_str()), ("handler", "feeds"));
+    let card = serde_json::to_value(&r.cards[0]).unwrap();
+    assert_eq!(card["kind"], "news");
+    assert_eq!(card["text"], "One: Snow in Albany.\nTwo: Who is it?");
+    assert_eq!(card["items"][0]["url"], "https://one.example/1");
+    assert_eq!(card["items"][0]["at"], 5);
+    assert!(srv.seen("/v1/jev").is_empty(), "no router, no model");
+
+    let r = d.pipeline.ask("news about chess", false).await;
+    assert_eq!(r.headline(), "It was a draw.");
+    assert_eq!(srv.seen("/v1/search").len(), 1);
+    assert_eq!(*asked.lock().unwrap(), ["|5|true", "chess|5|true"]);
 }
