@@ -1,0 +1,128 @@
+#!/usr/bin/python3 -I
+"""Shows a test picture on the back screen: titan2-back-screen [seconds] [brightness]
+
+A white frame along the edge, three bars (red, green, blue from the top), and
+a white square in the top left corner. Then it says where the back is touched.
+Until the shell draws there itself.
+"""
+
+import ctypes
+import fcntl
+import glob
+import mmap
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+WIDTH, HEIGHT = 410, 502
+XRGB8888 = 0x34325258
+
+
+def ioctl(fd, number, form, *values):
+    """A DRM call that reads and writes the structure `form`."""
+    data = bytearray(struct.pack(form, *values))
+    fcntl.ioctl(fd, 3 << 30 | len(data) << 16 | 0x64 << 8 | number, data)
+    return struct.unpack(form, data)
+
+
+def card():
+    for path in glob.glob("/sys/class/drm/card*/device/driver"):
+        if os.path.basename(os.path.realpath(path)) == "titan2-rear":
+            return path.split("/")[4]
+    return None
+
+
+def ids(fd):
+    """The display's only output and only connector."""
+    counts = ioctl(fd, 0xA0, "4Q8I", *[0] * 12)[4:8]
+    lists = [(ctypes.c_uint32 * max(1, count))() for count in counts]
+    ioctl(fd, 0xA0, "4Q8I", *map(ctypes.addressof, lists), *counts, 0, 0, 0, 0)
+    return lists[1][0], lists[2][0]
+
+
+def mode(fd, connector):
+    form = "4Q12I"
+    count = ioctl(fd, 0xA7, form, *[0] * 8, connector, *[0] * 7)[4]
+    if not count:
+        sys.exit("The back screen has no mode")
+    modes = ctypes.create_string_buffer(68 * count)
+    ioctl(fd, 0xA7, form, 0, ctypes.addressof(modes), 0, 0, count, 0, 0, 0, connector, *[0] * 7)
+    return modes.raw[:68]
+
+
+def touch():
+    for path in glob.glob("/sys/class/input/event*/device/name"):
+        with open(path, encoding="utf-8") as file:
+            if file.read().strip() == "Hynitron cst92xx Touchscreen":
+                return os.open(f"/dev/input/{path.split('/')[4]}", os.O_RDONLY | os.O_CLOEXEC)
+    return None
+
+
+def say_touches(fd, end):
+    """The place of each finger as it comes down and moves, until `end`."""
+    place = {}
+    while (left := end - time.monotonic()) > 0:
+        if not select.select([fd], [], [], left)[0]:
+            return
+        for _, _, kind, code, value in struct.iter_unpack("qqHHi", os.read(fd, 24 * 64)):
+            if kind == 3 and code in (0x35, 0x36):
+                place[code] = value
+            elif kind == 0 and place:
+                print(f"touched at {place.get(0x35, '-')}, {place.get(0x36, '-')}", flush=True)
+                place = {}
+
+
+def picture(pitch):
+    white, rows = b"\xff\xff\xff\0", []
+    for y in range(HEIGHT):
+        bar = (b"\0\0\xff\0", b"\0\xff\0\0", b"\xff\0\0\0")[y * 3 // HEIGHT]
+        if y < 4 or y >= HEIGHT - 4:
+            row = white * WIDTH
+        elif 20 <= y < 80:
+            row = white * 4 + bar * 16 + white * 60 + bar * (WIDTH - 84) + white * 4
+        else:
+            row = white * 4 + bar * (WIDTH - 8) + white * 4
+        rows.append(row.ljust(pitch, b"\0"))
+    return b"".join(rows)
+
+
+def main():
+    seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 20
+    brightness = int(sys.argv[2]) if len(sys.argv) > 2 else 127
+    subprocess.run(["modprobe", "titan2-rear"], check=True)
+    subprocess.run(["modprobe", "hynitron_cstxxx"], check=False)
+    for _ in range(50):
+        if name := card():
+            break
+        time.sleep(0.1)
+    else:
+        sys.exit("No back screen: dmesg | grep -iE 'rear|dsi|mipi' says why")
+    # The files of the display lie at its device.
+    with open(f"/sys/class/drm/{name}/device/brightness", "w", encoding="ascii") as file:
+        file.write(str(brightness))
+    fd = os.open(f"/dev/dri/{name}", os.O_RDWR | os.O_CLOEXEC)
+    crtc, connector = ids(fd)
+    timing = mode(fd, connector)
+    _, _, _, _, handle, pitch, size = ioctl(fd, 0xB2, "6IQ", HEIGHT, WIDTH, 32, 0, 0, 0, 0)
+    offset = ioctl(fd, 0xB3, "2IQ", handle, 0, 0)[2]
+    with mmap.mmap(fd, size, offset=offset) as memory:
+        memory[: pitch * HEIGHT] = picture(pitch)
+    buffer = ioctl(fd, 0xB8, "5I4I4I4I4x4Q", 0, WIDTH, HEIGHT, XRGB8888, 0, handle, 0, 0, 0, pitch, *[0] * 11)[0]
+    connectors = ctypes.c_uint32(connector)
+    began = time.monotonic()
+    ioctl(fd, 0xA2, "Q7I68s", ctypes.addressof(connectors), 1, crtc, buffer, 0, 0, 0, 1, timing)
+    print(f"The picture is out after {time.monotonic() - began:.2f} s, for {seconds:.0f} s", flush=True)
+    end = time.monotonic() + seconds
+    if (fingers := touch()) is None:
+        print("No touch there: dmesg | grep -i hynitron says why", flush=True)
+    else:
+        say_touches(fingers, end)
+    time.sleep(max(0, end - time.monotonic()))
+    ioctl(fd, 0xA2, "Q7I68s", 0, 0, crtc, 0, 0, 0, 0, 0, bytes(68))
+
+
+if __name__ == "__main__":
+    main()

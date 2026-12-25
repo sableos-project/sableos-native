@@ -1,0 +1,2 @@
+# Touches on the back are not touches on the main screen.
+ACTION!="remove", SUBSYSTEM=="input", ATTRS{name}=="Hynitron cst92xx Touchscreen", ENV{ID_INPUT}="", ENV{ID_INPUT_TOUCHSCREEN}="", ENV{LIBINPUT_IGNORE_DEVICE}="1"

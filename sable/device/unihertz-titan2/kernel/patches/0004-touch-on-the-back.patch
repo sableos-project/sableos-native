@@ -1,0 +1,90 @@
+Titan 2: the touch of the screen on the back
+
+A Hynitron CST92xx: its reports are those of the CST3xx, which Linux knows; the
+commands that ask for the firmware are not, and are not needed.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/input/touchscreen/hynitron_cstxxx.c
++++ b/drivers/input/touchscreen/hynitron_cstxxx.c
+@@ -21,10 +21,12 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/module.h>
+ #include <linux/property.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
+ 
+ /* Per chip data */
+ struct hynitron_ts_chip_data {
++	const char *name;
+ 	unsigned int max_touch_num;
+ 	u32 ic_chkcode;
+ 	int (*firmware_info)(struct i2c_client *client);
+@@ -245,6 +247,23 @@
+ 	return 0;
+ }
+ 
++/*
++ * CST92xx: the reports are those of the CST3xx, the firmware commands are not.
++ * It is left as it starts, and only asked whether it is there.
++ */
++static int cst92xx_bootloader_enter(struct i2c_client *client)
++{
++	u8 report[7];
++
++	return cst3xx_i2c_read_register(client, CST3XX_TOUCH_DATA_PART_REG,
++					report, sizeof(report));
++}
++
++static int cst92xx_firmware_info(struct i2c_client *client)
++{
++	return 0;
++}
++
+ static void cst3xx_report_contact(struct hynitron_ts_data *ts_data,
+ 				  u8 id, unsigned int x, unsigned int y, u8 w)
+ {
+@@ -372,7 +391,7 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	ts_data->input_dev->name = "Hynitron cst3xx Touchscreen";
++	ts_data->input_dev->name = ts_data->chip->name ?: "Hynitron cst3xx Touchscreen";
+ 	ts_data->input_dev->phys = "input/ts";
+ 	ts_data->input_dev->id.bustype = BUS_I2C;
+ 
+@@ -432,6 +451,10 @@
+ 	if (!ts_data->chip)
+ 		return -EINVAL;
+ 
++	err = devm_regulator_get_enable(&client->dev, "vdd");
++	if (err)
++		return dev_err_probe(&client->dev, err, "no power\n");
++
+ 	ts_data->reset_gpio = devm_gpiod_get(&client->dev,
+ 					     "reset", GPIOD_OUT_LOW);
+ 	err = PTR_ERR_OR_ZERO(ts_data->reset_gpio);
+@@ -475,6 +498,15 @@
+ 	.report_touch		= &cst3xx_touch_report,
+ };
+ 
++static const struct hynitron_ts_chip_data cst92xx_data = {
++	.name			= "Hynitron cst92xx Touchscreen",
++	.max_touch_num		= 2,
++	.firmware_info		= &cst92xx_firmware_info,
++	.bootloader_enter	= &cst92xx_bootloader_enter,
++	.init_input		= &cst3xx_input_dev_int,
++	.report_touch		= &cst3xx_touch_report,
++};
++
+ static const struct i2c_device_id hyn_tpd_id[] = {
+ 	{ .name = "hynitron_ts" },
+ 	{ /* sentinel */ },
+@@ -483,6 +515,7 @@
+ 
+ static const struct of_device_id hyn_dt_match[] = {
+ 	{ .compatible = "hynitron,cst340", .data = &cst3xx_data },
++	{ .compatible = "hynitron,cst9217", .data = &cst92xx_data },
+ 	{ /* sentinel */ },
+ };
+ MODULE_DEVICE_TABLE(of, hyn_dt_match);

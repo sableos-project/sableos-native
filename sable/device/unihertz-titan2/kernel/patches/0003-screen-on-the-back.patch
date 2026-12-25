@@ -1,0 +1,871 @@
+Titan 2: the screen on the back
+
+A 410x502 AMOLED on the second DSI host. Its pixels go out as commands from the
+processor, so that the main screen's overlays, path and IOMMU, which the boot
+loader set up and the firmware guards, stay as they are. mtk_dsi gets a mode for
+a host without a display pipe, and the panel a small DRM driver of its own.
+
+Titan2-rear loads only when asked: the shell takes the first display device.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -6,13 +6,16 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/component.h>
++#include <linux/interrupt.h>
+ #include <linux/iopoll.h>
+ #include <linux/irq.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
+ #include <linux/reset.h>
++#include <linux/unaligned.h>
+ #include <linux/units.h>
+ 
+ #include <video/mipi_display.h>
+@@ -27,6 +30,7 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
++#include <drm/mtk_dsi_direct.h>
+ 
+ #include "mtk_ddp_comp.h"
+ #include "mtk_disp_drv.h"
+@@ -346,6 +350,12 @@
+ 	bool lanes_ready;
+ 	u32 irq_data;
+ 	wait_queue_head_t irq_wait_queue;
++	/*
++	 * "sable,no-display-pipe": the panel's own driver sends the pixels as
++	 * commands. No overlay, no CRTC and no component of mediatek-drm.
++	 */
++	bool direct;
++	int irq;
+ 	const struct mtk_dsi_driver_data *driver_data;
+ };
+ 
+@@ -891,6 +901,7 @@
+ 
+ static void mtk_dsi_wait_for_idle(struct mtk_dsi *dsi);
+ static void mtk_dsi_wait_frame_done(struct mtk_dsi *dsi);
++static const struct mipi_dsi_host_ops mtk_dsi_ops;
+ 
+ static void mtk_dsi_set_cmd_mode(struct mtk_dsi *dsi)
+ {
+@@ -1622,6 +1633,9 @@
+ 	dsi->format = device->format;
+ 	dsi->mode_flags = device->mode_flags;
+ 	dsi->hs_rate = device->hs_rate;
++	if (dsi->direct)
++		return 0;
++
+ 	dsi->next_bridge = devm_drm_of_get_bridge(dev, dev->of_node, 1, 0);
+ 	if (IS_ERR(dsi->next_bridge)) {
+ 		ret = PTR_ERR(dsi->next_bridge);
+@@ -1650,6 +1664,9 @@
+ {
+ 	struct mtk_dsi *dsi = host_to_dsi(host);
+ 
++	if (dsi->direct)
++		return 0;
++
+ 	component_del(host->dev, &mtk_dsi_component_ops);
+ 	drm_bridge_remove(&dsi->bridge);
+ 	return 0;
+@@ -1833,6 +1850,136 @@
+ 	return ret < 0 ? ret : recv_cnt;
+ }
+ 
++/**
++ * mtk_dsi_direct_on() - Power the link of a panel that has no display pipe
++ * @host: The host the panel is on, "sable,no-display-pipe" in the device tree
++ * @vm: The panel's mode: with the format, the least the lanes have to carry
++ *
++ * The lanes are in LP-11 afterwards, as a panel wants them for its reset.
++ */
++int mtk_dsi_direct_on(struct mipi_dsi_host *host, const struct videomode *vm)
++{
++	struct mtk_dsi *dsi = host_to_dsi(host);
++	int ret;
++
++	if (host->ops != &mtk_dsi_ops || !dsi->direct)
++		return -ENODEV;
++
++	ret = pm_runtime_resume_and_get(dsi->dev);
++	if (ret)
++		return ret;
++
++	dsi->vm = *vm;
++	ret = mtk_dsi_poweron(dsi);
++	if (ret) {
++		pm_runtime_put(dsi->dev);
++		return ret;
++	}
++	mtk_dsi_lane_ready(dsi);
++	mtk_dsi_clk_hs_mode(dsi, 1);
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(mtk_dsi_direct_on);
++
++void mtk_dsi_direct_off(struct mipi_dsi_host *host)
++{
++	struct mtk_dsi *dsi = host_to_dsi(host);
++
++	mtk_dsi_poweroff(dsi);
++	pm_runtime_put(dsi->dev);
++}
++EXPORT_SYMBOL_GPL(mtk_dsi_direct_off);
++
++/* One packet of pixels, its bytes put straight into the command queue */
++static int mtk_dsi_direct_packet(struct mtk_dsi *dsi, u8 cmd, const u8 *pixels,
++				 size_t len)
++{
++	void __iomem *cmdq = dsi->regs + dsi->driver_data->reg_cmdq_off;
++	size_t i, words = DIV_ROUND_UP(len + 1, 4);
++	u32 val;
++
++	writel_relaxed((len + 1) << 16 | MIPI_DSI_DCS_LONG_WRITE << 8 |
++		       HSTX | LONG_PACKET, cmdq);
++
++	/* the command and three bytes, then four at a time */
++	val = cmd | pixels[0] << 8;
++	val |= len > 1 ? pixels[1] << 16 : 0;
++	val |= len > 2 ? pixels[2] << 24 : 0;
++	writel_relaxed(val, cmdq + 4);
++	for (i = 1; i < words; i++) {
++		const u8 *p = pixels + 4 * i - 1;
++		size_t left = len - (4 * i - 1);
++
++		if (left >= 4) {
++			val = get_unaligned_le32(p);
++		} else {
++			val = p[0];
++			val |= left > 1 ? p[1] << 8 : 0;
++			val |= left > 2 ? p[2] << 16 : 0;
++		}
++		writel_relaxed(val, cmdq + 4 + 4 * i);
++	}
++	writel_relaxed(CMDQ_SIZE_SEL | (words + 1), dsi->regs + DSI_CMDQ_SIZE);
++
++	mtk_dsi_mask(dsi, DSI_INTSTA, CMD_DONE_INT_FLAG, 0);
++	mtk_dsi_start(dsi);
++
++	/* some microseconds: shorter than an interrupt and a wake-up */
++	return readl_poll_timeout_atomic(dsi->regs + DSI_INTSTA, val,
++					 (val & CMD_DONE_INT_FLAG) && !(val & DSI_BUSY),
++					 1, 5000);
++}
++
++/**
++ * mtk_dsi_direct_pixels() - Write pixels into a panel's own memory
++ * @host: A host that mtk_dsi_direct_on() powered
++ * @pixels: Whole pixels in the byte order of the link
++ * @len: Number of bytes
++ * @first: These are the first of the window: start at its top left corner
++ *
++ * May sleep between packets. The caller keeps other commands out.
++ */
++int mtk_dsi_direct_pixels(struct mipi_dsi_host *host, const u8 *pixels, size_t len,
++			  bool first)
++{
++	struct mtk_dsi *dsi = host_to_dsi(host);
++	/* what the queue's 63 words hold, in whole pixels of three bytes */
++	const size_t most = round_down((CMDQ_SIZE - 1) * 4 - 1, 3);
++	unsigned int sent = 0;
++	int ret = 0;
++
++	mtk_dsi_wait_for_idle(dsi);
++	/* polled here: the interrupt would take the flag away */
++	mtk_dsi_mask(dsi, DSI_INTEN, CMD_DONE_INT_FLAG, 0);
++	synchronize_irq(dsi->irq);
++
++	while (len) {
++		size_t part = min(len, most);
++
++		ret = mtk_dsi_direct_packet(dsi, first ? MIPI_DCS_WRITE_MEMORY_START :
++					    MIPI_DCS_WRITE_MEMORY_CONTINUE, pixels, part);
++		if (ret) {
++			dev_warn_ratelimited(dsi->dev, "pixels not sent (INTSTA %08x)\n",
++					     readl(dsi->regs + DSI_INTSTA));
++			mtk_dsi_enable(dsi);
++			mtk_dsi_reset_engine(dsi);
++			break;
++		}
++		first = false;
++		pixels += part;
++		len -= part;
++		if (!(++sent % 32))
++			cond_resched();
++	}
++
++	mtk_dsi_mask(dsi, DSI_INTSTA, CMD_DONE_INT_FLAG, 0);
++	mtk_dsi_mask(dsi, DSI_INTEN, CMD_DONE_INT_FLAG, CMD_DONE_INT_FLAG);
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mtk_dsi_direct_pixels);
++
+ static const struct mipi_dsi_host_ops mtk_dsi_ops = {
+ 	.attach = mtk_dsi_host_attach,
+ 	.detach = mtk_dsi_host_detach,
+@@ -1936,6 +2083,15 @@
+ 	if (irq_num < 0)
+ 		return irq_num;
+ 
++	dsi->irq = irq_num;
++
++	dsi->direct = of_property_read_bool(dev->of_node, "sable,no-display-pipe");
++	if (dsi->direct) {
++		ret = devm_pm_runtime_enable(dev);
++		if (ret)
++			return ret;
++	}
++
+ 	dsi->host.ops = &mtk_dsi_ops;
+ 	dsi->host.dev = dev;
+ 
+@@ -1945,7 +2101,9 @@
+ 
+ 	platform_set_drvdata(pdev, dsi);
+ 
+-	mtk_dsi_read_boot_state(dsi);
++	/* its domain may be off already, and the boot loader never uses it */
++	if (!dsi->direct)
++		mtk_dsi_read_boot_state(dsi);
+ 
+ 	ret = mipi_dsi_host_register(&dsi->host);
+ 	if (ret < 0) {
+--- a/drivers/gpu/drm/tiny/Kconfig
++++ b/drivers/gpu/drm/tiny/Kconfig
+@@ -215,3 +215,17 @@
+ 	  * 4.40" Sharp Memory LCD (LS044Q7DH01)
+ 
+ 	  If M is selected the module will be called sharp_memory.
++
++config DRM_UNIHERTZ_TITAN2_REAR
++	tristate "Back screen of the Unihertz Titan 2"
++	depends on DRM && OF && MMU && DRM_MEDIATEK
++	select DRM_GEM_SHMEM_HELPER
++	select DRM_KMS_HELPER
++	select DRM_MIPI_DSI
++	select VIDEOMODE_HELPERS
++	help
++	  The 410x502 AMOLED on the back of the phone, a display device of its
++	  own: a picture on it takes nothing from the main screen's path.
++
++	  To compile this driver as a module, choose M here: the module will be
++	  called titan2-rear.
+--- a/drivers/gpu/drm/tiny/Makefile
++++ b/drivers/gpu/drm/tiny/Makefile
+@@ -15,3 +15,4 @@
+ obj-$(CONFIG_TINYDRM_MI0283QT)		+= mi0283qt.o
+ obj-$(CONFIG_TINYDRM_REPAPER)		+= repaper.o
+ obj-$(CONFIG_TINYDRM_SHARP_MEMORY)	+= sharp-memory.o
++obj-$(CONFIG_DRM_UNIHERTZ_TITAN2_REAR)	+= titan2-rear.o
+--- a/drivers/gpu/drm/tiny/titan2-rear.c
++++ b/drivers/gpu/drm/tiny/titan2-rear.c
+@@ -0,0 +1,576 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * The back screen of the Unihertz Titan 2: a 410x502 AMOLED behind a CO5300
++ * controller, one MIPI DSI lane in command mode, with its own memory.
++ *
++ * It is a display device of its own. The pixels go out as commands from the
++ * processor, only the rows that changed, and nothing of the main screen's
++ * overlays, path or IOMMU is involved. A whole picture takes some 50 ms:
++ * enough for a clock, notifications or a player, and the main screen never
++ * waits for it.
++ *
++ * The power sequence, the commands and the timings are facts read from the
++ * phone's own driver.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++#include <linux/sysfs.h>
++
++#include <video/mipi_display.h>
++#include <video/videomode.h>
++
++#include <drm/drm_atomic.h>
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_crtc.h>
++#include <drm/drm_damage_helper.h>
++#include <drm/drm_drv.h>
++#include <drm/drm_encoder.h>
++#include <drm/drm_format_helper.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_gem_atomic_helper.h>
++#include <drm/drm_gem_framebuffer_helper.h>
++#include <drm/drm_gem_shmem_helper.h>
++#include <drm/drm_managed.h>
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_modeset_helper.h>
++#include <drm/drm_print.h>
++#include <drm/drm_probe_helper.h>
++#include <drm/mtk_dsi_direct.h>
++
++#define REAR_WIDTH	410
++#define REAR_HEIGHT	502
++/* the glass starts this far into the controller's memory */
++#define REAR_LEFT	44
++
++struct rear {
++	struct drm_device drm;
++	struct drm_plane plane;
++	struct drm_crtc crtc;
++	struct drm_encoder encoder;
++	struct drm_connector connector;
++
++	struct mipi_dsi_device *dsi;
++	struct regulator *vio;
++	struct gpio_desc *vci;
++	struct gpio_desc *vddio;
++	struct gpio_desc *vdd;
++	struct gpio_desc *reset;
++
++	/* keeps the commands of a picture and of the brightness apart */
++	struct mutex lock;
++	bool on;
++	u8 brightness;
++	u8 *rows;
++};
++
++static inline struct rear *to_rear(struct drm_device *drm)
++{
++	return container_of(drm, struct rear, drm);
++}
++
++static const struct drm_display_mode rear_mode = {
++	.clock = 14426,
++	.hdisplay = REAR_WIDTH,
++	.hsync_start = REAR_WIDTH + 10,
++	.hsync_end = REAR_WIDTH + 10 + 10,
++	.htotal = REAR_WIDTH + 10 + 10 + 12,
++	.vdisplay = REAR_HEIGHT,
++	.vsync_start = REAR_HEIGHT + 10,
++	.vsync_end = REAR_HEIGHT + 10 + 2,
++	.vtotal = REAR_HEIGHT + 10 + 2 + 30,
++	/* some 320 dots an inch */
++	.width_mm = 33,
++	.height_mm = 40,
++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
++};
++
++static void rear_power_off(struct rear *rear)
++{
++	gpiod_set_value_cansleep(rear->reset, 1);
++	fsleep(5000);
++	gpiod_set_value_cansleep(rear->vdd, 0);
++	fsleep(5000);
++	gpiod_set_value_cansleep(rear->vddio, 0);
++	fsleep(5000);
++	gpiod_set_value_cansleep(rear->vci, 0);
++	fsleep(1000);
++	regulator_disable(rear->vio);
++}
++
++static int rear_power_on(struct rear *rear)
++{
++	int ret;
++
++	/* the pads of the switches themselves run on it */
++	ret = regulator_enable(rear->vio);
++	if (ret)
++		return ret;
++	fsleep(1000);
++
++	gpiod_set_value_cansleep(rear->vci, 1);
++	fsleep(1000);
++	gpiod_set_value_cansleep(rear->vddio, 1);
++	fsleep(5000);
++	gpiod_set_value_cansleep(rear->vdd, 1);
++	fsleep(15000);
++	gpiod_set_value_cansleep(rear->reset, 0);
++	fsleep(15000);
++	gpiod_set_value_cansleep(rear->reset, 1);
++	fsleep(15000);
++	gpiod_set_value_cansleep(rear->reset, 0);
++	fsleep(15000);
++
++	return 0;
++}
++
++static void rear_window(struct mipi_dsi_multi_context *ctx, u16 top, u16 rows)
++{
++	mipi_dsi_dcs_set_column_address_multi(ctx, REAR_LEFT, REAR_LEFT + REAR_WIDTH - 1);
++	mipi_dsi_dcs_set_page_address_multi(ctx, top, top + rows - 1);
++}
++
++static int rear_init(struct rear *rear)
++{
++	struct mipi_dsi_multi_context ctx = { .dsi = rear->dsi };
++
++	mipi_dsi_generic_write_seq_multi(&ctx, 0xfe, 0x20);
++	mipi_dsi_generic_write_seq_multi(&ctx, 0xf4, 0x5a);
++	mipi_dsi_generic_write_seq_multi(&ctx, 0xf5, 0x59);
++	mipi_dsi_generic_write_seq_multi(&ctx, 0xfe, 0xd0);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0x21, 0x55);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0x3a, 0x07);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0x3b, 0x34);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0x1c, 0x10);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0xfe, 0x20);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0xf4, 0xa5);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0xf5, 0xa5);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0xfe, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&ctx, MIPI_DCS_SET_TEAR_ON, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
++	/* dark until the first picture is in its memory */
++	mipi_dsi_dcs_write_seq_multi(&ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&ctx, 0x63, 0xff);
++	rear_window(&ctx, 0, REAR_HEIGHT);
++	mipi_dsi_dcs_exit_sleep_mode_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 120);
++	mipi_dsi_dcs_set_display_on_multi(&ctx);
++	mipi_dsi_msleep(&ctx, 50);
++
++	return ctx.accum_err;
++}
++
++static void rear_set_brightness(struct rear *rear, u8 level)
++{
++	struct mipi_dsi_multi_context ctx = { .dsi = rear->dsi };
++
++	const u8 command[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS, level };
++
++	mipi_dsi_dcs_write_buffer_multi(&ctx, command, sizeof(command));
++}
++
++/* Rows of the picture to the panel; it wants them in pairs */
++static void rear_send(struct rear *rear, struct drm_plane_state *state,
++		      const struct drm_rect *changed)
++{
++	struct drm_shadow_plane_state *shadow = to_drm_shadow_plane_state(state);
++	struct mipi_dsi_multi_context ctx = { .dsi = rear->dsi };
++	struct iosys_map to = IOSYS_MAP_INIT_VADDR(rear->rows);
++	struct drm_rect rows = {
++		.x1 = 0,
++		.y1 = round_down(changed->y1, 2),
++		.x2 = REAR_WIDTH,
++		.y2 = min(round_up(changed->y2, 2), REAR_HEIGHT),
++	};
++	int ret;
++
++	ret = drm_gem_fb_begin_cpu_access(state->fb, DMA_FROM_DEVICE);
++	if (ret)
++		return;
++	drm_fb_xrgb8888_to_bgr888(&to, NULL, shadow->data, state->fb, &rows,
++				  &shadow->fmtcnv_state);
++	drm_gem_fb_end_cpu_access(state->fb, DMA_FROM_DEVICE);
++
++	rear_window(&ctx, rows.y1, drm_rect_height(&rows));
++	if (!ctx.accum_err)
++		mtk_dsi_direct_pixels(rear->dsi->host, rear->rows,
++				      REAR_WIDTH * 3 * drm_rect_height(&rows), true);
++}
++
++static int rear_plane_check(struct drm_plane *plane, struct drm_atomic_commit *state)
++{
++	struct drm_plane_state *now = drm_atomic_get_new_plane_state(state, plane);
++	struct drm_crtc_state *crtc = NULL;
++
++	if (now->crtc)
++		crtc = drm_atomic_get_new_crtc_state(state, now->crtc);
++
++	return drm_atomic_helper_check_plane_state(now, crtc, DRM_PLANE_NO_SCALING,
++						   DRM_PLANE_NO_SCALING, false, false);
++}
++
++static void rear_plane_update(struct drm_plane *plane, struct drm_atomic_commit *state)
++{
++	struct rear *rear = to_rear(plane->dev);
++	struct drm_plane_state *old = drm_atomic_get_old_plane_state(state, plane);
++	struct drm_plane_state *now = plane->state;
++	bool first = drm_atomic_crtc_needs_modeset(rear->crtc.state);
++	struct drm_rect changed;
++	int idx;
++
++	if (!now->fb || !drm_dev_enter(plane->dev, &idx))
++		return;
++
++	mutex_lock(&rear->lock);
++	if (rear->on) {
++		if (first)
++			changed = DRM_RECT_INIT(0, 0, REAR_WIDTH, REAR_HEIGHT);
++		if (first || drm_atomic_helper_damage_merged(old, now, &changed))
++			rear_send(rear, now, &changed);
++		if (first)
++			rear_set_brightness(rear, rear->brightness);
++	}
++	mutex_unlock(&rear->lock);
++	drm_dev_exit(idx);
++}
++
++static const struct drm_plane_helper_funcs rear_plane_helpers = {
++	DRM_GEM_SHADOW_PLANE_HELPER_FUNCS,
++	.atomic_check = rear_plane_check,
++	.atomic_update = rear_plane_update,
++};
++
++static const struct drm_plane_funcs rear_plane_funcs = {
++	.update_plane = drm_atomic_helper_update_plane,
++	.disable_plane = drm_atomic_helper_disable_plane,
++	.destroy = drm_plane_cleanup,
++	DRM_GEM_SHADOW_PLANE_FUNCS,
++};
++
++static int rear_crtc_check(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *now = drm_atomic_get_new_crtc_state(state, crtc);
++
++	return now->enable ? drm_atomic_helper_check_crtc_primary_plane(now) : 0;
++}
++
++static void rear_enable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	struct rear *rear = to_rear(crtc->dev);
++	struct videomode vm;
++	int ret, idx;
++
++	if (!drm_dev_enter(crtc->dev, &idx))
++		return;
++
++	mutex_lock(&rear->lock);
++	drm_display_mode_to_videomode(&rear_mode, &vm);
++	ret = mtk_dsi_direct_on(rear->dsi->host, &vm);
++	if (ret) {
++		drm_err(crtc->dev, "no link: %d\n", ret);
++		goto out;
++	}
++
++	ret = rear_power_on(rear);
++	if (ret) {
++		drm_err(crtc->dev, "no power: %d\n", ret);
++		goto err_link;
++	}
++
++	ret = rear_init(rear);
++	if (ret) {
++		drm_err(crtc->dev, "the panel takes no commands: %d\n", ret);
++		goto err_power;
++	}
++	rear->on = true;
++	goto out;
++
++err_power:
++	rear_power_off(rear);
++err_link:
++	mtk_dsi_direct_off(rear->dsi->host);
++out:
++	mutex_unlock(&rear->lock);
++	drm_dev_exit(idx);
++}
++
++static void rear_disable(struct drm_crtc *crtc, struct drm_atomic_commit *state)
++{
++	struct rear *rear = to_rear(crtc->dev);
++	struct mipi_dsi_multi_context ctx = { .dsi = rear->dsi };
++
++	mutex_lock(&rear->lock);
++	if (rear->on) {
++		rear->on = false;
++		mipi_dsi_dcs_set_display_off_multi(&ctx);
++		mipi_dsi_msleep(&ctx, 50);
++		mipi_dsi_dcs_enter_sleep_mode_multi(&ctx);
++		mipi_dsi_msleep(&ctx, 120);
++		rear_power_off(rear);
++		mtk_dsi_direct_off(rear->dsi->host);
++	}
++	mutex_unlock(&rear->lock);
++}
++
++static const struct drm_crtc_helper_funcs rear_crtc_helpers = {
++	.atomic_check = rear_crtc_check,
++	.atomic_enable = rear_enable,
++	.atomic_disable = rear_disable,
++};
++
++static const struct drm_crtc_funcs rear_crtc_funcs = {
++	.reset = drm_atomic_helper_crtc_reset,
++	.destroy = drm_crtc_cleanup,
++	.set_config = drm_atomic_helper_set_config,
++	.page_flip = drm_atomic_helper_page_flip,
++	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
++};
++
++static const struct drm_encoder_funcs rear_encoder_funcs = {
++	.destroy = drm_encoder_cleanup,
++};
++
++static int rear_get_modes(struct drm_connector *connector)
++{
++	return drm_connector_helper_get_modes_fixed(connector, &rear_mode);
++}
++
++static const struct drm_connector_helper_funcs rear_connector_helpers = {
++	.get_modes = rear_get_modes,
++};
++
++static const struct drm_connector_funcs rear_connector_funcs = {
++	.reset = drm_atomic_helper_connector_reset,
++	.destroy = drm_connector_cleanup,
++	.fill_modes = drm_helper_probe_single_connector_modes,
++	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
++};
++
++static const struct drm_mode_config_funcs rear_config_funcs = {
++	.fb_create = drm_gem_fb_create_with_dirty,
++	.atomic_check = drm_atomic_helper_check,
++	.atomic_commit = drm_atomic_helper_commit,
++};
++
++/* powered before the first picture */
++static const struct drm_mode_config_helper_funcs rear_config_helpers = {
++	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
++};
++
++DEFINE_DRM_GEM_FOPS(rear_fops);
++
++static const struct drm_driver rear_driver = {
++	DRM_GEM_SHMEM_DRIVER_OPS,
++	.name = "titan2-rear",
++	.desc = "Unihertz Titan 2 back screen",
++	.major = 1,
++	.minor = 0,
++	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++	.fops = &rear_fops,
++};
++
++/*
++ * Not a backlight device: the first of those is taken for the main screen's.
++ */
++static ssize_t brightness_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct rear *rear = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", rear->brightness);
++}
++
++static ssize_t brightness_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct rear *rear = dev_get_drvdata(dev);
++	u8 level;
++	int ret;
++
++	ret = kstrtou8(buf, 0, &level);
++	if (ret)
++		return ret;
++
++	mutex_lock(&rear->lock);
++	rear->brightness = level;
++	if (rear->on)
++		rear_set_brightness(rear, level);
++	mutex_unlock(&rear->lock);
++
++	return count;
++}
++static DEVICE_ATTR_RW(brightness);
++
++static struct attribute *rear_attrs[] = {
++	&dev_attr_brightness.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(rear);
++
++static int rear_mode_config(struct rear *rear)
++{
++	static const u32 formats[] = { DRM_FORMAT_XRGB8888 };
++	struct drm_device *drm = &rear->drm;
++	int ret;
++
++	ret = drmm_mode_config_init(drm);
++	if (ret)
++		return ret;
++	drm->mode_config.min_width = REAR_WIDTH;
++	drm->mode_config.max_width = DRM_SHADOW_PLANE_MAX_WIDTH;
++	drm->mode_config.min_height = REAR_HEIGHT;
++	drm->mode_config.max_height = DRM_SHADOW_PLANE_MAX_HEIGHT;
++	drm->mode_config.preferred_depth = 24;
++	drm->mode_config.funcs = &rear_config_funcs;
++	drm->mode_config.helper_private = &rear_config_helpers;
++
++	ret = drm_universal_plane_init(drm, &rear->plane, 0, &rear_plane_funcs, formats,
++				       ARRAY_SIZE(formats), NULL, DRM_PLANE_TYPE_PRIMARY, NULL);
++	if (ret)
++		return ret;
++	drm_plane_helper_add(&rear->plane, &rear_plane_helpers);
++	drm_plane_enable_fb_damage_clips(&rear->plane);
++
++	ret = drm_crtc_init_with_planes(drm, &rear->crtc, &rear->plane, NULL,
++					&rear_crtc_funcs, NULL);
++	if (ret)
++		return ret;
++	drm_crtc_helper_add(&rear->crtc, &rear_crtc_helpers);
++
++	ret = drm_encoder_init(drm, &rear->encoder, &rear_encoder_funcs,
++			       DRM_MODE_ENCODER_DSI, NULL);
++	if (ret)
++		return ret;
++	rear->encoder.possible_crtcs = drm_crtc_mask(&rear->crtc);
++
++	ret = drm_connector_init(drm, &rear->connector, &rear_connector_funcs,
++				 DRM_MODE_CONNECTOR_DSI);
++	if (ret)
++		return ret;
++	drm_connector_helper_add(&rear->connector, &rear_connector_helpers);
++
++	/* nobody puts a desktop there unasked */
++	rear->connector.display_info.non_desktop = true;
++	drm_object_property_set_value(&rear->connector.base,
++				      drm->mode_config.non_desktop_property, true);
++
++	ret = drm_connector_attach_encoder(&rear->connector, &rear->encoder);
++	if (ret)
++		return ret;
++	drm_mode_config_reset(drm);
++
++	return 0;
++}
++
++static int rear_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct rear *rear;
++	int ret;
++
++	rear = devm_drm_dev_alloc(dev, &rear_driver, struct rear, drm);
++	if (IS_ERR(rear))
++		return PTR_ERR(rear);
++	rear->dsi = dsi;
++	rear->brightness = 0x7f;
++	mipi_dsi_set_drvdata(dsi, rear);
++
++	ret = drmm_mutex_init(&rear->drm, &rear->lock);
++	if (ret)
++		return ret;
++	rear->rows = drmm_kmalloc(&rear->drm, REAR_WIDTH * REAR_HEIGHT * 3, GFP_KERNEL);
++	if (!rear->rows)
++		return -ENOMEM;
++
++	rear->vio = devm_regulator_get(dev, "vio");
++	if (IS_ERR(rear->vio))
++		return dev_err_probe(dev, PTR_ERR(rear->vio), "vio supply\n");
++	rear->vci = devm_gpiod_get(dev, "vci", GPIOD_OUT_LOW);
++	if (IS_ERR(rear->vci))
++		return dev_err_probe(dev, PTR_ERR(rear->vci), "vci switch\n");
++	rear->vddio = devm_gpiod_get(dev, "vddio", GPIOD_OUT_LOW);
++	if (IS_ERR(rear->vddio))
++		return dev_err_probe(dev, PTR_ERR(rear->vddio), "vddio switch\n");
++	rear->vdd = devm_gpiod_get(dev, "vdd", GPIOD_OUT_LOW);
++	if (IS_ERR(rear->vdd))
++		return dev_err_probe(dev, PTR_ERR(rear->vdd), "vdd switch\n");
++	rear->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(rear->reset))
++		return dev_err_probe(dev, PTR_ERR(rear->reset), "reset line\n");
++
++	dsi->lanes = 1;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_NO_EOT_PACKET | MIPI_DSI_CLOCK_NON_CONTINUOUS |
++			  MIPI_DSI_MODE_LPM;
++	dsi->hs_rate = 500000000;
++
++	ret = rear_mode_config(rear);
++	if (ret)
++		return ret;
++
++	ret = devm_mipi_dsi_attach(dev, dsi);
++	if (ret)
++		return ret;
++
++	return drm_dev_register(&rear->drm, 0);
++}
++
++static void rear_remove(struct mipi_dsi_device *dsi)
++{
++	struct rear *rear = mipi_dsi_get_drvdata(dsi);
++
++	/* still plugged: the panel goes to sleep properly */
++	drm_atomic_helper_shutdown(&rear->drm);
++	drm_dev_unplug(&rear->drm);
++}
++
++static void rear_shutdown(struct mipi_dsi_device *dsi)
++{
++	struct rear *rear = mipi_dsi_get_drvdata(dsi);
++
++	drm_atomic_helper_shutdown(&rear->drm);
++}
++
++static int rear_suspend(struct device *dev)
++{
++	struct rear *rear = dev_get_drvdata(dev);
++
++	return drm_mode_config_helper_suspend(&rear->drm);
++}
++
++static int rear_resume(struct device *dev)
++{
++	struct rear *rear = dev_get_drvdata(dev);
++
++	return drm_mode_config_helper_resume(&rear->drm);
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(rear_pm_ops, rear_suspend, rear_resume);
++
++static const struct of_device_id rear_of_match[] = {
++	{ .compatible = "unihertz,titan2-rear-panel" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, rear_of_match);
++
++static struct mipi_dsi_driver rear_dsi_driver = {
++	.probe = rear_probe,
++	.remove = rear_remove,
++	.shutdown = rear_shutdown,
++	.driver = {
++		.name = "titan2-rear",
++		.of_match_table = rear_of_match,
++		.pm = pm_sleep_ptr(&rear_pm_ops),
++		.dev_groups = rear_groups,
++	},
++};
++module_mipi_dsi_driver(rear_dsi_driver);
++
++MODULE_DESCRIPTION("Back screen of the Unihertz Titan 2");
++MODULE_LICENSE("GPL");
+--- a/include/drm/mtk_dsi_direct.h
++++ b/include/drm/mtk_dsi_direct.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * A command mode panel on a MediaTek DSI host without a display pipe: its
++ * driver sends the pixels itself.
++ */
++#ifndef __MTK_DSI_DIRECT_H__
++#define __MTK_DSI_DIRECT_H__
++
++#include <linux/types.h>
++
++struct mipi_dsi_host;
++struct videomode;
++
++int mtk_dsi_direct_on(struct mipi_dsi_host *host, const struct videomode *vm);
++void mtk_dsi_direct_off(struct mipi_dsi_host *host);
++int mtk_dsi_direct_pixels(struct mipi_dsi_host *host, const u8 *pixels, size_t len,
++			  bool first);
++
++#endif
