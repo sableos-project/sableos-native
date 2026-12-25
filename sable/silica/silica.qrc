@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/sable/silica">
+        <file>GlassItem.qml</file>
         <file>PageStackGlassIndicator.qml</file>
         <file>ProgressBar.qml</file>
         <file>SableToggle.qml</file>
