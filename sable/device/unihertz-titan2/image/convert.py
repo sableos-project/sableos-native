@@ -373,6 +373,19 @@ def add_android_mesa(image, build):
         image.add(path, f"usr/share/deckard/overlay/vendor/{path.relative_to(build / 'android')}", 0o644)
 
 
+def add_android_screen(image):
+    """Android's density for this panel: its apps get 480 units across. The size
+    of its screen comes from the shell. The image has these settings twice, and
+    Android starts from the copy in /var."""
+    config = (image.read("usr/share/marathon/deckard.cfg") or b"").decode()
+    config = re.sub(r"^(persist\.deckard\.(width|height) *=|# Android's display is).*\n", "", config, flags=re.M)
+    config, changed = re.subn(r"^(ro\.sf\.lcd_density *= *)\d+$", r"\g<1>480", config, flags=re.M)
+    if changed != 1:
+        die("deckard.cfg is not as expected")
+    for path in ("usr/share/marathon/deckard.cfg", "var/lib/deckard/deckard.cfg"):
+        image.text(path, config)
+
+
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -428,6 +441,7 @@ def main():
         check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build))
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
+        add_android_screen(image)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
             image.add(args.phone / "firmware", "usr/lib/firmware")
