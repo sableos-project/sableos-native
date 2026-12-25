@@ -1,6 +1,6 @@
 # Installing SableOS on the Titan 2
 
-**Not tried on a phone yet.** The steps follow
+**Tried on one phone**, with stock Android V01.00.14, up to SableOS's setup screen. The steps follow
 [Serlk's guide](https://github.com/Serlk/titan2-docs/blob/main/docs/INSTALL-LINUX.md),
 which they did on a phone of their own, with SableOS's files in place of theirs. Do one
 step at a time, and stop when a check does not say what it should.
