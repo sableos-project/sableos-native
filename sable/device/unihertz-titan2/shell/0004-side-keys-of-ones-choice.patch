@@ -422,7 +422,19 @@ for a press and for a hold. The side key ends a call while there is one.
      if device
          .supported_switches()
          .is_some_and(|s| s.contains(SwitchCode::SW_MUTE_DEVICE))
-@@ -1645,6 +1656,8 @@ mod tests {
+@@ -1449,7 +1460,10 @@ fn write(path: &str, value: &str) -> bool {
+ #[cfg(test)]
+ #[allow(clippy::unwrap_used, reason = "tests")]
+ mod tests {
+-    use super::{battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value};
++    use super::{
++        battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value, KEY_FN,
++        KEY_SIDE,
++    };
+     use evdev::{AttributeSet, KeyCode, SwitchCode};
+ 
+     #[test]
+@@ -1645,6 +1659,8 @@ mod tests {
          assert!(reads(&[KeyCode::KEY_POWER], &[]));
          assert!(reads(&[KeyCode::KEY_A, KeyCode::KEY_VOLUMEDOWN], &[]));
          assert!(reads(&[KeyCode::KEY_ASSISTANT], &[]));
@@ -431,7 +443,7 @@ for a press and for a hold. The side key ends a call while there is one.
          assert!(reads(&[], &[SwitchCode::SW_LID]));
          assert!(reads(&[], &[SwitchCode::SW_MUTE_DEVICE]));
          assert!(!reads(
-@@ -1665,6 +1678,8 @@ mod tests {
+@@ -1665,6 +1681,8 @@ mod tests {
  static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
  // An input device has KEY_ASSISTANT: Settings offers the key's actions.
  static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -440,7 +452,7 @@ for a press and for a hold. The side key ends a call while there is one.
  // An input device has the privacy switch: Settings offers what it does.
  static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =
      std::sync::atomic::AtomicBool::new(false);
-@@ -1700,6 +1715,10 @@ fn state(power: &Power) -> State {
+@@ -1700,6 +1718,10 @@ fn state(power: &Power) -> State {
              "hasAssistKey".to_owned(),
              value(HAS_ASSIST_KEY.load(std::sync::atomic::Ordering::Relaxed)),
          ),
