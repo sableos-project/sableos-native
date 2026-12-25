@@ -22,7 +22,8 @@ const MARGIN: u64 = 256 << 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Status {
     /// "none" (no model on the phone in this mode), "absent",
-    /// "downloading", "loading", "ready" or "failed".
+    /// "downloading", "loading", "ready" or "failed" (`run` names none).
+    /// A download that was refused leaves it "absent", with the `error`.
     pub state: &'static str,
     /// Downloaded so far, of `total`.
     pub bytes: u64,
@@ -112,7 +113,7 @@ impl Models {
             "loading"
         } else if complete {
             "ready"
-        } else if error.is_some() || plan.is_empty() {
+        } else if plan.is_empty() {
             "failed"
         } else {
             "absent"
@@ -305,6 +306,12 @@ mod tests {
         let s = m.status();
         assert_eq!((s.state, s.bytes, s.total), ("absent", 0, 14));
         assert!(!m.present());
+
+        // Refused on mobile data: still the offer, with the reason.
+        m.fail(Some("metered"));
+        let s = m.status();
+        assert_eq!((s.state, s.error), ("absent", Some("metered")));
+        m.fail(None);
 
         std::fs::write(dir.path().join("chat.gguf.part"), [0; 6]).unwrap();
         assert_eq!(m.status().bytes, 6);
