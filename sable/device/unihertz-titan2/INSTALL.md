@@ -96,9 +96,10 @@ fastboot flash boot_a ~/.cache/sable-titan2/out/bootmenu.img
 fastboot reboot
 ```
 
-The menu waits 30 seconds, or for good once a volume key is pressed. For a menu that then
-starts SableOS instead of Android, make it with `MENU_DEFAULT=ufs titan2.sh bootmenu <backup>`
-once SableOS is installed.
+The menu waits 30 seconds, or for good once a volume key is pressed. For a menu that starts
+SableOS by itself after 5 seconds, make it with
+`MENU_DEFAULT=ufs MENU_SECONDS=5 titan2.sh bootmenu <backup>` once SableOS is installed, and
+flash it as above: `titan2.sh update` leaves the menu as it is.
 
 Check: the menu appears and counts down to Android, Android starts with everything
 still in it, and Recovery in the menu starts TWRP. If not, this undoes it:

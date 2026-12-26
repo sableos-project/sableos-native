@@ -491,7 +491,7 @@ bootmenu() {
     cp "$1/boot_a.img" "$tools/backup/boot_a.img"
     ANDROID_BOOT=$tools/backup/boot_a.img OUT=out/sable-bootmenu UFS=1 LINUX_ROOT=part:linux \
         CMDLINE="console=tty0 systemd.gpt_auto=0 systemd.confext=0 systemd.sysext=0 loglevel=7 sable.gpu=off" \
-        VARIANTS=sable-fb DEFAULT="${MENU_DEFAULT:-android}" TIMEOUT=30 "$tools/scripts/make-bootmenu.sh"
+        VARIANTS=sable-fb DEFAULT="${MENU_DEFAULT:-android}" TIMEOUT="${MENU_SECONDS:-30}" "$tools/scripts/make-bootmenu.sh"
     cp "$tools/out/sable-bootmenu/boot.img" "$out/bootmenu.img"
     (cd "$out" && sha256sum bootmenu.img >bootmenu.img.sha256)
     ls -lh "$out/bootmenu.img"
