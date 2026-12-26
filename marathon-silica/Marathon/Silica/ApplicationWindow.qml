@@ -26,6 +26,10 @@ S.ApplicationWindow {
     // Called by the app runner for the system back gesture. An open menu
     // closes first: popping would discard a dialog's whole form.
     function handleBack() {
+        // SableOS: what its pages lay over themselves (sable/apps/ui/SablePage.qml).
+        const top = root.pageStack.currentPage;
+        if (top && typeof top.closeOver === "function" && top.closeOver())
+            return true;
         const menu = root.pageStack.currentPage ? root._openMenu(root.pageStack.currentPage) : null;
         if (menu) {
             menu.close();

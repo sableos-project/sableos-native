@@ -16,6 +16,19 @@ Page {
     property var keyed: null
     property bool steps: false
     readonly property alias menu: sideMenu
+    readonly property alias sheet: askSheet
+
+    // Back closes what lies over the page first; true if there was something.
+    // Marathon.Silica's ApplicationWindow asks it.
+    function closeOver() {
+        if (askSheet.open)
+            askSheet.answer(false);
+        else if (sideMenu.open)
+            sideMenu.close();
+        else
+            return false;
+        return true;
+    }
 
     allowedOrientations: Orientation.All
     // Back is the bar under the app, or the key; the arrow would lie over
@@ -37,7 +50,7 @@ Page {
         id: keys
 
         Keys.onPressed: event => {
-            if (!sideMenu.open && page.keyed && page.keyed(event))
+            if (!sideMenu.open && !askSheet.open && page.keyed && page.keyed(event))
                 event.accepted = true;
         }
     }
@@ -46,6 +59,11 @@ Page {
     }
     SideMenu {
         id: sideMenu
+
+        u: page.u
+    }
+    AskSheet {
+        id: askSheet
 
         u: page.u
     }

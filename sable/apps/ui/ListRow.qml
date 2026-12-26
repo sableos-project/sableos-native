@@ -16,11 +16,18 @@ M.ListItem {
     property color trailingColor: Look.muted
     // A picture after the lines, of SableIcon's names.
     property string mark
+    property color markColor: Look.accent
+    // One before them.
+    property string icon
+    property color iconColor: Look.ink
+    // The second line is as long as it needs; `fits` is the height for it.
+    property bool wraps: false
+    readonly property real fits: Math.max(56 * u, lines.height + 18 * u)
     property bool strong: false
     property real titleSize: 17
     property color titleColor: Look.ink
     // Where the lines start and end.
-    property real lead: 16
+    property real lead: icon !== "" ? 56 : 16
     property real tail: 16
     readonly property bool lit: activeFocus || highlighted
 
@@ -50,7 +57,18 @@ M.ListItem {
         height: 1
         color: Look.line
     }
+    SableIcon {
+        objectName: "icon"
+        x: 16 * row.u
+        y: (row.contentHeight - height) / 2
+        visible: row.icon !== ""
+        name: row.icon
+        size: 24 * row.u
+        color: row.iconColor
+    }
     Column {
+        id: lines
+
         anchors {
             left: parent.left
             leftMargin: row.lead * row.u
@@ -76,7 +94,8 @@ M.ListItem {
             visible: text !== ""
             text: row.detail
             textFormat: Text.PlainText
-            elide: Text.ElideRight
+            elide: row.wraps ? Text.ElideNone : Text.ElideRight
+            wrapMode: row.wraps ? Text.Wrap : Text.NoWrap
             color: row.detailColor
             font.family: Theme.fontFamily
             font.pixelSize: 14 * row.u
@@ -108,6 +127,6 @@ M.ListItem {
         visible: row.mark !== ""
         name: row.mark
         size: 24 * row.u
-        color: Look.accent
+        color: row.markColor
     }
 }

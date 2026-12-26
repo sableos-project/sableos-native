@@ -117,6 +117,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `tools/devices/devices.py`, `test_devices.py`, `devices/device.schema.json`, `devices/zinwa/q25/device.toml`, `devices/unihertz/`, `devices/google/`, `socs/mt6878.toml`, `socs/gs201.toml`, `docs/DEVICE_OVERLAYS.md` | `backend`, `[sable]`, the status `planned` and the commands `write` and `screens`; manifests for the Titan 2 and the Pixel 7 | One profile for each phone, which its image, the shell, the apps and the tests all follow | The commands, yes | 2026-12-25 |
 | `apps/camera/capture/CaptureView.qml`, `CameraControls.qml` | The strip's sizes are in design units (`ScreenUnits`) | A larger screen shows more, not everything larger | No | 2026-12-25 |
 | `crates/marathon-shell-native/src/device.rs`, `sandbox.rs`, `tools/marathon-app-runner/main.cpp`, `devices/device.schema.json` | `KEY_SIGNS`: what is printed on the letters reaches the apps | On the Titan 2 the timer, the calculator and the Vault's PIN took the digits of the Q25's keys | Yes | 2026-12-25 |
+| `apps/settings/SettingsApp.qml`, `apps/settings/CMakeLists.txt`, `apps/settings/tests/` | With `sable` on, the main page, Security, App permissions and Android are SableOS's (`apps/settings/sable/`); every other page and every link stays. Marathon's tests set it off | The approved design; one list with search, one page for security and privacy | No | 2026-12-26 |
+| `apps/settings/Overview.qml`, `apps/settings/pages/MainPage.qml` | What the main page lists and the state beside it, moved out of the page unchanged | Both main pages read it | Yes | 2026-12-26 |
+| `marathon-silica/Marathon/Silica/ApplicationWindow.qml` | Back asks the page's `closeOver()` first, where it has one | Back closes a menu or a question over a SableOS page, not the page | No | 2026-12-26 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
