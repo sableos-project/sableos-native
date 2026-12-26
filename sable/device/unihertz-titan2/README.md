@@ -40,7 +40,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 |---|---|
 | Screen, touch, keys, swipes on the keys, word bar | In, untried |
 | Wi-Fi, Bluetooth, sound, battery, vibration, turning the screen | In, untried |
-| Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. Untried: data by the second SIM, MMS, carrier codes such as `*100#`. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
+| Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. The phone and messages apps choose the SIM too. Texts by the second SIM go another way since the first one failed (`modem/plugin/0004`), untried, as are data by the second SIM and carrier codes such as `*100#`. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
 | Phone and end call in the bar of home, as no key does it | In, untried |
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | The main one takes pictures; `kernel/mt6878-unihertz-titan2-sable-cameras.dtsi` stands them upright |
