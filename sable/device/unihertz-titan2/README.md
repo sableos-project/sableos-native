@@ -39,13 +39,14 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 |---|---|
 | Screen, touch, keys, swipes on the keys, word bar | In, untried |
 | Wi-Fi, Bluetooth, sound, battery, vibration, turning the screen | In, untried |
-| Calls, texts, mobile data | In, untried here; on Serlk's own system they work on LTE. One SIM at a time, and data only on SIM 1 |
+| Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. Untried: data by the second SIM, MMS, carrier codes such as `*100#`. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
 | Phone and end call in the bar of home, as no key does it | In, untried |
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | In, untried here; they work on Serlk's own system |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
-| GPS, fingerprint, encrypted home, NFC, rear screen, light | Not yet |
+| GPS, fingerprint, encrypted home, NFC, light | Not yet |
+| Screen on the back | It and its touch work. The time, notifications, callers and music on it (`shell/0012`) are in, untried: Settings > Display. `titan2-back-screen` shows a test picture while the shell leaves it dark |
 
 ## Settings to look at again
 
@@ -64,7 +65,7 @@ changes stays in `/var/lib/titan2-modem/rw`.
     systemctl status sable-titan2-modem sable-titan2-speech ModemManager
     head -1 /sys/kernel/debug/d180000.mddriver/fsm    # state: ready
     mmcli -m any                                      # the SIM and the network
-    mmcli -m any --set-primary-sim-slot=2             # the other SIM
+    mmcli -L                                          # a modem for each SIM slot
 
 ## Android apps
 

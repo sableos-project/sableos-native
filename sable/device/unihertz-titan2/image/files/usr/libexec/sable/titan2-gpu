@@ -13,3 +13,9 @@ udevadm wait --timeout=20 /dev/dri/titan2-display /dev/dri/titan2-gpu || fail 't
 floor=/sys/class/devfreq/13000000.gpu/min_freq
 [ ! -w $floor ] || echo 664000000 >$floor || true
 touch /run/sable-titan2/gpu
+# The screen on the back, now that the main one is the first. The shell starts
+# without it too.
+if modprobe titan2-rear; then
+	modprobe hynitron_cstxxx || true
+	udevadm wait --timeout=5 /dev/dri/titan2-back || true
+fi

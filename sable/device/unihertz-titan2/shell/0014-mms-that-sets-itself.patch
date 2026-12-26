@@ -1,0 +1,1671 @@
+feat(telephony): MMS that sets itself, and carrier codes
+
+MMS took its settings from a list that knows no carrier on another's network,
+and only once: with Google Fi it had Dish's. They now come from Android's
+carrier list by the SIM, and are looked up again when the SIM for mobile data
+changes. What the person set stays.
+
+From Marathon's newer sources, made to know two SIMs: MMS on its own access
+point (bearer.rs) and carrier codes such as *100# (ussd.rs).
+---
+diff --git a/crates/marathon-rt/src/sims.rs b/crates/marathon-rt/src/sims.rs
+index dd1df5c3..8ec735b5 100644
+--- a/crates/marathon-rt/src/sims.rs
++++ b/crates/marathon-rt/src/sims.rs
+@@ -2,7 +2,11 @@
+ //! person chose for calls, texts and mobile data. The shell writes the choice;
+ //! marathon-telephonyd reads it for texts.
+ 
+-use std::path::PathBuf;
++use std::collections::HashMap;
++use std::fmt::Write as _;
++use std::path::{Path, PathBuf};
++
++use zbus::OwnedVariant as OwnedValue;
+ 
+ /// A modem's slot from its `Device`: one modem with two SIMs is two of
+ /// `ModemManager`'s, the second one's device named after the first's.
+@@ -70,25 +74,104 @@ impl Choice {
+     }
+ 
+     pub fn save(self) -> std::io::Result<()> {
+-        let path = file();
+-        if let Some(dir) = path.parent() {
+-            std::fs::create_dir_all(dir)?;
+-        }
+-        let new = path.with_extension("new");
+-        std::fs::write(
+-            &new,
+-            format!(
++        keep(
++            &file(),
++            &format!(
+                 "calls={}\ntexts={}\ndata={}\n",
+                 self.calls, self.texts, self.data
+             ),
+-        )?;
+-        std::fs::rename(new, path)
++        )
++    }
++}
++
++/// Writes a small file whole or not at all, if it says something else.
++pub fn keep(path: &Path, text: &str) -> std::io::Result<()> {
++    if std::fs::read_to_string(path).is_ok_and(|now| now == text) {
++        return Ok(());
++    }
++    if let Some(dir) = path.parent() {
++        std::fs::create_dir_all(dir)?;
++    }
++    let new = path.with_extension("new");
++    std::fs::write(&new, text)?;
++    std::fs::rename(new, path)
++}
++
++/// What tells a SIM's carrier: the MCC+MNC, and for a carrier on another's
++/// network the group, the name or the subscriber's number.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Card {
++    pub operator: String,
++    pub imsi: String,
++    /// In hexadecimal, as Android's carrier list has it.
++    pub group: String,
++    pub name: String,
++}
++
++impl Card {
++    /// From the properties of `ModemManager`'s SIM.
++    pub fn read(properties: &HashMap<String, OwnedValue>) -> Self {
++        let text = |key: &str| {
++            properties
++                .get(key)
++                .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
++                .unwrap_or_default()
++        };
++        let mut card = Self {
++            operator: text("OperatorIdentifier"),
++            imsi: text("Imsi"),
++            group: String::new(),
++            name: text("OperatorName"),
++        };
++        let group = properties
++            .get("Gid1")
++            .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok());
++        for byte in group.unwrap_or_default() {
++            // Writing to a String cannot fail.
++            write!(card.group, "{byte:02x}").ok();
++        }
++        card
++    }
++
++    /// Whether a row for a carrier on another's network is for this SIM, by
++    /// Android's rules: a group by how it starts, a name as it is, a
++    /// subscriber's number by its first digits with x for any.
++    pub fn is_for(&self, kind: &str, wanted: &str) -> bool {
++        if wanted.is_empty() {
++            return false;
++        }
++        match kind.to_ascii_lowercase().as_str() {
++            "gid" => self.group.starts_with(&wanted.to_ascii_lowercase()),
++            "spn" => self.name.eq_ignore_ascii_case(wanted),
++            "imsi" => {
++                self.imsi.len() >= wanted.len()
++                    && (wanted.bytes().zip(self.imsi.bytes()))
++                        .all(|(w, digit)| w.eq_ignore_ascii_case(&b'x') || w == digit)
++            }
++            _ => false,
++        }
+     }
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{slot, Choice};
++    use super::{slot, Card, Choice};
++
++    #[test]
++    fn a_card_is_told_by_its_group_name_or_number() {
++        let card = Card {
++            operator: "310240".to_owned(),
++            imsi: "310240123".to_owned(),
++            group: "4276ffff".to_owned(),
++            name: "Fi".to_owned(),
++        };
++        assert!(card.is_for("GID", "4276"));
++        assert!(card.is_for("spn", "FI"));
++        assert!(card.is_for("imsi", "310240x2"));
++        assert!(!card.is_for("gid", "4277"));
++        assert!(!card.is_for("gid", ""));
++        assert!(!card.is_for("", "4276"));
++    }
+ 
+     #[test]
+     fn a_device_names_its_slot() {
+diff --git a/crates/marathon-shell-native/src/apn.rs b/crates/marathon-shell-native/src/apn.rs
+index 13346fdc..fb56886d 100644
+--- a/crates/marathon-shell-native/src/apn.rs
++++ b/crates/marathon-shell-native/src/apn.rs
+@@ -4,8 +4,8 @@
+ //! database for the SIM (q25-modem-init).
+ 
+ use std::collections::HashMap;
+-use std::fmt::Write as _;
+ 
++use marathon_rt::sims::Card;
+ use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
+ use zbus::names::InterfaceName;
+ use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
+@@ -18,17 +18,6 @@ const APNS: &str = "/usr/share/mobile-broadband-provider-info/apns-conf.xml";
+ /// In the profile's own data, on an APN that came from the database.
+ const AUTOMATIC: &str = "marathon.apn-automatic";
+ 
+-/// What tells a SIM's carrier: the MCC+MNC, and for a carrier on another's
+-/// network the group, the name or the subscriber's number.
+-#[derive(Default)]
+-struct Card {
+-    operator: String,
+-    imsi: String,
+-    /// In hexadecimal, as the database has it.
+-    group: String,
+-    name: String,
+-}
+-
+ /// A carrier APN: (name, apn, user, password).
+ pub type Suggestion = (String, String, String, String);
+ 
+@@ -264,7 +253,7 @@ async fn modem_apn(bus: &zbus::Connection) -> zbus::Result<(String, Card)> {
+ }
+ 
+ async fn card(bus: &zbus::Connection, sim: OwnedObjectPath) -> zbus::Result<Card> {
+-    let mut properties = PropertiesProxy::builder(bus)
++    let properties = PropertiesProxy::builder(bus)
+         .destination(MM)
+         .path(sim)
+         .build()
+@@ -274,26 +263,7 @@ async fn card(bus: &zbus::Connection, sim: OwnedObjectPath) -> zbus::Result<Card
+         ))
+         .await
+         .unwrap_or_default();
+-    let mut take = |key: &str| {
+-        properties
+-            .remove(key)
+-            .and_then(|v| String::try_from(v).ok())
+-            .unwrap_or_default()
+-    };
+-    let mut card = Card {
+-        operator: take("OperatorIdentifier"),
+-        imsi: take("Imsi"),
+-        group: String::new(),
+-        name: take("OperatorName"),
+-    };
+-    let group = properties
+-        .remove("Gid1")
+-        .and_then(|v| Vec::<u8>::try_from(v).ok());
+-    for byte in group.unwrap_or_default() {
+-        // Writing to a String cannot fail.
+-        write!(card.group, "{byte:02x}").ok();
+-    }
+-    Ok(card)
++    Ok(Card::read(&properties))
+ }
+ 
+ /// The APN data uses: the connected bearer's, else the attach PDN's it rides
+@@ -349,25 +319,6 @@ fn network_name(apn: &str) -> &str {
+     }
+ }
+ 
+-/// Whether a row for a carrier on another's network is for this SIM, by
+-/// Android's rules: a group by how it starts, a name as it is, a subscriber's
+-/// number by its first digits with x for any.
+-fn is_for(card: &Card, kind: &str, wanted: &str) -> bool {
+-    if wanted.is_empty() {
+-        return false;
+-    }
+-    match kind.to_ascii_lowercase().as_str() {
+-        "gid" => card.group.starts_with(&wanted.to_ascii_lowercase()),
+-        "spn" => card.name.eq_ignore_ascii_case(wanted),
+-        "imsi" => {
+-            card.imsi.len() >= wanted.len()
+-                && (wanted.bytes().zip(card.imsi.bytes()))
+-                    .all(|(w, digit)| w.eq_ignore_ascii_case(&b'x') || w == digit)
+-        }
+-        _ => false,
+-    }
+-}
+-
+ /// The internet ("default") APNs for a SIM in an AOSP apns-conf.xml, in its
+ /// order. Those of this very carrier on another's network come first, with true.
+ fn carrier_apns(xml: &str, card: &Card) -> Vec<(bool, Suggestion)> {
+@@ -399,7 +350,7 @@ fn carrier_apns(xml: &str, card: &Card) -> Vec<(bool, Suggestion)> {
+                     .any(|t| matches!(t.trim(), "default" | "*"))
+                     || attr("type").is_empty();
+                 if attr("mcc") == mcc && attr("mnc") == mnc && internet {
+-                    let own = is_for(card, &attr("mvno_type"), &attr("mvno_match_data"));
++                    let own = card.is_for(&attr("mvno_type"), &attr("mvno_match_data"));
+                     let apn = (attr("carrier"), attr("apn"), attr("user"), attr("password"));
+                     found.push((own, apn));
+                 }
+diff --git a/crates/marathon-telephonyd/data/50-marathon-mms.rules b/crates/marathon-telephonyd/data/50-marathon-mms.rules
+new file mode 100644
+index 00000000..7cfe5f64
+--- /dev/null
++++ b/crates/marathon-telephonyd/data/50-marathon-mms.rules
+@@ -0,0 +1,9 @@
++// The phone's owner's messages service brings the MMS data connection up and down.
++polkit.addRule(function(action, subject) {
++    if (action.id == "org.freedesktop.systemd1.manage-units" &&
++        subject.user == "user" &&
++        /^marathon-mms-bearer@[A-Za-z0-9_.\\]+\.service$/.test(action.lookup("unit")) &&
++        (action.lookup("verb") == "start" || action.lookup("verb") == "stop")) {
++        return polkit.Result.YES;
++    }
++});
+diff --git a/crates/marathon-telephonyd/data/marathon-mms-bearer@.service.in b/crates/marathon-telephonyd/data/marathon-mms-bearer@.service.in
+new file mode 100644
+index 00000000..97c67658
+--- /dev/null
++++ b/crates/marathon-telephonyd/data/marathon-mms-bearer@.service.in
+@@ -0,0 +1,19 @@
++[Unit]
++Description=MMS data connection on access point %I
++After=ModemManager.service
++Requisite=ModemManager.service
++
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/marathon-telephonyd mms-bearer up %I
++ExecStop=@CMAKE_INSTALL_FULL_BINDIR@/marathon-telephonyd mms-bearer down %I
++TimeoutStartSec=90
++RuntimeDirectory=marathon-mms-bearer
++RuntimeDirectoryPreserve=yes
++CapabilityBoundingSet=CAP_NET_ADMIN
++NoNewPrivileges=yes
++ProtectSystem=strict
++ProtectHome=yes
++PrivateTmp=yes
++RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+diff --git a/crates/marathon-telephonyd/src/bearer.rs b/crates/marathon-telephonyd/src/bearer.rs
+new file mode 100644
+index 00000000..265fc654
+--- /dev/null
++++ b/crates/marathon-telephonyd/src/bearer.rs
+@@ -0,0 +1,558 @@
++//! MMS on its own access point (docs/MMS.md). mmsd-tng only sends and
++//! fetches over a connected bearer on the MMS APN; where that APN isn't the
++//! internet one, or mobile data is off, there is none and mmsd-tng says so
++//! with `BearerHandlerError`. Root's `marathon-mms-bearer@<apn>.service`
++//! then connects one through `ModemManager` and addresses its interface;
++//! telephonyd starts it, asks mmsd-tng to retry, and stops it once MMS has
++//! been quiet for a while.
++
++use std::collections::HashMap;
++use std::process::{Command, ExitCode};
++use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
++use std::time::Duration;
++
++use marathon_rt::{
++    io, log,
++    sims::{self, Choice},
++};
++use zbus::wire::Endian;
++use zbus::Connection;
++use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
++
++use crate::{mms, now_ms};
++
++const MM: &str = "org.freedesktop.ModemManager1";
++const MM_PATH: &str = "/org/freedesktop/ModemManager1";
++const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
++const BEARER: &str = "org.freedesktop.ModemManager1.Bearer";
++const SYSTEMD: &str = "org.freedesktop.systemd1";
++const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
++const MANAGER: &str = "org.freedesktop.systemd1.Manager";
++const UNIT: &str = "org.freedesktop.systemd1.Unit";
++const STATE_DIR: &str = "/run/marathon-mms-bearer";
++/// `MMBearerIpFamily` IPv4: MMS proxies are IPv4.
++const IPV4: u32 = 1;
++const STATIC: u32 = 2;
++/// mmsd-tng found no bearer at all.
++const NO_BEARERS: u32 = 1;
++/// mmsd-tng found bearers, none on the MMS APN, and could add another.
++const ANOTHER_BEARER: u32 = 4;
++/// How long MMS stays quiet before the bearer goes.
++const IDLE: Duration = Duration::from_secs(90);
++
++static OPEN: AtomicBool = AtomicBool::new(false);
++static LAST_USE: AtomicI64 = AtomicI64::new(0);
++
++type Props = HashMap<String, OwnedValue>;
++
++/// The code in mmsd-tng's `BearerHandlerError`, which it sends as a
++/// handle (`h`) without a descriptor, so only the raw body holds it.
++pub fn error_code(body: &zbus::message::Body) -> Option<u32> {
++    if !matches!(body.signature().to_string().as_str(), "h" | "u" | "i") {
++        return None;
++    }
++    let data = body.data();
++    let bytes: [u8; 4] = data.get(..4)?.try_into().ok()?;
++    Some(match data.context().endian() {
++        Endian::Little => u32::from_le_bytes(bytes),
++        Endian::Big => u32::from_be_bytes(bytes),
++    })
++}
++
++/// Whether an MMS bearer of our own can fix mmsd-tng's `code`.
++pub const fn fixable(code: u32) -> bool {
++    matches!(code, NO_BEARERS | ANOTHER_BEARER)
++}
++
++/// An APN as `ModemManager` and carriers write them.
++fn valid_apn(apn: &str) -> bool {
++    !apn.is_empty()
++        && apn.len() <= 100
++        && apn
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
++}
++
++/// What the unit is told: the APN, after "2@" if it is the second SIM's.
++fn instance(slot: i32, apn: &str) -> String {
++    if slot == 2 {
++        format!("2@{apn}")
++    } else {
++        apn.to_owned()
++    }
++}
++
++/// The SIM slot and the APN of an `instance`.
++fn slot_and_apn(instance: &str) -> Option<(i32, &str)> {
++    let (slot, apn) = instance
++        .strip_prefix("2@")
++        .map_or((1, instance), |apn| (2, apn));
++    valid_apn(apn).then_some((slot, apn))
++}
++
++/// The unit for `apn` with the SIM in `slot`, its instance escaped as
++/// `systemd-escape` does.
++fn unit_for(slot: i32, apn: &str) -> Option<String> {
++    let apn = instance(slot, apn);
++    slot_and_apn(&apn)?;
++    let mut name = String::from("marathon-mms-bearer@");
++    for (i, b) in apn.bytes().enumerate() {
++        if b.is_ascii_alphanumeric() || b == b'_' || (b == b'.' && i > 0) {
++            name.push(char::from(b));
++        } else {
++            name.push_str("\\x");
++            for nibble in [b >> 4, b & 0xf] {
++                name.extend(char::from_digit(u32::from(nibble), 16));
++            }
++        }
++    }
++    name.push_str(".service");
++    Some(name)
++}
++
++/// Notes MMS traffic, which keeps an open bearer up.
++pub fn used() {
++    LAST_USE.store(now_ms(), Ordering::Relaxed);
++}
++
++async fn unit_state(system: &Connection, unit: &str) -> Option<String> {
++    let path: OwnedObjectPath = system
++        .call_method(
++            Some(SYSTEMD),
++            SYSTEMD_PATH,
++            Some(MANAGER),
++            "GetUnit",
++            &(unit,),
++        )
++        .await
++        .ok()?
++        .body()
++        .deserialize()
++        .ok()?;
++    let value: OwnedValue = system
++        .call_method(
++            Some(SYSTEMD),
++            path.as_str(),
++            Some("org.freedesktop.DBus.Properties"),
++            "Get",
++            &(UNIT, "ActiveState"),
++        )
++        .await
++        .ok()?
++        .body()
++        .deserialize()
++        .ok()?;
++    String::try_from(value).ok()
++}
++
++async fn unit_call(system: &Connection, method: &str, unit: &str) -> zbus::Result<()> {
++    system
++        .call_method(
++            Some(SYSTEMD),
++            SYSTEMD_PATH,
++            Some(MANAGER),
++            method,
++            &(unit, "replace"),
++        )
++        .await
++        .map(drop)
++}
++
++/// Stops bearers an earlier run of telephonyd left up.
++pub async fn close_leftovers() {
++    type Units = Vec<(
++        String,
++        String,
++        String,
++        String,
++        String,
++        String,
++        OwnedObjectPath,
++        u32,
++        String,
++        OwnedObjectPath,
++    )>;
++    let Ok(system) = io::system_bus().await else {
++        return;
++    };
++    let units: Units = match system
++        .call_method(
++            Some(SYSTEMD),
++            SYSTEMD_PATH,
++            Some(MANAGER),
++            "ListUnitsByPatterns",
++            &(
++                &["active", "activating"][..],
++                &["marathon-mms-bearer@*.service"][..],
++            ),
++        )
++        .await
++        .and_then(|r| r.body().deserialize())
++    {
++        Ok(units) => units,
++        Err(e) => return log::warn("Mms", format_args!("cannot list MMS bearers: {e}")),
++    };
++    for (unit, ..) in units {
++        if let Err(e) = unit_call(&system, "StopUnit", &unit).await {
++            log::warn("Mms", format_args!("cannot stop {unit}: {e}"));
++        }
++    }
++}
++
++/// Brings the MMS bearer up for mmsd-tng, then has it retry its queue.
++pub async fn open(core: &crate::Core, apn: &str) -> bool {
++    used();
++    if OPEN.swap(true, Ordering::AcqRel) {
++        return true;
++    }
++    let Some(unit) = unit_for(Choice::load().data, apn) else {
++        OPEN.store(false, Ordering::Release);
++        log::warn("Mms", format_args!("no bearer for MMS APN {apn:?}"));
++        return false;
++    };
++    let Ok(system) = io::system_bus().await else {
++        OPEN.store(false, Ordering::Release);
++        return false;
++    };
++    if let Err(e) = unit_call(&system, "StartUnit", &unit).await {
++        OPEN.store(false, Ordering::Release);
++        log::warn("Mms", format_args!("cannot start {unit}: {e}"));
++        return false;
++    }
++    let mut state = None;
++    for _ in 0..180 {
++        state = unit_state(&system, &unit).await;
++        if matches!(state.as_deref(), Some("active" | "failed")) {
++            break;
++        }
++        async_io::Timer::after(Duration::from_millis(500)).await;
++    }
++    if state.as_deref() != Some("active") {
++        OPEN.store(false, Ordering::Release);
++        unit_call(&system, "StopUnit", &unit).await.ok();
++        log::warn("Mms", format_args!("{unit} did not come up"));
++        return false;
++    }
++    mms::process_queue(core).await;
++    io::spawn(async move {
++        loop {
++            async_io::Timer::after(IDLE / 3).await;
++            let quiet = now_ms() - LAST_USE.load(Ordering::Relaxed);
++            if u128::try_from(quiet).unwrap_or_default() >= IDLE.as_millis() {
++                break;
++            }
++        }
++        unit_call(&system, "StopUnit", &unit).await.ok();
++        OPEN.store(false, Ordering::Release);
++    });
++    true
++}
++
++// Root's side: `marathon-telephonyd mms-bearer up|down <apn>`.
++
++async fn get<T: TryFrom<OwnedValue>>(
++    bus: &Connection,
++    path: &str,
++    iface: &str,
++    name: &str,
++) -> Option<T> {
++    let value: OwnedValue = bus
++        .call_method(
++            Some(MM),
++            path,
++            Some("org.freedesktop.DBus.Properties"),
++            "Get",
++            &(iface, name),
++        )
++        .await
++        .ok()?
++        .body()
++        .deserialize()
++        .ok()?;
++    T::try_from(value).ok()
++}
++
++fn field<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
++    props
++        .get(key)
++        .and_then(|v| v.try_clone().ok())
++        .and_then(|v| T::try_from(v).ok())
++}
++
++/// The modem of the SIM in `slot`, else the only one there is.
++async fn modem(bus: &Connection, slot: i32) -> Option<OwnedObjectPath> {
++    type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
++    let objects: Objects = bus
++        .call_method(
++            Some(MM),
++            MM_PATH,
++            Some("org.freedesktop.DBus.ObjectManager"),
++            "GetManagedObjects",
++            &(),
++        )
++        .await
++        .ok()?
++        .body()
++        .deserialize()
++        .ok()?;
++    objects
++        .into_iter()
++        .filter_map(|(path, ifaces)| {
++            let device: String = field(ifaces.get(MODEM)?, "Device").unwrap_or_default();
++            Some((sims::slot(&device) != slot, path))
++        })
++        .min_by_key(|(other, path)| (*other, path.to_string()))
++        .map(|(_, path)| path)
++}
++
++/// A connected bearer already on `apn`.
++async fn connected_on(bus: &Connection, modem: &str, apn: &str) -> bool {
++    let bearers: Vec<OwnedObjectPath> = get(bus, modem, MODEM, "Bearers").await.unwrap_or_default();
++    for bearer in bearers {
++        let props: Props = get(bus, bearer.as_str(), BEARER, "Properties")
++            .await
++            .unwrap_or_default();
++        let on = field::<String>(&props, "apn").is_some_and(|a| a.eq_ignore_ascii_case(apn));
++        if on && get::<bool>(bus, bearer.as_str(), BEARER, "Connected").await == Some(true) {
++            return true;
++        }
++    }
++    false
++}
++
++fn ip(args: &[&str]) -> Result<(), String> {
++    let status = Command::new("ip")
++        .args(args)
++        .status()
++        .map_err(|e| e.to_string())?;
++    if status.success() {
++        Ok(())
++    } else {
++        Err(format!("ip {} failed", args.join(" ")))
++    }
++}
++
++/// A network interface name the kernel accepts.
++fn valid_interface(name: &str) -> bool {
++    !name.is_empty()
++        && name.len() < 16
++        && name
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
++}
++
++/// The interface, address and MTU of a bearer's static IPv4.
++fn addressing(interface: &str, config: &Props) -> Option<(String, String, Option<u32>)> {
++    let address = field::<String>(config, "address")?;
++    let prefix = field::<u32>(config, "prefix").filter(|p| (1..=32).contains(p))?;
++    let parsed = address.parse::<std::net::Ipv4Addr>().ok()?;
++    (valid_interface(interface) && field::<u32>(config, "method") == Some(STATIC)).then(|| {
++        (
++            interface.to_owned(),
++            format!("{parsed}/{prefix}"),
++            field::<u32>(config, "mtu").filter(|m| *m >= 576),
++        )
++    })
++}
++
++fn state_file(slot: i32, apn: &str) -> std::path::PathBuf {
++    std::path::Path::new(STATE_DIR).join(instance(slot, apn))
++}
++
++async fn up(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
++    let modem = modem(bus, slot).await.ok_or("no modem")?;
++    if connected_on(bus, modem.as_str(), apn).await {
++        return Ok(());
++    }
++    let settings = HashMap::from([("apn", Value::from(apn)), ("ip-type", Value::from(IPV4))]);
++    let bearer: OwnedObjectPath = bus
++        .call_method(
++            Some(MM),
++            modem.as_str(),
++            Some(MODEM),
++            "CreateBearer",
++            &(settings,),
++        )
++        .await
++        .and_then(|r| r.body().deserialize())
++        .map_err(|e| format!("cannot create a bearer: {e}"))?;
++    std::fs::write(state_file(slot, apn), bearer.as_str()).map_err(|e| e.to_string())?;
++    let connected = connect(bus, &bearer).await;
++    if connected.is_err() {
++        down(bus, slot, apn).await.ok();
++    }
++    connected
++}
++
++/// Connects a bearer and addresses its interface.
++async fn connect(bus: &Connection, bearer: &OwnedObjectPath) -> Result<(), String> {
++    bus.call_method(Some(MM), bearer.as_str(), Some(BEARER), "Connect", &())
++        .await
++        .map_err(|e| format!("cannot connect the bearer: {e}"))?;
++    let interface: String = get(bus, bearer.as_str(), BEARER, "Interface")
++        .await
++        .unwrap_or_default();
++    let config: Props = get(bus, bearer.as_str(), BEARER, "Ip4Config")
++        .await
++        .unwrap_or_default();
++    let (interface, address, mtu) =
++        addressing(&interface, &config).ok_or("the bearer has no static IPv4 address")?;
++    if let Some(mtu) = mtu {
++        ip(&["link", "set", "dev", &interface, "mtu", &mtu.to_string()])?;
++    }
++    ip(&["link", "set", "dev", &interface, "up"])?;
++    ip(&["addr", "replace", &address, "dev", &interface])
++}
++
++async fn down(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
++    let Ok(bearer) = std::fs::read_to_string(state_file(slot, apn)) else {
++        return Ok(());
++    };
++    std::fs::remove_file(state_file(slot, apn)).ok();
++    let interface: String = get(bus, &bearer, BEARER, "Interface")
++        .await
++        .unwrap_or_default();
++    if valid_interface(&interface) {
++        ip(&["addr", "flush", "dev", &interface]).ok();
++        ip(&["link", "set", "dev", &interface, "down"]).ok();
++    }
++    bus.call_method(Some(MM), bearer.as_str(), Some(BEARER), "Disconnect", &())
++        .await
++        .ok();
++    if let Some(modem) = modem(bus, slot).await {
++        let path = ObjectPath::try_from(bearer.as_str()).map_err(|e| e.to_string())?;
++        bus.call_method(
++            Some(MM),
++            modem.as_str(),
++            Some(MODEM),
++            "DeleteBearer",
++            &(path,),
++        )
++        .await
++        .map_err(|e| format!("cannot delete the bearer: {e}"))?;
++    }
++    Ok(())
++}
++
++/// `marathon-telephonyd mms-bearer up|down <apn>`, run by root's unit.
++pub fn helper(args: &[String]) -> ExitCode {
++    let [verb, instance] = args else {
++        return ExitCode::FAILURE;
++    };
++    let Some((slot, apn)) = slot_and_apn(instance) else {
++        log::warn("mms-bearer", format_args!("not an APN: {instance:?}"));
++        return ExitCode::FAILURE;
++    };
++    let result = async_io::block_on(async {
++        let bus = Connection::system().await.map_err(|e| e.to_string())?;
++        match verb.as_str() {
++            "up" => up(&bus, slot, apn).await,
++            "down" => down(&bus, slot, apn).await,
++            _ => Err(format!("unknown verb {verb}")),
++        }
++    });
++    match result {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(e) => {
++            log::warn("mms-bearer", e);
++            ExitCode::FAILURE
++        }
++    }
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, reason = "tests")]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn apns_name_their_unit_as_systemd_escapes_them() {
++        assert_eq!(
++            unit_for(1, "mms.mymeteor.ie").as_deref(),
++            Some("marathon-mms-bearer@mms.mymeteor.ie.service")
++        );
++        assert_eq!(
++            unit_for(1, "mms-ie_1").as_deref(),
++            Some("marathon-mms-bearer@mms\\x2die_1.service")
++        );
++        assert_eq!(
++            unit_for(1, ".odd").as_deref(),
++            Some("marathon-mms-bearer@\\x2eodd.service")
++        );
++    }
++
++    #[test]
++    fn the_second_sims_unit_says_so() {
++        assert_eq!(
++            unit_for(2, "h2g2").as_deref(),
++            Some("marathon-mms-bearer@2\\x40h2g2.service")
++        );
++        assert_eq!(slot_and_apn("2@h2g2"), Some((2, "h2g2")));
++        assert_eq!(slot_and_apn("h2g2"), Some((1, "h2g2")));
++        assert_eq!(slot_and_apn("3@h2g2"), None);
++    }
++
++    #[test]
++    fn anything_but_an_apn_is_refused() {
++        for apn in ["", "../etc", "a b", "apn;reboot", "x/y", &"a".repeat(101)] {
++            assert_eq!(unit_for(1, apn), None, "{apn:?}");
++            assert_eq!(unit_for(2, apn), None, "{apn:?}");
++        }
++    }
++
++    #[test]
++    fn only_missing_bearers_are_ours_to_fix() {
++        assert!(fixable(1));
++        assert!(fixable(4));
++        for code in [0, 2, 3, 5] {
++            assert!(!fixable(code), "{code}");
++        }
++    }
++
++    fn config(entries: &[(&str, Value<'_>)]) -> Props {
++        entries
++            .iter()
++            .map(|(k, v)| {
++                (
++                    (*k).to_owned(),
++                    OwnedValue::try_from(v.try_clone().unwrap()).unwrap(),
++                )
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_static_bearer_gives_its_interface_address_and_mtu() {
++        let c = config(&[
++            ("method", Value::from(STATIC)),
++            ("address", Value::from("10.181.228.124")),
++            ("prefix", Value::from(32u32)),
++            ("mtu", Value::from(1500u32)),
++        ]);
++        assert_eq!(
++            addressing("ccmni3", &c),
++            Some((
++                "ccmni3".to_owned(),
++                "10.181.228.124/32".to_owned(),
++                Some(1500)
++            ))
++        );
++    }
++
++    #[test]
++    fn bad_addressing_is_not_applied() {
++        let good = [
++            ("method", Value::from(STATIC)),
++            ("address", Value::from("10.0.0.2")),
++            ("prefix", Value::from(32u32)),
++        ];
++        assert_eq!(addressing("ccmni3 up", &config(&good)), None);
++        assert_eq!(addressing("", &config(&good)), None);
++        let mut dhcp = good.clone();
++        dhcp[0] = ("method", Value::from(3u32));
++        assert_eq!(addressing("ccmni3", &config(&dhcp)), None);
++        let mut bogus = good.clone();
++        bogus[1] = ("address", Value::from("10.0.0.2; reboot"));
++        assert_eq!(addressing("ccmni3", &config(&bogus)), None);
++    }
++}
+diff --git a/crates/marathon-telephonyd/src/main.rs b/crates/marathon-telephonyd/src/main.rs
+index 8991c552..d9dea677 100644
+--- a/crates/marathon-telephonyd/src/main.rs
++++ b/crates/marathon-telephonyd/src/main.rs
+@@ -3,10 +3,12 @@
+ //! them. Texts go through `ModemManager`, MMS through mmsd-tng
+ //! (docs/MMS.md); the shell admits each caller (`Permissions1.Admit`).
+ 
++mod bearer;
+ mod history;
+ mod mms;
+ mod modem;
+ mod store;
++mod ussd;
+ 
+ use std::collections::HashMap;
+ use std::io::Read;
+@@ -568,6 +570,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
+             },
+         )
+         .await?;
++    bus.object_server()
++        .at(ussd::PATH, ussd::UssdService::new(core.clone()))
++        .await?;
+     bus.request_name(BUS_NAME).await?;
+     let texts = core.clone();
+     io::spawn(async move { modem::watch(&texts).await });
+@@ -576,6 +581,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
+ }
+ 
+ fn main() -> ExitCode {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    if args.first().map(String::as_str) == Some("mms-bearer") {
++        return bearer::helper(&args[1..]);
++    }
+     match async_io::block_on(run()) {
+         Ok(()) => ExitCode::SUCCESS,
+         Err(e) => {
+diff --git a/crates/marathon-telephonyd/src/mms.rs b/crates/marathon-telephonyd/src/mms.rs
+index 11d38fb6..00f894e6 100644
+--- a/crates/marathon-telephonyd/src/mms.rs
++++ b/crates/marathon-telephonyd/src/mms.rs
+@@ -5,18 +5,21 @@
+ 
+ use std::collections::HashMap;
+ use std::io::{Read, Seek, SeekFrom};
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ 
+ use futures_lite::StreamExt;
+ use image::codecs::jpeg::JpegEncoder;
+ use image::imageops::FilterType;
+ use image::{DynamicImage, ImageDecoder, ImageReader};
+-use marathon_rt::{io, log, sims::Choice};
++use marathon_rt::{
++    io, log,
++    sims::{Card, Choice},
++};
+ use zbus::fdo;
+ use zbus::{MatchRule, MessageStream};
+ use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
+ 
+-use crate::{modem, Core, SmsService};
++use crate::{bearer, modem, modem::Carrier, Core, SmsService};
+ 
+ const BUS: &str = "org.ofono.mms";
+ const MANAGER: &str = "/org/ofono/mms";
+@@ -105,41 +108,87 @@ async fn discover(core: &Core) {
+             .await
+             .ok();
+     }
+-    provision(core).await;
++    follow_carrier(core, &mut None).await;
+ }
+ 
+-/// Sets mmsd-tng's carrier settings from the carrier database while they
+-/// are unset. mmsd-tng looks them up itself only by the connected APN, which
+-/// many networks assign without naming it.
+-async fn provision(core: &Core) {
+-    let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
+-        .await
+-        .unwrap_or_default();
+-    if field::<String>(&settings, "CarrierMMSC").as_deref() != Some(UNSET) {
++/// Where the settings that `provision` made are kept, to tell them from the
++/// person's own.
++fn automatic_file() -> PathBuf {
++    marathon_rt::dirs::state().join("marathon/mms-automatic")
++}
++
++fn line_of(carrier: &Carrier) -> String {
++    format!("{}\n{}\n{}\n", carrier.mmsc, carrier.apn, carrier.proxy)
++}
++
++/// What mmsd-tng is set to, "" for no proxy; none while it is unset.
++fn set_now(settings: &Props) -> Option<Carrier> {
++    let text = |key: &str| field::<String>(settings, key).unwrap_or_default();
++    let mmsc = text("CarrierMMSC");
++    let proxy = text("CarrierMMSProxy");
++    (!mmsc.is_empty() && mmsc != UNSET).then(|| Carrier {
++        apn: text("MMS_APN"),
++        mmsc,
++        proxy: if proxy == "NULL" {
++            String::new()
++        } else {
++            proxy
++        },
++    })
++}
++
++/// Whether `now` is the person's own: neither what was `made` for them last
++/// nor what the carrier database, the only source once, has for the SIM.
++fn is_own(now: Option<&Carrier>, made: &str, database: &[Carrier]) -> bool {
++    now.is_some_and(|now| line_of(now) != made && !database.contains(now))
++}
++
++/// Sets mmsd-tng's carrier settings for the SIM that mobile data goes by,
++/// unless the person set their own: from Android's carrier list, which knows
++/// the carriers on another's network, else from the carrier database.
++/// mmsd-tng looks them up itself only by the connected APN, which many
++/// networks assign without naming it.
++async fn provision(core: &Core, system: &zbus::Connection, card: Card, apn: String) {
++    let settings: Props = match call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &()).await {
++        Ok(settings) => settings,
++        Err(e) => return log::warn("Mms", format_args!("no MMS settings to see: {e}")),
++    };
++    follow_data_sim(core, system, &settings).await;
++    let now = set_now(&settings);
++    let was = now.clone();
++    let operator = card.operator.clone();
++    let (carrier, own) = blocking::unblock(move || {
++        let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
++        let providers = read(modem::PROVIDERS);
++        let made = std::fs::read_to_string(automatic_file()).unwrap_or_default();
++        let database = modem::carriers_of(&providers, &card.operator);
++        (
++            modem::carrier_of_apns(&read(modem::APNS), &card, &apn)
++                .or_else(|| modem::carrier_of(&providers, &card.operator, &apn)),
++            is_own(was.as_ref(), &made, &database),
++        )
++    })
++    .await;
++    if own {
+         return;
+     }
+-    let Ok(system) = io::system_bus().await else {
++    let Some(carrier) = carrier else {
++        if now.is_none() {
++            log::warn(
++                "Mms",
++                format_args!("no MMS settings for operator {operator}"),
++            );
++        }
+         return;
+     };
+-    let Some(operator) = modem::home_operator(&system).await else {
++    let made = line_of(&carrier);
++    let kept = blocking::unblock(move || marathon_rt::sims::keep(&automatic_file(), &made)).await;
++    if let Err(e) = kept {
++        log::warn("Mms", format_args!("cannot keep the MMS settings: {e}"));
++    }
++    if now.as_ref() == Some(&carrier) {
+         return;
+-    };
+-    let apn = modem::data_apn(&system).await.unwrap_or_default();
+-    let lookup = operator.clone();
+-    let Some(carrier) = blocking::unblock(move || {
+-        modem::carrier_of(
+-            &std::fs::read_to_string(modem::PROVIDERS).ok()?,
+-            &lookup,
+-            &apn,
+-        )
+-    })
+-    .await
+-    else {
+-        return log::warn(
+-            "Mms",
+-            format_args!("no MMS settings for operator {operator}"),
+-        );
+-    };
++    }
+     let proxy = if carrier.proxy.is_empty() {
+         "NULL".to_owned()
+     } else {
+@@ -157,9 +206,68 @@ async fn provision(core: &Core) {
+             format_args!("cannot set the MMS settings for operator {operator}: {e}"),
+         );
+     }
+-    call::<()>(core, MANAGER, MODEM_MANAGER, "ProcessMessageQueue", &())
++    process_queue(core).await;
++}
++
++/// mmsd-tng sees to one SIM, the first it finds unless it is told a number:
++/// with two, it is told that of the one for mobile data. It takes that up
++/// when it starts next.
++async fn follow_data_sim(core: &Core, system: &zbus::Connection, settings: &Props) {
++    let now = field::<String>(settings, "DefaultModemNumber").unwrap_or_default();
++    let number = modem::data_number(system)
+         .await
+-        .ok();
++        .unwrap_or_else(|| "NULL".to_owned());
++    if now.is_empty() || now == number {
++        return;
++    }
++    let body = ("DefaultModemNumber", Value::from(number));
++    if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ChangeSettings", &body).await {
++        log::warn("Mms", format_args!("cannot choose the SIM for MMS: {e}"));
++    }
++}
++
++/// Provisions anew when the SIM for mobile data or its APN is another than
++/// the one `known`.
++pub async fn follow_carrier(core: &Core, known: &mut Option<(Card, String)>) {
++    if !available(core) {
++        *known = None;
++        return;
++    }
++    let Ok(system) = io::system_bus().await else {
++        return;
++    };
++    let Some(card) = modem::data_card(&system).await else {
++        return;
++    };
++    let apn = modem::data_apn(&system).await.unwrap_or_default();
++    if known.as_ref() == Some(&(card.clone(), apn.clone())) {
++        return;
++    }
++    *known = Some((card.clone(), apn.clone()));
++    provision(core, &system, card, apn).await;
++}
++
++/// Has mmsd-tng retry what it holds: sends and fetches waiting on a bearer.
++pub async fn process_queue(core: &Core) {
++    if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ProcessMessageQueue", &()).await {
++        log::warn("Mms", format_args!("mmsd-tng did not retry its queue: {e}"));
++    }
++}
++
++/// mmsd-tng has no bearer on the MMS APN: one of our own fixes that,
++/// anything else is the person's to know about.
++async fn bearer_error(core: &Core, reason: u32) {
++    if bearer::fixable(reason) {
++        let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
++            .await
++            .unwrap_or_default();
++        if let Some(apn) = field::<String>(&settings, "MMS_APN") {
++            if bearer::open(core, &apn).await {
++                return;
++            }
++        }
++    }
++    SmsService::mms_bearer_error(&core.sms(), reason).await.ok();
+ }
+ 
+ async fn forget(core: &Core) {
+@@ -256,6 +364,7 @@ pub async fn watch(core: &Core) {
+     ) else {
+         return log::warn("Mms", "cannot follow mmsd-tng");
+     };
++    bearer::close_leftovers().await;
+     discover(core).await;
+     let mut events = std::pin::pin!(signals.or(owners));
+     while let Some(Ok(message)) = events.next().await {
+@@ -276,6 +385,7 @@ pub async fn watch(core: &Core) {
+             ("org.ofono.mms.Manager", "ServiceAdded") => discover(core).await,
+             ("org.ofono.mms.Manager", "ServiceRemoved") => forget(core).await,
+             (SERVICE, "MessageAdded") => {
++                bearer::used();
+                 if let Ok((path, props)) = body.deserialize::<(OwnedObjectPath, Props)>() {
+                     added(core, path.to_string(), props).await;
+                 }
+@@ -292,6 +402,7 @@ pub async fn watch(core: &Core) {
+             ("org.ofono.mms.Message", "PropertyChanged") => {
+                 if let Ok((name, value)) = body.deserialize::<(String, OwnedValue)>() {
+                     if let (true, Ok(status)) = (name == "Status", String::try_from(value)) {
++                        bearer::used();
+                         if status == "sent" || status == "sending_failed" {
+                             status_changed(core, path, &status).await;
+                         }
+@@ -316,13 +427,13 @@ pub async fn watch(core: &Core) {
+                         .await
+                         .ok();
+                     if unset {
+-                        provision(core).await;
++                        follow_carrier(core, &mut None).await;
+                     }
+                 }
+             }
+             (MODEM_MANAGER, "BearerHandlerError") => {
+-                if let Ok((code,)) = body.deserialize::<(u32,)>() {
+-                    SmsService::mms_bearer_error(&core.sms(), code).await.ok();
++                if let Some(code) = bearer::error_code(&body) {
++                    bearer_error(core, code).await;
+                 }
+             }
+             _ => {}
+@@ -578,6 +689,38 @@ pub async fn change_settings(core: &Core, values: &Props) -> fdo::Result<()> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn the_persons_own_mms_settings_are_told_from_ours() {
++        let carrier = |apn: &str, proxy: &str| Carrier {
++            apn: apn.to_owned(),
++            mmsc: "http://mms/".to_owned(),
++            proxy: proxy.to_owned(),
++        };
++        let settings = |mmsc: &str, proxy: &str| {
++            let text = |s: &str| OwnedValue::from(zbus::Str::from(s.to_owned()));
++            Props::from([
++                ("CarrierMMSC".to_owned(), text(mmsc)),
++                ("MMS_APN".to_owned(), text("a")),
++                ("CarrierMMSProxy".to_owned(), text(proxy)),
++            ])
++        };
++        assert_eq!(set_now(&settings(UNSET, "NULL")), None);
++        assert_eq!(
++            set_now(&settings("http://mms/", "NULL")),
++            Some(carrier("a", ""))
++        );
++        let now = set_now(&settings("http://mms/", "10.0.0.1:80"));
++        assert_eq!(now, Some(carrier("a", "10.0.0.1:80")));
++        assert!(!is_own(None, "", &[]));
++        assert!(is_own(now.as_ref(), "", &[carrier("b", "")]));
++        assert!(!is_own(now.as_ref(), "", &[carrier("a", "10.0.0.1:80")]));
++        assert!(!is_own(
++            now.as_ref(),
++            &line_of(&carrier("a", "10.0.0.1:80")),
++            &[]
++        ));
++    }
++
+     #[test]
+     fn a_big_photo_is_scaled_down_to_fit() {
+         let dir = tempfile::tempdir().unwrap();
+diff --git a/crates/marathon-telephonyd/src/modem.rs b/crates/marathon-telephonyd/src/modem.rs
+index ae246bb5..785f1a10 100644
+--- a/crates/marathon-telephonyd/src/modem.rs
++++ b/crates/marathon-telephonyd/src/modem.rs
+@@ -9,7 +9,7 @@ use async_io::Timer;
+ use futures_lite::StreamExt;
+ use marathon_rt::{
+     io, log,
+-    sims::{self, Choice},
++    sims::{self, Card, Choice},
+ };
+ use phonenumber::country;
+ use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
+@@ -17,7 +17,7 @@ use zbus::{MatchRule, MessageStream};
+ use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
+ 
+ use crate::store::Message;
+-use crate::{now_ms, Core, SmsService};
++use crate::{mms, now_ms, Core, SmsService};
+ 
+ const MM: &str = "org.freedesktop.ModemManager1";
+ const MESSAGING: &str = "org.freedesktop.ModemManager1.Modem.Messaging";
+@@ -26,6 +26,8 @@ const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
+ const SIM: &str = "org.freedesktop.ModemManager1.Sim";
+ const BEARER: &str = "org.freedesktop.ModemManager1.Bearer";
+ pub const PROVIDERS: &str = "/usr/share/mobile-broadband-provider-info/serviceproviders.xml";
++/// Android's carrier list with the device's own additions.
++pub const APNS: &str = "/usr/share/mobile-broadband-provider-info/apns-conf.xml";
+ /// `MMSmsState`.
+ const RECEIVED: u32 = 3;
+ const SENT: u32 = 5;
+@@ -150,20 +152,20 @@ fn country_of(text: &str, mcc: &str) -> Option<country::Id> {
+ }
+ 
+ /// An operator's MMS settings, as mmsd-tng names them.
+-#[derive(Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct Carrier {
+     pub apn: String,
+     pub mmsc: String,
+     pub proxy: String,
+ }
+ 
+-/// The carrier database's MMS settings for `operator` (MCC and MNC): the
+-/// MMS APN that is `data_apn` if there is one, as mmsd-tng picks, else the
+-/// first, as oFono's provisioning does.
+-pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier> {
+-    let doc = providers(text)?;
+-    let mut found = doc
+-        .descendants()
++/// The carrier database's MMS settings for `operator` (MCC and MNC), all of
++/// those that its carriers have.
++pub fn carriers_of(text: &str, operator: &str) -> Vec<Carrier> {
++    let Some(doc) = providers(text) else {
++        return Vec::new();
++    };
++    doc.descendants()
+         .filter(|n| {
+             n.has_tag_name("network-id")
+                 && n.attribute("mcc")
+@@ -189,7 +191,13 @@ pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier>
+                 proxy: text("mmsproxy").unwrap_or_default(),
+             })
+         })
+-        .collect::<Vec<_>>();
++        .collect()
++}
++
++/// The one of `carriers_of` whose APN is `data_apn` if there is one, as
++/// mmsd-tng picks, else the first, as oFono's provisioning does.
++pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier> {
++    let mut found = carriers_of(text, operator);
+     let pick = found
+         .iter()
+         .position(|c| c.apn.eq_ignore_ascii_case(data_apn))
+@@ -197,6 +205,47 @@ pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier>
+     (!found.is_empty()).then(|| found.swap_remove(pick))
+ }
+ 
++/// The MMS settings for a SIM in an apns-conf.xml (AOSP's format). Rows of
++/// this very carrier on another's network come before the network's own, then
++/// one whose APN is `data_apn`, which needs no connection of its own.
++pub fn carrier_of_apns(text: &str, card: &Card, data_apn: &str) -> Option<Carrier> {
++    let doc = roxmltree::Document::parse(text).ok()?;
++    let get = |n: &roxmltree::Node<'_, '_>, key: &str| {
++        n.attribute(key).unwrap_or_default().trim().to_owned()
++    };
++    doc.descendants()
++        .filter(|n| n.has_tag_name("apn"))
++        .filter(|n| {
++            card.operator
++                .strip_prefix(&get(n, "mcc"))
++                .is_some_and(|mnc| !mnc.is_empty() && mnc == get(n, "mnc"))
++                && get(n, "type")
++                    .split(',')
++                    .any(|t| matches!(t.trim(), "mms" | "*"))
++        })
++        .filter_map(|n| {
++            let own = card.is_for(&get(&n, "mvno_type"), &get(&n, "mvno_match_data"));
++            if !own && !get(&n, "mvno_type").is_empty() {
++                return None;
++            }
++            let (proxy, port) = (get(&n, "mmsproxy"), get(&n, "mmsport"));
++            let carrier = Carrier {
++                apn: get(&n, "apn"),
++                mmsc: get(&n, "mmsc"),
++                proxy: if proxy.is_empty() || port.is_empty() {
++                    proxy
++                } else {
++                    format!("{proxy}:{port}")
++                },
++            };
++            let same = carrier.apn.eq_ignore_ascii_case(data_apn);
++            (!carrier.apn.is_empty() && !carrier.mmsc.is_empty())
++                .then_some(((!own, !same), carrier))
++        })
++        .min_by_key(|(rank, _)| *rank)
++        .map(|(_, carrier)| carrier)
++}
++
+ async fn properties(bus: &zbus::Connection, path: OwnedObjectPath) -> Option<PropertiesProxy<'_>> {
+     PropertiesProxy::builder(bus)
+         .destination(MM)
+@@ -206,8 +255,8 @@ async fn properties(bus: &zbus::Connection, path: OwnedObjectPath) -> Option<Pro
+         .ok()
+ }
+ 
+-/// The data SIM's home network, as MCC and MNC.
+-pub async fn home_operator(bus: &zbus::Connection) -> Option<String> {
++/// The carrier of the SIM mobile data goes by.
++pub async fn data_card(bus: &zbus::Connection) -> Option<Card> {
+     let modem = data_modem(bus).await?;
+     let sim = properties(bus, modem.inner().path().to_owned().into())
+         .await?
+@@ -218,12 +267,36 @@ pub async fn home_operator(bus: &zbus::Connection) -> Option<String> {
+     if sim.as_str() == "/" {
+         return None;
+     }
+-    let operator = properties(bus, sim)
++    let card = properties(bus, sim)
+         .await?
+-        .get(SIM.try_into().ok()?, "OperatorIdentifier")
++        .get_all(SIM.try_into().ok()?)
+         .await
+         .ok()?;
+-    String::try_from(operator).ok().filter(|o| o.len() >= 5)
++    Some(Card::read(&card)).filter(|card| card.operator.len() >= 5)
++}
++
++/// The data SIM's home network, as MCC and MNC.
++async fn home_operator(bus: &zbus::Connection) -> Option<String> {
++    Some(data_card(bus).await?.operator)
++}
++
++/// With two SIMs, the number of the one for mobile data as it knows it: that
++/// is how mmsd-tng is told whose MMS to see to.
++pub async fn data_number(bus: &zbus::Connection) -> Option<String> {
++    let lines = modems(bus).await.ok()?;
++    if lines.iter().filter(|line| line.has_sim).count() < 2 {
++        return None;
++    }
++    let modem = take(lines, Choice::load().data)?.modem;
++    let numbers = properties(bus, modem.inner().path().to_owned().into())
++        .await?
++        .get(MODEM.try_into().ok()?, "OwnNumbers")
++        .await
++        .ok()?;
++    Vec::<String>::try_from(numbers)
++        .ok()?
++        .into_iter()
++        .find(|number| !number.is_empty())
+ }
+ 
+ /// The APN of the data SIM's connected bearer.
+@@ -381,7 +454,7 @@ pub async fn watch(core: &Core) {
+             futures_lite::stream::pending().boxed()
+         }
+     };
+-    let mut mcc = None;
++    let (mut mcc, mut carrier) = (None, None);
+     let mut failing: Option<String> = None;
+     loop {
+         let present = match &dbus {
+@@ -393,6 +466,7 @@ pub async fn watch(core: &Core) {
+         };
+         let result = if present {
+             follow_region(core, &bus, &mut mcc).await;
++            mms::follow_carrier(core, &mut carrier).await;
+             drain(core, &bus).await.map_err(|e| e.to_string())
+         } else {
+             Err("ModemManager is not running".to_owned())
+@@ -583,7 +657,9 @@ pub async fn send(core: &Core, recipient: String, text: String) {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{carrier_of, country, country_of, iso_ms, pick, Carrier, SendError};
++    use super::{
++        carrier_of, carrier_of_apns, country, country_of, iso_ms, pick, Card, Carrier, SendError,
++    };
+ 
+     #[test]
+     fn a_text_goes_by_the_chosen_sim_or_the_one_there_is() {
+@@ -678,6 +754,32 @@ mod tests {
+         assert_eq!(carrier_of(providers, "27201", ""), None);
+     }
+ 
++    #[test]
++    fn a_sims_own_mms_settings_come_first() {
++        let list = r#"<apns>
++  <apn carrier="Dish" mcc="310" mnc="240" apn="wireless.dish.com" mmsc="http://dish/mms" type="default,mms"/>
++  <apn carrier="Fi" mcc="310" mnc="240" apn="h2g2" mmsc="http://fi/mms" type="default,mms,ia" mvno_type="gid" mvno_match_data="4276"/>
++  <apn carrier="A" mcc="272" mnc="03" apn="data" type="default"/>
++  <apn carrier="B" mcc="272" mnc="03" apn="mms" mmsc="http://ie/mms" mmsproxy="10.0.0.1" mmsport="8080" type="mms"/>
++  <apn carrier="C" mcc="272" mnc="03" apn="Both" mmsc="http://ie/both" type="default,mms"/>
++</apns>"#;
++        let apn = |operator: &str, group: &str, data: &str| {
++            let card = Card {
++                operator: operator.to_owned(),
++                group: group.to_owned(),
++                ..Card::default()
++            };
++            carrier_of_apns(list, &card, data).map(|c| (c.apn, c.proxy))
++        };
++        let is = |apn: &str, proxy: &str| Some((apn.to_owned(), proxy.to_owned()));
++        assert_eq!(apn("310240", "4276ff", "wireless.dish.com"), is("h2g2", ""));
++        assert_eq!(apn("310240", "", ""), is("wireless.dish.com", ""));
++        assert_eq!(apn("27203", "", ""), is("mms", "10.0.0.1:8080"));
++        assert_eq!(apn("27203", "", "both"), is("Both", ""));
++        assert_eq!(apn("310", "", ""), None);
++        assert_eq!(apn("", "", ""), None);
++    }
++
+     #[test]
+     fn modem_times_keep_their_zone() {
+         assert_eq!(iso_ms("2026-10-20T10:00:00Z"), Some(1_792_490_400_000));
+diff --git a/crates/marathon-telephonyd/src/ussd.rs b/crates/marathon-telephonyd/src/ussd.rs
+new file mode 100644
+index 00000000..92429364
+--- /dev/null
++++ b/crates/marathon-telephonyd/src/ussd.rs
+@@ -0,0 +1,187 @@
++//! Carrier codes, `Ussd1`: a code typed in the dialler, such as `*100#`
++//! for the balance, goes to the network through `ModemManager`'s USSD
++//! session, and the network's reply comes back. A reply that asks for an
++//! answer keeps the session open for `Respond`.
++
++use std::sync::atomic::{AtomicI32, Ordering};
++
++use zbus::fdo::ObjectManagerProxy;
++use zbus::message::Header;
++use zbus::{fdo, interface, OwnedObjectPath};
++
++use marathon_rt::daemon::admit;
++use marathon_rt::io;
++use marathon_rt::sims::{slot, Choice};
++
++use crate::Core;
++
++pub const PATH: &str = "/org/marathonos/Shell/Ussd";
++const MM: &str = "org.freedesktop.ModemManager1";
++const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
++const USSD: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp.Ussd";
++const CALLERS: &[&str] = &["telephony", "phone"];
++/// `MMModem3gppUssdSessionState`: the network waits for an answer.
++const USER_RESPONSE: u32 = 3;
++
++#[zbus::proxy(
++    interface = "org.freedesktop.ModemManager1.Modem.Modem3gpp.Ussd",
++    default_service = "org.freedesktop.ModemManager1"
++)]
++trait Ussd {
++    fn initiate(&self, command: &str) -> zbus::Result<String>;
++    fn respond(&self, response: &str) -> zbus::Result<String>;
++    fn cancel(&self) -> zbus::Result<()>;
++    #[zbus(property)]
++    fn state(&self) -> zbus::Result<u32>;
++}
++
++/// Whether `code` is a USSD code: `*` or `#` first, `#` last, and not one
++/// the phone answers itself (`*#06#`, the IMEI).
++pub fn is_ussd(code: &str) -> bool {
++    let code = code.trim();
++    code.len() >= 2
++        && code.starts_with(['*', '#'])
++        && code.ends_with('#')
++        && code
++            .chars()
++            .all(|c| c.is_ascii_digit() || c == '*' || c == '#')
++        && code != "*#06#"
++}
++
++/// The session of the SIM in `wanted`, else of the only one there is.
++async fn session(wanted: i32) -> fdo::Result<UssdProxy<'static>> {
++    let bus = io::system_bus().await.map_err(|e| failed(&e))?;
++    let manager = ObjectManagerProxy::builder(&bus)
++        .destination(MM)
++        .path("/org/freedesktop/ModemManager1")
++        .build()
++        .await
++        .map_err(|e| failed(&e))?;
++    let objects = manager.get_managed_objects().await?;
++    let path: OwnedObjectPath = objects
++        .into_iter()
++        .filter(|(_, interfaces)| interfaces.keys().any(|i| i.as_str() == USSD))
++        .min_by_key(|(path, interfaces)| {
++            let device = interfaces
++                .iter()
++                .find(|(i, _)| i.as_str() == MODEM)
++                .and_then(|(_, modem)| <&str>::try_from(modem.get("Device")?).ok())
++                .unwrap_or_default();
++            (slot(device) != wanted, path.to_string())
++        })
++        .map(|(path, _)| path)
++        .ok_or_else(|| fdo::Error::Failed("no-modem".into()))?;
++    UssdProxy::builder(&bus)
++        .path(path)
++        .build()
++        .await
++        .map_err(|e| failed(&e))
++}
++
++/// `ModemManager`'s words for the failure, which the app shows.
++fn failed(e: &zbus::Error) -> fdo::Error {
++    fdo::Error::Failed(crate::reason(e))
++}
++
++/// The reply, and whether the network waits for an answer.
++async fn answered(
++    ussd: &UssdProxy<'_>,
++    reply: zbus::Result<String>,
++) -> fdo::Result<(String, bool)> {
++    let reply = reply.map_err(|e| failed(&e))?;
++    let waiting = ussd.state().await.is_ok_and(|s| s == USER_RESPONSE);
++    Ok((reply, waiting))
++}
++
++pub struct UssdService {
++    core: Core,
++    /// The SIM slot of the code sent last, which an answer goes by too.
++    slot: AtomicI32,
++}
++
++impl UssdService {
++    pub const fn new(core: Core) -> Self {
++        Self {
++            core,
++            slot: AtomicI32::new(1),
++        }
++    }
++
++    async fn last(&self) -> fdo::Result<UssdProxy<'static>> {
++        session(self.slot.load(Ordering::Relaxed)).await
++    }
++
++    async fn send(&self, code: &str, slot: i32) -> fdo::Result<(String, bool)> {
++        if !is_ussd(code) {
++            return Err(fdo::Error::InvalidArgs("Not a USSD code".into()));
++        }
++        self.slot.store(slot, Ordering::Relaxed);
++        let ussd = session(slot).await?;
++        // A session left waiting would refuse a new code.
++        if ussd.state().await.is_ok_and(|s| s == USER_RESPONSE) {
++            ussd.cancel().await.ok();
++        }
++        let reply = ussd.initiate(code.trim()).await;
++        answered(&ussd, reply).await
++    }
++}
++
++#[interface(name = "org.marathonos.Shell.Ussd1")]
++impl UssdService {
++    /// Sends `code` with the SIM for calls; the reply, and whether the network
++    /// waits for an answer.
++    async fn initiate(
++        &self,
++        #[zbus(header)] h: Header<'_>,
++        code: String,
++    ) -> fdo::Result<(String, bool)> {
++        admit(&self.core.bus, &h, "Ussd", CALLERS).await?;
++        self.send(&code, Choice::load().calls).await
++    }
++
++    /// `Initiate` with the SIM in `slot`.
++    async fn initiate_from(
++        &self,
++        #[zbus(header)] h: Header<'_>,
++        code: String,
++        slot: i32,
++    ) -> fdo::Result<(String, bool)> {
++        admit(&self.core.bus, &h, "Ussd", CALLERS).await?;
++        self.send(&code, slot).await
++    }
++
++    /// Answers the network's question.
++    async fn respond(
++        &self,
++        #[zbus(header)] h: Header<'_>,
++        text: String,
++    ) -> fdo::Result<(String, bool)> {
++        admit(&self.core.bus, &h, "Ussd", CALLERS).await?;
++        let ussd = self.last().await?;
++        let reply = ussd.respond(&text).await;
++        answered(&ussd, reply).await
++    }
++
++    /// Ends the session.
++    async fn cancel(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
++        admit(&self.core.bus, &h, "Ussd", CALLERS).await?;
++        self.last().await?.cancel().await.map_err(|e| failed(&e))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::is_ussd;
++
++    #[test]
++    fn carrier_codes_are_ussd_and_numbers_are_not() {
++        assert!(is_ussd("*100#"));
++        assert!(is_ussd(" *123*1# "));
++        assert!(is_ussd("#100#"));
++        assert!(!is_ussd("*#06#"));
++        assert!(!is_ussd("*100"));
++        assert!(!is_ussd("+3531555010#"));
++        assert!(!is_ussd("015550100"));
++        assert!(!is_ussd("#"));
++    }
++}
+diff --git a/crates/marathon-telephonyd/tests/bus.rs b/crates/marathon-telephonyd/tests/bus.rs
+index bf5455c8..c88a3957 100644
+--- a/crates/marathon-telephonyd/tests/bus.rs
++++ b/crates/marathon-telephonyd/tests/bus.rs
+@@ -129,3 +129,32 @@ fn only_system_apps_may_fake_a_text_or_read_mms_settings() {
+         assert_eq!(conversations, Vec::new());
+     });
+ }
++
++#[test]
++fn only_ussd_codes_go_to_the_network_and_only_for_the_phone() {
++    let Some(mut bus) = PrivateBus::start() else {
++        return;
++    };
++    let home = tempfile::tempdir().unwrap();
++    async_io::block_on(async {
++        let shell = bus.shell(&[]).await.unwrap();
++        bus.run(env!("CARGO_BIN_EXE_marathon-telephonyd"), home.path(), BUS)
++            .await
++            .unwrap();
++        let app = bus.connect().await.unwrap();
++        let number = call::<(String, bool)>(&app, "Ussd", "Initiate", &("015550100",)).await;
++        assert!(
++            matches!(&number, Err(zbus::Error::FDO(e)) if matches!(**e, zbus::fdo::Error::InvalidArgs(_)))
++        );
++        // No ModemManager here: the code fails, and says so.
++        let no_modem =
++            call::<(String, bool)>(&app, "Ussd", "InitiateFrom", &("*100#", 2_i32)).await;
++        assert!(
++            matches!(&no_modem, Err(zbus::Error::FDO(e)) if matches!(**e, zbus::fdo::Error::Failed(_)))
++        );
++        drop(shell);
++        let _shell = bus.shell(&["telephony", "phone"]).await.unwrap();
++        let refused = call::<(String, bool)>(&app, "Ussd", "Initiate", &("*100#",)).await;
++        assert!(denied(&refused));
++    });
++}
+diff --git a/crates/CMakeLists.txt b/crates/CMakeLists.txt
+index aa920427..e3eff28f 100644
+--- a/crates/CMakeLists.txt
++++ b/crates/CMakeLists.txt
+@@ -297,6 +297,16 @@ marathon_daemon(marathon-maild org.marathonos.Mail)
+ marathon_daemon(marathon-medialibd org.marathonos.MediaLibrary)
+ marathon_daemon(marathon-radiod org.marathonos.Radio)
+ marathon_daemon(marathon-telephonyd org.marathonos.Telephony)
++# All of them at once, for a build that installs none itself.
++add_custom_target(marathon_crates_cargo DEPENDS marathon-davd_cargo marathon-maild_cargo
++    marathon-medialibd_cargo marathon-radiod_cargo marathon-telephonyd_cargo)
++# MMS on its own access point: root connects the bearer telephonyd asks for.
++configure_file(marathon-telephonyd/data/marathon-mms-bearer@.service.in
++    marathon-mms-bearer@.service @ONLY)
++install(FILES "${CMAKE_CURRENT_BINARY_DIR}/marathon-mms-bearer@.service"
++    DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
++install(FILES marathon-telephonyd/data/50-marathon-mms.rules
++    DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/rules.d)
+ # Mail's IDLE push runs from login, not only once the app opens.
+ install(CODE "set(_wants \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/systemd/user/graphical-session.target.wants\")
+     file(MAKE_DIRECTORY \"\${_wants}\")

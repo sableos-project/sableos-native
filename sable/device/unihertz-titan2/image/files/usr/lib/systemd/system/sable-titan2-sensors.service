@@ -1,0 +1,20 @@
+[Unit]
+Description=Titan 2: the sensors' calibration, from the factory and as they learn
+# Only an image made with this phone's backup has the factory's.
+ConditionPathIsDirectory=/usr/lib/titan2-modem/ro/nvcfg/sensor
+After=local-fs.target systemd-modules-load.service
+
+[Service]
+# A sensor without a record works, only less exactly.
+ExecStartPre=-/usr/bin/t2-sensors-cali import -f /usr/lib/titan2-modem/ro/nvcfg/sensor -d /var/lib/titan2-sensors/cali -N /var/lib/titan2-sensors/factory
+ExecStartPre=-/usr/bin/t2-sensors-cali load -d /var/lib/titan2-sensors/cali -w 60
+ExecStart=/usr/bin/t2-sensors-cali watch -d /var/lib/titan2-sensors/cali -i 600
+StateDirectory=titan2-sensors titan2-sensors/cali titan2-sensors/factory
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/sys
+ProtectHome=yes
+PrivateNetwork=yes
+Restart=on-failure
+RestartSec=10

@@ -11,6 +11,9 @@ if [ -e /run/sable-titan2/gpu ]; then
 	export QT_QPA_EGLFS_KMS_CONFIG=/usr/share/sable-titan2/eglfs-kms.json
 	export QSG_RHI_BACKEND=opengl
 	export GBM_BACKENDS_PATH=/usr/lib/gbm
+	# The screen on the back: back_screen.rs in the shell.
+	export MARATHON_BACK_SCREEN=/usr/share/sable-titan2/back-kms.json
+	export MARATHON_BACK_TOUCH=/dev/input/titan2-back-touch
 else
 	export QT_QPA_PLATFORM=linuxfb:fb=/dev/fb0
 	export QT_QPA_FB_FORCE_FULLSCREEN=1

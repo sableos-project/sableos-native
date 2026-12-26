@@ -1,7 +1,11 @@
-# One modem with two SIM slots, where Serlk's rules make one for each slot: the
-# shell, the phone and the messages take the first that they find.
-ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", ENV{ID_MM_MTK_CCCI_DUAL_MODEM}="0"
-ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", KERNEL=="wwan*mipc2", ENV{ID_MM_PHYSDEV_UID}="mtk-ccci"
+# Each SIM slot is a modem of its own. Mobile data may go by the second SIM too:
+# Settings binds it to one of them.
+ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", KERNEL=="wwan*mipc2", ENV{ID_MM_MTK_CCCI_SIM2_DATA}="1"
+
+# As Android does, a SIM joins with the internet APN of its carrier. Without
+# one T-Mobile US lets some on neither LTE nor 5G.
+ACTION!="remove", SUBSYSTEM=="wwan", DRIVERS=="mtk-ccci-md", KERNEL=="wwan*at0|wwan*mipc2", \
+  ENV{ID_MM_MTK_CCCI_APN_DATABASES}="/usr/share/mobile-broadband-provider-info/apns-conf.xml", ENV{ID_MM_MTK_CCCI_IA}="1"
 
 # The modem starts when its driver is there.
 ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="ccci_fs", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sable-titan2-modem.service"

@@ -1,0 +1,434 @@
+Subject: [PATCH] mtk-ccci: the APN of each SIM's carrier
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+T-Mobile US leaves a SIM of a carrier on its network without service, on LTE
+and in standalone 5G, until the modem has an APN to join with (2026-12-25).
+The plugin could send one, but only one written into a udev rule. It now looks
+it up for each SIM in Android's list of carriers, ID_MM_MTK_CCCI_APN_DATABASES,
+by Android's rules: first this very carrier's, by the SIM's group, name or
+number, then the one that the modem knows, then the network's.
+---
+diff -ru a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules
+--- a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules	2026-12-25 23:40:12.921248036 +0000
++++ b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules	2026-12-25 23:40:12.923774331 +0000
+@@ -28,6 +28,8 @@
+ # plugin configuration, read from the AT port:
+ #   ID_MM_MTK_CCCI_IMS            default enabled; 0 allows a data/CS-only test
+ #   ID_MM_MTK_CCCI_DATA_APN       optional internet APN before attach; else CGDCONT?
++#   ID_MM_MTK_CCCI_APN_DATABASES  apns-conf.xml files, separated by colons, for the internet
++#                                 APN of a SIM without the above (default none)
+ #   ID_MM_MTK_CCCI_IMS_APN        default ims
+ #   ID_MM_MTK_CCCI_SOS_APN        default sos
+ #   ID_MM_MTK_CCCI_IA             initial-attach experiment: unset/0 = A (profile list
+diff -ru a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 23:40:12.920631682 +0000
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-25 23:40:12.923230918 +0000
+@@ -2997,6 +2997,57 @@
+                               (GAsyncReadyCallback) secondary_pin_ready, task);
+ }
+ 
++/* the internet APN of this object's SIM in the carrier databases of
++ * ID_MM_MTK_CCCI_APN_DATABASES (paths, separated by colons): the first with an
++ * entry for this very carrier, else the first with one for its network */
++static void
++configure_carrier_apn (MMBroadbandModemMtkCcci *self, MMMtkCcciIms *ims, MMKernelDevice *kdev)
++{
++    const gchar          *paths = mm_kernel_device_get_property (kdev, "ID_MM_MTK_CCCI_APN_DATABASES");
++    g_autoptr(MMBaseSim)  sim = NULL;
++    g_autofree gchar     *found = NULL;
++    g_autoptr(GByteArray) gid1 = NULL;
++    g_auto(GStrv)         each = NULL;
++    gboolean              own = FALSE;
++    guint                 i;
++
++    if (!paths || !paths[0])
++        return;
++    g_object_get (self, MM_IFACE_MODEM_SIM, &sim, NULL);
++    each = g_strsplit (paths, ":", -1);
++    if (sim) {
++        GVariant *value = mm_gdbus_sim_get_gid1 (MM_GDBUS_SIM (sim));
++
++        if (value) {
++            gsize         len = 0;
++            gconstpointer data = g_variant_get_fixed_array (value, &len, 1);
++
++            gid1 = g_byte_array_append (g_byte_array_new (), data, (guint) len);
++        }
++    }
++    for (i = 0; sim && each[i] && !own; i++) {
++        g_autofree gchar  *xml = NULL;
++        g_autofree gchar  *apn = NULL;
++        g_autoptr(GError)  error = NULL;
++        gsize              len = 0;
++        gboolean           this_own = FALSE;
++
++        if (!g_file_get_contents (each[i], &xml, &len, &error)) {
++            mm_obj_dbg (self, "no carrier database: %s", error->message);
++            continue;
++        }
++        apn = mm_mtk_ccci_database_apn (xml, (gssize) len, mm_gdbus_sim_get_operator_identifier (MM_GDBUS_SIM (sim)),
++                                        mm_gdbus_sim_get_imsi (MM_GDBUS_SIM (sim)),
++                                        mm_gdbus_sim_get_operator_name (MM_GDBUS_SIM (sim)), gid1, &this_own);
++        if (this_own || !found) {
++            g_free (found);
++            found = g_steal_pointer (&apn);
++            own = this_own;
++        }
++    }
++    mm_mtk_ccci_ims_set_carrier_apn (ims, found, own);
++}
++
+ /* the IMS profiles and radio-owner flags of the shared controllers: the
+  * SIM1/legacy object configures both stacks from wwan0at0's properties (as
+  * before); the SIM2 object applies its anchor's properties to SIM2 */
+@@ -3025,6 +3076,8 @@
+             internet = mm_kernel_device_get_property (kdev, "ID_MM_MTK_CCCI_DATA_APN");
+             source = "udev ID_MM_MTK_CCCI_DATA_APN";
+         }
++        if (!internet && i + 1 == self->priv->sim_slot)
++            configure_carrier_apn (self, ims, kdev);
+         mm_mtk_ccci_ims_set_profiles (ims, internet, source,
+                                       mm_kernel_device_get_property (kdev, "ID_MM_MTK_CCCI_IMS_APN"),
+                                       mm_kernel_device_get_property (kdev, "ID_MM_MTK_CCCI_SOS_APN"));
+diff -ru a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c	2026-12-25 23:40:12.920779271 +0000
++++ b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.c	2026-12-25 23:40:12.923328614 +0000
+@@ -692,3 +692,103 @@
+         g_string_append (s, " (byte 0 not in the documented examples)");
+     return g_string_free (s, FALSE);
+ }
++
++/*****************************************************************************/
++/* the carriers' APNs */
++
++typedef struct {
++    const gchar *operator_id, *imsi, *name;
++    gchar       *gid1;          /* hexadecimal, as in the database */
++    gchar       *own, *network; /* the first entry of each kind; "" when it has a user name */
++} ApnSearch;
++
++static gboolean
++apn_is_for (const ApnSearch *s, const gchar *type, const gchar *wanted)
++{
++    gsize i;
++
++    if (!wanted || !wanted[0])
++        return FALSE;
++    if (!g_ascii_strcasecmp (type, "gid"))
++        return s->gid1 && !g_ascii_strncasecmp (s->gid1, wanted, strlen (wanted));
++    if (!g_ascii_strcasecmp (type, "spn"))
++        return s->name && !g_ascii_strcasecmp (s->name, wanted);
++    if (g_ascii_strcasecmp (type, "imsi") || !s->imsi)
++        return FALSE;
++    /* the first digits, with x for any */
++    for (i = 0; wanted[i]; i++) {
++        if (!s->imsi[i] || (g_ascii_tolower (wanted[i]) != 'x' && wanted[i] != s->imsi[i]))
++            return FALSE;
++    }
++    return TRUE;
++}
++
++static void
++apn_element (GMarkupParseContext *context, const gchar *element, const gchar **names, const gchar **values,
++             gpointer user_data, GError **error)
++{
++    ApnSearch       *s = user_data;
++    const gchar     *mcc = NULL, *mnc = NULL, *apn = NULL, *type = NULL, *user = NULL, *enabled = NULL;
++    const gchar     *mvno = NULL, *match = NULL;
++    g_auto(GStrv)    types = NULL;
++    gchar          **into;
++    guint            i;
++
++    if (strcmp (element, "apn"))
++        return;
++    for (i = 0; names[i]; i++) {
++        const struct { const gchar *name; const gchar **value; } wanted[] = {
++            { "mcc", &mcc }, { "mnc", &mnc }, { "apn", &apn }, { "type", &type }, { "user", &user },
++            { "carrier_enabled", &enabled }, { "mvno_type", &mvno }, { "mvno_match_data", &match },
++        };
++        guint j;
++
++        for (j = 0; j < G_N_ELEMENTS (wanted); j++) {
++            if (!strcmp (names[i], wanted[j].name))
++                *wanted[j].value = values[i];
++        }
++    }
++    if (!mcc || !mnc || !apn || !apn[0] || !g_strcmp0 (enabled, "false") ||
++        strlen (mcc) != 3 || strncmp (s->operator_id, mcc, 3) || strcmp (s->operator_id + 3, mnc))
++        return;
++    types = g_strsplit (type ? type : "", ",", -1);
++    for (i = 0; types[i]; i++)
++        g_strstrip (types[i]);
++    if (type && type[0] && !g_strv_contains ((const gchar * const *) types, "default") &&
++        !g_strv_contains ((const gchar * const *) types, "ia") && !g_strv_contains ((const gchar * const *) types, "*"))
++        return;
++    if (mvno && mvno[0]) {
++        if (!apn_is_for (s, mvno, match))
++            return;
++        into = &s->own;
++    } else
++        into = &s->network;
++    if (!*into)
++        *into = g_strdup (user && user[0] ? "" : apn);
++}
++
++gchar *
++mm_mtk_ccci_database_apn (const gchar *xml, gssize len, const gchar *operator_id, const gchar *imsi,
++                          const gchar *name, const GByteArray *gid1, gboolean *own)
++{
++    static const GMarkupParser      parser = { .start_element = apn_element };
++    g_autoptr(GMarkupParseContext)  context = NULL;
++    ApnSearch                       s = { operator_id, imsi, name, NULL, NULL, NULL };
++    gchar                          *found;
++
++    if (!operator_id || strlen (operator_id) < 5)
++        return NULL;
++    if (gid1 && gid1->len)
++        s.gid1 = mm_utils_bin2hexstr (gid1->data, gid1->len);
++    context = g_markup_parse_context_new (&parser, 0, &s, NULL);
++    /* what was found before an error in the file still counts */
++    g_markup_parse_context_parse (context, xml, len, NULL);
++    g_free (s.gid1);
++    *own = s.own != NULL;
++    found = s.own ? s.own : s.network;
++    if (s.own)
++        g_free (s.network);
++    if (found && !found[0])
++        g_clear_pointer (&found, g_free);
++    return found;
++}
+diff -ru a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h
+--- a/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h	2026-12-25 23:40:12.921070723 +0000
++++ b/src/plugins/mtk-ccci/mm-modem-helpers-mtk-ccci.h	2026-12-25 23:40:12.923622936 +0000
+@@ -148,6 +148,14 @@
+ /* NW_CSCON_IND 0x0100 (4 bytes): hex and the reading of the documented examples */
+ gchar   *mm_mtk_ccci_cscon_describe    (const guint8 *v, gsize len);
+ 
++/* The internet APN for a SIM in an AOSP apns-conf.xml, or NULL. @own: whether
++ * the entry is this very carrier's on another's network (mvno_type), told by
++ * the SIM's group, name or number; else it is the first of the network's.
++ * NULL also for one with a user name: it needs more than the APN. */
++gchar   *mm_mtk_ccci_database_apn      (const gchar *xml, gssize len, const gchar *operator_id,
++                                        const gchar *imsi, const gchar *name, const GByteArray *gid1,
++                                        gboolean *own);
++
+ G_END_DECLS
+ 
+ #endif /* MM_MODEM_HELPERS_MTK_CCCI_H */
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-ims.c b/src/plugins/mtk-ccci/mm-mtk-ccci-ims.c
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-ims.c	2026-12-25 23:40:12.920824096 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-ims.c	2026-12-25 23:40:12.923385861 +0000
+@@ -35,6 +35,7 @@
+     MMPortMipc *port;
+     guint8 slot;
+     gchar *wwan, *internet_apn, *ims_apn, *sos_apn;
++    gchar *network_apn;    /* the carrier database's for the SIM's network, if no other is known */
+     gboolean enabled, configured, registered, poll_busy, profiles_complete, radio_owner;
+     gboolean ia_enabled;   /* experiment B: APN_SET_IA_REQ after the profile list */
+     gboolean ia_done;      /* sent and confirmed in this setup epoch */
+@@ -200,6 +201,11 @@
+                      error ? error->message : "refused");
+ }
+ 
++/* where internet_apn came from, compared by address */
++static const gchar source_bearer[] = "the data bearer (NetworkManager's APN)";
++static const gchar source_carrier[] = "the carrier database, for this carrier";
++static const gchar source_network[] = "the carrier database, for the SIM's network";
++
+ static void set_registration (MMMtkCcciIms *ims, guint registered, guint services)
+ {
+     gboolean state = registered == 1;
+@@ -408,6 +414,10 @@
+         }
+     }
+     mm_3gpp_pdp_context_list_free (contexts);
++    if (!ims->internet_apn && ims->network_apn) {
++        ims->internet_apn = g_strdup (ims->network_apn);
++        ims->internet_source = source_network;
++    }
+ }
+ 
+ static void setup_at_ready (GObject *source, GAsyncResult *res, GTask *task)
+@@ -565,7 +575,7 @@
+      * which must not replace it with a remaining IMS-only context. Always wait
+      * for this request's confirm before letting the bearer activate data. */
+     if (!ims->internet_apn || g_strcmp0 (ims->internet_apn, apn))
+-        ims->internet_source = "the data bearer (NetworkManager's APN)";
++        ims->internet_source = source_bearer;
+     g_free (ims->internet_apn);
+     ims->internet_apn = g_strdup (apn);
+     ims->profiles_complete = FALSE;
+@@ -886,11 +896,28 @@
+     g_hash_table_unref (ims->spis);
+     g_free (ims->wwan);
+     g_free (ims->internet_apn);
++    g_free (ims->network_apn);
+     g_free (ims->ims_apn);
+     g_free (ims->sos_apn);
+     g_free (ims);
+ }
+ 
++void mm_mtk_ccci_ims_set_carrier_apn (MMMtkCcciIms *ims, const gchar *apn, gboolean own)
++{
++    /* an earlier SIM's goes */
++    if (ims->internet_source == source_carrier || ims->internet_source == source_network) {
++        g_clear_pointer (&ims->internet_apn, g_free);
++        ims->internet_source = NULL;
++    }
++    g_free (ims->network_apn);
++    ims->network_apn = own ? NULL : g_strdup (apn);
++    if (apn && own && ims->internet_source != source_bearer) {
++        g_free (ims->internet_apn);
++        ims->internet_apn = g_strdup (apn);
++        ims->internet_source = source_carrier;
++    }
++}
++
+ void mm_mtk_ccci_ims_set_profiles (MMMtkCcciIms *ims, const gchar *internet, const gchar *internet_source,
+                                    const gchar *ims_apn, const gchar *sos)
+ {
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-ims.h b/src/plugins/mtk-ccci/mm-mtk-ccci-ims.h
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-ims.h	2026-12-25 23:40:12.921111046 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-ims.h	2026-12-25 23:40:12.923659501 +0000
+@@ -22,6 +22,10 @@
+ /* @internet_source: where @internet comes from, for the trace (static text) */
+ void mm_mtk_ccci_ims_set_profiles (MMMtkCcciIms *ims, const gchar *internet, const gchar *internet_source,
+                                    const gchar *ims_apn, const gchar *sos);
++/* the carrier database's internet APN for this SIM, NULL for none. @own: this
++ * very carrier's, on another's network: used unless the data bearer has set
++ * one. Else the network's in general: used when the modem knows none. */
++void mm_mtk_ccci_ims_set_carrier_apn (MMMtkCcciIms *ims, const gchar *apn, gboolean own);
+ /* the initial-attach experiment: FALSE (A, default) sends the profile list only;
+  * TRUE (B) also sends APN_SET_IA_REQ with the slot's internet profile once
+  * the list is confirmed */
+diff -ru a/src/plugins/mtk-ccci/tests/test-mipc-proto.c b/src/plugins/mtk-ccci/tests/test-mipc-proto.c
+--- a/src/plugins/mtk-ccci/tests/test-mipc-proto.c	2026-12-25 23:40:12.920441880 +0000
++++ b/src/plugins/mtk-ccci/tests/test-mipc-proto.c	2026-12-25 23:40:12.923044856 +0000
+@@ -524,6 +524,47 @@
+ 
+ /* APN_SET_IA_REQ 0x0101 */
+ static void
++test_database_apn (void)
++{
++    static const gchar xml[] =
++        "<?xml version=\"1.0\"?><apns version=\"8\">"
++        "<apn carrier=\"MMS\" mcc=\"001\" mnc=\"01\" apn=\"mms\" type=\"mms\"/>"
++        "<apn carrier=\"Off\" mcc=\"001\" mnc=\"01\" apn=\"off\" carrier_enabled=\"false\"/>"
++        "<apn carrier=\"User\" mcc=\"001\" mnc=\"03\" apn=\"user\" user=\"u\" type=\"default\"/>"
++        "<apn carrier=\"Open\" mcc=\"001\" mnc=\"03\" apn=\"open\" type=\"default\"/>"
++        "<apn carrier=\"Net\" mcc=\"001\" mnc=\"01\" apn=\"net\" type=\"supl, default\"/>"
++        "<apn carrier=\"Second\" mcc=\"001\" mnc=\"01\" apn=\"second\" type=\"default\"/>"
++        "<apn carrier=\"Long\" mcc=\"001\" mnc=\"010\" apn=\"long\"/>"
++        "<apn carrier=\"G\" mcc=\"001\" mnc=\"01\" apn=\"group\" type=\"default\" mvno_type=\"gid\" mvno_match_data=\"4aB1\"/>"
++        "<apn carrier=\"N\" mcc=\"001\" mnc=\"01\" apn=\"name\" type=\"ia\" mvno_type=\"spn\" mvno_match_data=\"Other\"/>"
++        "<apn carrier=\"I\" mcc=\"001\" mnc=\"01\" apn=\"number\" type=\"*\" mvno_type=\"imsi\" mvno_match_data=\"00101xx7\"/>"
++        "</apns><broken";
++    static const guint8 group[] = { 0x4a, 0xb1, 0xff };
++    g_autoptr(GByteArray) gid1 = g_byte_array_append (g_byte_array_new (), group, sizeof (group));
++    const struct { const gchar *operator_id, *imsi, *name; const GByteArray *gid1; const gchar *apn; gboolean own; } cases[] = {
++        { "00101",  "001010000000001", NULL,    NULL, "net",    FALSE },
++        { "00101",  "001010000000001", "Mine",  gid1, "group",  TRUE },
++        { "00101",  "001010000000001", "other", NULL, "name",   TRUE },
++        { "00101",  "001019980000001", NULL,    NULL, "net",    FALSE },
++        { "00101",  "001019970000001", NULL,    NULL, "number", TRUE },
++        { "001010", "001010000000001", NULL,    NULL, "long",   FALSE },
++        { "00102",  "001020000000001", NULL,    gid1, NULL,     FALSE },
++        { "00103",  "001030000000001", NULL,    NULL, NULL,     FALSE },
++        { NULL,     NULL,              NULL,    NULL, NULL,     FALSE },
++    };
++    guint i;
++
++    for (i = 0; i < G_N_ELEMENTS (cases); i++) {
++        gboolean          own = FALSE;
++        g_autofree gchar *apn = mm_mtk_ccci_database_apn (xml, -1, cases[i].operator_id, cases[i].imsi,
++                                                          cases[i].name, cases[i].gid1, &own);
++
++        g_assert_cmpstr (apn, ==, cases[i].apn);
++        g_assert_true (own == cases[i].own);
++    }
++}
++
++static void
+ test_set_ia (void)
+ {
+     g_autoptr(GByteArray) req = mm_mipc_build_set_ia ("internet.example", 1, 1, 1, NULL, NULL);
+@@ -769,6 +810,7 @@
+     g_test_add_func ("/MM/mtk-ccci/rat-fallback",     test_rat_fallback);
+     g_test_add_func ("/MM/mtk-ccci/reg-parse",        test_reg_parse);
+     g_test_add_func ("/MM/mtk-ccci/set-ia",           test_set_ia);
++    g_test_add_func ("/MM/mtk-ccci/database-apn",     test_database_apn);
+     g_test_add_func ("/MM/mtk-ccci/reg-update-parse", test_reg_update_parse);
+     g_test_add_func ("/MM/mtk-ccci/lte-contract",     test_lte_contract);
+     g_test_add_func ("/MM/mtk-ccci/nw-diag-decoders", test_nw_diag_decoders);
+diff -ru a/src/plugins/mtk-ccci/tests/test-modem.c b/src/plugins/mtk-ccci/tests/test-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-modem.c	2026-12-25 23:40:12.920477513 +0000
++++ b/src/plugins/mtk-ccci/tests/test-modem.c	2026-12-25 23:40:12.923072735 +0000
+@@ -1072,6 +1072,7 @@
+         g_autofree gchar *h = history_from (mark);
+         g_assert_cmpstr (h, ==, IA_STEPS ("2", "2:ia=preset.example/1/1/1|"));
+     }
++
+     peer.cgdcont_reply = NULL;
+ 
+     modem_free (sim2);
+@@ -1079,6 +1080,49 @@
+     shared_teardown (shared, name);
+ }
+ 
++/* the carrier database's APN: the network's when the modem knows none, this
++ * carrier's before the one the modem knows, never before the bearer's */
++static void
++test_carrier_apn (void)
++{
++    g_autofree gchar        *name = NULL;
++    MMMtkCcciShared         *shared = shared_setup (&name);
++    MMBroadbandModemMtkCcci *sim1 = modem_new (shared, TRUE, 1, NULL);
++    MMMtkCcciIms            *ims = mm_mtk_ccci_shared_peek_ims (shared, 1);
++    const struct { const gchar *cgdcont, *apn; gboolean own, bearer; const gchar *steps; } cases[] = {
++        { "OK", "network.example", FALSE, FALSE, IA_STEPS ("1", "1:ia=network.example/1/1/1|") },
++        { NULL, "network.example", FALSE, FALSE, IA_STEPS ("1", "1:ia=internet.example/1/1/1|") },
++        { NULL, "carrier.example", TRUE,  FALSE, IA_STEPS ("1", "1:ia=carrier.example/1/1/1|") },
++        { "OK", NULL,              FALSE, FALSE, IA_STEPS ("1", "") },
++        { "OK", "carrier.example", TRUE,  TRUE,  IA_STEPS ("1", "1:ia=bearer.example/1/1/1|") },
++    };
++    guint                    i, mark;
++
++    mm_mtk_ccci_ims_set_initial_attach (ims, TRUE);
++    for (i = 0; i < G_N_ELEMENTS (cases); i++) {
++        g_autofree gchar *h = NULL;
++
++        if (cases[i].bearer) {
++            Wait w = { 0 };
++
++            mm_broadband_modem_mtk_ccci_prepare_data (sim1, "bearer.example", (GAsyncReadyCallback) prepare_data_ready, &w);
++            wait_for (&w);
++            g_assert_true (w.ok);
++        }
++        mm_mtk_ccci_ims_stop (ims);
++        peer.cgdcont_reply = cases[i].cgdcont;
++        mm_mtk_ccci_ims_set_carrier_apn (ims, cases[i].apn, cases[i].own);
++        mark = peer.history->len;
++        run_step (sim1, prepare_ims_and_voice, FALSE);
++        h = history_from (mark);
++        g_assert_cmpstr (h, ==, cases[i].steps);
++    }
++    peer.cgdcont_reply = NULL;
++
++    modem_free (sim1);
++    shared_teardown (shared, name);
++}
++
+ /*****************************************************************************/
+ /* registration state from the MIPC AT channel */
+ 
+@@ -1425,6 +1469,7 @@
+     g_test_add_func ("/MM/mtk-ccci/modem/rat-trace", test_rat_trace);
+     g_test_add_func ("/MM/mtk-ccci/modem/initial-attach", test_initial_attach);
+     g_test_add_func ("/MM/mtk-ccci/modem/initial-attach-late-preset", test_initial_attach_late_and_preset);
++    g_test_add_func ("/MM/mtk-ccci/modem/carrier-apn", test_carrier_apn);
+     g_test_add_func ("/MM/mtk-ccci/modem/registration-from-mipc", test_registration_from_mipc);
+     g_test_add_func ("/MM/mtk-ccci/modem/start-switches", test_start_switches);
+     result = g_test_run ();

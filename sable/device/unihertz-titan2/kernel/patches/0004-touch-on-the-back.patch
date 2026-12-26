@@ -1,0 +1,169 @@
+Titan 2: the touch of the screen on the back
+
+A Hynitron CST92xx: its reports are those of the CST3xx, which Linux knows; the
+commands that ask for the firmware are not, and are not needed.
+
+SPDX-License-Identifier: GPL-2.0-only
+---
+--- a/drivers/input/touchscreen/hynitron_cstxxx.c
++++ b/drivers/input/touchscreen/hynitron_cstxxx.c
+@@ -21,10 +21,15 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/module.h>
+ #include <linux/property.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
+ 
+ /* Per chip data */
+ struct hynitron_ts_chip_data {
++	const char *name;
++	/* with these, it has power only while its input device is open */
++	const char * const *supplies;
++	unsigned int num_supplies;
+ 	unsigned int max_touch_num;
+ 	u32 ic_chkcode;
+ 	int (*firmware_info)(struct i2c_client *client);
+@@ -40,6 +45,7 @@
+ 	struct input_dev *input_dev;
+ 	struct touchscreen_properties prop;
+ 	struct gpio_desc *reset_gpio;
++	struct regulator_bulk_data *supplies;
+ };
+ 
+ /*
+@@ -366,13 +372,14 @@
+ 	struct hynitron_ts_data *ts_data = i2c_get_clientdata(client);
+ 	int err;
+ 
+-	ts_data->input_dev = devm_input_allocate_device(&client->dev);
++	if (!ts_data->input_dev)
++		ts_data->input_dev = devm_input_allocate_device(&client->dev);
+ 	if (!ts_data->input_dev) {
+ 		dev_err(&client->dev, "Failed to allocate input device\n");
+ 		return -ENOMEM;
+ 	}
+ 
+-	ts_data->input_dev->name = "Hynitron cst3xx Touchscreen";
++	ts_data->input_dev->name = ts_data->chip->name ?: "Hynitron cst3xx Touchscreen";
+ 	ts_data->input_dev->phys = "input/ts";
+ 	ts_data->input_dev->id.bustype = BUS_I2C;
+ 
+@@ -416,6 +423,63 @@
+ 	return 0;
+ }
+ 
++/*
++ * CST92xx on the back of a phone: the reports are those of the CST3xx, the
++ * firmware commands are not, and are not needed. It has power only while
++ * somebody listens, so nothing is asked of it before.
++ */
++static int cst92xx_open(struct input_dev *dev)
++{
++	struct hynitron_ts_data *ts_data = input_get_drvdata(dev);
++	int err;
++
++	gpiod_set_value_cansleep(ts_data->reset_gpio, 1);
++	err = regulator_bulk_enable(ts_data->chip->num_supplies, ts_data->supplies);
++	if (err)
++		return err;
++	hyn_reset_proc(ts_data->client, 60);
++	enable_irq(ts_data->client->irq);
++
++	return 0;
++}
++
++static void cst92xx_close(struct input_dev *dev)
++{
++	struct hynitron_ts_data *ts_data = input_get_drvdata(dev);
++
++	disable_irq(ts_data->client->irq);
++	gpiod_set_value_cansleep(ts_data->reset_gpio, 1);
++	regulator_bulk_disable(ts_data->chip->num_supplies, ts_data->supplies);
++}
++
++static int cst92xx_input_dev_int(struct i2c_client *client)
++{
++	struct hynitron_ts_data *ts_data = i2c_get_clientdata(client);
++
++	ts_data->input_dev = devm_input_allocate_device(&client->dev);
++	if (!ts_data->input_dev)
++		return -ENOMEM;
++	ts_data->input_dev->open = cst92xx_open;
++	ts_data->input_dev->close = cst92xx_close;
++
++	return cst3xx_input_dev_int(client);
++}
++
++static int cst92xx_probe(struct i2c_client *client)
++{
++	int err;
++
++	/* before the input device, which can be opened once it is there */
++	err = devm_request_threaded_irq(&client->dev, client->irq,
++					NULL, hyn_interrupt_handler,
++					IRQF_ONESHOT | IRQF_NO_AUTOEN,
++					"Hynitron Touch Int", client);
++	if (err)
++		return dev_err_probe(&client->dev, err, "no interrupt\n");
++
++	return cst92xx_input_dev_int(client);
++}
++
+ static int hyn_probe(struct i2c_client *client)
+ {
+ 	struct hynitron_ts_data *ts_data;
+@@ -432,6 +496,19 @@
+ 	if (!ts_data->chip)
+ 		return -EINVAL;
+ 
++	if (ts_data->chip->num_supplies) {
++		ts_data->supplies = devm_kcalloc(&client->dev, ts_data->chip->num_supplies,
++						 sizeof(*ts_data->supplies), GFP_KERNEL);
++		if (!ts_data->supplies)
++			return -ENOMEM;
++		regulator_bulk_set_supply_names(ts_data->supplies, ts_data->chip->supplies,
++						ts_data->chip->num_supplies);
++		err = devm_regulator_bulk_get(&client->dev, ts_data->chip->num_supplies,
++					      ts_data->supplies);
++		if (err)
++			return dev_err_probe(&client->dev, err, "no supplies\n");
++	}
++
+ 	ts_data->reset_gpio = devm_gpiod_get(&client->dev,
+ 					     "reset", GPIOD_OUT_LOW);
+ 	err = PTR_ERR_OR_ZERO(ts_data->reset_gpio);
+@@ -440,6 +517,9 @@
+ 		return err;
+ 	}
+ 
++	if (ts_data->supplies)
++		return cst92xx_probe(client);
++
+ 	hyn_reset_proc(client, 60);
+ 
+ 	err = ts_data->chip->bootloader_enter(client);
+@@ -475,6 +555,16 @@
+ 	.report_touch		= &cst3xx_touch_report,
+ };
+ 
++static const char * const cst92xx_supplies[] = { "vio", "vci", "vddio", "vdd" };
++
++static const struct hynitron_ts_chip_data cst92xx_data = {
++	.name			= "Hynitron cst92xx Touchscreen",
++	.max_touch_num		= 2,
++	.supplies		= cst92xx_supplies,
++	.num_supplies		= ARRAY_SIZE(cst92xx_supplies),
++	.report_touch		= &cst3xx_touch_report,
++};
++
+ static const struct i2c_device_id hyn_tpd_id[] = {
+ 	{ .name = "hynitron_ts" },
+ 	{ /* sentinel */ },
+@@ -483,6 +573,7 @@
+ 
+ static const struct of_device_id hyn_dt_match[] = {
+ 	{ .compatible = "hynitron,cst340", .data = &cst3xx_data },
++	{ .compatible = "hynitron,cst9217", .data = &cst92xx_data },
+ 	{ /* sentinel */ },
+ };
+ MODULE_DEVICE_TABLE(of, hyn_dt_match);

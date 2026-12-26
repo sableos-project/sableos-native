@@ -2,3 +2,4 @@
 /* Titan 2 with SableOS: Serlk's -all board with SableOS's keys. */
 #include "mt6878-unihertz-titan2-all.dts"
 #include "mt6878-unihertz-titan2-sable-keys.dtsi"
+#include "mt6878-unihertz-titan2-sable-rear.dtsi"

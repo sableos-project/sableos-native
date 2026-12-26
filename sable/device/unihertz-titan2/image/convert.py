@@ -9,8 +9,8 @@ titan2.sh, and needs no root: debugfs edits the image file.
   convert.py Q25.ext4.zst BUILD_DIR OUT.img --version V [--phone DIR] [--ssh-key FILE]
 
 BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release>, the
-camera library in usr/, what the modem needs in modem/usr/ and the drivers of
-Android's /vendor in android/.
+camera library in usr/, what the modem needs in modem/usr/, the service for texts
+in messages/usr/, Android's lists of carriers in apns/ and the drivers of Android's /vendor in android/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
 backup: firmware/, and the modem's in modem/. An image made with them is for
 that phone alone.
@@ -367,6 +367,31 @@ def add_modem(image, build):
     return files
 
 
+def add_messages(image, build):
+    """SableOS's service for texts, MMS and carrier codes in place of Marathon's."""
+    files = [path for path in sorted((build / "messages/usr").rglob("*")) if path.is_file()]
+    for path in files:
+        image.add(path, str(path.relative_to(build / "messages")))
+    return files
+
+
+def add_carriers(image, build):
+    """The APN of each carrier, for the modem's service and the shell. Marathon's
+    list knows no carriers on another's network, such as Google Fi."""
+    path, own = "usr/share/mobile-broadband-provider-info/apns-conf.xml", "usr/share/marathon/apns-conf.xml"
+    lists = [build / "apns/apns-full-conf.xml", build / "apns/carrier_list.textpb"]
+    for name in (path, own):
+        if (text := image.read(name)) is not None:
+            lists.append(image.tmp / name.replace("/", "-"))
+            lists[-1].write_bytes(text)
+        elif name == path:
+            die("the image has no list of APNs")
+    made = subprocess.run([sys.executable, "-I", build / "apns/apns.py", *lists], capture_output=True, text=True)
+    if made.returncode:
+        die(made.stderr)
+    image.text(path, made.stdout)
+
+
 def add_android_mesa(image, build):
     """Deckard lays these over the /vendor of its Android at each start."""
     for path in sorted((build / "android").rglob("*.so")):
@@ -386,14 +411,6 @@ def add_android_screen(image):
         image.text(path, config)
 
 
-def add_model_script(image, build):
-    """Marathon's image has an older one, whose download waits on a connection
-    that went quiet."""
-    if not image.read("usr/libexec/marathon-llm/run"):
-        die("the image has no marathon-llm")
-    image.add(build / "marathon-llm-run", "usr/libexec/marathon-llm/run", 0o755)
-
-
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -406,8 +423,10 @@ def add_settings(image, version, ssh_key):
     ucm = image.tmp / "tools/ucm/Titan2"
     for path in sorted(ucm.iterdir()):
         image.add(path, f"usr/share/alsa/ucm2/Titan2/{path.name}", 0o644)
-    image.links["usr/share/alsa/ucm2/conf.d/mt6878-titan2/Titan2.conf"] = "../../Titan2/Titan2.conf"
-    image.dirs |= {"usr/share/alsa/ucm2/conf.d/mt6878-titan2"}
+    # By the name that the kernel gives the card's driver, in /proc/asound/cards.
+    # Without it apps have no sound at all.
+    image.links["usr/share/alsa/ucm2/conf.d/Titan2/Titan2.conf"] = "../../Titan2/Titan2.conf"
+    image.dirs |= {"usr/share/alsa/ucm2/conf.d/Titan2"}
     image.add(image.tmp / "tools/sensors/90-titan2-sensors.rules", "usr/lib/udev/rules.d/90-titan2-sensors.rules", 0o644)
     image.add(image.tmp / "tools/mm-titan2/60-titan2-wwan.conf", "usr/lib/sysctl.d/70-titan2-wwan.conf", 0o644)
     image.add(image.tmp / "tools/netroot/t2-modem-nvcheck", "usr/libexec/sable/t2-modem-nvcheck", 0o755)
@@ -446,11 +465,12 @@ def main():
         replaced = take_out_the_q25(image)
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
-        check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build))
+        check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build)
+                        + add_messages(image, args.build))
+        add_carriers(image, args.build)
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
         add_android_screen(image)
-        add_model_script(image, args.build)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
             image.add(args.phone / "firmware", "usr/lib/firmware")

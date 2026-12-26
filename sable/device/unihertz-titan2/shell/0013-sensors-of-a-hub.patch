@@ -1,0 +1,313 @@
+fix(shell): the compass and the proximity sensor of a sensor hub
+
+A hub's sensors give a scale for each axis, where others have one for all, and
+the shell then had no compass. The proximity sensor is a device of its own, so
+it was not found and the screen stayed on at the ear. The sensors may also come
+after the shell, once the hub's firmware runs: it looks for them for a minute.
+---
+diff --git a/crates/marathon-shell-native/src/compass.rs b/crates/marathon-shell-native/src/compass.rs
+index d61ec584..ad070153 100644
+--- a/crates/marathon-shell-native/src/compass.rs
++++ b/crates/marathon-shell-native/src/compass.rs
+@@ -50,8 +50,8 @@ pub(crate) enum Ask {
+ /// An IIO device's three axes of one kind, in the device frame.
+ struct Axes {
+     files: [PathBuf; 3],
+-    offset: f64,
+-    scale: f64,
++    offset: Vector,
++    scale: Vector,
+     matrix: [Vector; 3],
+ }
+ 
+@@ -74,10 +74,17 @@ impl Axes {
+         .iter()
+         .find_map(|name| matrix(&std::fs::read_to_string(dir.join(name)).ok()?))
+         .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
++        // One for all axes, or one for each.
++        let each = |what: &str| -> Option<Vector> {
++            let shared = read(dir.join(format!("in_{kind}_{what}")));
++            let [x, y, z] = ["x", "y", "z"]
++                .map(|a| shared.or_else(|| read(dir.join(format!("in_{kind}_{a}_{what}")))));
++            Some([x?, y?, z?])
++        };
+         Some(Self {
+             files: ["x", "y", "z"].map(|a| dir.join(format!("in_{kind}_{a}_raw"))),
+-            offset: read(dir.join(format!("in_{kind}_offset"))).unwrap_or(0.0),
+-            scale: read(dir.join(format!("in_{kind}_scale")))?,
++            offset: each("offset").unwrap_or_default(),
++            scale: each("scale")?,
+             matrix,
+         })
+     }
+@@ -85,15 +92,19 @@ impl Axes {
+     /// Each read starts a measurement and waits for it.
+     fn read(&self) -> Option<Vector> {
+         let mut raw = [0.0; 3];
+-        for (value, file) in raw.iter_mut().zip(&self.files) {
+-            *value = (read::<f64>(file)? + self.offset) * self.scale;
++        for (axis, value) in raw.iter_mut().enumerate() {
++            *value = self.axis(axis)?;
+         }
+         Some(self.matrix.map(|row| (0..3).map(|i| row[i] * raw[i]).sum()))
+     }
+ 
+     /// The first axis on its own, as the sensor has it.
+     fn first(&self) -> Option<f64> {
+-        Some((read::<f64>(&self.files[0])? + self.offset) * self.scale)
++        self.axis(0)
++    }
++
++    fn axis(&self, axis: usize) -> Option<f64> {
++        Some((read::<f64>(&self.files[axis])? + self.offset[axis]) * self.scale[axis])
+     }
+ 
+     fn is(&self, chip: &str) -> bool {
+@@ -115,10 +126,14 @@ fn matrix(text: &str) -> Option<[Vector; 3]> {
+     Some([row(0)?, row(1)?, row(2)?])
+ }
+ 
+-/// Starts the compass if the phone has a magnetometer and an accelerometer.
+-pub(crate) fn start(root: &Path) {
++/// Starts the compass if the phone has a magnetometer and an accelerometer;
++/// whether it runs.
++pub(crate) fn start(root: &Path) -> bool {
++    if available() {
++        return true;
++    }
+     let (Some(field), Some(gravity)) = (Axes::find(root, "magn"), Axes::find(root, "accel")) else {
+-        return;
++        return false;
+     };
+     let sensors = Sensors {
+         may_swamp: field.is("mmc56"),
+@@ -128,7 +143,7 @@ pub(crate) fn start(root: &Path) {
+     };
+     let (tx, rx) = async_channel::bounded(16);
+     if ASKS.set(tx).is_err() {
+-        return;
++        return true;
+     }
+     let (left, gone) = async_channel::bounded(16);
+     io::each_session_bus(move |session| crate::location::follow_left(session, left.clone()));
+@@ -136,6 +151,7 @@ pub(crate) fn start(root: &Path) {
+         let asks = rx.or(gone.map(Ask::Left));
+         run(sensors, asks).await;
+     });
++    true
+ }
+ 
+ pub(crate) fn available() -> bool {
+@@ -451,7 +467,26 @@ impl Reading {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::matrix;
++    use super::{matrix, Axes};
++
++    #[test]
++    fn the_scale_may_be_for_all_axes_or_for_each() {
++        let root = tempfile::tempdir().unwrap();
++        let dir = root.path().join("iio:device0");
++        std::fs::create_dir(&dir).unwrap();
++        let file = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
++        for (axis, raw) in [("x", "-20\n"), ("y", "30\n"), ("z", "4\n")] {
++            file(&format!("in_magn_{axis}_raw"), raw);
++        }
++        let field = || Axes::find(root.path(), "magn")?.read();
++        assert_eq!(field(), None);
++        file("in_magn_x_scale", "0.5\n");
++        file("in_magn_y_scale", "0.25\n");
++        file("in_magn_z_scale", "2\n");
++        assert_eq!(field(), Some([-10.0, 7.5, 8.0]));
++        file("in_magn_scale", "0.5\n");
++        assert_eq!(field(), Some([-10.0, 15.0, 2.0]));
++    }
+ 
+     #[test]
+     fn reads_an_iio_mount_matrix() {
+diff --git a/crates/marathon-shell-native/src/display.rs b/crates/marathon-shell-native/src/display.rs
+index 1c83cacb..28ce5acd 100644
+--- a/crates/marathon-shell-native/src/display.rs
++++ b/crates/marathon-shell-native/src/display.rs
+@@ -43,13 +43,13 @@ pub mod qobject {
+     extern "RustQt" {
+         #[qobject]
+         #[qproperty(bool, available, READ, CONSTANT)]
+-        #[qproperty(bool, light_available, cxx_name = "lightAvailable", READ, CONSTANT)]
++        #[qproperty(bool, light_available, cxx_name = "lightAvailable", READ, NOTIFY)]
+         #[qproperty(
+             bool,
+             proximity_available,
+             cxx_name = "proximityAvailable",
+             READ,
+-            CONSTANT
++            NOTIFY
+         )]
+         #[qproperty(f64, brightness, READ, NOTIFY)]
+         /// How much of the frame's light to keep, under 1 at the bottom of
+@@ -252,6 +252,8 @@ pub struct DisplayRust {
+     brightness: f64,
+     dim: f64,
+     auto_brightness: bool,
++    /// Asked for, perhaps before the light sensor was there.
++    auto_wanted: bool,
+     user_brightness: f64,
+     rotation_locked: bool,
+     rotation_available: bool,
+@@ -303,6 +305,7 @@ impl Default for DisplayRust {
+             brightness: 0.5,
+             dim: 1.0,
+             auto_brightness: false,
++            auto_wanted: false,
+             user_brightness: -1.0,
+             rotation_locked: false,
+             rotation_available: false,
+@@ -487,15 +490,14 @@ impl Display {
+             rust.warm_light_available = panel.warm.is_some();
+             rust.panel = Some(panel);
+         }
+-        if let Some(channels) = find_sensors(Path::new(&iio_dir.to_string())) {
+-            let (tx, rx) = async_channel::bounded(8);
+-            io::spawn(sensors(self.qt_thread(), channels.clone(), rx));
+-            let mut rust = self.as_mut().rust_mut();
+-            rust.light_available = true;
+-            rust.proximity_available = channels.proximity.is_some();
+-            rust.sensors = Some(tx);
++        let iio_dir = PathBuf::from(iio_dir.to_string());
++        let channels = find_sensors(&iio_dir);
++        if !crate::compass::start(&iio_dir) || channels.is_none() {
++            io::spawn(late_sensors(self.qt_thread(), iio_dir, channels.is_none()));
++        }
++        if let Some(channels) = channels {
++            self.as_mut().use_sensors(channels);
+         }
+-        crate::compass::start(Path::new(&iio_dir.to_string()));
+         let (tx, rx) = async_channel::bounded(8);
+         let qt = self.qt_thread();
+         io::each_system_bus(move |bus| rotation(qt.clone(), bus, rx.clone()));
+@@ -509,6 +511,7 @@ impl Display {
+         self.as_mut().on_auto_brightness_changed(push).release();
+         self.as_mut().on_rotation_locked_changed(push).release();
+         self.as_mut().on_rotation_available_changed(push).release();
++        self.as_mut().on_light_available_changed(push).release();
+         self.as_mut().on_brightness_changed(push).release();
+         self.as_mut().on_night_light_enabled_changed(push).release();
+         self.as_mut()
+@@ -541,6 +544,17 @@ impl Display {
+         ipc::signal("Display", "AndroidRotationChanged", (0_u32,));
+     }
+ 
++    fn use_sensors(mut self: Pin<&mut Self>, channels: Channels) {
++        let (tx, rx) = async_channel::bounded(8);
++        let near = channels.proximity.is_some();
++        io::spawn(sensors(self.qt_thread(), channels, rx));
++        self.as_mut().rust_mut().sensors = Some(tx);
++        set!(self, light_available, light_available_changed, true);
++        set!(self, proximity_available, proximity_available_changed, near);
++        let wanted = self.auto_wanted;
++        self.set_auto_brightness(wanted);
++    }
++
+     /// Once the saved settings are on: the panel lit at the user's last
+     /// level (else the light it had), with the night light's warm share,
+     /// and the warm light following it.
+@@ -743,7 +757,8 @@ impl Display {
+     }
+ 
+     fn set_auto_brightness(mut self: Pin<&mut Self>, enabled: bool) {
+-        // Off, and not settable, without a light sensor.
++        self.as_mut().rust_mut().auto_wanted = enabled;
++        // Off without a light sensor.
+         set!(
+             self,
+             auto_brightness,
+@@ -1033,6 +1048,27 @@ struct Channels {
+     near_level: i32,
+ }
+ 
++/// Sensors behind a hub are there only once its firmware runs, which may be
++/// after the shell: looks for those missing for a minute.
++async fn late_sensors(qt: cxx_qt::CxxQtThread<Display>, root: PathBuf, mut light: bool) {
++    for _ in 0..60 {
++        Timer::after(Duration::from_secs(1)).await;
++        if light && find_sensors(&root).is_some() {
++            // They come one after the other.
++            Timer::after(Duration::from_secs(1)).await;
++            if let Some(channels) = find_sensors(&root) {
++                qt.queue(move |obj| obj.use_sensors(channels)).ok();
++                light = false;
++            }
++        }
++        if crate::compass::start(&root) && !light {
++            return;
++        }
++    }
++}
++
++/// The light sensor, and the proximity sensor, which may be a device of its
++/// own.
+ fn find_sensors(root: &Path) -> Option<Channels> {
+     let mut dirs: Vec<_> = fs::read_dir(root)
+         .ok()?
+@@ -1045,15 +1081,20 @@ fn find_sensors(root: &Path) -> Option<Channels> {
+         .collect();
+     dirs.sort();
+     let dir = dirs
+-        .into_iter()
++        .iter()
+         .find(|d| d.join("in_illuminance_raw").exists())?;
++    let near = [dir]
++        .into_iter()
++        .chain(&dirs)
++        .find(|d| d.join("in_proximity_raw").exists());
+     Some(Channels {
+         light: dir.join("in_illuminance_raw"),
+         lux_scale: read(dir.join("in_illuminance_scale"))
+             .filter(|s| *s > 0.0)
+             .unwrap_or(1.0),
+-        proximity: Some(dir.join("in_proximity_raw")).filter(|p| p.exists()),
+-        near_level: read(dir.join("in_proximity_nearlevel"))
++        proximity: near.map(|d| d.join("in_proximity_raw")),
++        near_level: near
++            .and_then(|d| read(d.join("in_proximity_nearlevel")))
+             .filter(|l| *l > 0)
+             .unwrap_or(16),
+     })
+@@ -1884,10 +1925,34 @@ async fn measure(path: PathBuf) -> Option<i32> {
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        boot_duty, collapse, front_light, kelvin, needs_power_down, start_brightness, warmth,
+-        Command, Curve, Panel, Relight,
++        boot_duty, collapse, find_sensors, front_light, kelvin, needs_power_down, start_brightness,
++        warmth, Command, Curve, Panel, Relight,
+     };
+ 
++    #[test]
++    fn a_proximity_sensor_may_be_a_device_of_its_own() {
++        let root = tempfile::tempdir().unwrap();
++        let file = |device: &str, name: &str, text: &str| {
++            let dir = root.path().join(device);
++            std::fs::create_dir_all(&dir).unwrap();
++            std::fs::write(dir.join(name), text).unwrap();
++        };
++        let found = || {
++            let found = find_sensors(root.path())?;
++            Some((found.proximity?, found.near_level))
++        };
++        file("iio:device0", "in_proximity_raw", "0");
++        file("iio:device0", "in_proximity_nearlevel", "4");
++        assert_eq!(found(), None);
++        file("iio:device1", "in_illuminance_raw", "7");
++        let own = root.path().join("iio:device0/in_proximity_raw");
++        assert_eq!(found(), Some((own, 4)));
++        // One that also has light goes first.
++        file("iio:device1", "in_proximity_raw", "0");
++        let shared = root.path().join("iio:device1/in_proximity_raw");
++        assert_eq!(found(), Some((shared, 16)));
++    }
++
+     #[test]
+     fn a_blank_after_a_wake_is_not_lit_again() {
+         let mut relight = Relight::default();
