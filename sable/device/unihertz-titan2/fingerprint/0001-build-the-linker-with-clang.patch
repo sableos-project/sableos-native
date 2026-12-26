@@ -1,0 +1,40 @@
+Build the linker with clang
+
+LINKER_DIE_AT_RUNTIME copies a function together with its data, out of a
+section that holds both. clang makes no such section, and the library then
+asked for symbols that nothing has. With clang the setting now does what
+LINKER_DIE_AT_RUNTIME=backtrace does.
+
+---
+--- a/linker/linker.c
++++ b/linker/linker.c
+@@ -1721,11 +1721,13 @@
+ 	const char *orig_func_name;
+ };
+ 
++#ifndef __clang__
+ COPYABLE_FUNC(symbol_not_linked_stub)
+ {
+ 	struct stub_func_adj_data *adj_data = FUNC_ADJ_VAR(symbol_not_linked_stub);
+ 	adj_data->print_missing_func_and_exit(adj_data->orig_func_name);
+ }
++#endif
+ 
+ /* FIXME: figure out how to put this in dlfcn.h */
+ int bionic_dladdr(const void *addr, Dl_info *info);
+@@ -1791,10 +1793,15 @@
+ }
+ 
+ static ElfW(Addr) prepare_stub_func(const char* sym_name) {
++#ifdef __clang__
++	/* the copied function needs sections that only gcc makes */
++	return (intptr_t)&backtrace_stub_func;
++#else
+ 	struct stub_func_adj_data *data = malloc(sizeof(struct stub_func_adj_data));
+ 	data->print_missing_func_and_exit = &print_missing_func_and_exit;
+ 	data->orig_func_name = sym_name;
+ 	return (intptr_t)make_copy_of_function(symbol_not_linked_stub, data);
++#endif
+ }
+ 
+ #ifdef USE_RELA

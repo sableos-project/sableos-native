@@ -21,13 +21,14 @@ is here.
 | `shell/` | Fixes to the shell that the Q25's branch does not have yet |
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
 | `modem/` | Builds Serlk's ModemManager plugin and the small services that the modem needs |
+| `fingerprint/` | Builds Serlk's services for the fingerprint sensor and the loader for its maker's programs; the patch is Apache-2.0, as the loader |
 | `android-mesa/` | Builds Mesa for the Android that runs Android apps |
 | `image/rear-screen.py` | Collects what Android's kernel says about the rear screen, for its driver here |
 | `image/update.py` | The part of `titan2.sh update` that runs on the phone |
 | `image/convert.py` | Turns the Q25's image into this phone's |
 | `image/files/` | This phone's settings, services and keyboard layout |
 
-Serlk's sources, his camera drivers among them, are fetched at the commits named
+Serlk's sources, his camera and fingerprint drivers among them, are fetched at the commits named
 in `titan2.sh`, never copied here: they are GPL, SableOS's own files are
 Apache-2.0. `camera/0001-titan2-cameras.patch` is LGPL, as libcamera is, and
 `modem/*.patch` are ModemManager's own later fixes and one that the Q25's
@@ -45,8 +46,30 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Rear cameras | In, untried here; they work on Serlk's own system |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
-| GPS, fingerprint, encrypted home, NFC, light | Not yet |
+| Fingerprint sensor | In, untried here; it works on Serlk's own system. Settings > Security adds fingers. The phone copies the maker's programs for it from its own Android at the first start |
+| GPS, encrypted home, NFC, light | Not yet |
 | Screen on the back | It and its touch work. The time, notifications, callers and music on it (`shell/0012`) are in, untried: Settings > Display. `titan2-back-screen` shows a test picture while the shell leaves it dark |
+
+## The fingerprint sensor
+
+Only the phone's secure system (TrustKernel's, started by the phone itself) can
+read the sensor, through its maker's programs for Android. Serlk made them work on
+Linux ([titan2-fingerprint](https://github.com/Serlk/titan2-fingerprint)); `titan2.sh
+fingerprint` builds his services and the loader for Android's libraries.
+
+- `sable-titan2-fingerprint-files.service` copies the maker's programs from this
+  phone's Android to `/var/lib/titan2-vendor`, once. It only reads Android's
+  partitions, and the factory's certificate in `protect1`.
+- `sable-titan2-secure-system.service` gives the secure system its files, among
+  Android's libraries only.
+- `sable-titan2-fingerprint.service` talks to the sensor, and `fprintd.service` is
+  his service in place of fprintd's, so the shell's own screens work with it.
+- The maker's software wants a PIN before a new finger. SableOS asks for the owner's
+  and gives the sensor a random secret, in `/var/lib/sable-fingerprint` with
+  everything else that is kept. Deleting that folder takes all fingers away.
+
+To see what it does: `journalctl -u 'sable-titan2-fingerprint*' -u sable-titan2-secure-system
+-u sable-titan2-android-log -u fprintd` and `dmesg | grep -iE 'ffa|tkcore|focal'`.
 
 ## Settings to look at again
 

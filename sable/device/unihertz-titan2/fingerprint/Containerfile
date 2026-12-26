@@ -1,0 +1,6 @@
+# Builds what the fingerprint sensor needs on a PC, on top of modem/Containerfile,
+# whose compiler and phone libraries it shares.
+FROM sable-titan2-modem
+
+RUN apk --root /arm64 --arch aarch64 --no-scripts --no-cache add elfutils-dev g++ libbsd-dev libunwind-dev mesa-dev
+COPY cpp.cross build.sh /fingerprint/

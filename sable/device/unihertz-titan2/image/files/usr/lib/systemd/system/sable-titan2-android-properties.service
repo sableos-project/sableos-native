@@ -1,0 +1,10 @@
+[Unit]
+Description=Titan 2: Android's settings, for the programs of the fingerprint sensor
+Requires=sable-titan2-fingerprint-files.service
+After=sable-titan2-fingerprint-files.service
+StopWhenUnneeded=yes
+
+[Service]
+ExecStartPre=/bin/mkdir -p /dev/socket
+ExecStart=/usr/bin/t2-propd -D -f /var/lib/titan2-vendor/t2-props
+Restart=on-failure

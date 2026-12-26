@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Gets the fingerprint sensor's own software ready, as root at each start.
+
+Only the phone's secure system can talk to the sensor, through programs that
+its maker wrote for Android. SableOS does not come with them: they are copied
+once from the Android on this phone, whose partitions are only ever read.
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from titan2_super import SECTOR, SUPER, partitions
+
+SHARE = Path("/usr/share/titan2-vendor-runtime")
+VENDOR = Path("/var/lib/titan2-vendor")
+STATE = Path("/var/lib/sable-fingerprint")
+RUN = Path("/run/sable-fingerprint")
+# Android's "system", which the secure system expects its callers to be.
+SYSTEM = 1000
+NEEDED = (
+    "system/bin/linker64",
+    "vendor/bin/teed",
+    "vendor/lib64/libteec.so",
+    "vendor/lib64/hw/fingerprint.focaltech.default.so",
+    "vendor/lib64/hw/gatekeeper.trustkernel.so",
+)
+
+
+def run(*command):
+    subprocess.run(command, check=True)
+
+
+def copy_software(stamp):
+    with open(SUPER, "rb") as disk:
+        found = partitions(disk)
+    mounted, mapped = [], []
+    folder = RUN / "android"
+    try:
+        for name in ("system_a", "vendor_a"):
+            if not found.get(name):
+                sys.exit(f"Android has no {name}.")
+            table, at = [], 0
+            for offset, length in found[name]:
+                table.append(f"{at} {length // SECTOR} linear {os.path.realpath(SUPER)} {offset // SECTOR}")
+                at += length // SECTOR
+            device = f"sable-{name}"
+            subprocess.run(["dmsetup", "create", "--readonly", device], input="\n".join(table), text=True, check=True)
+            mapped.append(device)
+            target = folder / name
+            target.mkdir(parents=True, exist_ok=True)
+            path = f"/dev/mapper/{device}"
+            with open(path, "rb") as image:
+                image.seek(1024)
+                erofs = image.read(4) == b"\xe2\xe1\xf5\xe0"
+            kind = ["-t", "erofs", "-o", "ro"] if erofs else ["-t", "ext4", "-o", "ro,noload"]
+            run("mount", *kind, path, target)
+            mounted.append(target)
+        run("t2-vendor-setup", folder, VENDOR)
+    finally:
+        for target in reversed(mounted):
+            run("umount", target)
+        for device in reversed(mapped):
+            run("dmsetup", "remove", "--retry", device)
+    if missing := [name for name in NEEDED if not (VENDOR / name).is_file()]:
+        sys.exit(f"Android on this phone has no {', '.join(missing)}.")
+    os.sync()
+    (VENDOR / "sable-copied").write_text(stamp)
+
+
+def give(path):
+    """A folder and all in it for Android's "system"."""
+    for folder, _, files in os.walk(path):
+        for name in (folder, *(os.path.join(folder, file) for file in files)):
+            os.chown(name, SYSTEM, SYSTEM, follow_symlinks=False)
+
+
+def wait_for(path):
+    for _ in range(100):
+        if path.exists():
+            return
+        time.sleep(0.1)
+    sys.exit(f"The kernel has no {path}.")
+
+
+def main():
+    # The phone's owner has the number of Android's "system" here, so what that
+    # one keeps is in folders that only root can open.
+    for folder in (RUN, STATE):
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+    VENDOR.mkdir(parents=True, exist_ok=True)
+    # Copied again when SableOS needs other files than before.
+    lists = sorted([*SHARE.glob("files.d/*"), *SHARE.glob("props.d/*")])
+    stamp = hashlib.sha256(b"".join(path.read_bytes() for path in lists)).hexdigest()
+    copied = VENDOR / "sable-copied"
+    if not copied.exists() or copied.read_text() != stamp:
+        copied.unlink(missing_ok=True)
+        copy_software(stamp)
+
+    # What the sensor's service and the secure system keep.
+    for name in (
+        "data/system/gatekeeper",
+        "data/vendor/focaltech/dump",
+        "data/vendor_de/0/fpdata",
+        "secure/vendor/t6/fs",
+        "secure/vendor/t6/app",
+        "persist/t6",
+    ):
+        (STATE / name).mkdir(parents=True, exist_ok=True)
+    log = STATE / "secure/vendor/t6/tkcore.log"
+    if log.exists() and log.stat().st_size > 5 << 20:
+        log.unlink()
+    (RUN / "hal").mkdir(exist_ok=True)
+    for folder in (STATE / "data", STATE / "secure", STATE / "persist", RUN / "hal"):
+        give(folder)
+
+    # The certificate that the factory gave this phone. Never written to.
+    protected = RUN / "protect1"
+    if not os.path.ismount(protected):
+        protected.mkdir(exist_ok=True)
+        run("mount", "-t", "ext4", "-o", "ro,noload", "/dev/disk/by-partlabel/protect1", protected)
+    if not (protected / "tee").is_dir():
+        sys.exit("This phone has no certificate for its secure system.")
+    shutil.rmtree(RUN / "android", ignore_errors=True)
+
+    run("modprobe", "-a", "tkcore_drv", "focaltech_fp")
+    for name in ("tkcore_admin", "tkcore_client", "focaltech_fp"):
+        wait_for(Path("/dev") / name)
+    os.chown("/dev/tkcore_admin", SYSTEM, SYSTEM)
+
+
+if __name__ == "__main__":
+    main()

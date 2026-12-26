@@ -1,0 +1,8 @@
+[Unit]
+Description=Titan 2: what the programs of the fingerprint sensor have to say
+StopWhenUnneeded=yes
+
+[Service]
+ExecStartPre=/bin/mkdir -p /dev/socket
+ExecStart=/usr/bin/t2-logd -s /dev/socket/logdw
+Restart=on-failure

@@ -1,0 +1,7 @@
+[Unit]
+Description=Titan 2 fingerprint sensor: watch for the PIN on the lock screen
+ConditionPathExists=/sys/firmware/devicetree/base/fingerprint
+
+[Path]
+# The shell writes it.
+PathChanged=/run/marathon/fingerprint/pin-unlock
