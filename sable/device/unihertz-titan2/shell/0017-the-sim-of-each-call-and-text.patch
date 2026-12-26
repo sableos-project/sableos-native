@@ -1,0 +1,1139 @@
+feat(messages,phone): the SIM of each call and text is one's choice
+
+With two SIMs the chat has a button beside Send with the SIM the text goes by,
+and the phone app calls by the other SIM from its menus. Both apps' menus, as
+Mobile network, say which SIM calls and texts go by, or that they ask each time.
+A chat goes by the SIM last written with, until another is chosen for texts.
+
+A text that failed is in the chat at once, to be tried again. The words over
+the Titan 2's keys no longer cover what is typed: the app wasn't told of them.
+---
+diff --git a/apps/messages/sable/ChatPage.qml b/apps/messages/sable/ChatPage.qml
+index 01165ecb..b7eecf20 100644
+--- a/apps/messages/sable/ChatPage.qml
++++ b/apps/messages/sable/ChatPage.qml
+@@ -10,6 +10,7 @@ import "Chats.js" as Chats
+ import "People.js" as People
+ import "ui"
+ import "ui/Look.js" as Look
++import "ui/Sims.js" as Sims
+ 
+ // A conversation. Typing writes, Enter sends, Up goes into the messages and
+ // Enter or the menu key there says what can be done with one.
+@@ -29,6 +30,14 @@ SablePage {
+     // Pictures to send with the text, as MMS: [{contentType, filePath, name}].
+     property var attachments: []
+     readonly property bool canSend: Telephony.hasModem && pendingText === "" && (input.text.trim() !== "" || attachments.length > 0)
++    // With two SIMs, the one this chat goes by until the button beside the
++    // text picks the other; 0 to be asked. Pictures go by the one for data.
++    readonly property bool twoSims: Telephony.sims.length > 1
++    readonly property int textsSim: Telephony.textsSim
++    property int otherSim: 0
++    property int chatSim: 0
++    readonly property int sim: !twoSims ? 0 : attachments.length > 0 ? Telephony.dataSim : otherSim || (Telephony.sims.some(s => s.slot === chatSim) ? chatSim : 0)
++
+     // Texts are read while the conversation is on screen, not while it waits
+     // behind another app.
+     readonly property bool reading: status === PageStatus.Active && Application.state === Qt.ApplicationActive
+@@ -51,6 +60,7 @@ SablePage {
+ 
+     function load() {
+         messages = Logic.messageRows(Sms.getMessages(conversation.id));
++        findSim();
+         list.currentIndex = -1;
+         list.positionViewAtEnd();
+     }
+@@ -59,6 +69,13 @@ SablePage {
+         if (!canSend)
+             return;
+         problem = "";
++        if (twoSims && sim === 0) {
++            menu.show(qsTr("Send with"), Sims.lines(Telephony.sims, "message", slot => {
++                otherSim = slot;
++                send();
++            }));
++            return;
++        }
+         if (attachments.length > 0) {
+             Sms.sendMms([number], input.text.trim(), attachments);
+             attachments = [];
+@@ -67,7 +84,31 @@ SablePage {
+         }
+         pendingText = input.text.trim();
+         waiting.restart();
+-        Sms.sendMessage(number, pendingText);
++        sendText(pendingText, sim);
++    }
++
++    function findSim() {
++        chatSim = twoSims ? Sms.simFor(number) : 0;
++    }
++    onTwoSimsChanged: findSim()
++    // The SIM for texts was chosen anew.
++    onTextsSimChanged: {
++        otherSim = 0;
++        findSim();
++    }
++
++    function sendText(text, slot) {
++        if (slot > 0)
++            Sms.sendMessageFrom(number, text, slot);
++        else
++            Sms.sendMessage(number, text);
++    }
++
++    function switchSim() {
++        if (attachments.length > 0)
++            problem = qsTr("Pictures go by the SIM for mobile data. Settings, Mobile network changes which that is.");
++        else
++            otherSim = Sims.other(Telephony.sims, sim);
+     }
+ 
+     // A message that failed goes again, with its pictures read back from
+@@ -85,7 +126,7 @@ SablePage {
+         if (parts.length > 0)
+             Sms.sendMms([number], message.text, parts);
+         else
+-            Sms.sendMessage(number, message.text);
++            sendText(message.text, twoSims ? sim : 0);
+         Sms.deleteMessage(message.id);
+         load();
+     }
+@@ -280,6 +321,10 @@ SablePage {
+             waiting.stop();
+             page.pendingText = "";
+             page.problem = page.reasonText(reason);
++            // What failed is in the chat now, to be tried again from there.
++            page.load();
++            if (page.messages.some(m => m.status === "failed" && m.text === input.text.trim()))
++                input.text = "";
+         }
+         function onMessageStatusChanged(id, status) {
+             page.load();
+@@ -451,7 +496,7 @@ SablePage {
+                     id: field
+ 
+                     x: 48 * page.u
+-                    width: parent.width - x - 56 * page.u
++                    width: parent.width - x - 56 * page.u - simButton.space
+                     height: Math.min(input.implicitHeight, 88 * page.u)
+                     anchors.verticalCenter: parent.verticalCenter
+                     contentHeight: input.implicitHeight
+@@ -504,7 +549,7 @@ SablePage {
+ 
+                     objectName: "count"
+                     anchors.right: parent.right
+-                    anchors.rightMargin: 60 * page.u
++                    anchors.rightMargin: 60 * page.u + simButton.space
+                     anchors.bottom: parent.bottom
+                     visible: page.attachments.length > 0 || sms.parts > 1 || sms.limit - sms.used <= 20
+                     text: page.attachments.length > 0 ? qsTr("MMS") : sms.parts > 1 ? qsTr("%1 texts").arg(sms.parts) : sms.limit - sms.used
+@@ -512,6 +557,39 @@ SablePage {
+                     font.family: Theme.fontFamily
+                     font.pixelSize: 11 * page.u
+                 }
++                MouseArea {
++                    id: simButton
++
++                    readonly property real space: visible ? width : 0
++
++                    objectName: "simButton"
++                    anchors.right: parent.right
++                    anchors.rightMargin: 56 * page.u
++                    anchors.bottom: parent.bottom
++                    width: 54 * page.u
++                    height: 48 * page.u
++                    visible: page.twoSims
++                    onClicked: page.switchSim()
++                    Accessible.role: Accessible.Button
++                    Accessible.name: page.sim === 0 ? qsTr("Choose a SIM") : qsTr("Send with %1").arg(Sims.name(Telephony.sims, page.sim))
++                    Accessible.onPressAction: clicked(null)
++
++                    Rectangle {
++                        anchors.centerIn: parent
++                        width: parent.width - 4 * page.u
++                        height: 30 * page.u
++                        color: simButton.pressed ? Look.line : "transparent"
++                        border.width: Math.max(1, page.u)
++                        border.color: Look.outline
++                    }
++                    Text {
++                        anchors.centerIn: parent
++                        text: page.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(page.sim)
++                        color: Look.ink
++                        font.family: Theme.fontFamily
++                        font.pixelSize: 14 * page.u
++                    }
++                }
+                 MouseArea {
+                     objectName: "send"
+                     anchors.right: parent.right
+diff --git a/apps/messages/sable/ChatsPage.qml b/apps/messages/sable/ChatsPage.qml
+index 01591e5c..47d95ab5 100644
+--- a/apps/messages/sable/ChatsPage.qml
++++ b/apps/messages/sable/ChatsPage.qml
+@@ -8,6 +8,7 @@ import "../MessagesLogic.js" as Logic
+ import "Chats.js" as Chats
+ import "ui"
+ import "ui/Look.js" as Look
++import "ui/Sims.js" as Sims
+ 
+ // The conversations, newest first. Typing searches them and the contacts;
+ // blocked senders have a view of their own.
+@@ -112,7 +113,12 @@ SablePage {
+                 icon: "block",
+                 name: qsTr("Blocked senders"),
+                 act: () => show("blocked")
+-            }
++            },
++            Telephony.sims.length > 1 ? {
++                icon: "message",
++                name: qsTr("SIM for texts"),
++                act: () => menu.show(qsTr("SIM for texts"), Sims.defaults(Telephony.sims, "message", Telephony.textsSim, slot => Telephony.chooseSim(slot)))
++            } : null
+         ]);
+     }
+ 
+diff --git a/apps/messages/tests/stubs/Marathon/Platform/Sms.qml b/apps/messages/tests/stubs/Marathon/Platform/Sms.qml
+index 117a0cb7..b6209215 100644
+--- a/apps/messages/tests/stubs/Marathon/Platform/Sms.qml
++++ b/apps/messages/tests/stubs/Marathon/Platform/Sms.qml
+@@ -39,6 +39,18 @@ QtObject {
+             }
+         ]);
+     }
++    function simFor(number) {
++        return Telephony.textsSim;
++    }
++    function sendMessageFrom(recipient, text, slot) {
++        sent = sent.concat([
++            {
++                recipient: recipient,
++                text: text,
++                sim: slot
++            }
++        ]);
++    }
+     function deleteConversation(id) {
+         deleted = deleted.concat([id]);
+         conversations = conversations.filter(c => c.id !== id);
+diff --git a/apps/messages/tests/stubs/Marathon/Platform/Telephony.qml b/apps/messages/tests/stubs/Marathon/Platform/Telephony.qml
+index c1121ccf..256ae532 100644
+--- a/apps/messages/tests/stubs/Marathon/Platform/Telephony.qml
++++ b/apps/messages/tests/stubs/Marathon/Platform/Telephony.qml
+@@ -3,4 +3,11 @@ import QtQml
+ 
+ QtObject {
+     property bool hasModem: true
++    property var sims: []
++    property int textsSim: 1
++    property int dataSim: 1
++
++    function chooseSim(slot) {
++        textsSim = slot;
++    }
+ }
+diff --git a/apps/messages/tests/tst_sablemessages.qml b/apps/messages/tests/tst_sablemessages.qml
+index 32646bc3..e9c4f5e2 100644
+--- a/apps/messages/tests/tst_sablemessages.qml
++++ b/apps/messages/tests/tst_sablemessages.qml
+@@ -95,6 +95,8 @@ TestCase {
+                     phone: p[1]
+                 }));
+         Telephony.hasModem = true;
++        Telephony.sims = [];
++        Telephony.textsSim = Telephony.dataSim = 1;
+         Navigation.launches = [];
+         Clipboard.text = "";
+     }
+@@ -193,6 +195,27 @@ TestCase {
+         verify(page.canSend);
+     }
+ 
++    function test_aFailedTextIsInTheChat() {
++        const page = openFirst(makeApp());
++        type("ok");
++        keyClick(Qt.Key_Return);
++        Sms.messages = {
++            alex: [
++                {
++                    id: 9,
++                    text: "ok",
++                    timestamp: now,
++                    isOutgoing: true,
++                    status: "failed"
++                }
++            ]
++        };
++        Sms.sendFailed("+12125550142", "failed");
++        compare(page.messages.length, 1);
++        compare(findChild(page, "input").text, "");
++        verify(findChild(page, "problem").visible);
++    }
++
+     function test_noSimSaysSo() {
+         Telephony.hasModem = false;
+         const page = openFirst(makeApp());
+@@ -356,4 +379,64 @@ TestCase {
+         compare(Chats.when(new Date(2025, 11, 14, 9).getTime(), at, en), "Dec 14, 2025");
+         compare(Chats.links("See https://a.example/b, https://a.example/b and http://c.example."), ["https://a.example/b", "http://c.example"]);
+     }
++
++    function test_theSimForTexts() {
++        Telephony.sims = [
++            {
++                slot: 1,
++                operator: "Google Fi"
++            },
++            {
++                slot: 2,
++                operator: "Infimobile"
++            }
++        ];
++        const app = makeApp();
++        const chats = app.pageStack.currentPage;
++        chats.mainMenu();
++        pick(chats, "SIM for texts");
++        pick(chats, "Ask every time");
++        compare(Telephony.textsSim, 0);
++
++        // Nothing says which SIM: it asks, and the text goes by the one picked.
++        const page = openFirst(app);
++        compare(page.sim, 0);
++        type("yes");
++        keyClick(Qt.Key_Return);
++        compare(Sms.sent, []);
++        compare(page.menu.title, "Send with");
++        pick(page, "SIM 2 · Infimobile");
++        compare(Sms.sent, [
++            {
++                recipient: "+12125550142",
++                text: "yes",
++                sim: 2
++            }
++        ]);
++        shot(app, "sim");
++
++        // The button picks the other one.
++        const button = findChild(page, "simButton");
++        verify(button.visible);
++        mouseClick(button);
++        compare(page.sim, 1);
++        // Pictures go by the SIM for data.
++        Telephony.dataSim = 2;
++        page.attachments = [
++            {
++                contentType: "image/png",
++                filePath: "/p.png",
++                name: "p.png"
++            }
++        ];
++        compare(page.sim, 2);
++        mouseClick(button);
++        compare(page.sim, 2);
++        verify(page.problem !== "");
++        // Another choice for texts holds for the open chat too.
++        page.attachments = [];
++        compare(page.sim, 1);
++        Telephony.textsSim = 2;
++        compare(page.sim, 2);
++    }
+ }
+diff --git a/apps/phone/PhoneApp.qml b/apps/phone/PhoneApp.qml
+index 03c79a3e..6dbbb194 100644
+--- a/apps/phone/PhoneApp.qml
++++ b/apps/phone/PhoneApp.qml
+@@ -8,6 +8,7 @@ import "Phone.js" as Phone
+ import "pages"
+ import "cover"
+ import "sable"
++import "sable/ui/Sims.js" as Sims
+ 
+ ApplicationWindow {
+     id: root
+@@ -99,11 +100,18 @@ ApplicationWindow {
+             page.tabs.moveTo(0);
+     }
+ 
+-    // With the SIM in a slot, else with the one for calls.
++    // With the SIM in a slot, else with the one for calls, or the one picked
++    // from the menu when that is to ask every time.
+     function call(number, sim) {
+         number = String(number || "").trim();
+         if (number.length === 0)
+             return;
++        const emergency = emergencyOnly || Phone.isEmergency(number);
++        const menu = pageStack.currentPage ? pageStack.currentPage.menu : null;
++        if (!sim && !emergency && !Phone.isServiceCode(number) && Telephony.callsSim === 0 && Telephony.sims.length > 1 && menu) {
++            menu.show(qsTr("Call with"), Sims.lines(Telephony.sims, "call", slot => call(number, slot)));
++            return;
++        }
+         if (!emergencyOnly && Phone.isUssd(number)) {
+             pageStack.push(Qt.resolvedUrl("pages/UssdPage.qml"), {
+                 code: number,
+@@ -115,7 +123,6 @@ ApplicationWindow {
+             Notices.show(qsTr("This phone has no service code %1").arg(number));
+             return;
+         }
+-        const emergency = emergencyOnly || Phone.isEmergency(number);
+         // dialEmergency leaves an audit record before dialling.
+         if (emergency)
+             Telephony.dialEmergency(number);
+diff --git a/apps/phone/sable/Desk.qml b/apps/phone/sable/Desk.qml
+index 72f0562b..51c9d353 100644
+--- a/apps/phone/sable/Desk.qml
++++ b/apps/phone/sable/Desk.qml
+@@ -5,6 +5,7 @@ import Nemo.Configuration 1.0
+ import Sailfish.Silica 1.0
+ import "../Phone.js" as Phone
+ import "People.js" as People
++import "ui/Sims.js" as Sims
+ 
+ // What the pages of Phone and Contacts share: the address book by number,
+ // who is blocked, the speed dial keys, and what can be done with a number or
+@@ -156,6 +157,17 @@ QtObject {
+         };
+     }
+ 
++    // Call, and with two SIMs the one that calls do not go by.
++    function callLines(number) {
++        const sims = Telephony.sims;
++        const usual = Telephony.callsSim;
++        if (sims.length < 2 || usual === 0 || Phone.isEmergency(number))
++            return [callLine(number)];
++        return [callLine(number)].concat(Sims.lines(sims, "call", slot => host.call(number, slot)).filter((l, i) => sims[i].slot !== usual).map(l => Object.assign(l, {
++                    name: qsTr("Call with %1").arg(l.name)
++                })));
++    }
++
+     // Calls a person: their one number, or the one picked from the menu.
+     function callPerson(contact, menu) {
+         const list = People.numbers(contact);
+@@ -169,7 +181,7 @@ QtObject {
+ 
+     function personActions(contact) {
+         const first = People.numbers(contact)[0];
+-        return [first ? callLine(first.value) : null,
++        return (first ? callLines(first.value) : []).concat([
+             {
+                 icon: "book",
+                 name: qsTr("Open contact"),
+@@ -180,7 +192,7 @@ QtObject {
+                 name: contact.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
+                 act: () => star(contact)
+             }
+-        ].concat(first ? numberActions(first.value, contact.name) : []);
++        ], first ? numberActions(first.value, contact.name) : []);
+     }
+ 
+     function star(contact) {
+diff --git a/apps/phone/sable/DialPad.qml b/apps/phone/sable/DialPad.qml
+index 8dda6c4e..66ad6beb 100644
+--- a/apps/phone/sable/DialPad.qml
++++ b/apps/phone/sable/DialPad.qml
+@@ -7,6 +7,7 @@ import "../Phone.js" as Phone
+ import "People.js" as People
+ import "ui"
+ import "ui/Look.js" as Look
++import "ui/Sims.js" as Sims
+ 
+ // The number being dialled, the people it may be, and the keypad. On the
+ // keyboard the letters type the signs printed on them, without Alt.
+@@ -21,7 +22,7 @@ FocusScope {
+     readonly property bool canCall: number !== "" && (Telephony.hasModem || Phone.isEmergency(number))
+     readonly property string last: Phone.lastOutgoing(phone.callHistory)
+     // With two SIMs, the one to call with: the one for calls until the button
+-    // beside Call picks the other, for this number.
++    // beside Call picks the other, for this number; 0 to be asked.
+     readonly property bool twoSims: Telephony.sims.length > 1 && !Phone.isEmergency(number)
+     property int otherSim: 0
+     readonly property int sim: otherSim || Telephony.callsSim
+@@ -199,9 +200,9 @@ FocusScope {
+             width: 62 * pad.u
+             height: callButton.height
+             visible: pad.twoSims
+-            onClicked: pad.otherSim = Telephony.sims.find(s => s.slot !== pad.sim).slot
++            onClicked: pad.otherSim = Sims.other(Telephony.sims, pad.sim)
+             Accessible.role: Accessible.Button
+-            Accessible.name: qsTr("Call with %1").arg(Phone.simName(Telephony.sims, pad.sim))
++            Accessible.name: pad.sim === 0 ? qsTr("Choose a SIM") : qsTr("Call with %1").arg(Phone.simName(Telephony.sims, pad.sim))
+             Accessible.onPressAction: clicked(null)
+ 
+             Rectangle {
+@@ -212,7 +213,7 @@ FocusScope {
+             }
+             Text {
+                 anchors.centerIn: parent
+-                text: qsTr("SIM %1").arg(pad.sim)
++                text: pad.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(pad.sim)
+                 color: Look.ink
+                 font.family: Theme.fontFamily
+                 font.pixelSize: 15 * pad.u
+diff --git a/apps/phone/sable/PersonPage.qml b/apps/phone/sable/PersonPage.qml
+index 31a3de7a..af5b6043 100644
+--- a/apps/phone/sable/PersonPage.qml
++++ b/apps/phone/sable/PersonPage.qml
+@@ -45,7 +45,7 @@ SablePage {
+ 
+     function rowMenu(row) {
+         if (row.kind === "number")
+-            menu.show(Phone.format(row.value), [desk.callLine(row.value)].concat(desk.numberActions(row.value, contact.name)));
++            menu.show(Phone.format(row.value), desk.callLines(row.value).concat(desk.numberActions(row.value, contact.name)));
+         else
+             menu.show(row.value, [
+                 {
+diff --git a/apps/phone/sable/PhonePage.qml b/apps/phone/sable/PhonePage.qml
+index 4356122b..48db2641 100644
+--- a/apps/phone/sable/PhonePage.qml
++++ b/apps/phone/sable/PhonePage.qml
+@@ -8,6 +8,7 @@ import "../Phone.js" as Phone
+ import "People.js" as People
+ import "ui"
+ import "ui/Look.js" as Look
++import "ui/Sims.js" as Sims
+ 
+ // Phone: the calls, by day, and the dial pad. Typing a name or a number
+ // searches people and calls; a digit on the calls page starts dialling.
+@@ -96,7 +97,7 @@ SablePage {
+         if (row.section === "people")
+             return menu.show(row.contact.name, desk.personActions(row.contact));
+         const known = row.number !== "";
+-        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), [known ? desk.callLine(row.number) : null, known ? {
++        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), (known ? desk.callLines(row.number) : []).concat([known ? {
+                 icon: "keypad",
+                 name: qsTr("Edit before calling"),
+                 act: () => {
+@@ -111,7 +112,7 @@ SablePage {
+                 icon: "add-person",
+                 name: qsTr("Add to contacts"),
+                 act: () => desk.edit(null, row.number)
+-            } : null].concat(known ? desk.numberActions(row.number, row.name) : [], [
++            } : null], known ? desk.numberActions(row.number, row.name) : [], [
+             {
+                 icon: "delete",
+                 name: qsTr("Delete from calls"),
+@@ -141,6 +142,11 @@ SablePage {
+                 name: qsTr("Blocked callers"),
+                 act: () => desk.page("RulesPage.qml")
+             },
++            Telephony.sims.length > 1 ? {
++                icon: "call",
++                name: qsTr("SIM for calls"),
++                act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)))
++            } : null,
+             {
+                 icon: "voicemail",
+                 name: qsTr("Voicemail number"),
+diff --git a/apps/phone/tests/stubs/Marathon/Platform/Telephony.qml b/apps/phone/tests/stubs/Marathon/Platform/Telephony.qml
+index fa46e60d..2498d496 100644
+--- a/apps/phone/tests/stubs/Marathon/Platform/Telephony.qml
++++ b/apps/phone/tests/stubs/Marathon/Platform/Telephony.qml
+@@ -40,6 +40,9 @@ QtObject {
+         record("dial" + slot + ":" + number);
+         activeNumber = number;
+     }
++    function chooseSim(slot) {
++        callsSim = slot;
++    }
+     function dialEmergency(number) {
+         record("emergency:" + number);
+         activeNumber = number;
+diff --git a/apps/phone/tests/tst_sablephone.qml b/apps/phone/tests/tst_sablephone.qml
+index 4ef0cdc1..bc64ac77 100644
+--- a/apps/phone/tests/tst_sablephone.qml
++++ b/apps/phone/tests/tst_sablephone.qml
+@@ -263,6 +263,48 @@ TestCase {
+         verify(!other.visible);
+     }
+ 
++    function test_theSimForCalls() {
++        Telephony.sims = [
++            {
++                slot: 1,
++                operator: "Google Fi"
++            },
++            {
++                slot: 2,
++                operator: "310260"
++            }
++        ];
++        const app = makeApp();
++        const page = app.pageStack.currentPage;
++        const row = page.rows.find(r => r.number !== "");
++        // The other SIM for one call.
++        page.rowMenu(row);
++        menuPick(page, "Call with SIM 2");
++        compare(Telephony.log, ["dial2:" + row.number]);
++        app.finishCall();
++        tryVerify(() => app.pageStack.currentPage === page && !app.pageStack.busy);
++
++        page.mainMenu();
++        menuPick(page, "SIM for calls");
++        compare(page.menu.items.map(i => i.name + i.key), ["SIM 1 · Google FiNow", "SIM 2", "Ask every time"]);
++        menuPick(page, "Ask every time");
++        compare(Telephony.callsSim, 0);
++        page.rowMenu(row);
++        verify(!page.menu.items.some(i => i.name === "Call with SIM 2"));
++        page.menu.close();
++        Telephony.log = [];
++        page.open(row);
++        compare(Telephony.log, []);
++        compare(page.menu.title, "Call with");
++        menuPick(page, "SIM 2");
++        compare(Telephony.log, ["dial2:" + row.number]);
++        app.finishCall();
++        tryVerify(() => app.pageStack.currentPage === page && !app.pageStack.busy);
++        Telephony.log = [];
++        app.call("911");
++        compare(Telephony.log, ["emergency:911"]);
++    }
++
+     function test_blockFromACall() {
+         const app = makeApp();
+         const page = app.pageStack.currentPage;
+diff --git a/apps/settings/pages/CellularPage.qml b/apps/settings/pages/CellularPage.qml
+index b47992a4..fae2abac 100644
+--- a/apps/settings/pages/CellularPage.qml
++++ b/apps/settings/pages/CellularPage.qml
+@@ -29,7 +29,7 @@ Page {
+         width: parent.width
+         visible: page.twoSims
+         Binding on currentIndex {
+-            value: page.sims.findIndex(sim => sim.slot === combo.slot)
++            value: combo.slot === 0 ? page.count : page.sims.findIndex(sim => sim.slot === combo.slot)
+         }
+         menu: ContextMenu {
+             Repeater {
+@@ -42,6 +42,11 @@ Page {
+                     onClicked: Modem.setSimFor(combo.kind, modelData.slot)
+                 }
+             }
++            MenuItem {
++                visible: combo.kind !== "data"
++                text: qsTr("Ask every time")
++                onClicked: Modem.setSimFor(combo.kind, 0)
++            }
+         }
+     }
+ 
+@@ -138,7 +143,7 @@ Page {
+                 kind: "texts"
+                 slot: Modem.textsSim
+                 label: qsTr("SIM for texts")
+-                description: qsTr("For the first text to someone. An answer goes by the SIM they wrote to.")
++                description: qsTr("A chat then stays with the SIM it last used. The button beside the text picks another.")
+             }
+             SimCombo {
+                 objectName: "dataSimCombo"
+diff --git a/apps/settings/tests/tst_connectivity.qml b/apps/settings/tests/tst_connectivity.qml
+index 17ef8d18..8abc5228 100644
+--- a/apps/settings/tests/tst_connectivity.qml
++++ b/apps/settings/tests/tst_connectivity.qml
+@@ -683,6 +683,8 @@ TestCase {
+         compare(calls.value, "SIM 1 · Google Fi");
+         Modem.setSimFor("calls", 2);
+         compare(calls.value, "SIM 2");
++        Modem.setSimFor("calls", 0);
++        compare(calls.value, "Ask every time");
+         compare(child(s.page, "textsSimCombo").currentIndex, 0);
+         compare(child(s.page, "dataSimCombo").currentIndex, 0);
+         compare(child(s.page, "simEntry1").subtitle, "+1 212 555 0142 · LTE · Excellent");
+diff --git a/crates/marathon-app-native/src/sms.rs b/crates/marathon-app-native/src/sms.rs
+index c9b0886d..19a09b98 100644
+--- a/crates/marathon-app-native/src/sms.rs
++++ b/crates/marathon-app-native/src/sms.rs
+@@ -50,6 +50,15 @@ pub mod qobject {
+         #[qinvokable]
+         #[cxx_name = "sendMessage"]
+         fn send_message(self: &Sms, recipient: &QString, text: &QString);
++        /// The SIM slot a text to this number goes by unless told otherwise,
++        /// 0 to ask.
++        #[qinvokable]
++        #[cxx_name = "simFor"]
++        fn sim_for(self: &Sms, number: &QString) -> i32;
++        /// `sendMessage` with the SIM in a slot.
++        #[qinvokable]
++        #[cxx_name = "sendMessageFrom"]
++        fn send_message_from(self: &Sms, recipient: &QString, text: &QString, slot: i32);
+         #[qinvokable]
+         #[cxx_name = "getMessages"]
+         fn get_messages(self: &Sms, conversation_id: &QString) -> QList_QVariant;
+@@ -186,11 +195,13 @@ async fn read(qt: &Qt, asked: &mut bool) {
+ impl Sms {
+     crate::shell::calls! { SMS;
+         send_message(recipient: &QString, text: &QString) => "SendMessage";
++        send_message_from(recipient: &QString, text: &QString, slot: i32) => "SendMessageFrom";
+         delete_conversation(conversation_id: &QString) => "DeleteConversation";
+         mark_as_read(conversation_id: &QString) => "MarkAsRead";
+         simulate_incoming_sms(sender: &QString, message: &QString) => "SimulateIncomingSMS";
+     }
+     crate::shell::asks! { SMS;
++        sim_for(number: &QString) -> i32 => "SimFor";
+         delete_message(id: i32) -> bool => "DeleteMessage";
+         get_messages(conversation_id: &QString) -> QList<QVariant> => "GetMessages";
+         generate_conversation_id(number: &QString) -> QString => "GenerateConversationId";
+diff --git a/crates/marathon-app-native/src/telephony.rs b/crates/marathon-app-native/src/telephony.rs
+index 1df9ab91..e9ea85d0 100644
+--- a/crates/marathon-app-native/src/telephony.rs
++++ b/crates/marathon-app-native/src/telephony.rs
+@@ -27,8 +27,11 @@ pub mod qobject {
+         #[qproperty(QString, active_number, cxx_name = "activeNumber", READ, NOTIFY = active_number_changed)]
+         /// Each SIM in the phone: maps of slot and operator.
+         #[qproperty(QList_QVariant, sims, READ, NOTIFY = sims_changed)]
+-        /// The SIM slot for calls, and the one of the call there is, else 0.
++        /// The SIM slot for calls and for texts, 0 to ask every time; the one
++        /// for data; and the one of the call there is, else 0.
+         #[qproperty(i32, calls_sim, cxx_name = "callsSim", READ, NOTIFY = sims_changed)]
++        #[qproperty(i32, texts_sim, cxx_name = "textsSim", READ, NOTIFY = sims_changed)]
++        #[qproperty(i32, data_sim, cxx_name = "dataSim", READ, NOTIFY = sims_changed)]
+         #[qproperty(i32, call_sim, cxx_name = "callSim", READ, NOTIFY = sims_changed)]
+         /// Each SIM slot after loadCards(): maps of slot, present, number,
+         /// carrier, iccid and imei. For the Phone app only.
+@@ -66,6 +69,11 @@ pub mod qobject {
+         #[qsignal]
+         #[cxx_name = "simsChanged"]
+         fn sims_changed(self: Pin<&mut Self>);
++        /// Sets the SIM slot calls go by, from Phone, or texts, from Messages;
++        /// 0 to ask every time.
++        #[qinvokable]
++        #[cxx_name = "chooseSim"]
++        fn choose_sim(self: &Telephony, slot: i32);
+         /// Dials with the SIM in a slot, 0 for the one calls go by.
+         #[qinvokable]
+         #[cxx_name = "dialFrom"]
+@@ -135,12 +143,15 @@ pub struct TelephonyRust {
+     active_number: QString,
+     sims: QList<QVariant>,
+     calls_sim: i32,
++    texts_sim: i32,
++    data_sim: i32,
+     call_sim: i32,
+     cards: QList<QVariant>,
+ }
+ 
+-/// Slots and operators, the SIM for calls, the SIM of the call there is.
+-type Sims = (Vec<(i32, String)>, i32, i32);
++/// Slots and operators, the SIM for calls, texts and data, the SIM of the call
++/// there is.
++type Sims = (Vec<(i32, String)>, i32, i32, i32, i32);
+ 
+ type Qt = cxx_qt::CxxQtThread<Telephony>;
+ 
+@@ -246,7 +257,7 @@ fn show_number(mut obj: Pin<&mut Telephony>, number: &str) {
+     }
+ }
+ 
+-fn show_sims(mut obj: Pin<&mut Telephony>, (sims, calls, call): &Sims) {
++fn show_sims(mut obj: Pin<&mut Telephony>, (sims, calls, texts, data, call): &Sims) {
+     let list = sims
+         .iter()
+         .map(|(slot, operator)| {
+@@ -262,6 +273,8 @@ fn show_sims(mut obj: Pin<&mut Telephony>, (sims, calls, call): &Sims) {
+     let mut rust = obj.as_mut().rust_mut();
+     rust.sims = list;
+     rust.calls_sim = *calls;
++    rust.texts_sim = *texts;
++    rust.data_sim = *data;
+     rust.call_sim = *call;
+     obj.sims_changed();
+ }
+@@ -274,6 +287,7 @@ impl Telephony {
+         set_call_muted(muted: bool) => "SetCallMuted";
+         dial(number: &QString) => "Dial";
+         dial_from(number: &QString, slot: i32) => "DialFrom";
++        choose_sim(slot: i32) => "ChooseSim";
+         send_dtmf(digit: &QString) => "SendDTMF";
+         simulate_incoming_call(number: &QString) => "SimulateIncomingCall";
+         simulate_call_state_change(state: &QString) => "SimulateCallStateChange";
+diff --git a/crates/marathon-rt/src/sims.rs b/crates/marathon-rt/src/sims.rs
+index 8ec735b5..9b54044e 100644
+--- a/crates/marathon-rt/src/sims.rs
++++ b/crates/marathon-rt/src/sims.rs
+@@ -18,12 +18,14 @@ pub fn slot(device: &str) -> i32 {
+     }
+ }
+ 
+-/// The SIM slot for each use.
++/// The SIM slot for each use; 0 for calls or texts is to ask every time.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct Choice {
+     pub calls: i32,
+     pub texts: i32,
+     pub data: i32,
++    /// When the one for texts was chosen, in milliseconds since 1970.
++    pub texts_since: i64,
+ }
+ 
+ impl Default for Choice {
+@@ -32,6 +34,7 @@ impl Default for Choice {
+             calls: 1,
+             texts: 1,
+             data: 1,
++            texts_since: 0,
+         }
+     }
+ }
+@@ -45,7 +48,9 @@ impl Choice {
+         let mut choice = Self::default();
+         for line in text.lines() {
+             if let Some((kind, slot)) = line.split_once('=') {
+-                if let Ok(slot) = slot.trim().parse() {
++                if kind.trim() == "texts_since" {
++                    choice.texts_since = slot.trim().parse().unwrap_or_default();
++                } else if let Ok(slot) = slot.trim().parse() {
+                     choice.set(kind.trim(), slot);
+                 }
+             }
+@@ -55,13 +60,13 @@ impl Choice {
+ 
+     /// Sets the SIM for "calls", "texts" or "data"; whether that changed it.
+     pub fn set(&mut self, kind: &str, slot: i32) -> bool {
+-        let field = match kind {
+-            "calls" => &mut self.calls,
+-            "texts" => &mut self.texts,
+-            "data" => &mut self.data,
++        let (field, least) = match kind {
++            "calls" => (&mut self.calls, 0),
++            "texts" => (&mut self.texts, 0),
++            "data" => (&mut self.data, 1),
+             _ => return false,
+         };
+-        let changed = matches!(slot, 1 | 2) && *field != slot;
++        let changed = (least..=2).contains(&slot) && *field != slot;
+         if changed {
+             *field = slot;
+         }
+@@ -70,15 +75,36 @@ impl Choice {
+ 
+     /// The first SIM for everything until the person chose.
+     pub fn load() -> Self {
+-        std::fs::read_to_string(file()).map_or_default(|text| Self::parse(&text))
++        let Ok(text) = std::fs::read_to_string(file()) else {
++            return Self::default();
++        };
++        let mut choice = Self::parse(&text);
++        // Written before it told since when: no later than the file.
++        if !text.contains("texts_since") {
++            let at = std::fs::metadata(file()).and_then(|m| m.modified()).ok();
++            choice.texts_since = at
++                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
++                .and_then(|at| i64::try_from(at.as_millis()).ok())
++                .unwrap_or_default();
++        }
++        choice
++    }
++
++    /// The SIM for a text to someone, 0 to ask: that of the `last` message
++    /// with them (its slot and time), unless another was chosen since.
++    pub fn for_text(self, last: Option<(i32, i64)>) -> i32 {
++        match last {
++            Some((slot, at)) if at >= self.texts_since => slot,
++            _ => self.texts,
++        }
+     }
+ 
+     pub fn save(self) -> std::io::Result<()> {
+         keep(
+             &file(),
+             &format!(
+-                "calls={}\ntexts={}\ndata={}\n",
+-                self.calls, self.texts, self.data
++                "calls={}\ntexts={}\ndata={}\ntexts_since={}\n",
++                self.calls, self.texts, self.data, self.texts_since
+             ),
+         )
+     }
+@@ -184,10 +210,16 @@ mod tests {
+     fn a_choice_is_read_back_and_nonsense_left_out() {
+         let choice = Choice::parse("calls=2\nfax=2\ntexts=7\ndata = 2\n");
+         assert_eq!((choice.calls, choice.texts, choice.data), (2, 1, 2));
++        let choice = Choice::parse("texts=2\ntexts_since=50\n");
++        assert_eq!(choice.for_text(None), 2);
++        assert_eq!(choice.for_text(Some((1, 49))), 2);
++        assert_eq!(choice.for_text(Some((1, 50))), 1);
+         let mut choice = Choice::default();
+         assert!(choice.set("texts", 2));
+         assert!(!choice.set("texts", 2));
+         assert!(!choice.set("texts", 3));
+         assert!(!choice.set("fax", 2));
++        assert!(choice.set("texts", 0));
++        assert!(!choice.set("data", 0));
+     }
+ }
+diff --git a/crates/marathon-shell-native/src/modem.rs b/crates/marathon-shell-native/src/modem.rs
+index e650324f..86b1c556 100644
+--- a/crates/marathon-shell-native/src/modem.rs
++++ b/crates/marathon-shell-native/src/modem.rs
+@@ -462,11 +462,15 @@ impl Modem {
+             calls: self.calls_sim,
+             texts: self.texts_sim,
+             data: self.data_sim,
++            texts_since: Choice::load().texts_since,
+         };
+         let kind = kind.to_string();
+         if !choice.set(&kind, slot) {
+             return;
+         }
++        if kind == "texts" {
++            choice.texts_since = crate::clock::now() * 1000;
++        }
+         if let Err(e) = choice.save() {
+             log::warn("modem", format_args!("the SIM for {kind} is not kept: {e}"));
+         }
+@@ -953,9 +957,19 @@ fn state(modem: &Modem) -> State {
+ 
+ /// For the Phone app: each SIM's slot and operator, the one calls go by and
+ /// the one of the call there is.
+-fn lines(modem: &Modem) -> (Vec<(i32, String)>, i32, i32) {
++/// The SIMs for the apps: slots and operators, the SIM for calls, texts and
++/// data, and the one of the call there is.
++type Sims = (Vec<(i32, String)>, i32, i32, i32, i32);
++
++fn lines(modem: &Modem) -> Sims {
+     let sims = modem.lines.iter().map(|l| (l.slot, l.operator.clone()));
+-    (sims.collect(), modem.calls_sim, modem.call_sim)
++    (
++        sims.collect(),
++        modem.calls_sim,
++        modem.texts_sim,
++        modem.data_sim,
++        modem.call_sim,
++    )
+ }
+ 
+ #[derive(Clone)]
+@@ -1176,14 +1190,26 @@ impl Telephony1 {
+         cards().await
+     }
+ 
+-    async fn sims(
+-        &self,
+-        #[zbus(header)] h: Header<'_>,
+-    ) -> fdo::Result<(Vec<(i32, String)>, i32, i32)> {
++    async fn sims(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<Sims> {
+         phone(&h).await?;
+         ipc::on_gui(&self.qt, |obj| lines(&obj)).await
+     }
+ 
++    /// The SIM calls go by, for Phone to set, or texts, for Messages; 0 to
++    /// ask every time.
++    async fn choose_sim(&self, slot: i32, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
++        let app = ipc::admit(&h, "Telephony", &["telephony", "phone"]).await?;
++        let kind = match app.as_str() {
++            "phone" => "calls",
++            "messages" => "texts",
++            _ => return Err(fdo::Error::AccessDenied("Only Phone and Messages".into())),
++        };
++        ipc::on_gui(&self.qt, move |obj| {
++            obj.set_sim_for(&QString::from(kind), slot);
++        })
++        .await
++    }
++
+     async fn answer(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+         phone(&h).await?;
+         ipc::on_gui(&self.qt, Modem::answer).await
+diff --git a/crates/marathon-telephonyd/src/main.rs b/crates/marathon-telephonyd/src/main.rs
+index d9dea677..8198f7f1 100644
+--- a/crates/marathon-telephonyd/src/main.rs
++++ b/crates/marathon-telephonyd/src/main.rs
+@@ -175,7 +175,28 @@ impl SmsService {
+     ) -> fdo::Result<()> {
+         admit(&self.0.bus, &h, "Sms", SMS).await?;
+         let core = self.0.clone();
+-        io::spawn(async move { modem::send(&core, recipient, text).await });
++        io::spawn(async move { modem::send(&core, recipient, text, 0).await });
++        Ok(())
++    }
++
++    /// The SIM slot a text to this number goes by unless told otherwise: the
++    /// chat's, or the one for texts if that was chosen since; 0 to ask.
++    async fn sim_for(&self, #[zbus(header)] h: Header<'_>, number: String) -> fdo::Result<i32> {
++        admit(&self.0.bus, &h, "Sms", SMS).await?;
++        Ok(modem::sim_for(&self.0, number).await)
++    }
++
++    /// `SendMessage` with the SIM in `slot`.
++    async fn send_message_from(
++        &self,
++        #[zbus(header)] h: Header<'_>,
++        recipient: String,
++        text: String,
++        slot: i32,
++    ) -> fdo::Result<()> {
++        admit(&self.0.bus, &h, "Sms", SMS).await?;
++        let core = self.0.clone();
++        io::spawn(async move { modem::send(&core, recipient, text, slot).await });
+         Ok(())
+     }
+ 
+diff --git a/crates/marathon-telephonyd/src/modem.rs b/crates/marathon-telephonyd/src/modem.rs
+index 785f1a10..9a08082d 100644
+--- a/crates/marathon-telephonyd/src/modem.rs
++++ b/crates/marathon-telephonyd/src/modem.rs
+@@ -604,21 +604,26 @@ async fn send_through_modem(
+     })
+ }
+ 
+-/// Sends a text and stores it as sent, or as failed with `SendFailed`.
+-pub async fn send(core: &Core, recipient: String, text: String) {
++/// The SIM a text to `recipient` goes by unless told otherwise, 0 to ask.
++pub async fn sim_for(core: &Core, recipient: String) -> i32 {
++    let last = core.store.with(move |s| s.last_sim(&recipient)).await;
++    Choice::load().for_text(last.unwrap_or_else(|e| {
++        log::warn("Sms", format_args!("cannot look up a chat's SIM: {e}"));
++        None
++    }))
++}
++
++/// Sends a text by the SIM in `slot`, or the one that fits for 0, and stores
++/// it as sent, or as failed with `SendFailed`.
++pub async fn send(core: &Core, recipient: String, text: String, slot: i32) {
+     if recipient.is_empty() || text.is_empty() {
+         return core.send_failed(&recipient, SendError::Failed.code()).await;
+     }
+-    // An answer goes by the SIM that was written to, the first text to
+-    // someone by the one chosen for texts.
+-    let to = recipient.clone();
+-    let last = core.store.with(move |s| s.last_sim(&to)).await;
+-    let mut sim = last
+-        .unwrap_or_else(|e| {
+-            log::warn("Sms", format_args!("cannot look up {recipient}'s SIM: {e}"));
+-            None
+-        })
+-        .unwrap_or_else(|| Choice::load().texts);
++    let mut sim = if slot == 0 {
++        sim_for(core, recipient.clone()).await
++    } else {
++        slot
++    };
+     let sent = send_through_modem(&recipient, &text, sim, &mut sim).await;
+     let timestamp = now_ms();
+     let (to, body, ok) = (recipient.clone(), text, sent.is_ok());
+diff --git a/crates/marathon-telephonyd/src/store.rs b/crates/marathon-telephonyd/src/store.rs
+index 19becdf9..a792cc1b 100644
+--- a/crates/marathon-telephonyd/src/store.rs
++++ b/crates/marathon-telephonyd/src/store.rs
+@@ -265,14 +265,16 @@ impl Store {
+         Ok(i32::try_from(self.db.last_insert_rowid()).unwrap_or(i32::MAX))
+     }
+ 
+-    /// The SIM that last had a message from this person.
+-    pub fn last_sim(&self, number: &str) -> rusqlite::Result<Option<i32>> {
++    /// The SIM and the time of the last message with this person; a picture sent says
++    /// nothing, as those go by the SIM for data.
++    pub fn last_sim(&self, number: &str) -> rusqlite::Result<Option<(i32, i64)>> {
+         self.db
+             .query_row(
+-                "SELECT sim FROM messages WHERE conversationId = ? AND isOutgoing = 0 AND sim > 0
++                "SELECT sim, timestamp FROM messages WHERE conversationId = ? AND sim > 0
++                     AND (isOutgoing = 0 OR mmsPath = '')
+                  ORDER BY timestamp DESC LIMIT 1",
+                 [self.conversation_id(number)],
+-                |row| row.get(0),
++                |row| Ok((row.get(0)?, row.get(1)?)),
+             )
+             .optional()
+     }
+@@ -480,8 +482,15 @@ mod tests {
+             };
+             s.insert(&m).unwrap();
+         }
+-        s.insert(&sent("+15550001", "hi", 7)).unwrap();
+-        assert_eq!(s.last_sim("+15550001").unwrap(), Some(2));
++        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
++        let picture = Message {
++            mms_path: "/picture",
++            ..sent("+15550001", "", 7)
++        };
++        s.insert(&picture).unwrap();
++        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
++        s.insert(&sent("+15550001", "hi", 8)).unwrap();
++        assert_eq!(s.last_sim("+15550001").unwrap(), Some((1, 8)));
+         assert_eq!(s.last_sim("+15550002").unwrap(), None);
+         let row = &s.messages("+15550001").unwrap()[1];
+         assert_eq!(i32::try_from(&row["sim"]).unwrap(), 2);
+diff --git a/crates/marathon-telephonyd/tests/bus.rs b/crates/marathon-telephonyd/tests/bus.rs
+index 60bba2ca..80975a7a 100644
+--- a/crates/marathon-telephonyd/tests/bus.rs
++++ b/crates/marathon-telephonyd/tests/bus.rs
+@@ -1,6 +1,6 @@
+ //! marathon-telephonyd on a private bus, as the apps call it.
+ 
+-#![allow(clippy::unwrap_used, reason = "tests")]
++#![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
+ 
+ use std::collections::HashMap;
+ 
+diff --git a/sable/apps/ui/Sims.js b/sable/apps/ui/Sims.js
+new file mode 100644
+index 00000000..0b8a747e
+--- /dev/null
++++ b/sable/apps/ui/Sims.js
+@@ -0,0 +1,37 @@
++.pragma library
++
++// The phone's SIMs as Phone and Messages name and offer them. `sims` is
++// Telephony.sims; slot 0 stands for "ask every time".
++
++// "SIM 2 · T-Mobile"; the operator is left out while only its number is known.
++function name(sims, slot) {
++    const sim = sims.find(s => s.slot === slot);
++    const short = qsTr("SIM %1").arg(slot);
++    return sim && sim.operator && !/^[0-9]+$/.test(sim.operator) ? short + " · " + sim.operator : short;
++}
++
++// A menu's lines, one for each SIM.
++function lines(sims, icon, act) {
++    return sims.map(s => ({
++        icon: icon,
++        name: name(sims, s.slot),
++        act: () => act(s.slot)
++    }));
++}
++
++// The lines that set which SIM something goes by, the one it is now marked.
++function defaults(sims, icon, now, act) {
++    return lines(sims, icon, act).concat([{
++        icon: "menu",
++        name: qsTr("Ask every time"),
++        act: () => act(0)
++    }]).map((line, i) => Object.assign(line, {
++        key: (i < sims.length ? sims[i].slot : 0) === now ? qsTr("Now") : ""
++    }));
++}
++
++// The other SIM than `slot`; the first when it is none.
++function other(sims, slot) {
++    const sim = sims.find(s => s.slot !== slot);
++    return sim ? sim.slot : slot;
++}
+diff --git a/shell/qml/MarathonShell.qml b/shell/qml/MarathonShell.qml
+index 3918d9a0..5365fd67 100644
+--- a/shell/qml/MarathonShell.qml
++++ b/shell/qml/MarathonShell.qml
+@@ -3634,7 +3634,7 @@ Item {
+                 Logger.info("Shell", "InputMethodEngine: Input item focused");
+                 if (!Platform.hasHardwareKeyboard)
+                     virtualKeyboard.active = true;
+-                else if (!virtualKeyboard.active)
++                else if (!virtualKeyboard.active && wordBar.reservedHeight === 0)
+                     Qt.inputMethod.hide(); // qmllint disable missing-property
+             }
+ 
+@@ -3664,6 +3664,15 @@ Item {
+         anchors.bottomMargin: Constants.safeAreaBottom
+         z: Constants.zIndexKeyboard
+ 
++        // Silica makes room only for a keyboard that is up.
++        onReservedHeightChanged: {
++            if (reservedHeight > 0) {
++                Qt.inputMethod.show(); // qmllint disable missing-property
++            } else if (!virtualKeyboard.active) {
++                Qt.inputMethod.hide(); // qmllint disable missing-property
++            }
++        }
++
+         sourceComponent: SableWordBar {
+             appMakesRoom: shell.appMakesRoomForKeyboard
+             blocked: SessionStore.isLocked || virtualKeyboard.active || navBar.pinScreenMode
