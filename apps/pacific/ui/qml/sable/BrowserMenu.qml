@@ -66,10 +66,16 @@ Item {
                 menu.bookmarked = on;
         }
     }
+    ScreenUnits {
+        id: units
+
+        across: menu.width
+        down: menu.height
+    }
     SideMenu {
         id: side
 
-        u: menu.width / 412
+        u: units.u
         onOpenChanged: if (!open)
             menu.open = false
     }

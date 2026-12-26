@@ -288,6 +288,10 @@ fn variables(runner: &Runner) -> Vec<(&'static str, String)> {
     if keyboard_trackpad() {
         vars.push(("MARATHON_TRACKPAD", "1".to_owned()));
     }
+    let signs = crate::device::VALUES.key_signs();
+    if !signs.is_empty() {
+        vars.push(("MARATHON_KEY_SIGNS", signs));
+    }
     let Some(app) = app(runner) else { return vars };
     // A spare learns the scale when it is adopted.
     vars.push(("MARATHON_USER_SCALE", format!("{:.3}", runner.user_scale)));

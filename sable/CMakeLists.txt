@@ -28,6 +28,9 @@ if(BUILD_TESTING)
         set_tests_properties(Sable_ShellQml PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         set(ENV{KEEL_QML} ${SABLE_SILICA_QMLDIR})
         add_subdirectory(silica/tests)
+        # The controls the apps share, at the screen of every phone in devices/.
+        add_test(NAME Sable_AppControls COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/apps/tests/run.sh)
+        set_tests_properties(Sable_AppControls PROPERTIES ENVIRONMENT "KEEL_QML=${SABLE_SILICA_QMLDIR}")
         # SableOS's own apps.
         foreach(_app compass contacts games printtogo reader reef spaces tasks vault weather)
             add_test(NAME Sable_App_${_app} COMMAND sh ${CMAKE_SOURCE_DIR}/apps/${_app}/tests/run.sh)

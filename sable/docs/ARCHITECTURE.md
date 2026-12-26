@@ -25,7 +25,7 @@ repository. What a phone needs of its own is in its folder and nowhere else:
 | `sable/device/common/` | All of them | Packages, fonts, sound, startup screen, Android settings |
 | `sable/device/zinwa-q25/` | Zinwa Q25 | Image recipe over Marathon's release, device tree, backlight module, keys |
 | `sable/device/unihertz-titan2/` | Unihertz Titan 2 | The Q25's image on Serlk's mainline Linux; not tried on a phone yet |
-| `sable/device/pixel7/` | Pixel 7 | To be added; needs an on-screen keyboard layout and a tall screen |
+| `sable/device/pixel7/` | Pixel 7 | Its profile only; needs an on-screen keyboard layout and a tall screen |
 
 - Stock firmware, vendor blobs and backups of a phone never go into Git.
 - A kernel gets a repository of its own only when SableOS has to change it. A

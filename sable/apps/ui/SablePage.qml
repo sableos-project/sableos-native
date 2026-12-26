@@ -10,7 +10,9 @@ import "Look.js" as Look
 Page {
     id: page
 
-    readonly property real u: width / 412
+    readonly property real u: units.u
+    // How much room there is: design.tall, design.wide.
+    readonly property alias design: units
     property var keyed: null
     property bool steps: false
     readonly property alias menu: sideMenu
@@ -21,6 +23,12 @@ Page {
     showNavigationIndicator: false
     Keys.forwardTo: [keys]
 
+    ScreenUnits {
+        id: units
+
+        across: page.width
+        down: page.height
+    }
     Rectangle {
         anchors.fill: parent
         color: Look.black

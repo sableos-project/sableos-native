@@ -11,11 +11,17 @@ Rectangle {
     id: face
 
     property var over
-    readonly property real u: width / 412
+    readonly property real u: units.u
 
     height: 44 * u
     color: Look.raised
 
+    ScreenUnits {
+        id: units
+
+        across: face.width
+        down: face.height
+    }
     component Press: MouseArea {
         property string icon
 

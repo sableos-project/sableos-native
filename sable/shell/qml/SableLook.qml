@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import MarathonOS.Shell
+import "Look.js" as Palette
 
 // SableOS Native's look and navigation switches for Marathon's shell. Every
 // hook in Marathon's QML (sable/docs/HOOKS.md) asks this object first, so
@@ -11,16 +12,17 @@ QtObject {
 
     readonly property bool on: true
 
-    // The approved palette.
-    readonly property color black: "#000000"
-    readonly property color raised: "#141414"
-    readonly property color line: "#262626"
-    readonly property color muted: "#A6A6A6"
-    readonly property color ink: "#FFFFFF"
-    readonly property color accent: "#2E9BD6"
-    readonly property color outline: "#4D4D4D"
+    // The approved palette, which the apps have too: sable/apps/ui/Look.js.
+    readonly property color black: Palette.black
+    readonly property color heading: Palette.heading
+    readonly property color raised: Palette.raised
+    readonly property color line: Palette.line
+    readonly property color muted: Palette.muted
+    readonly property color ink: Palette.ink
+    readonly property color accent: Palette.accent
+    readonly property color outline: Palette.outline
     // Small red text and icons: a missed call.
-    readonly property color alert: "#FF5C52"
+    readonly property color alert: Palette.alert
 
     property FontLoader _light: FontLoader {
         source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")

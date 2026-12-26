@@ -1,6 +1,7 @@
 import QtQuick
 import Sailfish.Silica 1.0
 import "Look.js" as Look
+import "Printed.js" as Printed
 
 // A PIN to type on the number keys, no Alt needed, or on a pad on the
 // screen; or a password in a line, with `digits` off. Enter gives it.
@@ -20,14 +21,6 @@ FocusScope {
     property bool _answered: true
 
     signal entered(string secret)
-
-    // The Q25's number legends: w e r, s d f, z x c and 0.
-    function digit(event) {
-        if (/^[0-9]$/.test(event.text))
-            return event.text;
-        const at = "0wersdfzxc".indexOf((event.text || " ").toLowerCase());
-        return at > 0 ? String(at) : "";
-    }
 
     function press(key) {
         if (busy)
@@ -54,7 +47,7 @@ FocusScope {
     Keys.onPressed: event => {
         if (!digits)
             return;
-        const d = digit(event);
+        const d = Printed.digit(event.text);
         if (d !== "")
             press(d);
         else if (event.key === Qt.Key_Backspace)

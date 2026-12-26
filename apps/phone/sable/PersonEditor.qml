@@ -8,6 +8,7 @@ import "../Phone.js" as Phone
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Printed.js" as Printed
 
 // A new contact, or one being changed. Enter goes to the next field and
 // saves from the last; there is always an empty field for one more number.
@@ -194,7 +195,7 @@ SablePage {
                             if (line.kind !== "phone" || event.modifiers & Qt.ControlModifier)
                                 return;
                             // Digits without Alt, as on the dial pad.
-                            const sign = People.dialKey(event.text);
+                            const sign = Printed.dialKey(event.text);
                             if (sign !== "" && !event.isAutoRepeat) {
                                 insert(cursorPosition, sign);
                                 textEdited();

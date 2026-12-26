@@ -1,0 +1,27 @@
+# Dimensity 7300 traits; no kernel policy is installed here.
+schema = 1
+id = "mt6878"
+name = "MediaTek Dimensity 7300 (MT6878)"
+arch = "aarch64"
+cpu = "4x Cortex-A55 + 4x Cortex-A78"
+
+[gpu]
+name = "Mali-G615 MC2"
+render_node = "/dev/dri/renderD128"
+
+# Panthor, on Serlk's kernel.
+[gpu.stacks.mesa-panfrost]
+driver = "panfrost"
+gles_max = "3.1"
+msaa = false
+
+# Drawn by the CPU when the GPU could not be set up (titan2-session).
+[gpu.stacks.llvmpipe]
+driver = "Mesa software rendering (fallback)"
+gles_max = "3.0"
+msaa = false
+
+[profile]
+gpu_stack = "mesa-panfrost"
+cpu_governor = "schedutil"
+live_blur = false

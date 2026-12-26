@@ -15,7 +15,7 @@ except ImportError:
     jsonschema = None
 
 ROOT = devices.ROOT
-COPIED = ["devices", "socs", "packaging/packages", "scripts/flash", devices.SHELL_KEYS_SRC.as_posix(),
+COPIED = ["devices", "socs", "packaging/packages", "scripts/flash", "sable/device", devices.SHELL_KEYS_SRC.as_posix(),
           devices.POWER_SRC.as_posix()]
 
 
@@ -178,6 +178,20 @@ class Check(unittest.TestCase):
         (self.root / "packaging/packages/device-raspberry-pi5-marathon/device-profile.conf").write_text("GPU_MSAA=4\n")
         self.assertError("delete the checked-in copy")
 
+    def test_a_backends_profile_follows_its_manifest(self):
+        self.edit("devices/unihertz/titan2/device.toml", "runner_pool = 2", "runner_pool = 1")
+        self.assertError("run devices.py write")
+        self.assertEqual(devices.main(["--root", str(self.root), "write"]), 0)
+        self.assertEqual(self.errors(), [])
+
+    def test_digits_on_other_letters(self):
+        self.edit("devices/unihertz/titan2/device.toml", "QWERSDFXCV", "QWERSDFXCB")
+        self.assertError("put the digits on different letters")
+
+    def test_backend_that_is_not_there(self):
+        self.edit("devices/google/pixel7/device.toml", "sable/device/pixel7", "sable/device/pixel8")
+        self.assertError("backend sable/device/pixel8 does not exist")
+
     def test_profile_the_overlay_does_not_ship(self):
         self.edit("devices/oneplus/enchilada/device.toml", "[hardware]", "[profile]\ncpu_governor = \"ondemand\"\n\n[hardware]")
         self.assertError("does not ship device-profile.conf but the manifest has a [profile]")
@@ -213,6 +227,16 @@ class Profile(unittest.TestCase):
         self.assertEqual(conf["DOZE_DPMS"], "0")
         self.assertEqual(conf["BRIGHTNESS_FLOOR"], "0.1")
         self.assertNotIn("RENDER_NODE", conf)
+
+    def test_a_device_without_an_overlay_by_its_id(self):
+        tree = devices.Tree(ROOT)
+        self.assertEqual(tree.by_package("unihertz-titan2"), "unihertz/titan2")
+
+    def test_sableos_phones_have_their_own_dpi(self):
+        screens = {s["id"]: s for s in devices.Tree(ROOT).screens()}
+        self.assertEqual((screens["zinwa-q25"]["dpi"], screens["zinwa-q25"]["across"]), (280, 411))
+        self.assertIn("unihertz-titan2", screens)
+        self.assertIn("google-pixel7", screens)
 
     def test_unknown_key_is_refused(self):
         self.tree.devices["raspberry/pi5"]["profile"]["frobnicate"] = True

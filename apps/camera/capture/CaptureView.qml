@@ -15,6 +15,7 @@ import QtQuick.Window 2.2 as W
 import Nemo.Ngf 1.0
 import MarathonApp.Camera 1.0
 import Marathon.Platform 1.0 as Platform
+import "../sable/ui"
 
 FocusScope {
     id: captureView
@@ -90,7 +91,8 @@ FocusScope {
     // on the right, the picture beside it.
     property bool sable: true
     readonly property bool deck: sable && width < height * 1.3 && height < width * 1.3
-    readonly property real railWidth: deck ? Math.round(width * 92 / 412) : 0
+    readonly property real designUnit: units.u
+    readonly property real railWidth: deck ? Math.round(92 * units.u) : 0
     readonly property real _room: width - railWidth
     // The picture fills the width, and may run a little past the window's
     // top and bottom (a square picture on a square phone's window); one much
@@ -124,6 +126,13 @@ FocusScope {
         default:
             return false;
         }
+    }
+
+    ScreenUnits {
+        id: units
+
+        across: captureView.width
+        down: captureView.height
     }
 
     property bool _captureQueued

@@ -12,6 +12,11 @@ foreach(_file SableLook SableProfiles SableSystemMenu SablePrivacyScreen SableWo
 endforeach()
 set_source_files_properties(${_sable_shell_dir}/qml/SableLook.qml PROPERTIES
     QT_QML_SINGLETON_TYPE TRUE)
+# The palette SableLook gives, the apps' own file.
+set(_sable_palette ${_sable_shell_dir}/../apps/ui/Look.js)
+set_source_files_properties(${_sable_palette} PROPERTIES
+    QT_RESOURCE_ALIAS qml/sable/Look.js)
+list(APPEND QML_FILES ${_sable_palette})
 
 # The design's icon weight; Marathon ships Thin and Bold.
 set(_sable_font ${_sable_shell_dir}/fonts/Phosphor-Light.ttf)

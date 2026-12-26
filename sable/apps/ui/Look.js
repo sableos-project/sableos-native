@@ -1,8 +1,12 @@
 .pragma library
 
-// The approved palette (sable/shell/qml/SableLook.qml has the shell's).
+// The approved palette, the one place it is written: the apps read it here, and
+// the shell through sable/shell/qml/SableLook.qml.
 const black = "#000000";
 const heading = "#0B0B0B";
+const faint = "#757575"; // what is there but does not count: another month's days
+const accentDeep = "#123A52"; // a block of the accent with text on it, and focused
+const accentDeepLit = "#1C5C80";
 const raised = "#141414";
 const line = "#262626";
 const outline = "#4D4D4D";

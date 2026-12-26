@@ -85,7 +85,7 @@ PinchArea {
     // SableOS's strip of buttons and its keys (sable/CameraDeck.qml).
     readonly property bool sableDeck: captureView.deck
     readonly property Item deck: deckLoader.item
-    readonly property real _du: width / 412
+    readonly property real _du: captureView.designUnit
     // The exposure asked for with the keys, which a new focus point keeps.
     property real keptExposure: 0
 

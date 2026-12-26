@@ -134,7 +134,7 @@ Item {
         readonly property bool lit: view.pickedEvent !== null && view.pickedEvent.id === event.id
 
         objectName: "event-" + event.id
-        color: press.pressed ? Look.accent : lit ? "#1C5C80" : "#123A52"
+        color: press.pressed ? Look.accent : lit ? Look.accentDeepLit : Look.accentDeep
         border.width: lit ? 2 * view.u : 0
         border.color: Look.ink
         clip: true

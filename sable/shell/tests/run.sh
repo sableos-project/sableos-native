@@ -20,6 +20,7 @@ rm "$module/qmldir" "$module/SableLook.qml" "$module/Constants.qml" "$module/Gly
 ln -s "$here/Q25Constants.qml" "$module/Constants.qml"
 # As a file of the stub module: a singleton cannot import its own module here.
 sed '/^import MarathonOS.Shell$/d' "$root/sable/shell/qml/SableLook.qml" >"$module/SableLook.qml"
+ln -s "$root/sable/apps/ui/Look.js" "$module/Look.js"
 ln -s "$root/sable/shell/fonts" "$module/../fonts"
 up=../../../../..
 sed -e "s|^GlyphIcon .*|GlyphIcon 1.0 $up/shell/qml/ui/GlyphIcon.qml|" \

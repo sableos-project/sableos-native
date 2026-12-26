@@ -18,7 +18,7 @@ Page {
     property var music
     property var center
     readonly property var radio: center.radio
-    readonly property real u: width / 412
+    readonly property real u: units.u
 
     property string tab: "songs"
     // The FM stations: a page of its own, so Back returns to the dial.
@@ -71,6 +71,13 @@ Page {
             needsTuner: true
         }
     ].filter(t => !t.needsTuner || !radio.loaded || radio.tuner)
+
+    ScreenUnits {
+        id: units
+
+        across: page.width
+        down: page.height
+    }
 
     // Which audiobooks are shown, and how they lie.
     property string shelfOrder: "heard"

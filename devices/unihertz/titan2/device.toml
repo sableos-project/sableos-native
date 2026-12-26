@@ -1,0 +1,80 @@
+# Unihertz Titan 2, which SableOS builds on Serlk's mainline Linux. Its image
+# is the Q25's with this phone's files over it (sable/device/unihertz-titan2),
+# so there is no overlay aport.
+schema = 1
+vendor = "unihertz"
+codename = "titan2"
+id = "unihertz-titan2"
+name = "Unihertz Titan 2"
+manufacturer = "Unihertz"
+soc = "mt6878"
+status = "bring-up"
+class = "phone"
+backend = "sable/device/unihertz-titan2"
+
+[capabilities]
+# The root has a partition of its own.
+carrier = false
+# Not yet: nothing asks for a PIN at boot without the carrier.
+luks = false
+# Not yet: titan2.sh update writes a new image from a PC.
+boot_counting = false
+ota = "generic"
+plymouth = true
+splash = "animated"
+eink = false
+deckard = true
+modem = true
+# Not yet: no driver.
+gnss = false
+camera = true
+# Not yet: not tried.
+nfc = false
+keyboard = true
+# The keys feel touch: profile.touch_keys.
+trackpad = false
+
+[build]
+target = "unihertz-titan2"
+bootloader = "none"
+
+# Serlk's start menu in the Android boot partition hands over to systemd.
+[boot]
+method = "android-boot"
+partition_table = "gpt"
+
+# The panel is 4.5" across the corners, 452 dpi. Its diagonal stays out of
+# diagonal_in: the splash's 2x rule knows no dense square.
+[display]
+interface = "dsi"
+width = 1440
+height = 1440
+# 549 units across: a unit is as large in the hand as on the Q25 (0.15 mm),
+# so the larger screen shows a third more.
+scale_dpi = 420
+
+[input]
+touch = "Serlk's kernel"
+keyboard = "BlackBerry-style QWERTY that feels touch, two side keys"
+
+[hardware]
+ram_mb = 12288
+modem = "MT6878 5G modem over CCIF, two SIMs; Serlk's mtk-ccci and ModemManager plugin"
+gps = "CONNSYS GNSS; no driver yet"
+wifi = "CONNSYS; Serlk's kernel"
+nfc = "present, not tried"
+sensors = []
+quirks = ["a second screen and touch panel on the back (titan2-back-screen)"]
+
+[profile]
+brightness_floor = 0.05
+brightness_dim = 0.35
+speed_key = "assist"
+navigation_keys = true
+pin_letters = "QWERSDFXCV"
+# As image/files/usr/share/sable-titan2/xkb/symbols/titan2 types them with Alt.
+key_signs = "@.8526*#_+\"'?,/:034(-917)!"
+touch_keys = "55.4x27.7"
+runner_pool = 2
+screen_timeout_ms = 120000
+force_dpi = 420

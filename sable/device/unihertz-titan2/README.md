@@ -1,6 +1,7 @@
 # Unihertz Titan 2 backend
 
-1440x1440 at DPI 480 (scale 3, twice the Q25's pixels on much the same glass),
+1440x1440 at DPI 420 (549 design units across, a third more than the Q25, each as
+large in the hand; `devices/unihertz/titan2/device.toml`),
 BlackBerry-style keys that feel touch, two side keys. **It runs on a phone**, with
 the GPU, the keyboard and the power key; what the table below calls untried was
 only built. The phone is only written to when its owner says so.
