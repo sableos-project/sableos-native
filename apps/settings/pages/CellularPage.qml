@@ -10,31 +10,48 @@ Page {
     id: page
 
     readonly property bool ready: Modem.available && Modem.simPresent
-    readonly property bool connected: Modem.dataConnected
     readonly property bool modemMissing: Modem.firmwareMissing.indexOf("modem") >= 0
-
-    function editNumber() {
-        const dialog = pageStack.push(Qt.resolvedUrl("OwnNumberDialog.qml"), {
-            number: OwnNumber.number
-        });
-        dialog.accepted.connect(() => OwnNumber.save(dialog.number.trim()));
-    }
+    readonly property var sims: ready ? Logic.simsOf(Modem) : []
+    readonly property int count: sims.length
+    readonly property bool twoSims: count > 1
 
     onStatusChanged: if (status === PageStatus.Active && ready)
-        Modem.loadApn()
-    onConnectedChanged: if (ready)
-        Modem.loadApn()
+        Modem.loadCards()
+    // A SIM put in while the page is open.
+    onCountChanged: if (status === PageStatus.Active && ready)
+        Modem.loadCards()
 
-    Connections {
-        target: OwnNumber
+    // Which SIM something goes by.
+    component SimCombo: ComboBox {
+        id: combo
 
-        function onSaved(kept) {
-            Notices.show(kept === "sim" ? qsTr("Number saved on the SIM") : kept === "phone" ? qsTr("Number saved on this phone. The SIM wouldn't store it.") : qsTr("Number removed"));
+        property string kind
+        property int slot
+
+        width: parent.width
+        visible: page.twoSims
+        Binding on currentIndex {
+            value: combo.slot === 0 ? page.count : page.sims.findIndex(sim => sim.slot === combo.slot)
         }
-        function onFailed(error) {
-            Notices.show(qsTr("Couldn't save the number: %1").arg(error));
+        menu: ContextMenu {
+            Repeater {
+                model: page.twoSims ? page.sims : []
+
+                MenuItem {
+                    required property var modelData
+
+                    text: Logic.simTitle(modelData, Logic.cardOf(Modem.cards, modelData.slot), true)
+                    onClicked: Modem.setSimFor(combo.kind, modelData.slot)
+                }
+            }
+            MenuItem {
+                visible: combo.kind !== "data"
+                text: qsTr("Ask every time")
+                onClicked: Modem.setSimFor(combo.kind, 0)
+            }
         }
     }
+
 
     SilicaFlickable {
         anchors.fill: parent
@@ -59,6 +76,58 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.highlightColor
             }
+            Repeater {
+                model: page.sims
+
+                ListItem {
+                    id: simEntry
+
+                    required property var modelData
+                    readonly property var card: Logic.cardOf(Modem.cards, modelData.slot)
+                    readonly property string title: Logic.simTitle(modelData, card, page.twoSims)
+                    readonly property string number: !page.twoSims && OwnNumber.text !== "" ? OwnNumber.text : card.number ? Logic.phoneNumber(card.number) : ""
+                    readonly property string subtitle: (number !== "" ? [number] : []).concat(Logic.simStatus(modelData)).join(" · ")
+
+                    objectName: "simEntry" + modelData.slot
+                    contentHeight: Theme.itemSizeMedium
+                    Accessible.name: title + ", " + subtitle
+                    onClicked: pageStack.push(Qt.resolvedUrl("SimPage.qml"), {
+                        slot: modelData.slot
+                    })
+
+                    HighlightImage {
+                        id: simIcon
+
+                        x: Theme.horizontalPageMargin
+                        anchors.verticalCenter: parent.verticalCenter
+                        source: "image://theme/icon-m-cellular"
+                        highlighted: simEntry.highlighted
+                    }
+                    Column {
+                        anchors {
+                            left: simIcon.right
+                            leftMargin: Theme.paddingMedium
+                            right: parent.right
+                            rightMargin: Theme.horizontalPageMargin
+                            verticalCenter: parent.verticalCenter
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: simEntry.title
+                            truncationMode: TruncationMode.Fade
+                            color: simEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
+                        }
+                        Label {
+                            width: parent.width
+                            text: simEntry.subtitle
+                            truncationMode: TruncationMode.Fade
+                            font.pixelSize: Theme.fontSizeExtraSmall
+                            color: simEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                        }
+                    }
+                }
+            }
             TextSwitch {
                 objectName: "dataSwitch"
                 visible: page.ready
@@ -77,145 +146,24 @@ Page {
                 checked: Modem.dataRoamingAllowed
                 onClicked: Modem.setDataRoamingAllowed(!Modem.dataRoamingAllowed)
             }
-            ComboBox {
-                objectName: "modeCombo"
-                width: parent.width
-                visible: page.ready && Modem.supportedModes.length > 1
-                label: qsTr("Network mode")
-                Binding on currentIndex {
-                    value: Modem.supportedModes.indexOf(Modem.allowedModes)
-                }
-                menu: ContextMenu {
-                    Repeater {
-                        model: Modem.supportedModes
-
-                        MenuItem {
-                            required property int modelData
-
-                            text: Logic.networkModeTitle(modelData)
-                            onClicked: Modem.setAllowedModes(modelData)
-                        }
-                    }
-                }
+            SimCombo {
+                objectName: "callsSimCombo"
+                kind: "calls"
+                slot: Modem.callsSim
+                label: qsTr("SIM for calls")
             }
-            ListItem {
-                id: numberEntry
-
-                readonly property string subtitle: OwnNumber.text !== "" ? OwnNumber.text : qsTr("Not known. Tap to add it.")
-
-                objectName: "numberEntry"
-                visible: page.ready
-                contentHeight: Theme.itemSizeMedium
-                Accessible.name: qsTr("My number") + ", " + subtitle
-                onClicked: page.editNumber()
-
-                Column {
-                    x: Theme.horizontalPageMargin
-                    width: parent.width - 2 * Theme.horizontalPageMargin
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("My number")
-                        color: numberEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
-                    }
-                    Label {
-                        width: parent.width
-                        text: numberEntry.subtitle
-                        truncationMode: TruncationMode.Fade
-                        font.pixelSize: Theme.fontSizeExtraSmall
-                        color: numberEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
-                    }
-                }
+            SimCombo {
+                objectName: "textsSimCombo"
+                kind: "texts"
+                slot: Modem.textsSim
+                label: qsTr("SIM for texts")
+                description: qsTr("A chat then stays with the SIM it last used. The button beside the text picks another.")
             }
-            ListItem {
-                id: apnEntry
-
-                readonly property string subtitle: Modem.customApn !== "" ? Modem.customApn : Modem.apn !== "" ? qsTr("%1 (automatic)").arg(Modem.apn) : qsTr("Automatic")
-
-                objectName: "apnEntry"
-                visible: page.ready
-                contentHeight: Theme.itemSizeMedium
-                Accessible.name: qsTr("Access point (APN)") + ", " + subtitle
-                onClicked: pageStack.push(Qt.resolvedUrl("ApnPage.qml"))
-
-                Column {
-                    x: Theme.horizontalPageMargin
-                    width: parent.width - 2 * Theme.horizontalPageMargin
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("Access point (APN)")
-                        color: apnEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
-                    }
-                    Label {
-                        width: parent.width
-                        text: apnEntry.subtitle
-                        truncationMode: TruncationMode.Fade
-                        font.pixelSize: Theme.fontSizeExtraSmall
-                        color: apnEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
-                    }
-                }
-            }
-            ListItem {
-                id: mmsEntry
-
-                readonly property string subtitle: !MmsSettings.available ? qsTr("Not available") : Logic.mmsValue(MmsSettings.apn) !== "" ? Logic.mmsValue(MmsSettings.apn) : qsTr("Not set")
-
-                objectName: "mmsEntry"
-                visible: page.ready
-                contentHeight: Theme.itemSizeMedium
-                Accessible.name: qsTr("MMS") + ", " + subtitle
-                onClicked: pageStack.push(Qt.resolvedUrl("MmsPage.qml"))
-
-                Column {
-                    x: Theme.horizontalPageMargin
-                    width: parent.width - 2 * Theme.horizontalPageMargin
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Label {
-                        width: parent.width
-                        text: qsTr("MMS")
-                        color: mmsEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
-                    }
-                    Label {
-                        width: parent.width
-                        text: mmsEntry.subtitle
-                        truncationMode: TruncationMode.Fade
-                        font.pixelSize: Theme.fontSizeExtraSmall
-                        color: mmsEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
-                    }
-                }
-            }
-
-            SectionHeader {
-                text: qsTr("Status")
-                visible: page.ready
-            }
-            DetailItem {
-                objectName: "operatorItem"
-                visible: page.ready
-                label: qsTr("Operator")
-                value: Modem.registered && Modem.operatorName !== "" ? Modem.operatorName : qsTr("No service")
-            }
-            DetailItem {
-                objectName: "networkItem"
-                visible: page.ready && Modem.registered && Modem.networkType !== "" && Modem.networkType !== "Unknown"
-                label: qsTr("Network")
-                value: Modem.networkType
-            }
-            DetailItem {
-                objectName: "signalItem"
-                visible: page.ready && Modem.registered
-                label: qsTr("Signal")
-                value: Logic.signalQuality(Modem.signalStrength)
-            }
-            DetailItem {
-                objectName: "roamingItem"
-                visible: page.ready && Modem.registered
-                label: qsTr("Roaming")
-                value: Modem.roaming ? qsTr("Roaming") : qsTr("Home network")
+            SimCombo {
+                objectName: "dataSimCombo"
+                kind: "data"
+                slot: Modem.dataSim
+                label: qsTr("SIM for mobile data")
             }
         }
 

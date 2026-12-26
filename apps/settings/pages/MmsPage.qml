@@ -66,6 +66,13 @@ Page {
             visible: MmsSettings.available
 
             MenuItem {
+                objectName: "automaticItem"
+                visible: MmsSettings.available
+                text: qsTr("Set automatically")
+                // Unset, they are looked up for the SIM anew.
+                onClicked: MmsSettings.save("http://mms.invalid", "apn.invalid", "")
+            }
+            MenuItem {
                 objectName: "editItem"
                 visible: MmsSettings.available
                 text: qsTr("Edit carrier settings")
@@ -121,7 +128,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryColor
-                text: qsTr("These are usually set for your carrier automatically. Change them only if picture messages don't send or arrive; pull down to edit.")
+                text: qsTr("These are set for your SIM automatically. Change them only if picture messages don't send or arrive; pull down to edit them or to have them set again.")
             }
         }
 

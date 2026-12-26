@@ -375,6 +375,8 @@ impl Core {
             ("desktop-entry", Value::from("email")),
             ("route", Value::from("message")),
             ("routeParams", Value::from(params)),
+            // Whose it is, for the Hub: a name anyone can put on a mail.
+            ("x-marathon-sender", Value::from(m.address)),
         ]);
         if !loud {
             hints.insert("suppress-sound", Value::from(true));

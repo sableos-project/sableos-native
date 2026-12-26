@@ -213,7 +213,7 @@ Item {
         if (normalModel.count === 0)
             normalModel.addTab("", "", false);
         if (restoring && Pacific.crashed)
-            Notices.show(qsTr("Pacific closed unexpectedly. Your tabs are back."));
+            Notices.show(qsTr("The browser closed unexpectedly. Your tabs are back."));
     }
 
     function saveSession(): void {

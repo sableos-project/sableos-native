@@ -20,6 +20,8 @@ pub struct Message<'a> {
     /// `sending`, `sent`, `failed` or `received`.
     pub status: &'a str,
     pub mms_path: &'a str,
+    /// The SIM's slot, 0 for not known.
+    pub sim: i32,
 }
 
 pub struct Attachment {
@@ -110,6 +112,12 @@ impl Store {
                 )?;
             }
         }
+        if !columns.iter().any(|c| c == "sim") {
+            self.db.execute(
+                "ALTER TABLE messages ADD COLUMN sim INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         self.db.execute_batch(
             "UPDATE messages SET status = CASE WHEN isOutgoing = 1 THEN 'sent' ELSE 'received' END
                  WHERE status = '';
@@ -198,7 +206,8 @@ impl Store {
 
     pub fn messages(&self, conversation: &str) -> rusqlite::Result<Vec<Row>> {
         let mut query = self.db.prepare(
-            "SELECT id, conversationId, sender, recipient, text, timestamp, isRead, isOutgoing, status
+            "SELECT id, conversationId, sender, recipient, text, timestamp, isRead, isOutgoing, status,
+                    sim
              FROM messages WHERE conversationId = ? ORDER BY timestamp ASC",
         )?;
         let rows = query.query_map([conversation], |row| {
@@ -215,6 +224,7 @@ impl Store {
                     ("isRead", Value::from(row.get::<_, bool>(6)?)),
                     ("isOutgoing", Value::from(row.get::<_, bool>(7)?)),
                     ("status", Value::from(row.get::<_, String>(8)?)),
+                    ("sim", Value::from(row.get::<_, i32>(9)?)),
                 ]),
             ))
         })?;
@@ -243,7 +253,7 @@ impl Store {
         let thread = if m.outgoing { m.recipient } else { m.sender };
         self.db.execute(
             "INSERT INTO messages (conversationId, sender, recipient, text, timestamp, isRead,
-                 isOutgoing, status, mmsPath) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 isOutgoing, status, mmsPath, sim) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 self.conversation_id(thread),
                 m.sender,
@@ -253,10 +263,25 @@ impl Store {
                 m.outgoing,
                 m.outgoing,
                 m.status,
-                m.mms_path
+                m.mms_path,
+                m.sim
             ],
         )?;
         Ok(i32::try_from(self.db.last_insert_rowid()).unwrap_or(i32::MAX))
+    }
+
+    /// The SIM and the time of the last message with this person; a picture sent says
+    /// nothing, as those go by the SIM for data.
+    pub fn last_sim(&self, number: &str) -> rusqlite::Result<Option<(i32, i64)>> {
+        self.db
+            .query_row(
+                "SELECT sim, timestamp FROM messages WHERE conversationId = ? AND sim > 0
+                     AND (isOutgoing = 0 OR mmsPath = '')
+                 ORDER BY timestamp DESC LIMIT 1",
+                [self.conversation_id(number)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
     }
 
     /// An incoming message already stored, as `ModemManager` lists a text
@@ -296,6 +321,23 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()
+    }
+
+    /// Whether a message with this path of mmsd-tng's or `picture`'s is kept.
+    pub fn has_mms(&self, mms_path: &str) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE mmsPath = ?)",
+            [mms_path],
+            |row| row.get(0),
+        )
+    }
+
+    /// mmsd-tng's paths of the messages still on their way out.
+    pub fn sending_mms(&self) -> rusqlite::Result<Vec<String>> {
+        self.db
+            .prepare("SELECT mmsPath FROM messages WHERE status = 'sending' AND mmsPath != ''")?
+            .query_map([], |row| row.get(0))?
+            .collect()
     }
 
     pub fn mark_read(&self, conversation: &str) -> rusqlite::Result<usize> {
@@ -417,6 +459,7 @@ mod tests {
             outgoing: false,
             status: "received",
             mms_path: "",
+            sim: 1,
         }
     }
 
@@ -441,6 +484,32 @@ mod tests {
         assert!(!s.delete_message(999_999).unwrap());
     }
 
+    #[test]
+    fn an_answer_goes_out_by_the_sim_that_was_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        assert_eq!(s.last_sim("+15550001").unwrap(), None);
+        for (sim, timestamp) in [(2, 5), (1, 4), (0, 6)] {
+            let m = Message {
+                sim,
+                ..received("+15550001", "hello", timestamp)
+            };
+            s.insert(&m).unwrap();
+        }
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
+        let picture = Message {
+            mms_path: "/picture",
+            ..sent("+15550001", "", 7)
+        };
+        s.insert(&picture).unwrap();
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
+        s.insert(&sent("+15550001", "hi", 8)).unwrap();
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some((1, 8)));
+        assert_eq!(s.last_sim("+15550002").unwrap(), None);
+        let row = &s.messages("+15550001").unwrap()[1];
+        assert_eq!(i32::try_from(&row["sim"]).unwrap(), 2);
+    }
+
     fn sent<'a>(recipient: &'a str, text: &'a str, timestamp: i64) -> Message<'a> {
         Message {
             sender: "me",
@@ -450,6 +519,7 @@ mod tests {
             outgoing: true,
             status: "sent",
             mms_path: "",
+            sim: 1,
         }
     }
 

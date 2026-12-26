@@ -45,7 +45,7 @@ SablePage {
 
     function rowMenu(row) {
         if (row.kind === "number")
-            menu.show(Phone.format(row.value), [desk.callLine(row.value)].concat(desk.numberActions(row.value, contact.name)));
+            menu.show(Phone.format(row.value), desk.callLines(row.value).concat(desk.numberActions(row.value, contact.name)));
         else
             menu.show(row.value, [
                 {

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-io = "2.6.0"
+async-lock = "3.4.2"
 blocking = "1.7.0"
 futures-lite = "2.6.1"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
@@ -16,6 +17,7 @@ phonenumber = "0.3.10"
 roxmltree = "0.21.2"
 rusqlite = "0.41.1"
 serde = "1.0.229"
+socket2 = { version = "0.6.5", features = ["all"] }
 tz-rs = "0.7.3"
 zbus = { version = "=6.1.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 

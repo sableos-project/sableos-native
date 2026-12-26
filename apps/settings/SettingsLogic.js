@@ -29,6 +29,7 @@ const pages = {
     speedkeys: "SpeedKeysPage.qml",
     keyremap: "KeyRemapPage.qml",
     assistkey: "AssistKeyPage.qml",
+    keys: "KeysPage.qml",
     privacyswitch: "PrivacySwitchPage.qml",
     trackpad: "TrackpadPage.qml",
     appmanager: "AppManagerPage.qml",
@@ -94,7 +95,7 @@ const sections = [
     {
         title: qsTr("Device"),
         entries: [
-            { page: "display", title: qsTr("Display"), icon: "image://theme/icon-m-display", keywords: "screen brightness rotation auto-brightness reduce motion animation timeout sleep scale text size navigation bar navbar gestures" },
+            { page: "display", title: qsTr("Display"), icon: "image://theme/icon-m-display", keywords: "screen brightness rotation auto-brightness reduce motion animation timeout sleep scale text size navigation bar navbar gestures back rear second screen" },
             { page: "ambience", title: qsTr("Ambience"), icon: "image://theme/icon-m-ambience", keywords: "wallpaper background home screen theme colour color" },
             { page: "sound", title: qsTr("Sounds"), icon: "image://theme/icon-m-volume", keywords: "volume ringtone alarm audio mute" },
             { page: "notifications", title: qsTr("Notifications"), icon: "image://theme/icon-m-notifications", keywords: "alerts lock screen per-app do not disturb led light colour color" },
@@ -104,6 +105,7 @@ const sections = [
             { page: "storage", title: qsTr("Storage"), icon: "image://theme/icon-m-storage", keywords: "disk space memory usage free" },
             { page: "keyboard", title: qsTr("Keyboard"), icon: "image://theme/icon-m-keyboard", keywords: "language autocorrect predictions typing capitalize speed keys shortcuts launch apps remap remapping key mapping" },
             { page: "assistkey", title: qsTr("Assistant key"), icon: "image://theme/icon-m-keys", keywords: "button side key shortcut camera pilot voice talk convenience" },
+            { page: "keys", title: qsTr("Fn and side keys"), icon: "image://theme/icon-m-keys", keywords: "button fn function side key shortcut home app size resolution camera pilot voice talk convenience flashlight" },
             { page: "privacyswitch", title: qsTr("Privacy switch"), icon: "image://theme/icon-m-privacy", keywords: "slider side switch microphone camera location mute silent kill" },
             { page: "trackpad", title: qsTr("Trackpad"), icon: "image://theme/icon-m-gesture", keywords: "trackpad touchpad pointer mouse cursor scroll caret optical natural scrolling direction reverse invert" }
         ]
@@ -304,6 +306,34 @@ const assistKeyActions = [
     { id: "pilot-voice", title: qsTr("Talk to Pilot") },
     { id: "none", title: qsTr("Do nothing") }
 ];
+
+// The same for a phone with more such keys (Power.hasFnKey), each with its press
+// and hold: also "app:" and an app's id.
+const keyActions = [
+    { id: "home", title: qsTr("Home") },
+    { id: "switcher", title: qsTr("Open apps") },
+    { id: "back", title: qsTr("Back") },
+    { id: "appsize", title: qsTr("Change an Android app's size") },
+    { id: "search", title: qsTr("Search") },
+    { id: "quicksettings", title: qsTr("Quick Settings") },
+    { id: "soundprofiles", title: qsTr("Sound profiles") },
+    { id: "flashlight", title: qsTr("Flashlight") },
+    { id: "backscreen", title: qsTr("Light the back screen") },
+    { id: "screenshot", title: qsTr("Take a screenshot") },
+    ...assistKeyActions
+];
+const keys = [
+    { id: "fn", title: qsTr("Fn"), press: "fnKeyPress", hold: "fnKeyHold" },
+    { id: "assist", title: qsTr("Side key 1"), press: "assistKeyPress", hold: "assistKeyHold" },
+    { id: "side", title: qsTr("Side key 2"), press: "sideKeyPress", hold: "sideKeyHold" }
+];
+
+function keyActionTitle(id, appName) {
+    if (id.startsWith("app:"))
+        return qsTr("Open %1").arg(appName(id.slice(4)));
+    const action = keyActions.find(a => a.id === id);
+    return action ? action.title : "";
+}
 
 // What the side switch does (Settings.privacySwitch): "silent", else the
 // comma list of what it cuts.
@@ -740,4 +770,71 @@ function byKey(items, key) {
     for (const item of items)
         map[item[key]] = item;
     return map;
+}
+
+// The phone's SIMs, as Modem has them; with one, of a shell that doesn't say
+// more of it, as the modem itself has it.
+function simsOf(modem) {
+    const sims = modem.sims.length > 0 ? modem.sims : [
+        {
+            slot: 1,
+            operator: modem.registered ? modem.operatorName : "",
+            registered: modem.registered,
+            strength: modem.signalStrength,
+            networkType: modem.networkType
+        }
+    ];
+    return sims.map(s => Object.assign({
+            roaming: modem.roaming,
+            modes: modem.supportedModes,
+            allowed: modem.allowedModes
+        }, s));
+}
+
+function noSim(slot) {
+    return {
+        slot: slot,
+        operator: "",
+        registered: false,
+        strength: 0,
+        networkType: "",
+        roaming: false,
+        modes: [],
+        allowed: 0
+    };
+}
+
+// What Modem.loadCards() found of the SIM in a slot.
+function cardOf(cards, slot) {
+    return cards.find(c => c.slot === slot) || {};
+}
+
+// "SIM 1 · Google Fi": the carrier's name from the SIM, else the network's.
+function simTitle(sim, card, numbered) {
+    const isName = name => name && !/^[0-9]+$/.test(name);
+    const carrier = [card.carrier, sim.operator].find(isName) || "";
+    const slot = qsTr("SIM %1").arg(sim.slot);
+    return !numbered ? carrier || qsTr("SIM card") : carrier ? slot + " · " + carrier : slot;
+}
+
+function knownType(sim) {
+    return sim.networkType !== "" && sim.networkType !== "Unknown";
+}
+
+function simStatus(sim) {
+    if (!sim.registered)
+        return [qsTr("No service")];
+    return (knownType(sim) ? [sim.networkType] : []).concat(signalQuality(sim.strength));
+}
+
+function ownNumberValid(number) {
+    const digits = number.replace(/[ ().-]/g, "");
+    return /^\+?[0-9]{3,20}$/.test(digits);
+}
+
+// A number as it is read: "+1 555 010 0142". One not of North America stays
+// as it is.
+function phoneNumber(number) {
+    const m = /^(?:\+?1)?([2-9][0-9]{2})([2-9][0-9]{2})([0-9]{4})$/.exec(number);
+    return m ? "+1 " + m.slice(1).join(" ") : number;
 }

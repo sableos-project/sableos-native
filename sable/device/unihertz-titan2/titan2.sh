@@ -39,7 +39,8 @@
 #      VENDOR_IMG  the stock vendor partition, for the loudspeaker's file
 #                  (default: vendor_a.img in the backup)
 #      Q25_IMAGE   a finished Q25 image to use instead of building "system"
-#      SABLE_REF   branch or commit that "system" builds (default: the Q25's)
+#      SABLE_REF   branch or commit that "system" builds (default: what is
+#                  checked out here)
 #      JOBS        how many compilers at once (default: one per core)
 set -Eeuo pipefail
 trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
@@ -48,8 +49,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
 # Serlk's scripts compare real paths.
 work=$(realpath -m "${SABLE_WORK:-$HOME/.cache/sable-titan2}")
-# SableOS on the Marathon release that the image starts from, as on the Q25.
-ref=${SABLE_REF:-origin/q25/26121101-first-slice}
+# The one source for every phone.
+ref=${SABLE_REF:-HEAD}
 tools=$work/titan2-tools
 out=$work/out
 # Serlk's sources as they were tested together (his status page of 2026-11-27).
@@ -194,35 +195,14 @@ have_ref() {
     [ "$(git -C "$root" cat-file -t "$ref" 2>/dev/null)" = commit ] || git -C "$root" fetch -q origin
 }
 
-# A commit of $ref with the patches in shell/ that it does not have yet. It is
-# in no branch, and the same patches make the same commit again.
-patched_ref() {
-    local index patch tree
-    index=$(mktemp -d)
-    (
-        export GIT_INDEX_FILE=$index/index
-        cd "$root"
-        git read-tree "$ref"
-        for patch in "$here"/shell/*.patch; do
-            git apply --cached --check -R "$patch" 2>/dev/null || git apply --cached "$patch" ||
-                die "$(basename "$patch") does not fit $ref"
-        done
-        tree=$(git write-tree)
-        export GIT_AUTHOR_NAME=titan2.sh GIT_AUTHOR_EMAIL=titan2@localhost GIT_AUTHOR_DATE="@0 +0000"
-        export GIT_COMMITTER_NAME=titan2.sh GIT_COMMITTER_EMAIL=titan2@localhost GIT_COMMITTER_DATE="@0 +0000"
-        git commit-tree "$tree" -p "$ref^{commit}" -m "$(git log -1 --format=%s "$ref"), with the Titan 2's patches"
-    )
-    rm -r "${index:?}"
-}
-
 system() {
-    local with_patches
     have_ref
     # Its own folder, as the Q25's may be on another branch.
     git -C "$root" grep -q TOUCH_KEYS "$ref" -- crates/marathon-shell-native/src/device.rs ||
         die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
-    with_patches=$(patched_ref)
-    SABLE_WORK=$work/q25 SABLE_REF=$with_patches SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+    [ "$ref" != HEAD ] || git -C "$root" diff --quiet HEAD -- . ':!sable/device/unihertz-titan2' ||
+        echo "Changes that are not committed are not in this build."
+    SABLE_WORK=$work/q25 SABLE_REF=$ref SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
     messages
 }
 

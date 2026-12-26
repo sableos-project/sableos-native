@@ -19,7 +19,6 @@ is here.
 | `kernel/patches/` | Fixes to Serlk's kernel found on the phone (GPL-2.0, as the kernel) |
 | `kernel/*-sable*.dts*` | Serlk's boards with keys that send the Q25's codes |
 | `initramfs/sable.sh` | Lets Serlk's start code hand over to systemd |
-| `shell/` | Fixes to the shell that the Q25's branch does not have yet |
 | `camera/` | Builds Marathon's libcamera with the Titan 2's cameras; the sensors' colours and focus in `tuning/` |
 | `modem/` | Builds Serlk's ModemManager plugin and the small services that the modem needs |
 | `fingerprint/` | Builds Serlk's services for the fingerprint sensor and the loader for its maker's programs; the patch is Apache-2.0, as the loader |
@@ -41,7 +40,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 |---|---|
 | Screen, touch, keys, swipes on the keys, word bar | In, untried |
 | Wi-Fi, Bluetooth, sound, battery, vibration, turning the screen | In, untried |
-| Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. The phone and messages apps choose the SIM too. Both SIMs send texts; the second one's received texts were misread until `modem/plugin/0005`, untried, as are carrier codes such as `*100#`. Picture messages come only to the SIM that mobile data goes by. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
+| Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. The phone and messages apps choose the SIM too. Texts to the second SIM are read another way since none came (`modem/plugin/0005`), untried, as are data by the second SIM and carrier codes such as `*100#`. A picture message goes by the SIM of its chat: the modem has data on one SIM at a time and lends it to the other for that (`modem/plugin/0006`), untried. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
 | Phone and end call in the bar of home, as no key does it | In, untried |
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
 | Rear cameras | The main one takes pictures; `kernel/mt6878-unihertz-titan2-sable-cameras.dtsi` stands them upright |
@@ -49,7 +48,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
 | Fingerprint sensor | In, untried here; it works on Serlk's own system. Settings > Security adds fingers. The phone copies the maker's programs for it from its own Android at the first start |
 | GPS, encrypted home, NFC, light | Not yet |
-| Screen on the back | It and its touch work. The time, notifications, callers and music on it (`shell/0012`) are in, untried: Settings > Display. `titan2-back-screen` shows a test picture while the shell leaves it dark |
+| Screen on the back | It and its touch work. The time, notifications, callers and music on it are in, untried: Settings > Display. `titan2-back-screen` shows a test picture while the shell leaves it dark |
 
 ## The fingerprint sensor
 
@@ -74,8 +73,6 @@ To see what it does: `journalctl -u 'sable-titan2-fingerprint*' -u sable-titan2-
 
 ## Settings to look at again
 
-- `shell/`: goes when the Q25's branch has these fixes; a patch that is in there
-  already is passed over.
 - `kernel/patches/0001`: the log says whether the power key's interrupt works
   after all (`dmesg | grep -E 'RCS|interrupt line'`).
 

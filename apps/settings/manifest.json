@@ -146,6 +146,11 @@
       "description": "What the key between the volume keys does",
       "keywords": ["assistant key", "button", "side key", "convenience key", "shortcut", "camera", "pilot", "voice"]
     },
+    "keys": {
+      "title": "Fn and side keys",
+      "description": "What the Fn key and the two side keys do",
+      "keywords": ["fn key", "function key", "side key", "button", "shortcut", "home", "app size", "camera", "voice", "flashlight"]
+    },
     "privacyswitch": {
       "title": "Privacy switch",
       "description": "Cut the microphones, cameras and location, or turn Silent on and off",

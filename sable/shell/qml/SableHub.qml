@@ -47,6 +47,25 @@ Rectangle {
         const senders = SableLook.prioritySenders;
         return NotificationService.notifications.filter(n => !n.read && senders.indexOf(SableLook.senderKey(n.appId, n.title)) >= 0).length;
     }
+    // With senders grouped, the notifications of each by the newest's id: that
+    // one has the row, and stands for the others the list would show.
+    readonly property var threads: {
+        const newest = {}, all = {};
+        if (!SableLook.groupsSenders)
+            return all;
+        const said = NotificationService.notifications.filter(n => !n.ongoing && passes(n.appId, n.title, n.read));
+        said.sort((a, b) => b.timestamp - a.timestamp || b.id - a.id);
+        for (const n of said) {
+            const who = senderOf(n);
+            if (who === "")
+                continue;
+            const first = newest[who] ?? (newest[who] = n.id);
+            all[first] = (all[first] ?? []).concat([n]);
+        }
+        return all;
+    }
+    readonly property var folded: Object.values(threads).reduce((all, thread) => all.concat(thread.slice(1).map(n => n.id)), [])
+    onFoldedChanged: Qt.callLater(shownFilter.invalidate)
     readonly property string heading: {
         if (selecting)
             return qsTr("%n selected", "", selected.length);
@@ -128,6 +147,32 @@ Rectangle {
         selected = selected.indexOf(id) >= 0 ? selected.filter(other => other !== id) : selected.concat([id]);
     }
 
+    // Runs `run` for a row, and for each message it stands for.
+    function forRow(id, run) {
+        for (const each of (threads[id] ?? []).map(n => n.id).concat(threads[id] ? [] : [id]))
+            run(each);
+    }
+
+    // Who sent `n`: a contact is the same person in every app, by the number,
+    // or for a mail the address; its name is anyone's to write. Others are
+    // known within their app only. "" for calls and what no person sent.
+    function senderOf(n) {
+        const text = String(n.tag ?? "").startsWith("sms:");
+        const mail = mailApps.indexOf(n.appId) >= 0;
+        if (n.appId === "phone" || !n.title)
+            return "";
+        // Android's chats may count their messages after the name.
+        const name = n.title.replace(/\s*\(\d+\s[^()]*\)$/, "");
+        const reach = text ? n.replyTarget : mail ? n.sender : name;
+        const person = ContactsManager.revision >= 0 && reach ? ContactsManager.personOf(reach) : 0;
+        if (person > 0)
+            return "person|" + person;
+        if (text)
+            return n.tag;
+        const chat = (n.actions || []).some(action => (action?.key ?? action?.id) === "inline-reply");
+        return mail || chat ? SableLook.senderKey(n.appId, (mail && n.sender) || name).toLowerCase() : "";
+    }
+
     function openMenu(title, items) {
         menu = {
             "title": title,
@@ -164,6 +209,11 @@ Rectangle {
                 "icon": "envelope-simple-open",
                 "label": qsTr("Mark all read"),
                 "run": () => NotificationService.notifications.filter(n => !n.read).forEach(n => NotificationService.markAsRead(n.id))
+            },
+            {
+                "icon": "chat-circle-text",
+                "label": SableLook.groupsSenders ? qsTr("Show every message") : qsTr("Group by sender"),
+                "run": () => SableLook.setGroupsSenders(!SableLook.groupsSenders)
             },
             {
                 "icon": "gear-six",
@@ -206,7 +256,7 @@ Rectangle {
                 "icon": "envelope-simple-open",
                 "label": qsTr("Mark read"),
                 "key": "O",
-                "run": () => NotificationService.markAsRead(id)
+                "run": () => root.forRow(id, each => NotificationService.markAsRead(each))
             });
         if (title !== "")
             items.push({
@@ -219,9 +269,41 @@ Rectangle {
                 "icon": "trash",
                 "label": qsTr("Delete"),
                 "last": true,
-                "run": () => NotificationService.dismissNotification(id)
+                "run": () => root.forRow(id, each => NotificationService.dismissNotification(each))
             });
         openMenu(title || n.account, items);
+    }
+
+    // Opens a row. One that stands for several conversations or mails asks
+    // which: opening it reads that one, not the rest.
+    function open(id, appId) {
+        const chats = [];
+        for (const n of threads[id] ?? []) {
+            const mail = mailApps.indexOf(n.appId) >= 0;
+            const chat = mail ? "" : n.appId + "|" + (n.tag ?? "");
+            const same = mail ? undefined : chats.find(c => c.chat === chat);
+            if (same)
+                same.rows.push(n);
+            else
+                chats.push({
+                    "chat": chat,
+                    "rows": [n]
+                });
+        }
+        const openChat = rows => {
+            hub.openNotification(rows[0].id, rows[0].appId);
+            rows.slice(1).forEach(n => NotificationService.markAsRead(n.id));
+        };
+        if (chats.length === 0)
+            hub.openNotification(id, appId);
+        else if (chats.length === 1)
+            openChat(chats[0].rows);
+        else
+            openMenu(threads[id][0].title, chats.map(c => ({
+                        "icon": SableLook.glyph(c.rows[0].appId) || "chat-circle-text",
+                        "label": c.rows[0].body.replace(/\s+/g, " ") || hub.accountFor(c.rows[0].appId),
+                        "run": () => openChat(c.rows)
+                    })));
     }
 
     function reply(id, name) {
@@ -243,11 +325,16 @@ Rectangle {
 
     function forSelected(run) {
         for (const id of selected)
-            run(id);
+            forRow(id, run);
         stopSelecting();
     }
 
-    function shows(appId, title, isRead) {
+    function shows(id, appId, title, isRead) {
+        return folded.indexOf(id) < 0 && passes(appId, title, isRead);
+    }
+
+    // Whether the account or tab chosen has it.
+    function passes(appId, title, isRead) {
         if (hub.filterApp !== "")
             return appId === hub.filterApp;
         if (view === "unread")
@@ -290,8 +377,8 @@ Rectangle {
             id: shownFilter
 
             // The parameters are the model's roles, by name.
-            function filter(appId: string, title: string, isRead: bool): bool {
-                return root.shows(appId, title, isRead);
+            function filter(id: int, appId: string, title: string, isRead: bool): bool {
+                return root.shows(id, appId, title, isRead);
             }
         }
         // Newest first; the same second, the later one first.
@@ -478,6 +565,8 @@ Rectangle {
         required property var timestamp
         required property bool isRead
         readonly property int notifId: model.id
+        // How many messages this row stands for.
+        readonly property int messages: root.threads[notifId]?.length ?? 1
         readonly property var actions: model.actions
         readonly property bool ongoing: !!model.ongoing
         readonly property bool missedCall: icon === "phone-x"
@@ -488,7 +577,7 @@ Rectangle {
         width: ListView.view.width
         height: SableLook.dp(Constants.isSquareScreen ? 56 : 68)
         Accessible.role: Accessible.ListItem
-        Accessible.name: [isRead ? "" : qsTr("New"), title || account, body, time].filter(t => t !== "").join(", ")
+        Accessible.name: [isRead ? "" : qsTr("New"), title || account, messages > 1 ? qsTr("%n messages", "", messages) : "", body, time].filter(t => t !== "").join(", ")
         Accessible.onPressAction: row.clicked(null)
 
         onClicked: {
@@ -496,7 +585,7 @@ Rectangle {
             if (root.selecting)
                 root.toggle(notifId);
             else
-                root.hub.openNotification(notifId, appId);
+                root.open(notifId, appId);
         }
         onPressAndHold: {
             HapticManager.tick();
@@ -554,7 +643,7 @@ Rectangle {
 
             Label {
                 width: parent.width
-                text: row.title || row.account
+                text: (row.title || row.account) + (row.messages > 1 ? " (%1)".arg(row.messages) : "")
                 font.weight: row.isRead ? Font.Normal : Font.DemiBold
             }
             Label {
@@ -1030,11 +1119,11 @@ Rectangle {
                     else if (event.key === Qt.Key_Menu)
                         root.openActions(row);
                     else if (event.key === Qt.Key_O || event.key === Qt.Key_U)
-                        NotificationService.markAsRead(row.notifId);
+                        root.forRow(row.notifId, id => NotificationService.markAsRead(id));
                     else if (event.key === Qt.Key_R && root.canReply(row))
                         root.reply(row.notifId, row.title);
                     else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && !row.ongoing)
-                        NotificationService.dismissNotification(row.notifId);
+                        root.forRow(row.notifId, id => NotificationService.dismissNotification(id));
                     else
                         event.accepted = false;
                 }

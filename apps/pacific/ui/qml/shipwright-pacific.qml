@@ -121,10 +121,6 @@ ApplicationWindow {
             return;
         _started = true;
         browserState.restore();
-        if (!browserState.settings.first_run_done)
-            pageStack.push(Qt.resolvedUrl("pages/FirstRunPage.qml"), {
-                browser: browserState
-            });
         // qmllint disable unqualified
         if (typeof MARATHON_APP_ROUTE !== "undefined" && MARATHON_APP_ROUTE !== "")
             openRoute(MARATHON_APP_ROUTE, JSON.parse(MARATHON_APP_ROUTE_PARAMS || "{}"));

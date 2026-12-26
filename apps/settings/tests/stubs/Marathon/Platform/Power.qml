@@ -10,6 +10,7 @@ QtObject {
     property string powerProfile: "balanced"
     property bool powerProfilesSupported: true
     property bool hasAssistKey: true
+    property bool hasFnKey: false
     property bool hasPrivacySwitch: true
     property bool hasNfc: true
     property bool hasTrackpad: true
@@ -26,6 +27,7 @@ QtObject {
     function reset() {
         hasNavigationKeys = true;
         hasTouchKeys = false;
+        hasFnKey = false;
         batteryLevel = 80;
         isCharging = false;
         isPluggedIn = false;

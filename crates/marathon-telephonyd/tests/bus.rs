@@ -1,6 +1,6 @@
 //! marathon-telephonyd on a private bus, as the apps call it.
 
-#![allow(clippy::unwrap_used, reason = "tests")]
+#![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -400,7 +400,8 @@ fn only_ussd_codes_go_to_the_network_and_only_for_the_phone() {
             matches!(&number, Err(zbus::Error::FDO(e)) if matches!(**e, zbus::fdo::Error::InvalidArgs(_)))
         );
         // No ModemManager here: the code fails, and says so.
-        let no_modem = call::<(String, bool)>(&app, "Ussd", "Initiate", &("*100#",)).await;
+        let no_modem =
+            call::<(String, bool)>(&app, "Ussd", "InitiateFrom", &("*100#", 2_i32)).await;
         assert!(
             matches!(&no_modem, Err(zbus::Error::FDO(e)) if matches!(**e, zbus::fdo::Error::Failed(_)))
         );
@@ -441,5 +442,171 @@ fn the_own_number_is_unknown_without_a_sim_and_set_by_settings_only() {
         let _shell = bus.shell(&["system"]).await.unwrap();
         let refused = call::<String>(&app, "OwnNumber", "SetNumber", &("+353 1 555 0100",)).await;
         assert!(denied(&refused));
+    });
+}
+
+/// mmsd-tng as it is on the bus, its signals sent by hand.
+struct Mmsd;
+
+const MMSD: &str = "/org/ofono/mms";
+const MMSD_SERVICE: &str = "/org/ofono/mms/modemmanager";
+const MMSD_MESSAGES: [&str; 2] = [
+    "/org/ofono/mms/modemmanager/one",
+    "/org/ofono/mms/modemmanager/two",
+];
+type MmsdProps = HashMap<String, OwnedValue>;
+
+fn mmsd_text(value: &str) -> OwnedValue {
+    OwnedValue::from(zbus::Str::from(value.to_owned()))
+}
+
+#[zbus::interface(name = "org.ofono.mms.Manager")]
+impl Mmsd {
+    fn get_services(&self) -> Vec<(zbus::OwnedObjectPath, MmsdProps)> {
+        vec![(
+            zbus::ObjectPath::try_from(MMSD_SERVICE).unwrap().into(),
+            HashMap::new(),
+        )]
+    }
+}
+
+struct MmsdService(std::sync::atomic::AtomicUsize);
+
+#[zbus::interface(name = "org.ofono.mms.Service")]
+impl MmsdService {
+    fn get_properties(&self) -> MmsdProps {
+        HashMap::new()
+    }
+
+    /// The second has gone while nobody listened.
+    fn get_messages(&self) -> Vec<(zbus::OwnedObjectPath, MmsdProps)> {
+        vec![(
+            zbus::ObjectPath::try_from(MMSD_MESSAGES[1]).unwrap().into(),
+            HashMap::from([("Status".to_owned(), mmsd_text("sent"))]),
+        )]
+    }
+
+    fn send_message(
+        &self,
+        _recipients: Vec<String>,
+        _options: OwnedValue,
+        _parts: Vec<(String, String, String)>,
+    ) -> zbus::OwnedObjectPath {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        zbus::ObjectPath::try_from(MMSD_MESSAGES[n]).unwrap().into()
+    }
+}
+
+async fn status_of(app: &Connection, id: i32, wanted: &str) {
+    let mut last = String::new();
+    for _ in 0..100 {
+        let messages = rows(
+            call(app, "Sms", "GetMessages", &("+14155550142",))
+                .await
+                .unwrap(),
+        );
+        last = messages
+            .iter()
+            .find(|m| i32::try_from(m["id"].try_clone().unwrap()).unwrap() == id)
+            .map(|m| text(m, "status"))
+            .unwrap_or_default();
+        if last == wanted {
+            return;
+        }
+        async_io::Timer::after(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("message {id} is {last:?}, not {wanted:?}");
+}
+
+#[test]
+fn picture_messages_come_now_and_leave_as_mmsd_says() {
+    let Some(mut bus) = PrivateBus::start() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    async_io::block_on(async {
+        let _shell = bus.shell(&[]).await.unwrap();
+        let mmsd = bus.connect().await.unwrap();
+        mmsd.object_server().at(MMSD, Mmsd).await.unwrap();
+        mmsd.object_server()
+            .at(
+                MMSD_SERVICE,
+                MmsdService(std::sync::atomic::AtomicUsize::new(0)),
+            )
+            .await
+            .unwrap();
+        mmsd.request_name("org.ofono.mms").await.unwrap();
+        bus.run(env!("CARGO_BIN_EXE_marathon-telephonyd"), home.path(), BUS)
+            .await
+            .unwrap();
+        let app = bus.connect().await.unwrap();
+        for _ in 0..100 {
+            if call::<bool>(&app, "Sms", "IsMmsAvailable", &())
+                .await
+                .unwrap()
+            {
+                break;
+            }
+            async_io::Timer::after(std::time::Duration::from_millis(50)).await;
+        }
+
+        let nothing: Vec<(String, String, zbus::OwnedFd)> = Vec::new();
+        let to = vec!["+14155550142".to_owned()];
+        let one: i32 = call(&app, "Sms", "SendMms", &(&to, "hello", &nothing))
+            .await
+            .unwrap();
+        async_io::Timer::after(std::time::Duration::from_millis(300)).await;
+        status_of(&app, one, "sending").await;
+        // The name in small letters, as mmsd-tng 2.6.4 sends it.
+        mmsd.emit_signal(
+            None::<&str>,
+            MMSD_MESSAGES[0],
+            "org.ofono.mms.Message",
+            "PropertyChanged",
+            &("status", zbus::Variant::from("sent")),
+        )
+        .await
+        .unwrap();
+        status_of(&app, one, "sent").await;
+
+        let two: i32 = call(&app, "Sms", "SendMms", &(&to, "again", &nothing))
+            .await
+            .unwrap();
+        async_io::Timer::after(std::time::Duration::from_millis(300)).await;
+        status_of(&app, two, "sending").await;
+        mmsd.release_name("org.ofono.mms").await.unwrap();
+        mmsd.request_name("org.ofono.mms").await.unwrap();
+        status_of(&app, two, "sent").await;
+
+        let before = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+        let props: MmsdProps = HashMap::from([
+            ("Status".to_owned(), mmsd_text("received")),
+            ("Date".to_owned(), mmsd_text("2020-01-01T05:00:00-0500")),
+            ("Sender".to_owned(), mmsd_text("+14155550143")),
+        ]);
+        let path = zbus::ObjectPath::try_from("/org/ofono/mms/modemmanager/in").unwrap();
+        mmsd.emit_signal(
+            None::<&str>,
+            MMSD_SERVICE,
+            "org.ofono.mms.Service",
+            "MessageAdded",
+            &(path, props),
+        )
+        .await
+        .unwrap();
+        for _ in 0..100 {
+            let got = rows(
+                call(&app, "Sms", "GetMessages", &("+14155550143",))
+                    .await
+                    .unwrap(),
+            );
+            if let Some(message) = got.first() {
+                let at = i64::try_from(message["timestamp"].try_clone().unwrap()).unwrap();
+                assert!(u128::try_from(at).unwrap() >= before);
+                return;
+            }
+            async_io::Timer::after(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the picture message was not kept");
     });
 }

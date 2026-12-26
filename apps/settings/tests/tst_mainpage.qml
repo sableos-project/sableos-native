@@ -197,6 +197,8 @@ TestCase {
         const app = makeApp();
         const main = app.pageStack.currentPage;
         Logic.sections.forEach(section => section.entries.filter(e => e.page).forEach(e => {
+                // A phone has the one page for its keys or the other.
+                Power.hasFnKey = e.page === "keys";
                 entry(app, e.page).clicked(null);
                 tryVerify(() => app.pageStack.currentPage !== main && app.pageStack.currentPage.status === PageStatus.Active, 3000, e.page);
                 const name = String(app.pageStack.currentPage);

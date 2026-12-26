@@ -676,6 +676,13 @@ TestCase {
         verify(!SettingsController.bluetoothDialogVisible);
     }
 
+    // The page of one SIM, by its entry.
+    function openSim(s, slot) {
+        child(s.page, "simEntry" + slot).clicked(null);
+        tryVerify(() => s.app.pageStack.currentPage.objectName === "simPage" && !s.app.pageStack.busy);
+        return s.app.pageStack.currentPage;
+    }
+
     function test_cellular() {
         const s = open("cellular");
         verify(!child(s.page, "placeholder").enabled);
@@ -688,19 +695,25 @@ TestCase {
         compare(data.description, "Use the mobile network for internet");
         child(s.page, "roamingSwitch").clicked(null);
         verify(Modem.dataRoamingAllowed);
-        const mode = child(s.page, "modeCombo");
+        verify(!child(s.page, "dataSimCombo").visible);
+        compare(child(s.page, "simEntry1").title, "Vodafone");
+        compare(child(s.page, "simEntry1").subtitle, "LTE · Excellent");
+
+        const sim = openSim(s, 1);
+        const mode = child(sim, "modeCombo");
         compare(mode.currentIndex, 0);
         compare(mode.value, "4G, 3G and 2G");
-        Modem.setAllowedModes(2);
+        Modem.setSimModes(1, 2);
         compare(mode.currentIndex, 2);
         compare(mode.value, "2G only");
-        compare(child(s.page, "operatorItem").value, "Vodafone");
-        compare(child(s.page, "networkItem").value, "LTE");
-        compare(child(s.page, "signalItem").value, "Excellent");
-        compare(child(s.page, "roamingItem").value, "Home network");
+        compare(child(sim, "operatorItem").value, "Vodafone");
+        compare(child(sim, "networkItem").value, "LTE");
+        compare(child(sim, "signalItem").value, "Excellent");
+        compare(child(sim, "roamingItem").value, "Home network");
+        verify(child(sim, "apnEntry").visible);
         Modem.registered = false;
-        compare(child(s.page, "operatorItem").value, "No service");
-        verify(!child(s.page, "signalItem").visible);
+        compare(child(sim, "operatorItem").value, "No service");
+        verify(!child(sim, "signalItem").visible);
     }
 
     // The phone's own modem software could not be kept: say what doesn't work.
@@ -721,23 +734,24 @@ TestCase {
         verify(!notice.visible);
     }
 
-    function test_cellularShowsMyNumber() {
-        OwnNumber.number = "+35315550100";
-        OwnNumber.text = "+353 1 555 0100";
-        const s = open("cellular");
-        const entry = child(s.page, "numberEntry");
-        compare(entry.subtitle, "+353 1 555 0100");
-        OwnNumber.text = "";
-        compare(entry.subtitle, "Not known. Tap to add it.");
-        Modem.simPresent = false;
-        verify(!entry.visible);
+    function test_ownNumberValidation() {
+        verify(Logic.ownNumberValid("+353 (1) 555-0100"));
+        verify(Logic.ownNumberValid("015550100"));
+        verify(!Logic.ownNumberValid("12"));
+        verify(!Logic.ownNumberValid("+353*1"));
+        verify(!Logic.ownNumberValid("1".repeat(21)));
     }
 
     // The person corrects the number; the SIM keeps it, or the phone does.
-    function test_cellularSavesMyNumber() {
+    function test_theOnlySimKeepsItsNumber() {
         OwnNumber.number = "+35315550199";
+        OwnNumber.text = "+353 1 555 0199";
         const s = open("cellular");
-        child(s.page, "numberEntry").clicked(null);
+        verify(child(s.page, "simEntry1").subtitle.startsWith("+353 1 555 0199"));
+        const sim = openSim(s, 1);
+        const entry = child(sim, "numberEntry");
+        compare(entry.subtitle, "+353 1 555 0199");
+        entry.clicked(null);
         const dialog = activeDialog(s.app);
         const field = child(dialog, "numberField");
         compare(field.text, "+35315550199");
@@ -747,7 +761,7 @@ TestCase {
         field.text = " +353 1 555 0100 ";
         verify(dialog.canAccept);
         dialog.accept();
-        tryCompare(s.app.pageStack, "currentPage", s.page);
+        tryCompare(s.app.pageStack, "currentPage", sim);
         compare(OwnNumber.calls, ["+353 1 555 0100"]);
         tryVerify(() => Notices._current !== null);
         compare(Notices._current.text, "Number saved on the SIM");
@@ -759,20 +773,125 @@ TestCase {
         Notices._dismissCurrent();
         OwnNumber.failed("Not a phone number");
         tryVerify(() => Notices._current !== null && Notices._current.text === "Couldn't save the number: Not a phone number");
+        OwnNumber.number = OwnNumber.text = "";
+        compare(entry.subtitle, "Not known. Tap to add it.");
     }
 
-    function test_ownNumberValidation() {
-        verify(Logic.ownNumberValid("+353 (1) 555-0100"));
-        verify(Logic.ownNumberValid("015550100"));
-        verify(!Logic.ownNumberValid("12"));
-        verify(!Logic.ownNumberValid("+353*1"));
-        verify(!Logic.ownNumberValid("1".repeat(21)));
-    }
-
-    function test_cellularShowsTheApnSet() {
-        Modem.apn = "wap.mymeteor.ie";
+    function test_cellularWithTwoSims() {
+        Modem.sims = [
+            {
+                slot: 1,
+                operator: "Vodafone",
+                registered: true,
+                strength: 80,
+                networkType: "LTE",
+                roaming: false,
+                modes: [14, 6],
+                allowed: 14
+            },
+            {
+                slot: 2,
+                operator: "310260",
+                registered: false,
+                strength: 0,
+                networkType: "",
+                roaming: false,
+                modes: [30, 14],
+                allowed: 30
+            }
+        ];
+        Modem.cards = [
+            {
+                slot: 1,
+                present: true,
+                number: "+12125550142",
+                carrier: "Google Fi",
+                iccid: "8901",
+                imei: "3501"
+            },
+            {
+                slot: 2,
+                present: true,
+                number: "",
+                carrier: "",
+                iccid: "8902",
+                imei: "3502"
+            }
+        ];
         const s = open("cellular");
-        const apn = child(s.page, "apnEntry");
+        verify(Modem.cardLoads > 0);
+        const calls = child(s.page, "callsSimCombo");
+        compare(calls.value, "SIM 1 · Google Fi");
+        Modem.setSimFor("calls", 2);
+        compare(calls.value, "SIM 2");
+        Modem.setSimFor("calls", 0);
+        compare(calls.value, "Ask every time");
+        compare(child(s.page, "textsSimCombo").currentIndex, 0);
+        compare(child(s.page, "dataSimCombo").currentIndex, 0);
+        compare(child(s.page, "simEntry1").subtitle, "+1 212 555 0142 · LTE · Excellent");
+        compare(child(s.page, "simEntry2").title, "SIM 2");
+        compare(child(s.page, "simEntry2").subtitle, "No service");
+
+        const sim = openSim(s, 2);
+        compare(child(sim, "modeCombo").value, "5G, 4G, 3G and 2G");
+        Modem.setSimModes(2, 14);
+        compare(child(sim, "modeCombo").value, "4G, 3G and 2G");
+        compare(Modem.sims[0].allowed, 14);
+        verify(!child(sim, "apnEntry").visible);
+        verify(!child(sim, "mmsEntry").visible);
+        verify(child(sim, "dataElsewhere").visible);
+        Modem.setSimFor("data", 2);
+        verify(child(sim, "apnEntry").visible);
+        compare(child(sim, "iccidItem").value, "8902");
+        compare(child(sim, "imeiItem").value, "3502");
+    }
+
+    function test_theNumberOfASim() {
+        Modem.cards = [
+            {
+                slot: 1,
+                present: true,
+                number: "",
+                carrier: "Fi",
+                iccid: "8901",
+                imei: ""
+            }
+        ];
+        Modem.sims = [1, 2].map(slot => ({
+                    slot: slot,
+                    operator: "",
+                    registered: false,
+                    strength: 0,
+                    networkType: "",
+                    roaming: false,
+                    modes: [],
+                    allowed: 0
+                }));
+        const s = open("cellular");
+        const sim = openSim(s, 1);
+        const entry = child(sim, "numberEntry");
+        compare(entry.subtitle, "Not known. Tap to add it.");
+        entry.clicked(null);
+        tryVerify(() => s.app.pageStack.currentPage.objectName === "ownNumberDialog" && !s.app.pageStack.busy);
+        const dialog = s.app.pageStack.currentPage;
+        child(dialog, "numberField").text = "call me";
+        verify(!dialog.canAccept);
+        child(dialog, "numberField").text = "(212) 555-0142";
+        verify(dialog.canAccept);
+        dialog.accept();
+        tryVerify(() => s.app.pageStack.currentPage === sim && !s.app.pageStack.busy);
+        compare(Modem.cards[0].number, "(212) 555-0142");
+        Modem.setNumber(1, "12125550142");
+        compare(entry.subtitle, "+1 212 555 0142");
+        Modem.setNumber(1, "+353851234567");
+        compare(entry.subtitle, "+353851234567");
+        verify(!child(sim, "imeiItem").visible);
+    }
+
+    function test_aSimShowsTheApnSet() {
+        Modem.apn = "wap.mymeteor.ie";
+        const sim = openSim(open("cellular"), 1);
+        const apn = child(sim, "apnEntry");
         compare(apn.subtitle, "wap.mymeteor.ie (automatic)");
         Modem.customApn = "data.mymeteor.ie";
         compare(apn.subtitle, "data.mymeteor.ie");

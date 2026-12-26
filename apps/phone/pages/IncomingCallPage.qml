@@ -25,7 +25,9 @@ Page {
 
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Incoming call")
+            text: sim !== "" ? qsTr("Incoming call · %1").arg(sim) : qsTr("Incoming call")
+
+            readonly property string sim: Phone.simName(Telephony.sims, Telephony.callSim)
             color: Theme.highlightColor
         }
         CallerAvatar {

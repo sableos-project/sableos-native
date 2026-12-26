@@ -237,6 +237,74 @@ TestCase {
         compare(Telephony.log, ["emergency:911"]);
     }
 
+    function test_twoSims() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Vodafone"
+            },
+            {
+                slot: 2,
+                operator: "310260"
+            }
+        ];
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        mouseClick(findChild(page, "action-pad"));
+        waitForRendering(app);
+        const other = findChild(page, "simButton");
+        verify(other.visible);
+        app.dialedNumber = "5551234";
+        mouseClick(other);
+        mouseClick(findChild(page, "callButton"));
+        compare(Telephony.log, ["dial2:5551234"]);
+        // An emergency call goes by whichever has a network.
+        app.dialedNumber = "911";
+        verify(!other.visible);
+    }
+
+    function test_theSimForCalls() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Google Fi"
+            },
+            {
+                slot: 2,
+                operator: "310260"
+            }
+        ];
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        const row = page.rows.find(r => r.number !== "");
+        // The other SIM for one call.
+        page.rowMenu(row);
+        menuPick(page, "Call with SIM 2");
+        compare(Telephony.log, ["dial2:" + row.number]);
+        app.finishCall();
+        tryVerify(() => app.pageStack.currentPage === page && !app.pageStack.busy);
+
+        page.mainMenu();
+        menuPick(page, "SIM for calls");
+        compare(page.menu.items.map(i => i.name + i.key), ["SIM 1 · Google FiNow", "SIM 2", "Ask every time"]);
+        menuPick(page, "Ask every time");
+        compare(Telephony.callsSim, 0);
+        page.rowMenu(row);
+        verify(!page.menu.items.some(i => i.name === "Call with SIM 2"));
+        page.menu.close();
+        Telephony.log = [];
+        page.open(row);
+        compare(Telephony.log, []);
+        compare(page.menu.title, "Call with");
+        menuPick(page, "SIM 2");
+        compare(Telephony.log, ["dial2:" + row.number]);
+        app.finishCall();
+        tryVerify(() => app.pageStack.currentPage === page && !app.pageStack.busy);
+        Telephony.log = [];
+        app.call("911");
+        compare(Telephony.log, ["emergency:911"]);
+    }
+
     function test_blockFromACall() {
         const app = makeApp();
         const page = app.pageStack.currentPage;

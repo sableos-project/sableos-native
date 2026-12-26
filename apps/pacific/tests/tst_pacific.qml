@@ -42,12 +42,9 @@ TestCase {
             height: data.height
         });
         tryVerify(() => Pacific.ready, 10000);
-        // The first start's welcome page goes with back, as any pushed page.
+        // The browser starts on its page, with no welcome before it.
         tryVerify(() => !app.pageStack.busy && app.pageStack.depth >= 1, 5000);
-        while (app.pageStack.depth > 1) {
-            verify(app.handleBack());
-            tryVerify(() => !app.pageStack.busy);
-        }
+        compare(app.pageStack.depth, 1);
         tryVerify(() => browserPage(app) && browserPage(app).pageMenu && browserPage(app).tabsMenu, 5000);
         return app;
     }

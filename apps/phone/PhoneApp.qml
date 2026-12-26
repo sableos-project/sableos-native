@@ -8,6 +8,7 @@ import "Phone.js" as Phone
 import "pages"
 import "cover"
 import "sable"
+import "sable/ui/Sims.js" as Sims
 
 ApplicationWindow {
     id: root
@@ -28,6 +29,16 @@ ApplicationWindow {
     readonly property var callHistory: CallHistory.history
 
     property string dialedNumber: ""
+    onDialedNumberChanged: {
+        const service = emergencyOnly ? "" : Phone.serviceCode(dialedNumber);
+        if (service === "")
+            return;
+        dialedNumber = "";
+        if (service === "imei")
+            pageStack.push(Qt.resolvedUrl("pages/ImeiPage.qml"));
+        else
+            Navigation.launchAppWithRoute("settings", "/cellular", "{}");
+    }
     property string callNumber: ""
     property string callName: ""
     property real callStartedAt: 0
@@ -140,7 +151,9 @@ ApplicationWindow {
             page.tabs.moveTo(0);
     }
 
-    function call(number) {
+    // With the SIM in a slot, else with the one for calls, or the one picked
+    // from the menu when that is to ask every time.
+    function call(number, sim) {
         number = String(number || "").trim();
         if (number.length === 0)
             return;
@@ -151,9 +164,27 @@ ApplicationWindow {
             return;
         }
         const emergency = emergencyOnly || Phone.isEmergency(number);
+        const menu = pageStack.currentPage ? pageStack.currentPage.menu : null;
+        if (!sim && !emergency && !Phone.isServiceCode(number) && Telephony.callsSim === 0 && Telephony.sims.length > 1 && menu) {
+            menu.show(qsTr("Call with"), Sims.lines(Telephony.sims, "call", slot => call(number, slot)));
+            return;
+        }
+        if (!emergencyOnly && Phone.isUssd(number)) {
+            pageStack.push(Qt.resolvedUrl("pages/UssdPage.qml"), {
+                code: number,
+                sim: sim || 0
+            });
+            return;
+        }
+        if (!emergencyOnly && Phone.isServiceCode(number)) {
+            Notices.show(qsTr("This phone has no service code %1").arg(number));
+            return;
+        }
         // dialEmergency leaves an audit record before dialling.
         if (emergency)
             Telephony.dialEmergency(number);
+        else if (sim)
+            Telephony.dialFrom(number, sim);
         else
             Telephony.dial(number);
         callNumber = number;

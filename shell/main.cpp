@@ -99,6 +99,7 @@
 #include "marathon-shell-native/src/location.cxxqt.h"
 #include "marathon-shell-native/src/clipboard.cxxqt.h"
 #include "marathon-shell-native/src/haptics.cxxqt.h"
+#include "marathon-shell-native/src/back_screen.cxxqt.h"
 #include "marathon-shell-native/src/flashlight.cxxqt.h"
 #include "marathon-shell-native/src/security.cxxqt.h"
 #include "marathon-shell-native/src/contacts.cxxqt.h"
@@ -112,6 +113,7 @@
 #include "marathon-shell-native/src/session.cxxqt.h"
 #include "marathon-shell-native/src/ui.cxxqt.h"
 #include "marathon-shell-native/src/share.cxxqt.h"
+#include "src/services/backscreen.h"
 #include "src/services/homeunlock.h"
 #include "src/services/remotetextinput.h"
 #include "marathon-shell-native/src/text_input.cxxqt.h"
@@ -528,6 +530,8 @@ static int runHomeUnlock(const QStringList &command) {
 int main(int argc, char *argv[]) {
     if (argc == 4 && std::strcmp(argv[1], "--rename-app-ids") == 0)
         return marathon::app_ids::rename_app_ids(argv[2], argv[3]);
+    if (argc == 2 && std::strcmp(argv[1], "--back-screen") == 0)
+        return runBackScreen(argc, argv);
     // --home-unlock -- <command that takes the PIN on stdin>
     const bool homeUnlock =
         argc > 3 && std::strcmp(argv[1], "--home-unlock") == 0 && std::strcmp(argv[2], "--") == 0;
@@ -1282,6 +1286,9 @@ int main(int argc, char *argv[]) {
     auto *flashlightManager = new Flashlight();
     flashlightManager->setParent(&app);
     shellSingleton<Flashlight> = flashlightManager;
+    auto *backScreen = new BackScreen();
+    backScreen->setParent(&app);
+    qmlRegisterSingletonInstance<BackScreen>("MarathonOS.Shell", 1, 0, "BackScreen", backScreen);
     auto *security             = new Security();
     security->setParent(&app);
     shellSingleton<Security> = security;

@@ -23,6 +23,8 @@ set(SOURCES
     src/services/sceneturn.cpp
     src/services/inputcontext.h
     src/services/inputcontext.cpp
+    src/services/backscreen.h
+    src/services/backscreen.cpp
     src/services/homeunlock.h
     src/services/homeunlock.cpp
     src/services/remotetextinput.h
@@ -150,6 +152,8 @@ set(QML_FILES
     qml/components/KeelAmbienceBackground.qml
     qml/components/FrostedBackdrop.qml
     qml/components/WallpaperTone.qml
+    qml/components/BackScreenFace.qml
+    qml/components/BackScreenKeeper.qml
     qml/components/LockClock.qml
     qml/components/KeelCoverView.qml
     qml/components/KeelDialogLayer.qml

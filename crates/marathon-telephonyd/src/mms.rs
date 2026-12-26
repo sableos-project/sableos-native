@@ -5,18 +5,23 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageReader};
-use marathon_rt::{io, log};
+use marathon_rt::{
+    io, log,
+    sims::{Card, Choice},
+};
 use zbus::fdo;
 use zbus::{MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
-use crate::{bearer, modem, Core, SmsService};
+use crate::pdu::Part;
+use crate::{bearer, modem, modem::Carrier, picture, Core, SmsService};
 
 const BUS: &str = "org.ofono.mms";
 const MANAGER: &str = "/org/ofono/mms";
@@ -24,6 +29,8 @@ const SERVICE: &str = "org.ofono.mms.Service";
 const MODEM_MANAGER: &str = "org.ofono.mms.ModemManager";
 /// mmsd-tng's MMSC until the carrier's is set.
 const UNSET: &str = "http://mms.invalid";
+/// A number that no SIM has.
+const NO_SIM: &str = "0";
 const CARRIER_KEYS: &[&str] = &[
     "CarrierMMSC",
     "MMS_APN",
@@ -40,6 +47,22 @@ const DEFAULT_LIMIT: i64 = 300 * 1024;
 pub struct Service {
     path: Option<OwnedObjectPath>,
     max_size: i64,
+    /// Two SIMs: each message goes by its own, without mmsd-tng.
+    by_sim: bool,
+    /// mmsd-tng knows that.
+    told: bool,
+    /// Since when there is one SIM only.
+    alone: Option<Instant>,
+}
+
+impl Service {
+    /// As the phone was when telephonyd last ran.
+    pub fn open() -> Self {
+        Self {
+            by_sim: std::fs::read_to_string(by_sim_file()).is_ok_and(|s| s.trim() == "1"),
+            ..Self::default()
+        }
+    }
 }
 
 type Props = HashMap<String, OwnedValue>;
@@ -59,8 +82,12 @@ fn service(core: &Core) -> Option<OwnedObjectPath> {
         .clone()
 }
 
+fn available_in(service: &Service) -> bool {
+    service.path.is_some() || service.by_sim
+}
+
 pub fn available(core: &Core) -> bool {
-    service(core).is_some()
+    available_in(&core.mms.lock().unwrap_or_else(|_| std::process::abort()))
 }
 
 async fn call<R>(
@@ -96,7 +123,8 @@ async fn discover(core: &Core) {
         .or_else(|| field::<u32>(&props, "TotalMaxAttachmentSize").map(i64::from));
     let was = {
         let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
-        let was = state.path.replace(path).is_some();
+        let was = available_in(&state);
+        state.path = Some(path);
         state.max_size = max_size.unwrap_or_default();
         was
     };
@@ -105,44 +133,117 @@ async fn discover(core: &Core) {
             .await
             .ok();
     }
-    provision(core).await;
+    settle(core).await;
+    follow_carrier(core, &mut None).await;
 }
 
-/// Sets mmsd-tng's carrier settings from Marathon's carrier file, else the
-/// carrier database, while they are unset. mmsd-tng looks them up itself
-/// only by the connected APN, which many networks assign without naming it.
-async fn provision(core: &Core) {
-    let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
-        .await
-        .unwrap_or_default();
-    if field::<String>(&settings, "CarrierMMSC").as_deref() != Some(UNSET) {
+/// How a sent message stands, by mmsd-tng's `status`; none while it is still
+/// on its way.
+fn outcome(status: &str) -> Option<&'static str> {
+    match status {
+        "sent" | "delivered" => Some("sent"),
+        "sending_failed" => Some("failed"),
+        _ => None,
+    }
+}
+
+/// Messages still shown as sending whose end went by unseen, as when
+/// telephonyd wasn't running, take the status mmsd-tng has for them.
+async fn settle(core: &Core) {
+    let waiting = match core.store.with(|s| s.sending_mms()).await {
+        Ok(waiting) if waiting.is_empty() => return,
+        Ok(waiting) => waiting,
+        Err(e) => return log::warn("Mms", format_args!("cannot list unsent messages: {e}")),
+    };
+    let Some(service) = service(core) else {
+        return;
+    };
+    let known: Vec<(OwnedObjectPath, Props)> =
+        match call(core, service.as_str(), SERVICE, "GetMessages", &()).await {
+            Ok(known) => known,
+            Err(e) => return log::warn("Mms", format_args!("cannot list MMS messages: {e}")),
+        };
+    for (path, props) in known {
+        let status: String = field(&props, "Status").unwrap_or_default();
+        if waiting.iter().any(|w| w == path.as_str()) {
+            status_changed(core, path.to_string(), &status).await;
+        }
+    }
+}
+
+/// Where the settings that `provision` made are kept, to tell them from the
+/// person's own.
+fn automatic_file() -> PathBuf {
+    marathon_rt::dirs::state().join("marathon/mms-automatic")
+}
+
+fn line_of(carrier: &Carrier) -> String {
+    format!("{}\n{}\n{}\n", carrier.mmsc, carrier.apn, carrier.proxy)
+}
+
+/// What mmsd-tng is set to, "" for no proxy; none while it is unset.
+fn set_now(settings: &Props) -> Option<Carrier> {
+    let text = |key: &str| field::<String>(settings, key).unwrap_or_default();
+    let mmsc = text("CarrierMMSC");
+    let proxy = text("CarrierMMSProxy");
+    (!mmsc.is_empty() && mmsc != UNSET).then(|| Carrier {
+        apn: text("MMS_APN"),
+        mmsc,
+        proxy: if proxy == "NULL" {
+            String::new()
+        } else {
+            proxy
+        },
+    })
+}
+
+/// Whether `now` is the person's own: neither what was `made` for them last
+/// nor what the carrier database, the only source once, has for the SIM.
+fn is_own(now: Option<&Carrier>, made: &str, database: &[Carrier]) -> bool {
+    now.is_some_and(|now| line_of(now) != made && !database.contains(now))
+}
+
+/// Sets mmsd-tng's carrier settings for the SIM that mobile data goes by,
+/// unless the person set their own: from Android's carrier list, which knows
+/// the carriers on another's network, else from the carrier database.
+/// mmsd-tng looks them up itself only by the connected APN, which many
+/// networks assign without naming it.
+async fn provision(core: &Core, card: Card, apn: String) {
+    let settings: Props = match call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &()).await {
+        Ok(settings) => settings,
+        Err(e) => return log::warn("Mms", format_args!("no MMS settings to see: {e}")),
+    };
+    let now = set_now(&settings);
+    let was = now.clone();
+    let operator = card.operator.clone();
+    let (carrier, own) = blocking::unblock(move || {
+        let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+        let providers = read(modem::PROVIDERS);
+        let made = std::fs::read_to_string(automatic_file()).unwrap_or_default();
+        let database = modem::carriers_of(&providers, &card.operator);
+        (look_up(&card, &apn), is_own(was.as_ref(), &made, &database))
+    })
+    .await;
+    if own {
         return;
     }
-    let Ok(system) = io::system_bus().await else {
+    let Some(carrier) = carrier else {
+        if now.is_none() {
+            log::warn(
+                "Mms",
+                format_args!("no MMS settings for operator {operator}"),
+            );
+        }
         return;
     };
-    let Some(operator) = modem::home_operator(&system).await else {
+    let made = line_of(&carrier);
+    let kept = blocking::unblock(move || marathon_rt::sims::keep(&automatic_file(), &made)).await;
+    if let Err(e) = kept {
+        log::warn("Mms", format_args!("cannot keep the MMS settings: {e}"));
+    }
+    if now.as_ref() == Some(&carrier) {
         return;
-    };
-    let apn = modem::data_apn(&system).await.unwrap_or_default();
-    let lookup = operator.clone();
-    let Some(carrier) = blocking::unblock(move || {
-        let marathon = std::fs::read_to_string(modem::MARATHON_APNS).unwrap_or_default();
-        modem::carrier_of_apns(&marathon, &lookup).or_else(|| {
-            modem::carrier_of(
-                &std::fs::read_to_string(modem::PROVIDERS).ok()?,
-                &lookup,
-                &apn,
-            )
-        })
-    })
-    .await
-    else {
-        return log::warn(
-            "Mms",
-            format_args!("no MMS settings for operator {operator}"),
-        );
-    };
+    }
     let proxy = if carrier.proxy.is_empty() {
         "NULL".to_owned()
     } else {
@@ -160,20 +261,204 @@ async fn provision(core: &Core) {
             format_args!("cannot set the MMS settings for operator {operator}: {e}"),
         );
     }
-    call::<()>(core, MANAGER, MODEM_MANAGER, "ProcessMessageQueue", &())
+    process_queue(core).await;
+}
+
+/// Where it is kept that messages go by SIM, for the next start: the second
+/// SIM may come up late.
+fn by_sim_file() -> PathBuf {
+    marathon_rt::dirs::state().join("marathon/mms-by-sim")
+}
+
+/// How long there must be one SIM only until mmsd-tng sees to it again.
+const ONE_SIM_WAIT: Duration = Duration::from_mins(5);
+
+/// Whether `picture` sees to messages, each by its own SIM, and not mmsd-tng.
+pub fn by_sim(core: &Core) -> bool {
+    core.mms
+        .lock()
+        .unwrap_or_else(|_| std::process::abort())
+        .by_sim
+}
+
+/// mmsd-tng sees to one SIM, the first it finds unless it is told a number.
+/// With two, it is told one that no SIM has, and `picture` takes its place.
+async fn follow_sims(core: &Core, system: &zbus::Connection) {
+    let sims = modem::sims(system).await;
+    let by_sim = {
+        let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
+        let alone = match sims {
+            1 => state.alone.get_or_insert_with(Instant::now).elapsed() >= ONE_SIM_WAIT,
+            _ => {
+                state.alone = None;
+                false
+            }
+        };
+        match sims {
+            2.. => true,
+            _ if alone => false,
+            _ => state.by_sim,
+        }
+    };
+    let (changed, told) = {
+        let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
+        let was = available_in(&state);
+        let changed = state.by_sim != by_sim;
+        state.by_sim = by_sim;
+        if changed {
+            state.told = false;
+        }
+        ((changed, was != available_in(&state)), state.told)
+    };
+    if changed.0 {
+        let kept = blocking::unblock(move || {
+            marathon_rt::sims::keep(&by_sim_file(), if by_sim { "1\n" } else { "0\n" })
+        });
+        if let Err(e) = kept.await {
+            log::warn("Mms", format_args!("cannot keep how messages go: {e}"));
+        }
+    }
+    if changed.1 {
+        SmsService::mms_available_changed(&core.sms(), available(core))
+            .await
+            .ok();
+    }
+    if !told && sims > 0 && tell_mmsd(core, by_sim).await {
+        core.mms
+            .lock()
+            .unwrap_or_else(|_| std::process::abort())
+            .told = true;
+    }
+}
+
+/// Has mmsd-tng see to the SIM there is, or to none; whether it knows.
+async fn tell_mmsd(core: &Core, none: bool) -> bool {
+    let number = if none { NO_SIM } else { "NULL" };
+    let settings: Props = match call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &()).await {
+        Ok(settings) => settings,
+        Err(e) => {
+            log::warn("Mms", format_args!("no MMS settings to see: {e}"));
+            return false;
+        }
+    };
+    let now = field::<String>(&settings, "DefaultModemNumber").unwrap_or_default();
+    if now == number || (!none && now != NO_SIM) {
+        return true;
+    }
+    let body = ("DefaultModemNumber", Value::from(number));
+    if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ChangeSettings", &body).await {
+        log::warn("Mms", format_args!("cannot choose the SIM for MMS: {e}"));
+        return false;
+    }
+    // It takes that up when it starts next, which the next call has it do.
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&core.bus).await else {
+        return true;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(BUS) else {
+        return true;
+    };
+    if let Ok(pid) = dbus.get_connection_unix_process_id(name).await {
+        let ended = blocking::unblock(move || {
+            std::process::Command::new("kill")
+                .arg(pid.to_string())
+                .status()
+        });
+        if !ended.await.is_ok_and(|status| status.success()) {
+            log::warn("Mms", "mmsd-tng goes on with its SIM until it starts next");
+        }
+    }
+    true
+}
+
+/// The MMS settings for a SIM, from Marathon's additions, Android's carrier
+/// list, which knows the carriers on another's network, or the carrier
+/// database.
+fn look_up(card: &Card, apn: &str) -> Option<Carrier> {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    modem::carrier_of_apns(&read(&modem::marathon_apns()), card, apn)
+        .or_else(|| modem::carrier_of_apns(&read(modem::APNS), card, apn))
+        .or_else(|| modem::carrier_of(&read(modem::PROVIDERS), &card.operator, apn))
+}
+
+/// The MMS settings for the SIM in `slot`: the person's own, which are for
+/// the one with mobile data, else its carrier's.
+pub async fn carrier(core: &Core, slot: i32) -> Option<Carrier> {
+    let system = io::system_bus().await.ok()?;
+    let card = modem::card(&system, slot).await?;
+    let apn = modem::apn(&system, slot).await.unwrap_or_default();
+    let set = if Choice::load().data == slot {
+        call::<Props>(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
+            .await
+            .ok()
+            .and_then(|settings| set_now(&settings))
+    } else {
+        None
+    };
+    blocking::unblock(move || {
+        let providers = std::fs::read_to_string(modem::PROVIDERS).unwrap_or_default();
+        let made = std::fs::read_to_string(automatic_file()).unwrap_or_default();
+        let database = modem::carriers_of(&providers, &card.operator);
+        if is_own(set.as_ref(), &made, &database) {
+            return set;
+        }
+        look_up(&card, &apn)
+    })
+    .await
+}
+
+/// Provisions anew when the SIM for mobile data or its APN is another than
+/// the one `known`.
+pub async fn follow_carrier(core: &Core, known: &mut Option<(Card, String)>) {
+    let Ok(system) = io::system_bus().await else {
+        return;
+    };
+    follow_sims(core, &system).await;
+    if !available(core) {
+        *known = None;
+        return;
+    }
+    let Some(card) = modem::card(&system, Choice::load().data).await else {
+        return;
+    };
+    let apn = modem::apn(&system, Choice::load().data)
         .await
-        .ok();
+        .unwrap_or_default();
+    if known.as_ref() == Some(&(card.clone(), apn.clone())) {
+        return;
+    }
+    *known = Some((card.clone(), apn.clone()));
+    provision(core, card, apn).await;
+}
+
+/// Has mmsd-tng retry what it holds: sends and fetches waiting on a bearer.
+pub async fn process_queue(core: &Core) {
+    if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ProcessMessageQueue", &()).await {
+        log::warn("Mms", format_args!("mmsd-tng did not retry its queue: {e}"));
+    }
+}
+
+/// mmsd-tng has no bearer on the MMS APN: one of our own fixes that,
+/// anything else is the person's to know about.
+async fn bearer_error(core: &Core, reason: u32) {
+    if bearer::fixable(reason) {
+        let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
+            .await
+            .unwrap_or_default();
+        if let Some(apn) = field::<String>(&settings, "MMS_APN") {
+            if bearer::open(core, &apn).await {
+                return;
+            }
+        }
+    }
+    SmsService::mms_bearer_error(&core.sms(), reason).await.ok();
 }
 
 async fn forget(core: &Core) {
-    let was = core
-        .mms
-        .lock()
-        .unwrap_or_else(|_| std::process::abort())
-        .path
-        .take()
-        .is_some();
-    if was {
+    let gone = {
+        let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
+        state.path.take().is_some() && !available_in(&state)
+    };
+    if gone {
         SmsService::mms_available_changed(&core.sms(), false)
             .await
             .ok();
@@ -184,7 +469,7 @@ async fn forget(core: &Core) {
 /// mmsd-tng's store, its text parts joined.
 async fn added(core: &Core, path: String, props: Props) {
     let status: String = field(&props, "Status").unwrap_or_default();
-    if status == "sent" || status == "sending_failed" {
+    if outcome(&status).is_some() {
         return status_changed(core, path, &status).await;
     }
     if status != "received" && status != "read" {
@@ -217,20 +502,25 @@ async fn added(core: &Core, path: String, props: Props) {
     })
     .await;
     let sender: String = field(&props, "Sender").unwrap_or_default();
-    let when = field::<String>(&props, "Date")
-        .and_then(|d| modem::iso_ms(&d))
-        .unwrap_or_else(crate::now_ms);
-    let (who, said) = (sender.clone(), text.clone());
-    let stored = core.store.with(move |s| s.has(&who, when, &said)).await;
-    if stored.unwrap_or_default() {
-        return;
-    }
-    core.receive(sender, text, when, "received", path, attachments)
-        .await;
+    let sim = Choice::load().data;
+    // As Android has it, a message is of when it got here: carriers' own
+    // times are often hours off. mmsd-tng tells of each once.
+    core.receive(
+        sender,
+        text,
+        crate::now_ms(),
+        "received",
+        path,
+        attachments,
+        sim,
+    )
+    .await;
 }
 
 async fn status_changed(core: &Core, path: String, status: &str) {
-    let status = if status == "sent" { "sent" } else { "failed" };
+    let Some(status) = outcome(status) else {
+        return;
+    };
     let mms_path = path.clone();
     match core.store.with(move |s| s.sent_as(&mms_path)).await {
         Ok(Some(id)) => core.set_status(id, status).await,
@@ -240,29 +530,6 @@ async fn status_changed(core: &Core, path: String, status: &str) {
             format_args!("cannot find the message sent as {path}: {e}"),
         ),
     }
-}
-
-/// Has mmsd-tng retry what it holds: sends and fetches waiting on a bearer.
-pub async fn process_queue(core: &Core) {
-    if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ProcessMessageQueue", &()).await {
-        log::warn("Mms", format_args!("mmsd-tng did not retry its queue: {e}"));
-    }
-}
-
-/// mmsd-tng has no bearer on the MMS APN: one of our own fixes that,
-/// anything else is the person's to know about.
-async fn bearer_error(core: &Core, reason: u32) {
-    if bearer::fixable(reason) {
-        let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
-            .await
-            .unwrap_or_default();
-        if let Some(apn) = field::<String>(&settings, "MMS_APN") {
-            if bearer::open(core, apn).await {
-                return;
-            }
-        }
-    }
-    SmsService::mms_bearer_error(&core.sms(), reason).await.ok();
 }
 
 /// Follows mmsd-tng: its name, its service, its messages and its settings.
@@ -287,6 +554,9 @@ pub async fn watch(core: &Core) {
         return log::warn("Mms", "cannot follow mmsd-tng");
     };
     bearer::close_leftovers().await;
+    if by_sim(core) {
+        picture::settle(core).await;
+    }
     discover(core).await;
     let mut events = std::pin::pin!(signals.or(owners));
     while let Some(Ok(message)) = events.next().await {
@@ -323,11 +593,11 @@ pub async fn watch(core: &Core) {
             }
             ("org.ofono.mms.Message", "PropertyChanged") => {
                 if let Ok((name, value)) = body.deserialize::<(String, OwnedValue)>() {
-                    if let (true, Ok(status)) = (name == "Status", String::try_from(value)) {
+                    // mmsd-tng says "status" here, whatever its documentation has.
+                    let named = name.eq_ignore_ascii_case("status");
+                    if let (true, Ok(status)) = (named, String::try_from(value)) {
                         bearer::used();
-                        if status == "sent" || status == "sending_failed" {
-                            status_changed(core, path, &status).await;
-                        }
+                        status_changed(core, path, &status).await;
                     }
                 }
             }
@@ -349,7 +619,7 @@ pub async fn watch(core: &Core) {
                         .await
                         .ok();
                     if unset {
-                        provision(core).await;
+                        follow_carrier(core, &mut None).await;
                     }
                 }
             }
@@ -416,15 +686,18 @@ pub async fn send(
     recipients: Vec<String>,
     text: String,
     attachments: Vec<i32>,
+    slot: i32,
 ) {
     let to = recipients.join(",");
     let fail = |reason: &'static str| async move {
         core.set_status(id, "failed").await;
         core.send_failed(&to, reason).await;
     };
-    let Some(service) = service(core) else {
+    let by_sim = by_sim(core);
+    let service = service(core);
+    if service.is_none() && !by_sim {
         return fail("mms-unavailable").await;
-    };
+    }
     let limit = match core
         .mms
         .lock()
@@ -491,6 +764,36 @@ pub async fn send(
     }) else {
         return fail("too-large").await;
     };
+    if by_sim {
+        let read = blocking::unblock(move || {
+            let mut said = Vec::new();
+            if !text.is_empty() {
+                said.push(Part {
+                    content_type: "text/plain".to_owned(),
+                    name: "text.txt".to_owned(),
+                    data: text.into_bytes(),
+                });
+            }
+            for (name, content_type, path) in parts {
+                said.push(Part {
+                    content_type,
+                    name,
+                    data: std::fs::read(path)?,
+                });
+            }
+            Ok::<_, std::io::Error>(said)
+        });
+        let Ok(parts) = read.await else {
+            return fail("attachment").await;
+        };
+        return match picture::send(core, id, &recipients, parts, slot).await {
+            Ok(()) => core.set_status(id, "sent").await,
+            Err(reason) => fail(reason).await,
+        };
+    }
+    let Some(service) = service else {
+        return fail("mms-unavailable").await;
+    };
     let body = (!text.is_empty())
         .then(|| std::env::temp_dir().join(format!("marathon/mms-out/text-{id}.txt")));
     if let Some(file) = &body {
@@ -541,26 +844,30 @@ pub async fn send(
 
 /// mmsd-tng's carrier settings merged with its service's properties.
 pub async fn settings(core: &Core) -> Props {
-    let Some(service) = service(core) else {
+    let service = service(core);
+    if service.is_none() && !by_sim(core) {
         return Props::new();
-    };
+    }
     let mut all: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
         .await
         .unwrap_or_default();
-    all.extend(
-        call::<Props>(core, service.as_str(), SERVICE, "GetProperties", &())
-            .await
-            .unwrap_or_default(),
-    );
+    if let Some(service) = service {
+        all.extend(
+            call::<Props>(core, service.as_str(), SERVICE, "GetProperties", &())
+                .await
+                .unwrap_or_default(),
+        );
+    }
     all
 }
 
 /// Carrier keys go to `ChangeSettings`, then the queue is processed again;
 /// service keys to `SetProperty`. Nothing changes when a key is unknown.
 pub async fn change_settings(core: &Core, values: &Props) -> fdo::Result<()> {
-    let Some(service) = service(core) else {
+    let service = service(core);
+    if service.is_none() && !by_sim(core) {
         return Err(fdo::Error::NotSupported("MMS isn't available".into()));
-    };
+    }
     if let Some(key) = values
         .keys()
         .find(|k| !CARRIER_KEYS.contains(&k.as_str()) && !SERVICE_KEYS.contains(&k.as_str()))
@@ -587,6 +894,9 @@ pub async fn change_settings(core: &Core, values: &Props) -> fdo::Result<()> {
             .await
             .map_err(invalid)?;
         } else {
+            let Some(service) = &service else {
+                return Err(fdo::Error::NotSupported(format!("{key} is one SIM's")));
+            };
             call::<()>(
                 core,
                 service.as_str(),
@@ -610,6 +920,38 @@ pub async fn change_settings(core: &Core, values: &Props) -> fdo::Result<()> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_persons_own_mms_settings_are_told_from_ours() {
+        let carrier = |apn: &str, proxy: &str| Carrier {
+            apn: apn.to_owned(),
+            mmsc: "http://mms/".to_owned(),
+            proxy: proxy.to_owned(),
+        };
+        let settings = |mmsc: &str, proxy: &str| {
+            let text = |s: &str| OwnedValue::from(zbus::Str::from(s.to_owned()));
+            Props::from([
+                ("CarrierMMSC".to_owned(), text(mmsc)),
+                ("MMS_APN".to_owned(), text("a")),
+                ("CarrierMMSProxy".to_owned(), text(proxy)),
+            ])
+        };
+        assert_eq!(set_now(&settings(UNSET, "NULL")), None);
+        assert_eq!(
+            set_now(&settings("http://mms/", "NULL")),
+            Some(carrier("a", ""))
+        );
+        let now = set_now(&settings("http://mms/", "10.0.0.1:80"));
+        assert_eq!(now, Some(carrier("a", "10.0.0.1:80")));
+        assert!(!is_own(None, "", &[]));
+        assert!(is_own(now.as_ref(), "", &[carrier("b", "")]));
+        assert!(!is_own(now.as_ref(), "", &[carrier("a", "10.0.0.1:80")]));
+        assert!(!is_own(
+            now.as_ref(),
+            &line_of(&carrier("a", "10.0.0.1:80")),
+            &[]
+        ));
+    }
 
     #[test]
     fn a_big_photo_is_scaled_down_to_fit() {

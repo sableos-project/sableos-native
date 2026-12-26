@@ -31,6 +31,8 @@ NotificationIcon 1.0 ../../../../../shell/qml/ui/NotificationIcon.qml
 NotificationPreview 1.0 ../../../../../shell/qml/ui/NotificationPreview.qml
 NotificationActions 1.0 ../../../../../shell/qml/ui/NotificationActions.qml
 singleton Router 1.0 Router.qml
+singleton BackScreen 1.0 BackScreen.qml
+BackScreenFace 1.0 ../../../../../shell/qml/components/BackScreenFace.qml
 singleton AlarmManagerCpp 1.0 AlarmManagerCpp.qml
 singleton AudioManagerCpp 1.0 AudioManagerCpp.qml
 singleton UIStore 1.0 UIStore.qml
@@ -84,6 +86,7 @@ singleton UnifiedSearchService 1.0 UnifiedSearchService.qml
 singleton Platform 1.0 Platform.qml
 InputContext 1.0 InputContext.qml
 HomeUnlockProcess 1.0 HomeUnlockProcess.qml
+singleton ContactsManager 1.0 ContactsManager.qml
 singleton Dictionary 1.0 Dictionary.qml
 singleton WaylandCompositorManager 1.0 WaylandCompositorManager.qml
 singleton KeyboardModifiers 1.0 KeyboardModifiers.qml
