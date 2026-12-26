@@ -4510,6 +4510,7 @@ name = "marathon-telephonyd"
 version = "0.1.0"
 dependencies = [
  "async-io",
+ "async-lock",
  "blocking",
  "futures-lite",
  "image",
@@ -4519,6 +4520,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "rusqlite",
  "serde",
+ "socket2",
  "tempfile",
  "tz-rs",
  "zbus 6.1.0",

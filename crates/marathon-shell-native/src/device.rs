@@ -57,6 +57,8 @@ mod ffi {
         wake_on_key: bool,
         /// Back, home and switcher keys: the navigation bar may be hidden.
         navigation_keys: bool,
+        /// No keys to call and to hang up: the bottom of home has buttons.
+        call_buttons: bool,
         /// What a letter is pressed with to open its app anywhere: "assist"
         /// (a convenience key held) or "super".
         speed_key: QString,
@@ -265,6 +267,14 @@ impl Values {
         )
     }
 
+    pub fn call_buttons(&self) -> bool {
+        self.flag(
+            "MARATHON_CALL_BUTTONS",
+            "CALL_BUTTONS",
+            is_one_of(&NO_CALL_KEYS),
+        )
+    }
+
     pub fn runner_size(&self) -> (i32, i32) {
         (
             self.number("MARATHON_APP_WIDTH", "RUNNER_WIDTH", 540, |n| *n > 0),
@@ -275,7 +285,11 @@ impl Values {
 
 /// Phones by their device tree whose own keys go back and home, whatever
 /// their profile says.
-pub const KEYS_NAVIGATE: [&str; 1] = ["zinwa,q25"];
+pub const KEYS_NAVIGATE: [&str; 2] = ["zinwa,q25", "unihertz,titan2"];
+
+/// Phones by their device tree with a keyboard that has no keys to call and to
+/// hang up.
+pub const NO_CALL_KEYS: [&str; 1] = ["unihertz,titan2"];
 
 /// Whether this phone's device tree names one of `models`.
 pub fn is_one_of(models: &[&str]) -> bool {
@@ -348,6 +362,7 @@ fn profile() -> Profile {
         }),
         wake_on_key: v.flag("MARATHON_WAKE_ON_KEY", "WAKE_ON_KEY", false),
         navigation_keys: v.navigation_keys(),
+        call_buttons: v.call_buttons(),
         speed_key: q(v.speed_key()),
         pin_letters: q(v.pin_letters()),
         touch_keys: q(v.touch_keys()),

@@ -306,6 +306,7 @@ TestCase {
         keyClick(Qt.Key_Backspace);
         compare(app.dialedNumber, "5");
     }
+
     function ussdPage(app) {
         tryVerify(() => app.pageStack.currentPage.objectName === "ussdPage" && !app.pageStack.busy);
         return app.pageStack.currentPage;
@@ -360,14 +361,37 @@ TestCase {
     }
 
     function test_onlyCarrierCodesAreUssd() {
-        verify(Phone.isUssd("*100#"));
-        verify(Phone.isUssd("#100#"));
-        verify(!Phone.isUssd("*#06#"));
-        verify(!Phone.isUssd("0871234567"));
-        verify(!Phone.isUssd("*100"));
+        ["*100#", "#100#", "*21*5550101#", "*#21#", "##002#"].forEach(c => verify(Phone.isUssd(c), c));
+        ["*#06#", "0871234567", "*100", "*#*#4636#*#*"].forEach(c => verify(!Phone.isUssd(c), c));
+    }
+
+    function test_theImeiShowsAsTheCodeIsTyped() {
         const app = makeApp();
+        Telephony.cards = [
+            {
+                slot: 1,
+                imei: "350000000000001"
+            },
+            {
+                slot: 2,
+                imei: "350000000000002"
+            }
+        ];
         type(app, "*#06#");
+        tryVerify(() => app.pageStack.currentPage.objectName === "imeiPage" && !app.pageStack.busy);
+        compare(Telephony.log, ["cards"]);
+        compare(findChild(app.pageStack.currentPage, "imei2").text, "350000000000002");
+        compare(app.dialedNumber, "");
+    }
+
+    function test_serviceCodesAreNotCalled() {
+        const app = makeApp();
+        type(app, "*#*#4636#*#*");
+        compare(Navigation.launches[0].appId, "settings");
+        compare(Navigation.launches[0].route, "/cellular");
+        compare(app.dialedNumber, "");
+        type(app, "*#*#1234#*#*");
         findChild(app.pageStack.currentPage, "callButton").clicked(null);
-        compare(Telephony.log, ["dial:*#06#"]);
+        compare(Telephony.log, []);
     }
 }

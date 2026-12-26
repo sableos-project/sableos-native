@@ -557,6 +557,80 @@ Item {
             askPilot(action === "pilot-voice");
     }
 
+    // The Titan 2's Fn and second side key, by what Settings gives them. A key
+    // with nothing on its hold acts as it goes down. In a call the side key
+    // declines or ends it.
+    function keyAction(key, held) {
+        if (key === "fn")
+            return held ? SettingsManagerCpp.fnKeyHold : SettingsManagerCpp.fnKeyPress;
+        return held ? SettingsManagerCpp.sideKeyHold : SettingsManagerCpp.sideKeyPress;
+    }
+
+    function keyDown(key) {
+        if (key === "side" && endCall())
+            return;
+        if (keyAction(key, true) === "none") {
+            runKeyAction(keyAction(key, false));
+            return;
+        }
+        keyHoldTimer.key = key;
+        keyHoldTimer.restart();
+    }
+
+    function keyUp(key) {
+        if (!keyHoldTimer.running || keyHoldTimer.key !== key)
+            return;
+        keyHoldTimer.stop();
+        runKeyAction(keyAction(key, false));
+    }
+
+    // `action` is one of SettingsLogic.js's keyActions, or "app:" and an app's
+    // id. Unlike the assistant's they do not wake the screen.
+    function runKeyAction(action) {
+        if (["camera", "pilot", "pilot-voice", "none"].includes(action)) {
+            runAssistAction(action);
+            return;
+        }
+        if (!Display.screenOn || !SettingsManagerCpp.firstRunComplete)
+            return;
+        // libinput drops these keys, so no activity was seen.
+        dimState.restore();
+        idleScreenTimer.rearm();
+        if (action.startsWith("app:")) {
+            const id = action.slice(4);
+            const entry = AppModel.findById(id);
+            launchUnlocked(id, entry && entry.name ? entry.name : id);
+            return;
+        }
+        if (action === "flashlight") {
+            SystemControlStore.toggleFlashlight();
+            return;
+        }
+        if (action === "backscreen") {
+            backScreenKeeper.toggle();
+            return;
+        }
+        if (SessionStore.isLocked)
+            return;
+        switch (action) {
+        case "home":
+            handleHomeKeyPress();
+            break;
+        case "back":
+            handleBackKey();
+            break;
+        case "soundprofiles":
+            soundProfiles.show();
+            break;
+        case "screenshot":
+            handleScreenshotKey();
+            break;
+        default:
+            // appsize, search, switcher, quicksettings
+            handleShortcut(action);
+        }
+    }
+
     function askPilot(listening) {
         pilotGlow.light();
         // The Wayland client is the app itself, not its sandbox or Keel host.
@@ -1495,6 +1569,14 @@ Item {
     }
 
     Comp.BatteryNotices {}
+    Comp.BackScreenKeeper {
+        id: backScreenKeeper
+
+        ringing: shell.incomingCallOverlay !== null && shell.incomingCallOverlay.isRinging
+        caller: shell.incomingCallOverlay ? shell.incomingCallOverlay.title : ""
+        line: shell.incomingCallOverlay ? shell.incomingCallOverlay.line : ""
+        onSilenceAsked: shell.silenceRinging()
+    }
 
     Connections {
         function onLowStorage(freeBytes) {
@@ -1547,6 +1629,10 @@ Item {
                 assistHoldTimer.restart();
                 return;
             }
+            if (key === "fn" || key === "side") {
+                shell.keyDown(key);
+                return;
+            }
             if (key === "volumeUp") {
                 shell.volumeUpPressed = true;
                 if (shell.powerButtonPressed) {
@@ -1580,8 +1666,12 @@ Item {
                 }
                 if (assistHoldTimer.running) {
                     assistHoldTimer.stop();
-                    shell.runAssistAction(SettingsManagerCpp.assistKeyPress);
+                    shell.runKeyAction(SettingsManagerCpp.assistKeyPress);
                 }
+                return;
+            }
+            if (key === "fn" || key === "side") {
+                shell.keyUp(key);
                 return;
             }
             if (key === "volumeUp")
@@ -1611,8 +1701,17 @@ Item {
         interval: 500
         onTriggered: {
             if (!(shell.compositor && shell.compositor.voiceKeyTyped))
-                shell.runAssistAction(SettingsManagerCpp.assistKeyHold);
+                shell.runKeyAction(SettingsManagerCpp.assistKeyHold);
         }
+    }
+
+    Timer {
+        id: keyHoldTimer
+
+        property string key: ""
+
+        interval: 500
+        onTriggered: shell.runKeyAction(shell.keyAction(key, true))
     }
 
     // The power key, read from /dev/input whichever window has focus. A
@@ -1899,6 +1998,8 @@ Item {
                     totalPages: shell.totalPages
                     onAppLaunched: app => Tasks.launchApp(app.id)
                     onPageNavigationRequested: page => pageView.navigateToPage(page)
+                    onCallPressed: shell.handleCallKey()
+                    onEndPressed: shell.handleHangupKey()
                 }
 
                 // Management's way out, where the thumb already is.
@@ -2055,6 +2156,7 @@ Item {
             const known = {
                 "deckard-camera": qsTr("Android"),
                 "q25-speech": qsTr("Phone call"),
+                "t2-speechd": qsTr("Phone call"),
                 "pipewire": qsTr("An app"),
                 "wireplumber": qsTr("An app")
             };
@@ -3685,7 +3787,7 @@ Item {
                 Logger.info("Shell", "InputMethodEngine: Input item focused");
                 if (!Platform.hasHardwareKeyboard)
                     virtualKeyboard.active = true;
-                else if (!virtualKeyboard.active)
+                else if (!virtualKeyboard.active && wordBar.reservedHeight === 0)
                     Qt.inputMethod.hide(); // qmllint disable missing-property
             }
 
@@ -3714,6 +3816,15 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Constants.safeAreaBottom
         z: Constants.zIndexKeyboard
+
+        // Silica makes room only for a keyboard that is up.
+        onReservedHeightChanged: {
+            if (reservedHeight > 0) {
+                Qt.inputMethod.show(); // qmllint disable missing-property
+            } else if (!virtualKeyboard.active) {
+                Qt.inputMethod.hide(); // qmllint disable missing-property
+            }
+        }
 
         sourceComponent: SableWordBar {
             appMakesRoom: shell.appMakesRoomForKeyboard
@@ -4286,7 +4397,7 @@ Item {
             // Silent shows no banner: the screen would wake to nothing.
             if (!NotificationService.isDndEnabled)
                 lockScreen.wakeFor("text message");
-            NotificationService.sendNotification("messages", calls.nameOf(sender), text, {
+            NotificationService.sendNotification("messages", calls.nameOf(sender), text || qsTr("Picture message"), {
                 "icon": "message-circle",
                 "category": "message",
                 "priority": "high",
@@ -4302,7 +4413,8 @@ Item {
                 ],
                 "replyTarget": sender,
                 "conversation": thread,
-                "tag": "sms:" + thread
+                "tag": "sms:" + thread,
+                "x-marathon-stacks": true
             });
             if (AudioManagerCpp.buzzes(false))
                 HapticManager.medium();

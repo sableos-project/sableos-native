@@ -5,6 +5,7 @@ import Nemo.Configuration 1.0
 import Sailfish.Silica 1.0
 import "../Phone.js" as Phone
 import "People.js" as People
+import "ui/Sims.js" as Sims
 
 // What the pages of Phone and Contacts share: the address book by number,
 // who is blocked, the speed dial keys, and what can be done with a number or
@@ -156,6 +157,17 @@ QtObject {
         };
     }
 
+    // Call, and with two SIMs the one that calls do not go by.
+    function callLines(number) {
+        const sims = Telephony.sims;
+        const usual = Telephony.callsSim;
+        if (sims.length < 2 || usual === 0 || Phone.isEmergency(number))
+            return [callLine(number)];
+        return [callLine(number)].concat(Sims.lines(sims, "call", slot => host.call(number, slot)).filter((l, i) => sims[i].slot !== usual).map(l => Object.assign(l, {
+                    name: qsTr("Call with %1").arg(l.name)
+                })));
+    }
+
     // Calls a person: their one number, or the one picked from the menu.
     function callPerson(contact, menu) {
         const list = People.numbers(contact);
@@ -169,7 +181,7 @@ QtObject {
 
     function personActions(contact) {
         const first = People.numbers(contact)[0];
-        return [first ? callLine(first.value) : null,
+        return (first ? callLines(first.value) : []).concat([
             {
                 icon: "book",
                 name: qsTr("Open contact"),
@@ -180,7 +192,7 @@ QtObject {
                 name: contact.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
                 act: () => star(contact)
             }
-        ].concat(first ? numberActions(first.value, contact.name) : []);
+        ], first ? numberActions(first.value, contact.name) : []);
     }
 
     function star(contact) {

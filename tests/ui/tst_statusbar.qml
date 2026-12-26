@@ -52,6 +52,27 @@ TestCase {
         SystemStatusStore.ethernetConnected = true;
     }
 
+    function test_oneSignalForEachSim() {
+        const one = bar.radiosWidth(false, false);
+        compare(bar.signals.length, 1);
+        Modem.sims = [
+            {
+                slot: 1,
+                registered: true,
+                strength: 80
+            },
+            {
+                slot: 2,
+                registered: false,
+                strength: 40
+            }
+        ];
+        compare(bar.signals, [80, 0]);
+        verify(bar.radiosWidth(false, false) > one);
+        Modem.sims = [];
+        compare(bar.signals.length, 1);
+    }
+
     function test_clockCentredWithoutCutout() {
         const clock = findChild(bar, "statusClock");
         const battery = findChild(bar, "statusBattery");

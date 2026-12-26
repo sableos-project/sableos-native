@@ -443,6 +443,7 @@ impl Row {
             "priority": self.hint("priority").as_str().unwrap_or("normal"),
             "persistent": self.hint("persistent").as_bool().unwrap_or(false),
             "replyTarget": self.hint("replyTarget").as_str().unwrap_or_default(),
+            "sender": self.hint("x-marathon-sender").as_str().unwrap_or_default(),
             "tag": self.hint("tag").as_str().unwrap_or_default(),
             "count": self.events(),
         })
@@ -1168,7 +1169,10 @@ impl Notifications {
         if n.hints.get("urgency").and_then(Json::as_i64).unwrap_or(1) >= 2 {
             power::hold_wakelock("notification", Duration::from_secs(5));
         }
-        if let Some(tag) = n.hints.get("tag").and_then(Json::as_str) {
+        // A tag's newest takes the place of the one before, but for texts:
+        // each stays, and all go once their thread is read.
+        let replaced = n.hints.get("tag").filter(|_| !flag("x-marathon-stacks"));
+        if let Some(tag) = replaced.and_then(Json::as_str) {
             self.as_mut().dismiss_tagged(&q(&n.app_id), &q(tag));
         }
         let seen = dated(&n.hints)

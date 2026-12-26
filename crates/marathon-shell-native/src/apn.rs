@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use marathon_rt::sims::{slot, Card, Choice};
 use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
 use zbus::names::InterfaceName;
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
@@ -18,15 +19,19 @@ const MARATHON_APNS: &str = "/usr/share/marathon/apns-conf.xml";
 /// `ModemManager` access technologies with an EPS attach PDN: LTE and 5G NR.
 const ATTACH_TECHNOLOGIES: u32 = (1 << 14) | (1 << 15);
 
+/// In the profile's own data, on an APN that came from the database.
+const AUTOMATIC: &str = "marathon.apn-automatic";
+
 /// A carrier APN: (name, apn, user, password).
 pub type Suggestion = (String, String, String, String);
 
 /// The APN data rides now, the one set on the profile ("" for automatic),
 /// and the carrier's internet APNs for the SIM.
 pub async fn read(bus: &zbus::Connection) -> (String, String, Vec<Suggestion>) {
-    let (live, operator) = modem_apn(bus).await.unwrap_or_default();
+    let (live, card) = modem_apn(bus).await.unwrap_or_default();
     let custom = crate::modem::gsm_profile(bus)
         .await
+        .filter(|(_, settings)| !is_automatic(settings))
         .and_then(|(_, settings)| {
             settings
                 .get("gsm")?
@@ -37,7 +42,8 @@ pub async fn read(bus: &zbus::Connection) -> (String, String, Vec<Suggestion>) {
     let suggestions = [MARATHON_APNS, APNS]
         .iter()
         .filter_map(|path| std::fs::read_to_string(path).ok())
-        .flat_map(|xml| carrier_apns(&xml, &operator))
+        .flat_map(|xml| carrier_apns(&xml, &card))
+        .map(|(_, apn)| apn)
         .collect();
     (live, custom, suggestions)
 }
@@ -78,13 +84,101 @@ async fn access_technologies(bus: &zbus::Connection) -> Option<u32> {
         .get_managed_objects()
         .await
         .ok()?;
-    objects.values().find_map(|interfaces| {
-        let modem = interfaces
-            .iter()
-            .find(|(k, _)| k.as_str() == "org.freedesktop.ModemManager1.Modem")?
-            .1;
-        u32::try_from(modem.get("AccessTechnologies")?).ok()
-    })
+    let data = Choice::load().data;
+    objects
+        .values()
+        .filter_map(|interfaces| {
+            let modem = interfaces
+                .iter()
+                .find(|(k, _)| k.as_str() == "org.freedesktop.ModemManager1.Modem")?
+                .1;
+            let device = <&str>::try_from(modem.get("Device")?).ok()?;
+            let technologies = u32::try_from(modem.get("AccessTechnologies")?).ok()?;
+            Some((slot(device) != data, technologies))
+        })
+        .min_by_key(|(other, _)| *other)
+        .map(|(_, technologies)| technologies)
+}
+
+/// Whether the profile's APN is one that `choose` took from the database.
+fn is_automatic(settings: &crate::modem::SavedSettings) -> bool {
+    user_data(settings).contains_key(AUTOMATIC)
+}
+
+fn user_data(settings: &crate::modem::SavedSettings) -> HashMap<String, String> {
+    settings
+        .get("user")
+        .and_then(|u| u.get("data"))
+        .and_then(|v| HashMap::<String, String>::try_from(v.try_clone().ok()?).ok())
+        .unwrap_or_default()
+}
+
+/// A carrier on another's network, such as Google Fi, needs its own APN, which
+/// the modem doesn't know: gives the profile the database's for the SIM that
+/// mobile data goes by. One that the person set stays. Whether it changed.
+pub async fn choose(bus: &zbus::Connection) -> zbus::Result<bool> {
+    let Some((path, mut settings)) = crate::modem::gsm_profile(bus).await else {
+        return Ok(false);
+    };
+    let now = settings
+        .get("gsm")
+        .and_then(|g| g.get("apn"))
+        .and_then(|v| String::try_from(v.try_clone().ok()?).ok())
+        .unwrap_or_default();
+    let ours = is_automatic(&settings);
+    if !now.is_empty() && !ours {
+        return Ok(false);
+    }
+    let (_, card) = modem_apn(bus).await?;
+    if card.operator.is_empty() {
+        return Ok(false);
+    }
+    let own = std::fs::read_to_string(APNS)
+        .ok()
+        .and_then(|xml| carrier_apns(&xml, &card).into_iter().find(|(own, _)| *own))
+        .map(|(_, apn)| apn);
+    if own.as_ref().map_or("", |(_, apn, ..)| apn) == now {
+        return Ok(false);
+    }
+    let on = own.is_some();
+    let (_, apn, user, password) = own.unwrap_or_default();
+    put(&mut settings, &apn, &user, &password, on);
+    crate::modem::save_profile(bus, &path, &settings).await?;
+    crate::log::warn("modem", format_args!("mobile data's APN: {apn:?}"));
+    Ok(true)
+}
+
+fn put(
+    settings: &mut crate::modem::SavedSettings,
+    apn: &str,
+    user: &str,
+    password: &str,
+    automatic: bool,
+) {
+    let gsm = settings.entry("gsm".to_owned()).or_default();
+    for (key, value) in [("apn", apn), ("username", user), ("password", password)] {
+        if value.is_empty() {
+            gsm.remove(key);
+        } else {
+            gsm.insert(
+                key.to_owned(),
+                OwnedValue::from(zbus::Str::from(value.to_owned())),
+            );
+        }
+    }
+    let mut data = user_data(settings);
+    data.remove(AUTOMATIC);
+    if automatic {
+        data.insert(AUTOMATIC.to_owned(), "1".to_owned());
+    }
+    if data.is_empty() {
+        settings.remove("user");
+    } else if let Ok(data) = OwnedValue::try_from(Value::from(data)) {
+        settings
+            .entry("user".to_owned())
+            .or_default()
+            .insert("data".to_owned(), data);
+    }
 }
 
 /// Sets the profile's APN and credentials, "" for automatic; whether mobile
@@ -98,17 +192,7 @@ pub async fn set(
     let Some((path, mut settings)) = crate::modem::gsm_profile(bus).await else {
         return Err(zbus::Error::Failure("no mobile data profile".to_owned()));
     };
-    let gsm = settings.entry("gsm".to_owned()).or_default();
-    for (key, value) in [("apn", apn), ("username", user), ("password", password)] {
-        if value.is_empty() {
-            gsm.remove(key);
-        } else {
-            gsm.insert(
-                key.to_owned(),
-                OwnedValue::from(zbus::Str::from(value.to_owned())),
-            );
-        }
-    }
+    put(&mut settings, apn, user, password, false);
     let on = settings
         .get("connection")
         .and_then(|c| c.get("autoconnect"))
@@ -134,8 +218,8 @@ pub async fn set(
 }
 
 /// The connected bearer's APN, else the LTE attach bearer's; and the SIM's
-/// MCC+MNC.
-async fn modem_apn(bus: &zbus::Connection) -> zbus::Result<(String, String)> {
+/// carrier. With two SIMs, those of the one for mobile data.
+async fn modem_apn(bus: &zbus::Connection) -> zbus::Result<(String, Card)> {
     let objects = ObjectManagerProxy::builder(bus)
         .destination(MM)
         .path("/org/freedesktop/ModemManager1")
@@ -143,10 +227,26 @@ async fn modem_apn(bus: &zbus::Connection) -> zbus::Result<(String, String)> {
         .await?
         .get_managed_objects()
         .await?;
-    let Some((_, interfaces)) = objects.iter().find(|(_, i)| {
-        i.keys()
-            .any(|k| k.as_str() == "org.freedesktop.ModemManager1.Modem")
-    }) else {
+    let data = marathon_rt::sims::Choice::load().data;
+    let modem = objects
+        .iter()
+        .filter_map(|(path, interfaces)| {
+            let (_, properties) = interfaces
+                .iter()
+                .find(|(k, _)| k.as_str() == "org.freedesktop.ModemManager1.Modem")?;
+            let sim = properties
+                .get("Sim")
+                .and_then(|v| OwnedObjectPath::try_from(v.try_clone().ok()?).ok());
+            let device = properties
+                .get("Device")
+                .and_then(|v| <&str>::try_from(v).ok())
+                .unwrap_or_default();
+            let slot = marathon_rt::sims::slot(device);
+            let empty = sim.is_none_or(|sim| sim.as_str() == "/");
+            Some(((empty, slot != data, slot), path, interfaces))
+        })
+        .min_by_key(|(rank, path, _)| (*rank, path.to_string()));
+    let Some((_, _, interfaces)) = modem else {
         return Ok(Default::default());
     };
     let get = |interface: &str, key: &str| -> Option<OwnedValue> {
@@ -198,26 +298,28 @@ async fn modem_apn(bus: &zbus::Connection) -> zbus::Result<(String, String)> {
         });
     }
     let live = in_use(connected, own, attach);
-    let mut operator = String::new();
-    if let Some(sim) = get("org.freedesktop.ModemManager1.Modem", "Sim")
+    let sim = get("org.freedesktop.ModemManager1.Modem", "Sim")
         .and_then(|v| OwnedObjectPath::try_from(v).ok())
-        .filter(|p| p.as_str() != "/")
-    {
-        operator = PropertiesProxy::builder(bus)
-            .destination(MM)
-            .path(sim)
-            .build()
-            .await?
-            .get(
-                InterfaceName::from_static_str_unchecked("org.freedesktop.ModemManager1.Sim"),
-                "OperatorIdentifier",
-            )
-            .await
-            .ok()
-            .and_then(|v| String::try_from(v).ok())
-            .unwrap_or_default();
-    }
-    Ok((live, operator))
+        .filter(|p| p.as_str() != "/");
+    let card = match sim {
+        Some(sim) => card(bus, sim).await?,
+        None => Card::default(),
+    };
+    Ok((live, card))
+}
+
+async fn card(bus: &zbus::Connection, sim: OwnedObjectPath) -> zbus::Result<Card> {
+    let properties = PropertiesProxy::builder(bus)
+        .destination(MM)
+        .path(sim)
+        .build()
+        .await?
+        .get_all(InterfaceName::from_static_str_unchecked(
+            "org.freedesktop.ModemManager1.Sim",
+        ))
+        .await
+        .unwrap_or_default();
+    Ok(Card::read(&properties))
 }
 
 /// The APN data uses: the connected bearer's, else the attach PDN's it rides
@@ -273,9 +375,10 @@ fn network_name(apn: &str) -> &str {
     }
 }
 
-/// The internet ("default") APNs of `operator` (MCC+MNC) in an AOSP
-/// apns-conf.xml, in its order.
-fn carrier_apns(xml: &str, operator: &str) -> Vec<Suggestion> {
+/// The internet ("default") APNs for a SIM in an AOSP apns-conf.xml, in its
+/// order. Those of this very carrier on another's network come first, with true.
+fn carrier_apns(xml: &str, card: &Card) -> Vec<(bool, Suggestion)> {
+    let operator = &card.operator;
     let mut found = Vec::new();
     if operator.len() < 5 {
         return found;
@@ -303,19 +406,22 @@ fn carrier_apns(xml: &str, operator: &str) -> Vec<Suggestion> {
                     .any(|t| matches!(t.trim(), "default" | "*"))
                     || attr("type").is_empty();
                 if attr("mcc") == mcc && attr("mnc") == mnc && internet {
-                    found.push((attr("carrier"), attr("apn"), attr("user"), attr("password")));
+                    let own = card.is_for(&attr("mvno_type"), &attr("mvno_match_data"));
+                    let apn = (attr("carrier"), attr("apn"), attr("user"), attr("password"));
+                    found.push((own, apn));
                 }
             }
             Ok(quick_xml::events::Event::Eof) | Err(_) => break,
             _ => {}
         }
     }
+    found.sort_by_key(|(own, _)| !own);
     found
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{carrier_apns, in_use, network_name};
+    use super::{carrier_apns, in_use, is_automatic, network_name, put, Card};
 
     #[test]
     fn drops_the_operator_part() {
@@ -337,18 +443,28 @@ mod tests {
         );
     }
 
+    fn on(operator: &str) -> Card {
+        Card {
+            operator: operator.to_owned(),
+            ..Card::default()
+        }
+    }
+
     #[test]
     fn marathons_additions_name_tesco_mobile_ireland() {
         let xml = include_str!("../../../packaging/packages/marathon-base-config/apns-conf.xml");
-        let found = carrier_apns(xml, "27211");
+        let found = carrier_apns(xml, &on("27211"));
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].1, "tescomobile.liffeytelecom.com");
+        assert_eq!(found[0].1 .1, "tescomobile.liffeytelecom.com");
     }
 
     #[test]
     fn marathons_additions_put_eirs_phone_apn_first() {
         let xml = include_str!("../../../packaging/packages/marathon-base-config/apns-conf.xml");
-        assert_eq!(carrier_apns(xml, "27203")[0].1, "data.myeirmobile.ie");
+        assert_eq!(
+            carrier_apns(xml, &on("27203"))[0].1 .1,
+            "data.myeirmobile.ie"
+        );
     }
 
     #[test]
@@ -359,12 +475,55 @@ mod tests {
   <apn carrier="Meteor Data" mcc="272" mnc="03" apn="data.mymeteor.ie" user="my" password="meteor" type="default,supl"/>
   <apn carrier="Three" mcc="272" mnc="05" apn="3ireland.ie" type="default"/>
 </apns>"#;
-        let found = carrier_apns(xml, "27203");
+        let card = |operator: &str| Card {
+            operator: operator.to_owned(),
+            ..Card::default()
+        };
+        let found = carrier_apns(xml, &card("27203"));
         assert_eq!(
-            found.iter().map(|s| s.1.as_str()).collect::<Vec<_>>(),
+            found.iter().map(|(_, s)| s.1.as_str()).collect::<Vec<_>>(),
             ["broadband.eircommbb.ie", "data.mymeteor.ie"]
         );
-        assert_eq!(found[1].2, "my");
-        assert_eq!(carrier_apns(xml, ""), Vec::new());
+        assert_eq!(found[1].1 .2, "my");
+        assert!(found.iter().all(|(own, _)| !own));
+        assert_eq!(carrier_apns(xml, &card("")), Vec::new());
+    }
+
+    #[test]
+    fn a_carrier_on_anothers_network_has_its_own() {
+        let xml = r#"<apns>
+  <apn carrier="T-Mobile US" mcc="310" mnc="260" apn="fast.t-mobile.com" type="default"/>
+  <apn carrier="Named" mcc="310" mnc="260" apn="named" type="default" mvno_type="spn" mvno_match_data="Named"/>
+  <apn carrier="Numbered" mcc="310" mnc="260" apn="numbered" type="default" mvno_type="imsi" mvno_match_data="310260x9"/>
+  <apn carrier="Google Fi" mcc="310" mnc="260" apn="h2g2" type="default" mvno_type="gid" mvno_match_data="4276"/>
+</apns>"#;
+        let first = |imsi: &str, group: &str, name: &str| {
+            let card = Card {
+                operator: "310260".to_owned(),
+                imsi: imsi.to_owned(),
+                group: group.to_owned(),
+                name: name.to_owned(),
+            };
+            let (own, apn) = carrier_apns(xml, &card).swap_remove(0);
+            (own, apn.1)
+        };
+        assert_eq!(first("3102600", "4276ffff", ""), (true, "h2g2".to_owned()));
+        assert_eq!(first("3102600", "", "NAMED"), (true, "named".to_owned()));
+        assert_eq!(first("31026059123", "", ""), (true, "numbered".to_owned()));
+        assert_eq!(
+            first("3102600", "ffff", "T-Mobile"),
+            (false, "fast.t-mobile.com".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_persons_own_apn_is_not_automatic() {
+        let mut settings = crate::modem::SavedSettings::default();
+        put(&mut settings, "h2g2", "", "", true);
+        assert!(is_automatic(&settings));
+        put(&mut settings, "mine", "me", "", false);
+        assert!(!is_automatic(&settings));
+        assert_eq!(settings["gsm"].len(), 2);
+        assert!(!settings.contains_key("user"));
     }
 }

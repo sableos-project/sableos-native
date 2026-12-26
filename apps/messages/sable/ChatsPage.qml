@@ -8,6 +8,7 @@ import "../MessagesLogic.js" as Logic
 import "Chats.js" as Chats
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Sims.js" as Sims
 
 // The conversations, newest first. Typing searches them and the contacts;
 // blocked senders have a view of their own.
@@ -112,7 +113,12 @@ SablePage {
                 icon: "block",
                 name: qsTr("Blocked senders"),
                 act: () => show("blocked")
-            }
+            },
+            Telephony.sims.length > 1 ? {
+                icon: "message",
+                name: qsTr("SIM for texts"),
+                act: () => menu.show(qsTr("SIM for texts"), Sims.defaults(Telephony.sims, "message", Telephony.textsSim, slot => Telephony.chooseSim(slot)))
+            } : null
         ]);
     }
 

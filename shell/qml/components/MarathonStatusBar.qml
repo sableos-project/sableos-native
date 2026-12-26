@@ -88,12 +88,14 @@ Item {
     // data type: signal and Wi-Fi stay.
     readonly property real radioRoom: aroundCutout ? leftIconGroup.x - rightIconGroup.anchors.rightMargin - Constants.displayCutout.x - Constants.displayCutout.width - cutoutGap : Infinity
     readonly property bool radioSignal: Modem.modemAvailable
+    // One for each SIM, by slot.
+    readonly property var signals: !radioSignal ? [] : Modem.sims.length > 1 ? Modem.sims.map(sim => sim.registered ? sim.strength : 0) : [SystemStatusStore.cellularStrength]
     readonly property bool radioWifi: Network.wifiAvailable && SystemStatusStore.isWifiOn
     readonly property bool radioData: radioSignal && SystemStatusStore.dataType !== "" && SystemStatusStore.dataType !== "Unknown"
     readonly property bool radioCable: SystemStatusStore.ethernetConnected
     function radiosWidth(data, cable) {
         const widths = [];
-        if (radioSignal)
+        for (let i = 0; i < signals.length; ++i)
             widths.push(iconSize);
         if (data)
             widths.push(dataTypeMetrics.advanceWidth);
@@ -492,12 +494,17 @@ Item {
         spacing: Silica.Theme.paddingSmall
         z: 1
 
-        GlyphIcon {
-            name: statusBar.signalIcon(SystemStatusStore.cellularStrength)
-            color: rightTone.glyph
-            size: statusBar.iconSize
-            anchors.verticalCenter: parent.verticalCenter
-            visible: statusBar.radioSignal
+        Repeater {
+            model: statusBar.signals.length
+
+            GlyphIcon {
+                required property int index
+
+                name: statusBar.signalIcon(statusBar.signals[index] ?? 0)
+                color: rightTone.glyph
+                size: statusBar.iconSize
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
 
         Text {

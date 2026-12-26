@@ -22,12 +22,19 @@ pub mod qobject {
     }
 
     extern "RustQt" {
+        /// `revision` counts the readings of the address book.
         #[qobject]
+        #[qproperty(i32, revision, READ, NOTIFY)]
         type Contacts = super::ContactsRust;
 
         #[qinvokable]
         #[cxx_name = "getContactByNumber"]
         fn get_contact_by_number(self: &Contacts, number: &QString) -> QMap_QString_QVariant;
+        /// The id of the contact that `who`, a number, an address or a full
+        /// name, is; 0 for nobody's, or more than one contact's name.
+        #[qinvokable]
+        #[cxx_name = "personOf"]
+        fn person_of(self: &Contacts, who: &QString) -> i32;
         #[qinvokable]
         #[cxx_name = "addContact"]
         fn add_contact(self: &Contacts, name: &QString, phone: &QString, email: &QString);
@@ -60,6 +67,34 @@ pub(crate) fn people() -> Vec<crate::commands::Person> {
 #[derive(Default)]
 pub struct ContactsRust {
     known: Vec<Known>,
+    revision: i32,
+}
+
+/// Which of `known` a number, a mail address or a full name is.
+fn person(known: &[Known], who: &str) -> Option<i32> {
+    let who = who.trim();
+    if who.is_empty() {
+        return None;
+    }
+    let is_number = who.chars().any(|c| c.is_ascii_digit())
+        && who
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +-().".contains(c));
+    let mut found = known.iter().filter(|c| {
+        if is_number {
+            c.phones
+                .iter()
+                .any(|p| marathon_rt::daemon::same_number(p, who))
+        } else if who.contains('@') {
+            c.emails.iter().any(|e| e.trim().eq_ignore_ascii_case(who))
+        } else {
+            c.name.trim().to_lowercase() == who.to_lowercase()
+        }
+    });
+    let first = found.next()?;
+    // Two of one name may be two people; a number two share is the first's,
+    // as for a call.
+    (is_number || found.next().is_none()).then_some(first.id)
 }
 
 async fn read(bus: &zbus::Connection) -> zbus::Result<Vec<Known>> {
@@ -135,8 +170,13 @@ impl cxx_qt::Initialize for Contacts {
                                     })
                                     .collect();
                             }
-                            qt.queue(move |mut obj| obj.as_mut().rust_mut().known = known)
-                                .ok();
+                            qt.queue(move |mut obj| {
+                                let mut rust = obj.as_mut().rust_mut();
+                                rust.known = known;
+                                rust.revision = rust.revision.wrapping_add(1);
+                                obj.as_mut().revision_changed();
+                            })
+                            .ok();
                         }
                         Err(e) => log::warn("Contacts", format_args!("GetContacts: {e}")),
                     }
@@ -174,6 +214,10 @@ impl Contacts {
         map
     }
 
+    fn person_of(&self, who: &QString) -> i32 {
+        person(&self.rust().known, &who.to_string()).unwrap_or_default()
+    }
+
     #[allow(clippy::unused_self, reason = "invokables are the QObject's methods")]
     fn add_contact(&self, name: &QString, phone: &QString, email: &QString) {
         let body = (name.to_string(), phone.to_string(), email.to_string());
@@ -189,5 +233,39 @@ impl Contacts {
                 log::warn("Contacts", format_args!("AddContact: {e}"));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{person, Known};
+
+    #[test]
+    fn a_person_is_known_by_number_address_or_name() {
+        let contact = |id, name: &str, phone: &str, email: &str| Known {
+            id,
+            name: name.to_owned(),
+            phones: vec![phone.to_owned()],
+            emails: vec![email.to_owned()],
+        };
+        let known = [
+            contact(1, "Alex Kim", "+1 415 555 0142", "alex@example.com"),
+            contact(2, "Sam", "", ""),
+            contact(3, "sam", "", ""),
+        ];
+        for who in ["(415) 555-0142", "ALEX@example.com", " alex kim "] {
+            assert_eq!(person(&known, who), Some(1), "{who}");
+        }
+        for who in [
+            "",
+            " ",
+            "+",
+            "Alex",
+            "Sam",
+            "alex@example.org",
+            "+1 415 555 0143",
+        ] {
+            assert_eq!(person(&known, who), None, "{who}");
+        }
     }
 }

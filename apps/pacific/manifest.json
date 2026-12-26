@@ -22,15 +22,15 @@
   "handlesUriSchemes": ["http", "https"],
   "defaultFor": ["browser"],
   "shareMethods": [
-    { "name": "link", "title": "Open in Pacific", "mimeTypes": ["text/x-url", "text/plain"] }
+    { "name": "link", "title": "Open in Browser", "mimeTypes": ["text/x-url", "text/plain"] }
   ],
   "searchKeywords": ["browser", "web", "internet", "search", "url", "bookmarks", "history", "pacific"],
   "deepLinks": {
-    "new-tab": { "title": "New tab", "description": "Open a new tab in Pacific", "keywords": ["tab", "open"] },
+    "new-tab": { "title": "New tab", "description": "Open a new tab in the browser", "keywords": ["tab", "open"] },
     "private": { "title": "New private tab", "description": "Browse without keeping history", "keywords": ["incognito", "private"] },
-    "bookmarks": { "title": "Bookmarks", "description": "Pages you saved in Pacific", "keywords": ["favourites", "saved"] },
-    "history": { "title": "History", "description": "Pages you visited in Pacific", "keywords": ["visited", "recent"] },
-    "downloads": { "title": "Downloads", "description": "Files you downloaded in Pacific", "keywords": ["files"] }
+    "bookmarks": { "title": "Bookmarks", "description": "Pages you saved in the browser", "keywords": ["favourites", "saved"] },
+    "history": { "title": "History", "description": "Pages you visited in the browser", "keywords": ["visited", "recent"] },
+    "downloads": { "title": "Downloads", "description": "Files you downloaded in the browser", "keywords": ["files"] }
   },
   "backgroundCapabilities": ["download", "audio-playback"],
   "webEngine": "webkit",

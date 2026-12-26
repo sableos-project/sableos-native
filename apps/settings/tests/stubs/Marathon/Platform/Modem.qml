@@ -31,8 +31,40 @@ QtObject {
     property var supportedModes: [14, 6, 2]
     property int allowedModes: 14
     property var firmwareMissing: []
+    property var sims: []
+    property int callsSim: 1
+    property int textsSim: 1
+    property int dataSim: 1
+    function setSimFor(kind, slot) {
+        if (kind === "calls")
+            callsSim = slot;
+        else if (kind === "texts")
+            textsSim = slot;
+        else
+            dataSim = slot;
+    }
+
+    property var cards: []
+    property int cardLoads: 0
+    function loadCards() {
+        cardLoads++;
+    }
+    function setNumber(slot, number) {
+        cards = cards.map(c => c.slot === slot ? Object.assign({}, c, {
+                number: number
+            }) : c);
+    }
+    function setSimModes(slot, mask) {
+        if (sims.length === 0)
+            allowedModes = mask;
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                allowed: mask
+            }) : s);
+    }
 
     function reset() {
+        cards = [];
+        cardLoads = 0;
         apn = "";
         customApn = "";
         carrierApns = [];
@@ -52,6 +84,8 @@ QtObject {
         supportedModes = [14, 6, 2];
         allowedModes = 14;
         firmwareMissing = [];
+        sims = [];
+        callsSim = textsSim = dataSim = 1;
     }
     function enableData() {
         dataEnabled = true;

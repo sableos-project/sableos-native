@@ -10,6 +10,7 @@ import "Chats.js" as Chats
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Sims.js" as Sims
 
 // A conversation. Typing writes, Enter sends, Up goes into the messages and
 // Enter or the menu key there says what can be done with one.
@@ -29,6 +30,15 @@ SablePage {
     // Pictures to send with the text, as MMS: [{contentType, filePath, name}].
     property var attachments: []
     readonly property bool canSend: Telephony.hasModem && pendingText === "" && (input.text.trim() !== "" || attachments.length > 0)
+    // With two SIMs, the one this chat goes by until the button beside the
+    // text picks the other; 0 to be asked. Pictures go by it as texts do,
+    // whichever SIM has mobile data.
+    readonly property bool twoSims: Telephony.sims.length > 1
+    readonly property int textsSim: Telephony.textsSim
+    property int otherSim: 0
+    property int chatSim: 0
+    readonly property int sim: !twoSims ? 0 : otherSim || (Telephony.sims.some(s => s.slot === chatSim) ? chatSim : 0)
+
     // Texts are read while the conversation is on screen, not while it waits
     // behind another app.
     readonly property bool reading: status === PageStatus.Active && Application.state === Qt.ApplicationActive
@@ -51,6 +61,7 @@ SablePage {
 
     function load() {
         messages = Logic.messageRows(Sms.getMessages(conversation.id));
+        findSim();
         list.currentIndex = -1;
         list.positionViewAtEnd();
     }
@@ -59,15 +70,50 @@ SablePage {
         if (!canSend)
             return;
         problem = "";
+        if (twoSims && sim === 0) {
+            menu.show(qsTr("Send with"), Sims.lines(Telephony.sims, "message", slot => {
+                otherSim = slot;
+                send();
+            }));
+            return;
+        }
         if (attachments.length > 0) {
-            Sms.sendMms([number], input.text.trim(), attachments);
+            sendMms(input.text.trim(), attachments, sim);
             attachments = [];
             input.text = "";
             return load();
         }
         pendingText = input.text.trim();
         waiting.restart();
-        Sms.sendMessage(number, pendingText);
+        sendText(pendingText, sim);
+    }
+
+    function findSim() {
+        chatSim = twoSims ? Sms.simFor(number) : 0;
+    }
+    onTwoSimsChanged: findSim()
+    // The SIM for texts was chosen anew.
+    onTextsSimChanged: {
+        otherSim = 0;
+        findSim();
+    }
+
+    function sendText(text, slot) {
+        if (slot > 0)
+            Sms.sendMessageFrom(number, text, slot);
+        else
+            Sms.sendMessage(number, text);
+    }
+
+    function sendMms(text, parts, slot) {
+        if (slot > 0)
+            Sms.sendMmsFrom([number], text, parts, slot);
+        else
+            Sms.sendMms([number], text, parts);
+    }
+
+    function switchSim() {
+        otherSim = Sims.other(Telephony.sims, sim);
     }
 
     // A message that failed goes again, with its pictures read back from
@@ -83,9 +129,9 @@ SablePage {
             return;
         }
         if (parts.length > 0)
-            Sms.sendMms([number], message.text, parts);
+            sendMms(message.text, parts, twoSims ? sim : 0);
         else
-            Sms.sendMessage(number, message.text);
+            sendText(message.text, twoSims ? sim : 0);
         Sms.deleteMessage(message.id);
         load();
     }
@@ -280,6 +326,10 @@ SablePage {
             waiting.stop();
             page.pendingText = "";
             page.problem = page.reasonText(reason);
+            // What failed is in the chat now, to be tried again from there.
+            page.load();
+            if (page.messages.some(m => m.status === "failed" && m.text === input.text.trim()))
+                input.text = "";
         }
         function onMessageStatusChanged(id, status) {
             page.load();
@@ -451,7 +501,7 @@ SablePage {
                     id: field
 
                     x: 48 * page.u
-                    width: parent.width - x - 56 * page.u
+                    width: parent.width - x - 56 * page.u - simButton.space
                     height: Math.min(input.implicitHeight, 88 * page.u)
                     anchors.verticalCenter: parent.verticalCenter
                     contentHeight: input.implicitHeight
@@ -504,13 +554,46 @@ SablePage {
 
                     objectName: "count"
                     anchors.right: parent.right
-                    anchors.rightMargin: 60 * page.u
+                    anchors.rightMargin: 60 * page.u + simButton.space
                     anchors.bottom: parent.bottom
                     visible: page.attachments.length > 0 || sms.parts > 1 || sms.limit - sms.used <= 20
                     text: page.attachments.length > 0 ? qsTr("MMS") : sms.parts > 1 ? qsTr("%1 texts").arg(sms.parts) : sms.limit - sms.used
                     color: Look.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: 11 * page.u
+                }
+                MouseArea {
+                    id: simButton
+
+                    readonly property real space: visible ? width : 0
+
+                    objectName: "simButton"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 56 * page.u
+                    anchors.bottom: parent.bottom
+                    width: 54 * page.u
+                    height: 48 * page.u
+                    visible: page.twoSims
+                    onClicked: page.switchSim()
+                    Accessible.role: Accessible.Button
+                    Accessible.name: page.sim === 0 ? qsTr("Choose a SIM") : qsTr("Send with %1").arg(Sims.name(Telephony.sims, page.sim))
+                    Accessible.onPressAction: clicked(null)
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width - 4 * page.u
+                        height: 30 * page.u
+                        color: simButton.pressed ? Look.line : "transparent"
+                        border.width: Math.max(1, page.u)
+                        border.color: Look.outline
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        text: page.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(page.sim)
+                        color: Look.ink
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 14 * page.u
+                    }
                 }
                 MouseArea {
                     objectName: "send"

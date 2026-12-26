@@ -4,15 +4,18 @@ import MarathonOS.Shell
 import QtQuick
 
 // The bottom of home, one row: the Hub, home, the numbers of two pages of
-// apps, search and the camera. With more pages than two, dots before and after
-// the numbers stand for the others. Takes the place of MarathonBottomBar and keeps its
-// interface.
+// apps, search and the camera. A phone whose keyboard has no keys to call and
+// to hang up has a green button after the Hub and a red one before the camera.
+// With more pages than two, dots before and after the numbers stand for the
+// others. Takes the place of MarathonBottomBar and keeps its interface.
 Item {
     id: dock
 
     property int currentPage: 0
     property int totalPages: 1
     property bool showNotifications: false
+    property bool callButtons: typeof DeviceProfile !== "undefined" && DeviceProfile.callButtons === true
+    readonly property bool inCall: Modem.callState !== "idle" && Modem.callState !== "terminated"
     readonly property bool unread: NotificationService.notifications.length > 0
 
     // The first of the two pages with a number: they follow the page on screen.
@@ -34,6 +37,9 @@ Item {
     signal appLaunched(var app)
     // -2 is the Hub, -1 Frames, 0 and up a page of apps.
     signal pageNavigationRequested(int page)
+    // What a keyboard's green and red keys do.
+    signal callPressed
+    signal endPressed
 
     height: Constants.bottomBarHeight
 
@@ -47,8 +53,9 @@ Item {
         property string number
         property string name
         property bool selected: false
+        property color ink: SableLook.ink
 
-        width: (dock.width - 2 * dock.dotsWidth) / (4 + dock.numbers)
+        width: (dock.width - 2 * dock.dotsWidth) / (4 + dock.numbers + (dock.callButtons ? 2 : 0))
         height: dock.height
         Accessible.role: Accessible.Button
         Accessible.name: name
@@ -67,7 +74,7 @@ Item {
             visible: button.iconName !== ""
             name: button.iconName
             size: SableLook.dp(32)
-            color: button.pressed ? SableLook.accent : SableLook.ink
+            color: button.pressed ? SableLook.accent : button.ink
         }
         Text {
             anchors.centerIn: parent
@@ -135,6 +142,14 @@ Item {
             }
         }
         DockButton {
+            objectName: "dockCall"
+            visible: dock.callButtons
+            iconName: "phone"
+            name: qsTr("Phone")
+            ink: SableLook.call
+            onClicked: dock.callPressed()
+        }
+        DockButton {
             objectName: "dockFrames"
             iconName: "house-simple"
             name: qsTr("Home")
@@ -170,6 +185,14 @@ Item {
             iconName: "magnifying-glass"
             name: qsTr("Search")
             onClicked: UIStore.openSearch()
+        }
+        DockButton {
+            objectName: "dockEnd"
+            visible: dock.callButtons
+            iconName: "phone-disconnect"
+            name: dock.inCall ? qsTr("End call") : qsTr("Running apps")
+            ink: SableLook.alert
+            onClicked: dock.endPressed()
         }
         DockButton {
             objectName: "dockCamera"

@@ -6,7 +6,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
 use marathon_rt::io;
 
-use crate::shell::{get, mirror, Service, Update};
+use crate::shell::{get, maps, mirror, Service, State, Update};
 
 #[cxx_qt::bridge(namespace = "marathon::platform")]
 pub mod qobject {
@@ -38,13 +38,38 @@ pub mod qobject {
         #[qproperty(u32, mode_mask, cxx_name = "allowedModes", READ, NOTIFY = state_changed)]
         /// The phone's own modem software that is missing: "modem", "ims", "gnss".
         #[qproperty(QStringList, firmware_missing, cxx_name = "firmwareMissing", READ, NOTIFY = state_changed)]
+        /// Each SIM in the phone: maps of slot, operator, registered,
+        /// strength, networkType, roaming, modes and allowed.
+        #[qproperty(QList_QVariant, sims, READ, NOTIFY = state_changed)]
+        /// The SIM slot for calls, for a text to someone new and for data.
+        #[qproperty(i32, calls_sim, cxx_name = "callsSim", READ, NOTIFY = state_changed)]
+        #[qproperty(i32, texts_sim, cxx_name = "textsSim", READ, NOTIFY = state_changed)]
+        #[qproperty(i32, data_sim, cxx_name = "dataSim", READ, NOTIFY = state_changed)]
         /// The APN data uses now, after loadApn().
         #[qproperty(QString, apn, READ, NOTIFY = apn_changed)]
         /// The APN set by hand, "" for automatic.
         #[qproperty(QString, custom_apn, cxx_name = "customApn", READ, NOTIFY = apn_changed)]
         /// The carrier's APNs for the SIM: maps of name, apn, user, password.
         #[qproperty(QList_QVariant, carrier_apns, cxx_name = "carrierApns", READ, NOTIFY = apn_changed)]
+        /// Each SIM slot after loadCards(): maps of slot, present, number,
+        /// carrier, iccid and imei.
+        #[qproperty(QList_QVariant, cards, READ, NOTIFY = cards_changed)]
         type Modem = super::ModemRust;
+
+        #[qsignal]
+        #[cxx_name = "cardsChanged"]
+        fn cards_changed(self: Pin<&mut Self>);
+        #[qinvokable]
+        #[cxx_name = "loadCards"]
+        fn load_cards(self: &Modem);
+        /// The number of the SIM in a slot, "" for the SIM's own; reloads.
+        #[qinvokable]
+        #[cxx_name = "setNumber"]
+        fn set_number(self: &Modem, slot: i32, number: &QString);
+        /// setAllowedModes for the SIM in a slot.
+        #[qinvokable]
+        #[cxx_name = "setSimModes"]
+        fn set_sim_modes(self: &Modem, slot: i32, allowed: u32);
 
         #[qsignal]
         #[cxx_name = "apnChanged"]
@@ -78,6 +103,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setAllowedModes"]
         fn set_allowed_modes(self: &Modem, allowed: u32);
+        /// `kind`: "calls", "texts" or "data".
+        #[qinvokable]
+        #[cxx_name = "setSimFor"]
+        fn set_sim_for(self: &Modem, kind: &QString, slot: i32);
     }
 
     impl cxx_qt::Threading for Modem {}
@@ -106,9 +135,14 @@ pub struct ModemRust {
     supported_modes: QList<QVariant>,
     mode_mask: u32,
     firmware_missing: QStringList,
+    sims: QList<QVariant>,
+    calls_sim: i32,
+    texts_sim: i32,
+    data_sim: i32,
     apn: QString,
     custom_apn: QString,
     carrier_apns: QList<QVariant>,
+    cards: QList<QVariant>,
 }
 
 impl cxx_qt::Initialize for Modem {
@@ -131,6 +165,10 @@ impl cxx_qt::Initialize for Modem {
             m.supported_modes = get(&s, "supportedModes");
             m.mode_mask = get(&s, "allowedModes");
             m.firmware_missing = get(&s, "firmwareMissing");
+            m.sims = get(&s, "sims");
+            m.calls_sim = get(&s, "callsSim");
+            m.texts_sim = get(&s, "textsSim");
+            m.data_sim = get(&s, "dataSim");
             obj.state_changed();
         });
     }
@@ -142,6 +180,32 @@ impl Modem {
         disable_data() => "DisableData";
         set_data_roaming_allowed(allowed: bool) => "SetDataRoamingAllowed";
         set_allowed_modes(allowed: u32) => "SetAllowedModes";
+        set_sim_for(kind: &QString, slot: i32) => "SetSimFor";
+        set_sim_modes(slot: i32, allowed: u32) => "SetSimModes";
+    }
+
+    fn load_cards(&self) {
+        let qt = self.qt_thread();
+        io::spawn(async move {
+            let Ok(cards) = MODEM.ask::<_, Vec<State>>("Cards", &()).await else {
+                return;
+            };
+            qt.queue(move |mut obj| {
+                obj.as_mut().rust_mut().cards = maps(&cards);
+                obj.cards_changed();
+            })
+            .ok();
+        });
+    }
+
+    fn set_number(&self, slot: i32, number: &QString) {
+        let (qt, body) = (self.qt_thread(), (slot, number.to_string()));
+        io::spawn(async move {
+            if let Err(e) = MODEM.reply("SetNumber", &body).await {
+                marathon_rt::log::warn("modem", format_args!("SetNumber: {e}"));
+            }
+            qt.queue(|obj| obj.load_cards()).ok();
+        });
     }
 
     fn load_apn(&self) {

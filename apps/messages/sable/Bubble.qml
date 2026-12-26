@@ -135,7 +135,10 @@ M.ListItem {
         height: 18 * root.u
         verticalAlignment: Text.AlignVCenter
         visible: text !== ""
-        text: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+        // The second SIM is named, wherever it carried a message.
+        readonly property string sim: root.message.sim === 2 ? qsTr("SIM 2") : ""
+        readonly property string words: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+        text: words !== "" && sim !== "" ? words + " · " + sim : words
         color: root.failed ? Look.alert : Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 12 * root.u

@@ -6,6 +6,7 @@ pub mod dirs;
 pub mod fs;
 pub mod io;
 pub mod log;
+pub mod sims;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod units;

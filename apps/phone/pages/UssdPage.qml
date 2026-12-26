@@ -8,6 +8,8 @@ Page {
     id: root
 
     property string code
+    // The SIM slot to send it with, 0 for the one calls go by.
+    property int sim: 0
     property bool busy: true
     property bool waiting: false
     property string reply: ""
@@ -20,7 +22,7 @@ Page {
     }
 
     objectName: "ussdPage"
-    Component.onCompleted: Telephony.sendUssd(code)
+    Component.onCompleted: Telephony.sendUssd(code, sim)
     onStatusChanged: if (status === PageStatus.Deactivating && (waiting || busy))
         Telephony.cancelUssd()
 
