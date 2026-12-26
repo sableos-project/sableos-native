@@ -5,6 +5,12 @@ ApplicationWindow {
     id: app
 
     readonly property int depth: pageStack.depth
+    property int accepted: 0
+
+    function ask() {
+        pageStack.push(dialog, {}, PageStackAction.Immediate);
+    }
+
     readonly property bool ready: depth === 2 && !pageStack.busy
 
     initialPage: Component {
@@ -25,6 +31,23 @@ ApplicationWindow {
 
                 PageHeader {
                     title: "Notifications"
+                }
+                SectionHeader {
+                    text: "Sound"
+                }
+                ValueButton {
+                    width: parent.width
+                    label: "Ringtone"
+                    value: "Classic"
+                }
+                ValueButton {
+                    width: parent.width
+                    label: "Notification sound"
+                    value: "A name that is much too long for what is left of the line"
+                }
+                DetailItem {
+                    label: "Model"
+                    value: "Q25"
                 }
                 TextSwitch {
                     text: "Do not disturb"
@@ -64,6 +87,20 @@ ApplicationWindow {
                     label: "Copying"
                     value: 0.4
                 }
+            }
+        }
+    }
+
+    Component {
+        id: dialog
+
+        Dialog {
+            onAccepted: app.accepted++
+
+            DialogHeader {
+                title: "Device name"
+                acceptText: "Save"
+                cancelText: "Cancel"
             }
         }
     }
