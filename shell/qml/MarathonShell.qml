@@ -252,6 +252,10 @@ Item {
 
     // A phone keyboard's green key: answers a ringing call, else opens Phone.
     function handleCallKey() {
+        if (waitingCall.open) {
+            waitingCall.choose("hold");
+            return;
+        }
         if (incomingCallOverlay && incomingCallOverlay.isRinging) {
             incomingCallOverlay.answer();
             return;
@@ -263,6 +267,10 @@ Item {
 
     // Declines a ringing call or ends the one in progress; false if none.
     function endCall() {
+        if (waitingCall.open) {
+            waitingCall.choose("decline");
+            return true;
+        }
         if (incomingCallOverlay && incomingCallOverlay.isRinging) {
             incomingCallOverlay.decline();
             return true;
@@ -2004,6 +2012,26 @@ Item {
         }
         onClosed: {
             if (UIStore.appWindowOpen)
+                appWindow.focusApp();
+            else
+                shell.forceActiveFocus();
+        }
+    }
+    // SableOS: a second call, over the first.
+    SableWaitingCall {
+        id: waitingCall
+
+        anchors.fill: parent
+        z: Constants.zIndexModalOverlay + 101
+        nameOf: number => calls.contactName(number)
+        onOpenChanged: {
+            if (!open)
+                return;
+            Display.turnScreenOn("waiting call");
+            HapticManager.vibratePattern([200, 200, 200]);
+        }
+        onClosed: {
+            if (UIStore.appWindowOpen && !SessionStore.isLocked)
                 appWindow.focusApp();
             else
                 shell.forceActiveFocus();
@@ -4160,7 +4188,7 @@ Item {
         }
 
         function onCallStateChanged(state) {
-            active = state === "incoming" || state === "ringing" || state === "active";
+            active = state === "incoming" || state === "ringing" || state === "active" || state === "held";
             Power.hasActiveCalls = active;
             // The sensor runs only in a call, to blank the screen at the ear.
             Display.setProximityWanted(state === "active");

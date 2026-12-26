@@ -26,7 +26,7 @@ up=../../../../..
 sed -e "s|^GlyphIcon .*|GlyphIcon 1.0 $up/shell/qml/ui/GlyphIcon.qml|" \
 	-e "s|^MAppIcon .*|MAppIcon 1.0 $up/shell/qml/ui/MAppIcon.qml|" \
 	"$root/tests/ui/stubs/MarathonOS/Shell/qmldir" >"$module/qmldir"
-for type in SableDock SableProfiles SableSystemMenu SablePrivacyScreen SableWordBar; do echo "$type 1.0 $up/sable/shell/qml/$type.qml"; done >>"$module/qmldir"
+for type in SableDock SableProfiles SableSystemMenu SableWaitingCall SablePrivacyScreen SableWordBar; do echo "$type 1.0 $up/sable/shell/qml/$type.qml"; done >>"$module/qmldir"
 
 # The keys that feel touch, and a field to type in (tst_sablewordbar.qml).
 for type in TrackpadInput InputMethodEngine; do

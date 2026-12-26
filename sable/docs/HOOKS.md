@@ -120,6 +120,9 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/settings/SettingsApp.qml`, `apps/settings/CMakeLists.txt`, `apps/settings/tests/` | With `sable` on, the main page, Security, App permissions and Android are SableOS's (`apps/settings/sable/`); every other page and every link stays. Marathon's tests set it off | The approved design; one list with search, one page for security and privacy | No | 2026-12-26 |
 | `apps/settings/Overview.qml`, `apps/settings/pages/MainPage.qml` | What the main page lists and the state beside it, moved out of the page unchanged | Both main pages read it | Yes | 2026-12-26 |
 | `marathon-silica/Marathon/Silica/ApplicationWindow.qml` | Back asks the page's `closeOver()` first, where it has one | Back closes a menu or a question over a SableOS page, not the page | No | 2026-12-26 |
+| `crates/marathon-shell-native/src/modem.rs`, `crates/marathon-app-native/src/telephony.rs` | A second call is kept beside the first, where it took its place: `calls`, `waitingCall`, `holdCall`, `answerWaiting`, `declineWaiting`, `mergeCalls` over ModemManager's HoldAndAccept, HangupAndAccept and JoinMultiparty. A call that fails to start no longer stays "dialing" | Hold, swap and join; the first call was lost to the second | Yes | 2026-12-26 |
+| `shell/qml/MarathonShell.qml`, `tests/ui/stubs/MarathonOS/Shell/Modem.qml` | `SableWaitingCall` over everything while a second call waits; the call and end keys answer and decline it | The approved design | No | 2026-12-26 |
+| `apps/phone/PhoneApp.qml`, `apps/phone/Phone.js`, `apps/phone/tests/` | With `sable` on the call page is `sable/CallPage.qml`; the app follows the call in front | The approved design | No | 2026-12-26 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

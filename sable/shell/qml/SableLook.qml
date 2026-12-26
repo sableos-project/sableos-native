@@ -23,6 +23,9 @@ QtObject {
     readonly property color outline: Palette.outline
     // Small red text and icons: a missed call.
     readonly property color alert: Palette.alert
+    // Buttons that answer, and that end or decline.
+    readonly property color call: Palette.call
+    readonly property color danger: Palette.danger
 
     property FontLoader _light: FontLoader {
         source: Qt.resolvedUrl("../fonts/Phosphor-Light.ttf")

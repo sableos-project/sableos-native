@@ -41,6 +41,7 @@ ApplicationWindow {
     readonly property int missedCount: Phone.missedSince(callHistory, Number(callLogSeen.value) || 0)
 
     property Item callPage: null
+    readonly property string callPageFile: sable ? "sable/CallPage.qml" : "pages/ActiveCallPage.qml"
     property Item incomingPage: null
     // A call page to close once the page stack settles.
     property Item closingPage: null
@@ -161,7 +162,17 @@ ApplicationWindow {
         showCallPage();
     }
 
+    // When the call in front was answered, as the phone service has it.
+    function followCall() {
+        const front = Phone.calls(Telephony.calls)[0];
+        if (front && front.number === callNumber)
+            callStartedAt = front.answeredMs;
+    }
+
     function showCallPage() {
+        // SableOS: dialed from the keypad over a call (AddCallPage).
+        if (callPage && !pageStack.busy && pageStack.currentPage !== callPage && pageStack.find(p => p === callPage))
+            pageStack.pop(callPage);
         if (callPage)
             return;
         // The page stack refuses a push mid-transition: a call answered from
@@ -170,12 +181,12 @@ ApplicationWindow {
         if (callPageWanted)
             return;
         if (incomingPage && pageStack.currentPage === incomingPage) {
-            callPage = pageStack.replace(Qt.resolvedUrl("pages/ActiveCallPage.qml"), {
+            callPage = pageStack.replace(Qt.resolvedUrl(callPageFile), {
                 phone: root
             });
             incomingPage = null;
         } else {
-            callPage = pageStack.push(Qt.resolvedUrl("pages/ActiveCallPage.qml"), {
+            callPage = pageStack.push(Qt.resolvedUrl(callPageFile), {
                 phone: root
             });
         }
@@ -304,8 +315,23 @@ ApplicationWindow {
                 root.showCallPage();
             }
         }
+        // SableOS: another call came to the front.
+        function onActiveNumberChanged() {
+            const number = Telephony.activeNumber;
+            if (!root.sable || number === "" || number === root.callNumber || !root.callPage)
+                return;
+            root.callNumber = number;
+            root.callName = root.contactName(number);
+            root.followCall();
+        }
+        function onCallsChanged() {
+            if (root.sable)
+                root.followCall();
+        }
         function onCallFailed(reason) {
-            root.closeCallPages();
+            // SableOS: a second call that failed leaves the first.
+            if (!root.sable || Phone.calls(Telephony.calls).length === 0)
+                root.closeCallPages();
             Notices.show(reason === "No modem available" ? qsTr("Calls aren't available: no SIM or modem was found.") : qsTr("The call couldn't be connected. Check your signal and try again."));
         }
     }

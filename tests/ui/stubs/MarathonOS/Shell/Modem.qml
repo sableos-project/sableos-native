@@ -8,6 +8,14 @@ QtObject {
     property string callState: "idle"
     property var activeBroadcasts: []
     property string operatorName: ""
+    property string calls: "[]"
+    property var callLog: []
+    function answerWaiting(endCurrent) {
+        callLog = callLog.concat([endCurrent ? "end" : "hold"]);
+    }
+    function declineWaiting() {
+        callLog = callLog.concat(["decline"]);
+    }
     property bool speakerphone: false
     property bool callMuted: false
     function setSpeakerphone(on) {
