@@ -1,0 +1,60 @@
+gpueb: no more lost messages
+
+Several times an hour a speed for the GPU got no answer from the GPUEB in the
+200 ms it has, always as the GPU was switched on, and once the phone froze
+right after it and restarted (Titan 2, 2026-12-25).
+
+The message was never sent. The GPUEB counts a power request before it answers
+it, and the driver goes on when it sees the count. If the answer came just as
+the next message was sent, the mailbox refused that one with -EBUSY. The
+mailbox core keeps such a message, but submits it only with the one after it.
+From then on two messages went for one, each with the content of the later as
+they share a buffer, which can also switch the GPU's power once too often.
+
+The mailbox now sends while an answer is still to be read, as each direction
+has its own buffer, and the driver gives the answer to a counted request the
+moment it needs.
+---
+diff -ru a/drivers/mailbox/mtk-gpueb-mailbox.c b/drivers/mailbox/mtk-gpueb-mailbox.c
+--- a/drivers/mailbox/mtk-gpueb-mailbox.c	2026-12-26 02:21:22.602651127 +0000
++++ b/drivers/mailbox/mtk-gpueb-mailbox.c	2026-12-26 02:21:22.626163558 +0000
+@@ -136,7 +136,14 @@
+ 	u32 *values = data;
+ 	int i;
+ 
+-	if (atomic_read(&ch->rx_status))
++	/*
++	 * Only a channel that is shut down refuses. One with a reply that is
++	 * still to be read can send, as the two directions have their own
++	 * buffers; refusing it would lose the message: the mailbox core never
++	 * submits it again by itself, but together with the next one, whose
++	 * content it then has if the client uses the same buffer.
++	 */
++	if (atomic_read(&ch->rx_status) == GPUEB_MBOX_BLOCKED)
+ 		return -EBUSY;
+ 
+ 	/*
+diff -ru a/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c b/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c
+--- a/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c	2026-12-26 02:21:22.604885303 +0000
++++ b/drivers/pmdomain/mediatek/mtk-mfg-pmdomain.c	2026-12-26 02:21:22.627498818 +0000
+@@ -774,7 +774,7 @@
+ 	struct device *dev = &mfg->pdev->dev;
+ 	unsigned long end = jiffies + msecs_to_jiffies(GPUFREQ_IPI_TIMEOUT_MS);
+ 	struct mtk_mfg_ipi_msg msg = {};
+-	bool stale_same;
++	bool stale_same, counted = false;
+ 	int before, after;
+ 	int ret;
+ 
+@@ -821,6 +821,11 @@
+ 			return 0;
+ 		}
+ 		*count = readl(mfg->shared_mem + GF_REG_POWER_COUNT);
++		/* the EB counts first and replies then: a moment later it is here */
++		if (*count == after && !counted) {
++			counted = true;
++			continue;
++		}
+ 		if (*count == after) {
+ 			dev_dbg(dev, "EB switched the GPU %s without a reply, count %d\n",
+ 				str_on_off(on), *count);

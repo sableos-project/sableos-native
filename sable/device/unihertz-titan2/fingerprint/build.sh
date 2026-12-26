@@ -8,15 +8,15 @@ rm -rf /out/*
 meson setup /tmp/loader /loader --cross-file /modem/arm64.cross --cross-file /fingerprint/cpp.cross \
     --prefix=/usr --libdir=lib --sysconfdir=/etc --buildtype=release
 meson compile -C /tmp/loader ${JOBS:+-j "$JOBS"}
-mkdir -p /out/usr/bin /out/usr/lib /out/usr/share/bionic_translation/cfg.d
+mkdir -p /tmp/libraries /out/usr/bin /out/usr/lib /out/usr/share/bionic_translation/cfg.d
 for library in dl_bio c_bio pthread_bio stdc++_bio vendor_bio; do
     # By the name that programs ask for.
     cp -L "/tmp/loader/lib$library.so.0" /out/usr/lib/
-    ln -sf "/out/usr/lib/lib$library.so.0" "/arm64/usr/lib/lib$library.so"
+    ln -sf "/out/usr/lib/lib$library.so.0" "/tmp/libraries/lib$library.so"
 done
 cp /loader/cfg.d/bionic_translation.cfg /runtime/titan2-vendor.cfg /out/usr/share/bionic_translation/cfg.d/
 
-cross="clang --target=aarch64-alpine-linux-musl --sysroot=/arm64 -fuse-ld=lld -rtlib=libgcc"
+cross="clang --target=aarch64-alpine-linux-musl --sysroot=/arm64 -fuse-ld=lld -rtlib=libgcc -L/tmp/libraries"
 cp -r /runtime /tmp/runtime
 make -C /tmp/runtime CC="$cross"
 cp -r /source /tmp/source
