@@ -4,7 +4,7 @@
 
 set(_sable_shell_dir ${CMAKE_CURRENT_LIST_DIR})
 
-foreach(_file SableLook SableProfiles SableSystemMenu SableWaitingCall SablePrivacyScreen SableWordBar SableDock SableHomeHeader SableHub SableLock SableSplat)
+foreach(_file SableLook SableProfiles SableSystemMenu SableWaitingCall SableRinging SablePrivacyScreen SableWordBar SableDock SableHomeHeader SableHub SableLock SableSplat)
     set(_path ${_sable_shell_dir}/qml/${_file}.qml)
     set_source_files_properties(${_path} PROPERTIES
         QT_RESOURCE_ALIAS qml/sable/${_file}.qml)

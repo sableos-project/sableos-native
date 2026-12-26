@@ -420,6 +420,16 @@ Item {
         onTriggered: callOverlay.elapsed = Math.floor((Date.now() - callOverlay.answeredAt) / 1000)
     }
 
+    // SableOS: its own screen over this one, which keeps the ringing and the
+    // answering.
+    Loader {
+        anchors.fill: parent
+        active: SableLook.on
+        sourceComponent: SableRinging {
+            call: callOverlay
+        }
+    }
+
     transform: Translate {
         y: callOverlay.visible ? 0 : -callOverlay.height
 
