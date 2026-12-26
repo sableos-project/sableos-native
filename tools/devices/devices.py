@@ -4,6 +4,11 @@
   devices.py check              validate the manifests against their schemas,
                                 the overlay aports and the shell
   devices.py profile <package>  print the package's device-profile.conf
+  devices.py profile <id>       the same by the device's id
+  devices.py write              write the device-profile.conf of the devices
+                                whose image a SableOS folder makes (backend)
+  devices.py screens [<id>]     print the phones' screens as JSON: size, DPI
+                                and design units, as SableOS has them
   devices.py carrier [--layers] <target>
                                 print the target's carrier.conf, nothing when
                                 its root does not boot from a userdata carrier;
@@ -68,6 +73,20 @@ class Tree:
         lines += [f"{key.upper()}={_conf_value(merged[key])}" for key in self.profile_keys if key in merged]
         return "\n".join(lines) + "\n"
 
+    def screens(self) -> list[dict]:
+        """Every phone SableOS is for, with its screen as the interface sees
+        it: a design unit is DPI / 160 pixels."""
+        out = []
+        for device in self.devices.values():
+            if "backend" not in device and "sable" not in device:
+                continue
+            dpi = {**self.profile(device), **device.get("sable", {})}["force_dpi"]
+            width, height = device["display"]["width"], device["display"]["height"]
+            out.append({"id": device["id"], "name": device["name"], "width": width, "height": height, "dpi": dpi,
+                        "across": round(width * 160 / dpi), "down": round(height * 160 / dpi),
+                        "keyboard": self.capabilities(device)["keyboard"]})
+        return out
+
     def render_carrier(self, target: str, layers: bool = False) -> str:
         found = [(where, d) for where, d in self.devices.items()
                  if d["build"]["target"] == target and "carrier" in d["boot"]]
@@ -130,10 +149,17 @@ class Tree:
         return want
 
     def by_package(self, package: str) -> str:
-        found = [where for where, d in self.devices.items() if d.get("package") == package]
+        found = [where for where, d in self.devices.items() if package in (d.get("package"), d["id"])]
         if len(found) != 1:
             raise KeyError(f"{len(found)} manifests name package {package!r}")
         return found[0]
+
+
+def backend_conf(root: Path, device: dict) -> Path | None:
+    """Where the device's backend keeps its device-profile.conf; None while it
+    makes no image yet."""
+    files = root / device["backend"] / "image/files"
+    return files / "etc/marathon/device-profile.conf" if files.is_dir() else None
 
 
 def _toml(path: Path) -> dict:
@@ -240,6 +266,8 @@ def check_layers(root: Path, tree: "Tree") -> list[str]:
         if (caps["splash"] == "static-eink") != caps["eink"]:
             errors.append(f"{at}: an e-paper device takes splash = \"static-eink\", and only it")
 
+        if "backend" in device:
+            continue
         if "package" not in device:
             for cap, pkg in CAPABILITY_PACKAGE.items():
                 if caps[cap] and cap != "nfc":
@@ -462,6 +490,10 @@ class Checker:
                     self.error(at, f"gles_level {profile['gles_level']} is above {stack_name}'s {stack['gles_max']}")
                 if profile.get("gpu_msaa", 0) > 0 and not stack["msaa"]:
                     self.error(at, f"gpu_msaa {profile['gpu_msaa']} on {stack_name}, which can't do MSAA at a usable frame rate")
+        letters, signs = profile.get("pin_letters", "?WERSDFZXC"), profile.get("key_signs")
+        if signs and any("A" <= letter <= "Z" and signs[ord(letter) - ord("A")] != str(digit)
+                         for digit, letter in enumerate(letters)):
+            self.error(at, "profile.pin_letters and profile.key_signs put the digits on different letters")
         depth = device["display"].get("depth_bits", 8)
         if depth < 8 and profile.get("panel_depth") != depth:
             self.error(at, f"a {depth}-bit panel needs profile.panel_depth = {depth} so the shell dithers")
@@ -478,6 +510,8 @@ class Checker:
                 apkbuild = Apkbuild(path)
         if apkbuild:
             self.check_overlay(tree, where, device, apkbuild)
+        if "backend" in device:
+            self.check_backend(tree, where, device)
         self.check_scale_dpi(at, device, profile)
         self.check_splash_scale(at, device)
         self.check_pinned_versions(at, device)
@@ -518,6 +552,17 @@ class Checker:
                 self.error(f"{PACKAGES}/{package}/APKBUILD",
                            f"device-profile.conf sha512 is stale; the manifests now generate {digest} "
                            "(update it and bump pkgrel)")
+
+    def check_backend(self, tree: Tree, where: str, device: dict) -> None:
+        at = f"devices/{where}/device.toml"
+        if "package" in device:
+            self.error(at, "a device has an overlay package or a backend, not both")
+        if not (self.root / device["backend"]).is_dir():
+            self.error(at, f"backend {device['backend']} does not exist")
+            return
+        conf = backend_conf(self.root, device)
+        if conf and (not conf.is_file() or conf.read_text() != tree.render_profile(where)):
+            self.error(str(conf.relative_to(self.root)), "is not what the manifest gives: run devices.py write")
 
     def check_scale_dpi(self, at: str, device: dict, profile: dict) -> None:
         want = device["display"].get("scale_dpi")
@@ -603,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("overlay").add_argument("id")
     sub.add_parser("new-port").add_argument("where", help="<vendor>/<codename>")
     sub.add_parser("layers")
+    sub.add_parser("write")
+    sub.add_parser("screens").add_argument("id", nargs="?")
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
@@ -637,6 +684,24 @@ def main(argv: list[str] | None = None) -> int:
         if errors:
             return 1
         print(f"layers: {len(tree.devices)} devices match their class and capabilities")
+        return 0
+
+    if args.command == "write":
+        tree = Tree(root)
+        for where, device in tree.devices.items():
+            conf = backend_conf(root, device) if "backend" in device else None
+            if conf:
+                conf.parent.mkdir(parents=True, exist_ok=True)
+                conf.write_text(tree.render_profile(where))
+                print(f"wrote {conf.relative_to(root)}")
+        return 0
+
+    if args.command == "screens":
+        screens = [s for s in Tree(root).screens() if args.id in (None, s["id"])]
+        if not screens:
+            print(f"devices.py screens: SableOS has no phone {args.id!r}", file=sys.stderr)
+            return 1
+        print(json.dumps(screens[0] if args.id else screens, indent=2))
         return 0
 
     if args.command == "carrier":

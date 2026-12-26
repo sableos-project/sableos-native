@@ -14,6 +14,11 @@ SilicaItem {
     readonly property real size: Theme.itemSizeExtraSmall * 0.32
     readonly property real stroke: Math.max(2, Math.round(size / 9))
 
+    readonly property bool level: {
+        const page = typeof pageStack !== "undefined" && pageStack ? pageStack.currentPage : null;
+        return !!page && page.isPortrait && !page.hasOwnProperty("__silica_dialog");
+    }
+
     objectName: "sableArrow"
     anchors.centerIn: parent
     width: Theme.itemSizeSmall
@@ -21,7 +26,9 @@ SilicaItem {
 
     Item {
         x: root.width / 2 + (root.direction < 0 ? Theme.horizontalPageMargin : -Theme.horizontalPageMargin - width)
-        anchors.verticalCenter: parent.verticalCenter
+        // Level with the title: its row is not as high as Silica's
+        // (PageHeader.qml), but a dialog's is (DialogHeader).
+        y: (root.height - height) / 2 - (root.level ? (Theme.itemSizeLarge - Theme.itemSizeSmall) / 2 : 0)
         width: root.size
         height: root.size
         rotation: root.direction < 0 ? 0 : 180

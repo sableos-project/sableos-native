@@ -1,8 +1,12 @@
 .pragma library
 
-// The approved palette (sable/shell/qml/SableLook.qml has the shell's).
+// The approved palette, the one place it is written: the apps read it here, and
+// the shell through sable/shell/qml/SableLook.qml.
 const black = "#000000";
 const heading = "#0B0B0B";
+const faint = "#757575"; // what is there but does not count: another month's days
+const accentDeep = "#123A52"; // a block of the accent with text on it, and focused
+const accentDeepLit = "#1C5C80";
 const raised = "#141414";
 const line = "#262626";
 const outline = "#4D4D4D";
@@ -10,20 +14,26 @@ const muted = "#A6A6A6";
 const ink = "#FFFFFF";
 const accent = "#2E9BD6";
 const alert = "#FF5C52";
+const danger = "#D60000"; // the button that deletes or resets, with ink on it
 const call = "#00B800";
 const callText = "#22C322";
 
 // Phosphor's glyphs, in fonts/SableIcons.ttf; fonts/README.md makes it.
 const glyphs = {
+    "access": "\uEA4C",
     "add": "\uE3D4",
     "add-person": "\uE4D0",
+    "airplane": "\uE5D6",
     "alarm": "\uE006",
     "alert": "\uE4E0",
+    "android": "\uE008",
     "apps": "\uE464",
     "archive": "\uE00C",
+    "assistant": "\uE6A2",
     "attach": "\uE39A",
     "back": "\uE0AE",
     "backspace": "\uE0AE",
+    "battery": "\uE0C2",
     "bell": "\uE0CE",
     "block": "\uE3DE",
     "bluetooth": "\uE0DA",
@@ -32,14 +42,17 @@ const glyphs = {
     "bookmark": "\uE0EA",
     "books": "\uE758",
     "briefcase": "\uE0EE",
+    "bug": "\uE5F4",
     "calendar": "\uE10A",
     "calibrate": "\uE094",
     "call": "\uE3B8",
+    "call-end": "\uE3BC",
     "calls": "\uE1A0",
     "camera": "\uE10E",
     "card": "\uE664",
     "check": "\uE182",
     "checklist": "\uEADC",
+    "chip": "\uE610",
     "clock": "\uE19A",
     "close": "\uE4F6",
     "cloud": "\uE1AA",
@@ -67,6 +80,7 @@ const glyphs = {
     "erase": "\uE0AE",
     "favourite": "\uE46A",
     "file": "\uE230",
+    "fingerprint": "\uE23E",
     "flag": "\uE244",
     "flash": "\uE2DE",
     "flash-off": "\uE2E0",
@@ -74,6 +88,8 @@ const glyphs = {
     "forward": "\uE026",
     "frame": "\uE626",
     "frozen": "\uE5AA",
+    "gestures": "\uEC92",
+    "google": "\uE292",
     "grid": "\uEC8C",
     "headphones": "\uE2A6",
     "hidden": "\uE224",
@@ -84,6 +100,9 @@ const glyphs = {
     "hourly": "\uE154",
     "inbox": "\uE4AA",
     "incoming": "\uE3BE",
+    "info": "\uE2CE",
+    "join": "\uED3E",
+    "key": "\uE2D6",
     "keyboard": "\uE2D8",
     "keypad": "\uE1FC",
     "letters": "\uE48A",
@@ -100,6 +119,7 @@ const glyphs = {
     "month": "\uE7B4",
     "moon": "\uE330",
     "music": "\uE340",
+    "mute": "\uE328",
     "network": "\uE288",
     "new-folder": "\uE258",
     "next": "\uE13A",
@@ -110,6 +130,7 @@ const glyphs = {
     "open-book": "\uE0E6",
     "outgoing": "\uE3C0",
     "palette": "\uE6C8",
+    "password": "\uE752",
     "paste": "\uE196",
     "pause": "\uE39E",
     "pdf": "\uE702",
@@ -122,8 +143,10 @@ const glyphs = {
     "place": "\uE316",
     "places": "\uE31A",
     "play": "\uE3D0",
+    "plugs": "\uEB56",
     "plus-minus": "\uE3D8",
     "podcast": "\uE0F2",
+    "power": "\uE3DA",
     "previous": "\uE138",
     "printer": "\uE3DC",
     "private": "\uE9F4",
@@ -136,32 +159,40 @@ const glyphs = {
     "repeat": "\uE3F6",
     "reply": "\uE024",
     "reply-all": "\uE03A",
+    "seal": "\uE60C",
     "search": "\uE30C",
+    "secret": "\uE83E",
     "send": "\uE396",
     "server": "\uE2A0",
     "settings": "\uE270",
     "share": "\uE408",
+    "shield": "\uE40C",
     "shots": "\uE468",
     "show": "\uE220",
     "shuffle": "\uE422",
+    "signal": "\uE144",
     "sort": "\uE444",
     "speaker": "\uE44A",
     "speed": "\uE2DE",
     "stop": "\uE46C",
     "stopwatch": "\uE492",
     "storage": "\uE2A0",
+    "store": "\uE416",
     "sun": "\uE472",
+    "swap": "\uE83C",
     "switch": "\uE3DA",
     "switch-camera": "\uE7A4",
     "tab": "\uE064",
     "tabs": "\uE778",
     "tag": "\uE478",
+    "tap": "\uED42",
     "tasks": "\uEADC",
     "terminal": "\uEAE8",
     "text-size": "\uE6EE",
     "ticked": "\uE186",
     "timer": "\uE2B8",
     "today": "\uE5B6",
+    "tray": "\uE4AA",
     "undo": "\uE08A",
     "unlock": "\uE30A",
     "unpin": "\uE3E4",

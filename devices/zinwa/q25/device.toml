@@ -146,3 +146,8 @@ speed_key = "assist"
 # gen4m takes a country change since linux-zinwa-q25 r87 (iw reg set
 # deadlocked before): set it from the time zone.
 wifi_country_from_timezone = true
+
+# SableOS's design is drawn for this phone at 411 units across, 1.75x.
+# sable/device/zinwa-q25/q25-shell.sh puts it on the phone.
+[sable]
+force_dpi = 280

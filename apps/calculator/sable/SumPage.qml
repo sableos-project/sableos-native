@@ -254,7 +254,7 @@ SablePage {
             past.currentIndex = Math.max(-1, past.currentIndex - 1);
             return true;
         }
-        const sign = letters[event.text.toLowerCase()] || Printed.sign(event.text);
+        const sign = Printed.digit(event.text) || letters[event.text.toLowerCase()] || Printed.sign(event.text);
         if (!/^([0-9.,+\-*\/()!%^²√π−×÷]|sin|cos|tan)$/.test(sign))
             return false;
         past.currentIndex = -1;

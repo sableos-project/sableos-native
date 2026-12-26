@@ -1,13 +1,14 @@
 .pragma library
+.import "ui/Look.js" as Shared
 
-// The approved palette (sable/shell/qml/SableLook.qml has the shell's).
-const black = "#000000";
-const raised = "#141414";
-const line = "#262626";
-const muted = "#A6A6A6";
-const ink = "#FFFFFF";
-const accent = "#2E9BD6";
-const alert = "#FF5C52";
+// The palette every app has.
+const black = Shared.black;
+const raised = Shared.raised;
+const line = Shared.line;
+const muted = Shared.muted;
+const ink = Shared.ink;
+const accent = Shared.accent;
+const alert = Shared.alert;
 
 // Phosphor's glyphs, in fonts/MediaIcons.ttf.
 const glyphs = {

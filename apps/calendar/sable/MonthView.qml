@@ -122,7 +122,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: cell.modelData.getDate()
-                    color: cell.today ? Look.black : cell.inMonth ? Look.ink : "#757575"
+                    color: cell.today ? Look.black : cell.inMonth ? Look.ink : Look.faint
                     font.family: Theme.fontFamily
                     font.pixelSize: 15 * view.u
                     font.weight: cell.today ? Font.DemiBold : Font.Normal

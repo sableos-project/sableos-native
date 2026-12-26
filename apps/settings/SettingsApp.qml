@@ -6,10 +6,20 @@ import Marathon.Platform 1.0
 import MarathonOS.Settings 1.0
 import "SettingsLogic.js" as Logic
 import "pages"
+import "sable" as Sable
 import "cover"
 
 ApplicationWindow {
     id: app
+
+    // SableOS: its own main page, security, app access and Android pages.
+    property bool sable: true
+    readonly property var sablePages: ({
+            "MainPage.qml": "HomePage.qml",
+            "SecurityPage.qml": "SecurityPrivacyPage.qml",
+            "PermissionsPage.qml": "AccessPage.qml",
+            "AndroidPage.qml": "AndroidHomePage.qml"
+        })
 
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
@@ -25,6 +35,7 @@ ApplicationWindow {
         const file = Logic.pageFile(name);
         if (file === "")
             return false;
+        const url = Qt.resolvedUrl(sable && sablePages[file] ? "sable/" + sablePages[file] : "pages/" + file);
         const arg = Logic.routeArgument(name);
         const row = Logic.pageRow(name);
         const props = arg !== "" ? {
@@ -36,9 +47,9 @@ ApplicationWindow {
         // replaceAbove throws when nothing is above the main page.
         let page;
         if (main && pageStack.currentPage !== main)
-            page = pageStack.replaceAbove(main, Qt.resolvedUrl("pages/" + file), props, operation);
+            page = pageStack.replaceAbove(main, url, props, operation);
         else
-            page = pageStack.push(Qt.resolvedUrl("pages/" + file), props, operation);
+            page = pageStack.push(url, props, operation);
         linkPage = fromLink ? page : null;
         linkHasTarget = !!fromLink && arg !== "";
         return true;
@@ -65,6 +76,8 @@ ApplicationWindow {
             menu.close();
             return true;
         }
+        if (page && typeof page.closeOver === "function" && page.closeOver())
+            return true;
         if (linkPage && (page === linkPage || (linkHasTarget && pageStack.previousPage(page) === linkPage))) {
             linkPage = null;
             const main = pageStack.find(p => p.objectName === "mainPage");
@@ -127,8 +140,20 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? sableMain : marathonMain
+
+    Component {
+        id: marathonMain
+
         MainPage {
+            objectName: "mainPage"
+            app: app
+        }
+    }
+    Component {
+        id: sableMain
+
+        Sable.HomePage {
             objectName: "mainPage"
             app: app
         }

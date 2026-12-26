@@ -1,0 +1,66 @@
+# Google Pixel 7 (panther): planned, after the Titan 2. Nothing has been built
+# for it or run on it. It is here so that every screen is laid out and tested
+# at its size from now on (sable/apps/tests/), without a keyboard.
+schema = 1
+vendor = "google"
+codename = "pixel7"
+id = "google-pixel7"
+name = "Google Pixel 7"
+manufacturer = "Google"
+soc = "gs201"
+status = "planned"
+class = "phone"
+backend = "sable/device/pixel7"
+
+# Not yet, all of what is false: nothing has run on the phone.
+[capabilities]
+carrier = false
+luks = false
+boot_counting = false
+ota = "generic"
+plymouth = true
+splash = "animated"
+eink = false
+deckard = false
+modem = false
+gnss = false
+camera = false
+nfc = false
+# It has none.
+keyboard = false
+trackpad = false
+
+[build]
+target = "google-pixel7"
+bootloader = "none"
+
+[boot]
+method = "android-boot"
+partition_table = "gpt"
+
+[display]
+interface = "dsi"
+width = 1080
+height = 2400
+diagonal_in = 6.3
+# 411 units across, as the Q25; Android's own density on this phone.
+scale_dpi = 420
+
+[input]
+touch = "no driver yet"
+keyboard = "none"
+
+[hardware]
+ram_mb = 8192
+modem = "no driver yet"
+gps = "no driver yet"
+wifi = "no driver yet"
+sensors = []
+
+[profile]
+panel_dither = false
+display_technology = "oled"
+# Android's own rectangle for the camera hole (AOSP, device/google/pantah).
+display_cutout = "480,0,145,136"
+panel_dpi = 416
+force_dpi = 420

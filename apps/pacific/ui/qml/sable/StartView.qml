@@ -14,7 +14,7 @@ FocusScope {
     id: view
 
     property var browser
-    readonly property real u: width / 412
+    readonly property real u: units.u
     readonly property bool privateTab: browser ? browser.privateMode : false
 
     signal searchClicked
@@ -38,6 +38,12 @@ FocusScope {
             flick.contentY = 0;
     }
 
+    ScreenUnits {
+        id: units
+
+        across: view.width
+        down: view.height
+    }
     component SiteRow: ListRow {
         id: site
 

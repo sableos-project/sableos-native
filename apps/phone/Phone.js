@@ -73,6 +73,17 @@ function duration(seconds) {
     return h > 0 ? h + ":" + (m < 10 ? "0" : "") + m + ":" + sec : m + ":" + sec;
 }
 
+// The phone service's list of calls, the one in front first; none for what
+// is no list.
+function calls(json) {
+    try {
+        const list = JSON.parse(json || "[]");
+        return Array.isArray(list) ? list : [];
+    } catch (e) {
+        return [];
+    }
+}
+
 // "Grace Hopper" -> "GH"; empty for a number without a name.
 function initials(name) {
     return String(name || "").trim().split(/\s+/).filter(w => w.length > 0).slice(0, 2).map(w => w[0].toUpperCase()).join("");

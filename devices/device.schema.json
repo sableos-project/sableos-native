@@ -16,7 +16,7 @@
     "name": {"type": "string", "minLength": 1},
     "manufacturer": {"type": "string", "minLength": 1},
     "soc": {"description": "Stem of a socs/<soc>.toml.", "$ref": "#/$defs/slug"},
-    "status": {"enum": ["primary", "working", "bring-up", "dormant"]},
+    "status": {"description": "planned: a manifest ahead of the port, so that the screens are tested at its size.", "enum": ["primary", "working", "bring-up", "dormant", "planned"]},
     "class": {
       "description": "What the device is, which picks its layers: every device carries marathon-base-config's base, and a phone adds marathon-phone (docs/PORTING.md).",
       "enum": ["phone", "handheld", "sbc", "sim"]
@@ -29,6 +29,10 @@
       "description": "The device overlay aport, packaging/packages/device-<id>-marathon. Absent: the image needs none.",
       "type": "string",
       "pattern": "^device-[a-z0-9-]+-marathon$"
+    },
+    "backend": {
+      "description": "SableOS: the folder that makes the device's image, in place of an overlay aport. Its image/files hold the generated /etc/marathon/device-profile.conf (devices.py write).",
+      "$ref": "#/$defs/repo_path"
     },
     "layers_on": {
       "description": "<vendor>/<codename> of the device whose overlay this one is installed on top of.",
@@ -85,7 +89,7 @@
       "additionalProperties": false,
       "required": ["method", "partition_table"],
       "properties": {
-        "method": {"enum": ["u-boot-script", "pi-firmware", "uefi", "android-u-boot"]},
+        "method": {"enum": ["u-boot-script", "pi-firmware", "uefi", "android-u-boot", "android-boot"]},
         "partition_table": {"enum": ["gpt", "mbr"]},
         "loader": {"description": "Package that ships the first-stage loader.", "type": "string", "minLength": 1},
         "loader_blob": {"description": "Loader image inside the rootfs that the build writes raw to the disk.", "type": "string", "minLength": 1},
@@ -200,7 +204,11 @@
         "dependentRequired": {"sha512": ["file"]}
       }
     },
-    "profile": {"$ref": "#/$defs/profile"}
+    "profile": {"$ref": "#/$defs/profile"},
+    "sable": {
+      "description": "What SableOS sets otherwise than [profile], for a device whose overlay is Marathon's.",
+      "$ref": "#/$defs/profile"
+    }
   },
   "$defs": {
     "capabilities": {
@@ -260,6 +268,7 @@
         "haptics_max_ms": {"description": "The longest a touch-feedback pulse (light, medium, heavy, tick) plays, in ms; 0 = no limit. Calls, alarms and patterns keep their lengths.", "type": "integer", "minimum": 0, "maximum": 65535},
         "speed_key": {"description": "What a letter is pressed with to open its app from anywhere: assist (hold the convenience key, KEY_ASSISTANT) or super (the default, an external keyboard's Super).", "enum": ["assist", "super"]},
         "pin_letters": {"description": "The letters whose keys have 0 to 9 printed on them, in that order: they type their digit in a PIN without Alt. Default: a BlackBerry keyboard's, 1 to 9 on WERSDFZXC.", "type": "string", "pattern": "^[A-Z]{10}$"},
+        "key_signs": {"description": "What Alt types on the letters A to Z, 26 signs: number fields, the timer and the calculator take the sign printed on a letter without Alt. pin_letters must agree. Default: a BlackBerry keyboard's.", "type": "string", "pattern": "^[!-~]{26}$"},
         "touch_keys": {"description": "The keys feel touch: the size of the surface under them in mm, 55.4x27.7. A slide over them is a trackpad's; while typing, a quick swipe up takes a suggested word and one left deletes a word.", "type": "string", "pattern": "^[0-9.]+x[0-9.]+$"},
         "navigation_keys": {"description": "Back, home and app-switcher keys: the shell's navigation bar may be hidden, and starts hidden.", "type": "boolean"},
         "runner_pool": {"description": "Warm spare app runners: 1 in the sandbox recent launches needed, 2 one with the media folders and one without, 0 none.", "type": "integer", "minimum": 0, "maximum": 2},

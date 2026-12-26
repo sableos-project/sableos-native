@@ -3,6 +3,7 @@ import Sailfish.Silica 1.0
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Printed.js" as Printed
 
 // Asks for one number: the voicemail's, one to block, or how a range of them
 // starts. Enter saves it, Back leaves it.
@@ -85,7 +86,7 @@ SablePage {
                 return;
             }
             // The keyboard's digits without Alt, as on the dial pad.
-            const sign = event.modifiers & Qt.ControlModifier ? "" : People.dialKey(event.text);
+            const sign = event.modifiers & Qt.ControlModifier ? "" : Printed.dialKey(event.text);
             if (sign !== "" && !event.isAutoRepeat)
                 insert(cursorPosition, sign);
             event.accepted = sign !== "" || /^[a-z]$/i.test(event.text);

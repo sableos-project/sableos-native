@@ -4,7 +4,6 @@ set -eu
 set -a
 . /usr/share/sable-titan2/keyboard.env
 set +a
-export MARATHON_FORCE_DPI=480
 if [ -e /run/sable-titan2/gpu ]; then
 	export QT_QPA_PLATFORM=eglfs
 	export QT_QPA_EGLFS_INTEGRATION=eglfs_kms

@@ -20,6 +20,7 @@ TestCase {
         id: appComponent
 
         SettingsApp {
+            sable: false
             width: 540
             height: 1140
         }

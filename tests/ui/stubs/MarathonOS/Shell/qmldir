@@ -93,4 +93,5 @@ SableHomeHeader 1.0 ../../../../../sable/shell/qml/SableHomeHeader.qml
 SableSplat 1.0 ../../../../../sable/shell/qml/SableSplat.qml
 SableHub 1.0 ../../../../../sable/shell/qml/SableHub.qml
 SableLock 1.0 ../../../../../sable/shell/qml/SableLock.qml
+SableRinging 1.0 ../../../../../sable/shell/qml/SableRinging.qml
 MediaPlaybackManager 1.0 ../../../../../shell/qml/components/MediaPlaybackManager.qml

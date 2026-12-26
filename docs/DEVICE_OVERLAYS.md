@@ -78,6 +78,12 @@ Besides the schemas, `devices.py check` enforces:
 - the schema's profile keys are exactly the keys `DeviceProfile` and
   `marathon-shell-session` read, so a new shell key needs a schema entry.
 
+A device whose image SableOS makes from a folder has `backend` in place of
+`package`: `devices.py write` puts the generated conf in that folder's
+`image/files`, and `check` fails when it is stale. `[sable]` holds what SableOS
+sets otherwise than `[profile]` on a device whose overlay is Marathon's.
+`devices.py screens` prints SableOS's phones' screens, which its UI tests use.
+
 The layout follows Luma's `devices/<vendor>/<codename>` + `socs/` +
 `tools/check-devices.py` ([SimplyLuma/luma](https://github.com/SimplyLuma/luma)).
 

@@ -17,7 +17,7 @@ Item {
     readonly property var view: controls.captureView
     readonly property var camera: controls.camera
     readonly property var controller: camera.controller
-    readonly property real u: width / 412
+    readonly property real u: view.designUnit
     readonly property bool photo: camera.captureMode === Camera.CaptureStillImage
     readonly property bool recording: view.recording
     readonly property bool hasFlash: CameraConfigs.supportedFlashModes.length > 1

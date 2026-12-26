@@ -5,9 +5,11 @@ QtObject {
     property string callState: "idle"
     property string activeNumber: ""
     property bool hasModem: true
+    property string calls: "[]"
     property var log: []
 
     signal incomingCall(string number)
+    signal callActionFailed
     signal callFailed(string reason)
     signal ussdReply(string text, bool waiting)
     signal ussdFailed(string reason)
@@ -16,6 +18,7 @@ QtObject {
         callState = "idle";
         activeNumber = "";
         hasModem = true;
+        calls = "[]";
         log = [];
     }
     function record(entry) {
@@ -43,6 +46,12 @@ QtObject {
     }
     function answer() {
         record("answer");
+    }
+    function holdCall() {
+        record("hold");
+    }
+    function mergeCalls() {
+        record("merge");
     }
     function hangup() {
         record("hangup");

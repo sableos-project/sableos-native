@@ -7,6 +7,7 @@ import "../Phone.js" as Phone
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Printed.js" as Printed
 
 // The number being dialled, the people it may be, and the keypad. On the
 // keyboard the letters type the signs printed on them, without Alt.
@@ -53,7 +54,7 @@ FocusScope {
     function key(event) {
         if (event.modifiers & Qt.ControlModifier)
             return false;
-        const sign = People.dialKey(event.text);
+        const sign = Printed.dialKey(event.text);
         if (sign !== "") {
             if (event.isAutoRepeat)
                 hold(sign);

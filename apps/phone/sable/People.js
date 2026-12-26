@@ -216,23 +216,3 @@ function dialMatches(contacts, dialled, count) {
     }
     return out;
 }
-
-// What a key types while dialling: itself, or on a BlackBerry keyboard the
-// sign printed on a letter's key, without Alt.
-const printed = {
-    "w": "1",
-    "e": "2",
-    "r": "3",
-    "s": "4",
-    "d": "5",
-    "f": "6",
-    "z": "7",
-    "x": "8",
-    "c": "9",
-    "a": "*",
-    "q": "#",
-    "o": "+"
-};
-function dialKey(text) {
-    return /^[0-9*#+]$/.test(text) ? text : printed[String(text).toLowerCase()] || "";
-}

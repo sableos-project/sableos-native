@@ -661,6 +661,9 @@ int main(int argc, char *argv[]) {
         ctx->setContextProperty("MARATHON_USER_SCALE", userScale);
         ctx->setContextProperty("MARATHON_DPI", dpi);
 
+        // The signs printed on the letters A to Z (DeviceProfile's KEY_SIGNS).
+        ctx->setContextProperty("MARATHON_KEY_SIGNS", qEnvironmentVariable("MARATHON_KEY_SIGNS"));
+
         // Screen metrics. ScreenMetricsCpp is not registered inside the
         // runner, so Constants.screenWidth/screenHeight (and everything
         // derived: heightScaleFactor, isTallScreen, safeArea*) were 0/false

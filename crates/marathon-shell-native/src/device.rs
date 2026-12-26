@@ -204,6 +204,16 @@ impl Values {
         }
     }
 
+    /// What Alt types on A to Z, "" for a BlackBerry keyboard's.
+    pub fn key_signs(&self) -> String {
+        let signs = self.text("MARATHON_KEY_SIGNS", "KEY_SIGNS", "");
+        if signs.len() == 26 && signs.bytes().all(|b| b.is_ascii_graphic()) {
+            signs
+        } else {
+            String::new()
+        }
+    }
+
     pub fn touch_keys(&self) -> String {
         let size = self.text("MARATHON_TOUCH_KEYS", "TOUCH_KEYS", "");
         let mm = |side: &str| {
@@ -526,6 +536,14 @@ mod tests {
             values(&[("DISPLAY_CUTOUT", "notch")]).display_cutout(),
             [0; 4]
         );
+    }
+
+    #[test]
+    fn key_signs_are_one_for_each_letter() {
+        let signs = |text| values(&[("KEY_SIGNS", text)]).key_signs();
+        let titan2 = "@.8526*#_+\"'?,/:034(-917)!";
+        assert_eq!(signs(titan2), titan2);
+        assert_eq!(signs("@.8526"), "");
     }
 
     #[test]

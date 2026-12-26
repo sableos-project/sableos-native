@@ -1,0 +1,24 @@
+# Tensor G2 traits, for the Pixel 7 port to come. Nothing here has run.
+schema = 1
+id = "gs201"
+name = "Google Tensor G2 (GS201)"
+arch = "aarch64"
+cpu = "4x Cortex-A55 + 2x Cortex-A78 + 2x Cortex-X1"
+
+[gpu]
+name = "Mali-G710 MP7"
+
+# Panthor drives the Mali-G710 on other chips; not tried on this one.
+[gpu.stacks.mesa-panfrost]
+driver = "panfrost"
+gles_max = "3.1"
+msaa = false
+
+[gpu.stacks.llvmpipe]
+driver = "Mesa software rendering (bring-up)"
+gles_max = "3.0"
+msaa = false
+
+[profile]
+gpu_stack = "mesa-panfrost"
+live_blur = false

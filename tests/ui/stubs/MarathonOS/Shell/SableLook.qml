@@ -23,6 +23,8 @@ QtObject {
     readonly property real barClockSize: 19
     readonly property color outline: "#4D4D4D"
     readonly property color alert: "#FF5C52"
+    readonly property color call: "#00B800"
+    readonly property color danger: "#D60000"
     readonly property var prioritySenders: []
 
     function senderKey(appId, title) {

@@ -1050,7 +1050,7 @@ Rectangle {
 
                     width: ListView.view.width
                     height: today ? 0 : SableLook.dp(30)
-                    color: "#0B0B0B"
+                    color: SableLook.heading
 
                     // The list shows and hides the heading itself.
                     Label {
