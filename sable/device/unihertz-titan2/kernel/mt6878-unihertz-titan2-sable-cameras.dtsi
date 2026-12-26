@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * Titan 2: how far the back cameras' pictures turn. SableOS's phones give
+ * the clockwise turn that stands them upright, Android's number, and Camera
+ * takes it so. Serlk's boards count the other way (270), which showed the
+ * back cameras upside down. The front camera's 90 is right for Camera.
+ */
+
+&imx766 {
+	rotation = <90>;
+};
+
+&hi847 {
+	rotation = <90>;
+};

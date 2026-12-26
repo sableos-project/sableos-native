@@ -42,7 +42,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Calls, texts, mobile data | Calls, texts and data work with one SIM, and both SIMs find their network. APN and MMS are set by the SIM from Android's carrier list. Settings > Mobile network has a page for each SIM and which is for calls, texts and data. Untried: data by the second SIM, MMS, carrier codes such as `*100#`. No Wi-Fi calling: it needs a tunnel to the carrier that nobody has made for this modem on Linux |
 | Phone and end call in the bar of home, as no key does it | In, untried |
 | Fn, and the two side keys | In, untried: Settings > Keys says what they do; Fn is home and the second side key an Android app's size until then |
-| Rear cameras | In, untried here; they work on Serlk's own system |
+| Rear cameras | The main one takes pictures; `kernel/mt6878-unihertz-titan2-sable-cameras.dtsi` stands them upright |
 | Front camera | Needs a table from Android's camera driver, which the phone reads from its own Android at the first start (`titan2-front-camera`); untried |
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
 | GPS, fingerprint, encrypted home, NFC, light | Not yet |
