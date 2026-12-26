@@ -1,0 +1,64 @@
+#!/bin/sh
+# Works Serlk's fingerprint services for SableOS, as root.
+#
+#   titan2-fingerprint enroll USER FINGER   prints each touch's result, as fprintd names them
+#   titan2-fingerprint delete USER [FINGER]
+#   titan2-fingerprint after-pin            the owner's PIN was right: end a lockout
+#
+# The sensor's maker wants a PIN before it takes a new finger. SableOS asks for
+# the owner's own first, so this one is a random secret that nobody types.
+set -eu
+
+state=/var/lib/sable-fingerprint
+secret=$state/secret
+socket=/run/sable-fingerprint/hal/hal.sock
+
+read_secret() {
+    if [ ! -s "$secret" ]; then
+        (umask 077 && od -An -v -tx1 -N32 /dev/urandom | tr -d ' \n' >"$secret.new")
+        mv "$secret.new" "$secret"
+    fi
+    T2_PIN=$(cat "$secret")
+    export T2_PIN
+}
+
+unlock() {
+    t2-fpctl -u "$user" unlock 300 >/dev/null
+}
+
+case "${1:-}" in
+enroll)
+    user=$2
+    read_secret
+    case "$(t2-fpctl -u "$user" state)" in
+    "PIN set"*) unlock || t2-fpctl -u "$user" pin clear ;;
+    esac
+    # None yet, or one from a secret that is gone. The fingers stay.
+    case "$(t2-fpctl -u "$user" state)" in
+    *"enrollment unlocked"*) ;;
+    *)
+        t2-fpctl -u "$user" pin set >/dev/null
+        unlock
+        ;;
+    esac
+    unset T2_PIN
+    exec t2-fpctl -u "$user" enroll "$3"
+    ;;
+delete)
+    exec t2-fpctl -u "$2" delete "${3:-all}"
+    ;;
+after-pin)
+    [ -s "$secret" ] || exit 0
+    # Failed touches count until a match. After 15 the sensor waits for a PIN.
+    case "$(T2_FPD_SOCKET=$socket t2-fpctl hal status)" in
+    *lockout_kind=pin*) ;;
+    *) exit 0 ;;
+    esac
+    group=$(sed -n 's/^user [^ ]* \([0-9]*\)$/\1/p' "$state/fingers" | head -n 1)
+    T2_FPD_SOCKET=$socket t2-fpctl hal "unlock ${group:-0} $(od -An -v -tx1 "$secret" | tr -d ' \n') 10 reset" >/dev/null
+    ;;
+*)
+    echo "usage: titan2-fingerprint enroll USER FINGER | delete USER [FINGER] | after-pin" >&2
+    exit 2
+    ;;
+esac

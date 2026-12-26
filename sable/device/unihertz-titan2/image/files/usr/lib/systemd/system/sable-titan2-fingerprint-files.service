@@ -1,0 +1,10 @@
+[Unit]
+Description=Titan 2 fingerprint sensor: its software, from this phone's Android
+ConditionPathExists=/sys/firmware/devicetree/base/fingerprint
+After=local-fs.target systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sable/titan2-fingerprint-files
+TimeoutStartSec=300

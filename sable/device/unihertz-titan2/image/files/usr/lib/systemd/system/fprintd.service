@@ -1,0 +1,17 @@
+# In place of fprintd's own, which has no driver for this sensor.
+[Unit]
+Description=Fingerprint service for the Titan 2
+ConditionPathExists=/sys/firmware/devicetree/base/fingerprint
+
+[Service]
+Type=dbus
+BusName=net.reactivated.Fprint
+ExecStartPre=/bin/mkdir -p -m 0700 /var/lib/sable-fingerprint
+ExecStart=/usr/bin/t2-fprintd -c /usr/share/sable-titan2/fingerprint.conf
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+Restart=on-failure

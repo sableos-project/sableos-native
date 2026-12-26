@@ -1,0 +1,7 @@
+[Unit]
+Description=Titan 2 fingerprint sensor: the PIN ends a lockout
+After=sable-titan2-fingerprint.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sable/titan2-fingerprint after-pin

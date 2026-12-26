@@ -1,0 +1,3 @@
+# The secure system and the sensor, for its service, which runs under the number of Android's "system".
+ACTION!="remove", KERNEL=="tkcore_client|tkcore_fp|focaltech_fp", GROUP="1000", MODE="0660"
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="focaltech_fp", RUN+="/bin/chgrp 1000 /sys%p/screen", RUN+="/bin/chmod 0220 /sys%p/screen"

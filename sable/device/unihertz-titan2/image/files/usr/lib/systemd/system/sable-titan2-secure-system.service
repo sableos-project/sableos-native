@@ -1,0 +1,21 @@
+[Unit]
+Description=Titan 2: files for the phone's secure system
+Requires=sable-titan2-fingerprint-files.service sable-titan2-android-properties.service
+Wants=sable-titan2-android-log.service
+After=sable-titan2-fingerprint-files.service sable-titan2-android-properties.service sable-titan2-android-log.service
+
+[Service]
+# The program of Android's vendor, with its arguments there, among Android's
+# files only. It gives up root by itself.
+RootDirectory=/var/lib/titan2-vendor
+MountAPIVFS=yes
+BindPaths=/var/lib/sable-fingerprint/secure:/data /var/lib/sable-fingerprint/persist:/mnt/vendor/persist
+BindReadOnlyPaths=/run/sable-fingerprint/protect1/tee:/mnt/vendor/protect_f/tee
+Environment=LD_LIBRARY_PATH=/vendor/lib64:/system/lib64
+ExecStart=/vendor/bin/teed --tzdev /dev/tkcore_admin --datapath /data/vendor/t6/fs --sptapath /data/vendor/t6/app \
+  --systapath /vendor/app/t6 --rpmbdev /dev/rpmb0 --prot /mnt/vendor/persist/t6 --prot /mnt/vendor/protect_f/tee \
+  --prebuilt /vendor/app/t6/data --logpath /data/vendor/t6/tkcore.log --proprefix vendor.trustkernel
+NoNewPrivileges=yes
+PrivateNetwork=yes
+Restart=on-failure
+RestartSec=5

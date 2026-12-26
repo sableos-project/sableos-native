@@ -1,0 +1,22 @@
+[Unit]
+Description=Titan 2 fingerprint sensor
+Requires=sable-titan2-secure-system.service
+After=sable-titan2-secure-system.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+# It becomes Android's "system" by itself, the only user the secure system
+# answers. Its folders are out of the reach of the phone's owner, who has the
+# same number here.
+ExecStart=/usr/bin/t2-fpd -r /var/lib/titan2-vendor -u 1000 -g 1000 -x 1000 -P ""
+BindPaths=/var/lib/sable-fingerprint/data:/data /run/sable-fingerprint/hal:/run/t2-fpd
+BindReadOnlyPaths=/var/lib/titan2-vendor
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/data /run/t2-fpd /sys
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+Restart=on-failure
+RestartSec=3

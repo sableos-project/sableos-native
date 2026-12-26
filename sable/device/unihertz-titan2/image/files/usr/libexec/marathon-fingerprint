@@ -1,0 +1,71 @@
+#!/bin/sh
+# tools/marathon-fingerprint/marathon-fingerprint for the Titan 2, whose sensor
+# has services of its own. The shell runs it through pkexec after asking for
+# the PIN, for the user who runs it:
+#
+#   enroll FINGER    each touch's result, one per line, until enroll-completed
+#                    or a failure; closing stdin stops it
+#   delete [FINGER]  removes that finger, or every one
+#
+# Exit status: 0 done, 2 usage, 1 any other failure.
+set -u
+
+service=/usr/libexec/sable/titan2-fingerprint
+
+die() {
+    echo "marathon-fingerprint: $2" >&2
+    exit "$1"
+}
+
+uid=${PKEXEC_UID:-0}
+[ "$uid" -ge 1000 ] 2>/dev/null || die 2 "run through pkexec, as the phone's user"
+user=$(getent passwd "$uid" | cut -d: -f1)
+[ -n "$user" ] || die 1 "no user with uid $uid"
+
+finger() {
+    case $1 in
+    left-thumb | left-index-finger | left-middle-finger | left-ring-finger | left-little-finger) ;;
+    right-thumb | right-index-finger | right-middle-finger | right-ring-finger | right-little-finger) ;;
+    *) die 2 "unknown finger: $1" ;;
+    esac
+}
+
+case ${1:-} in
+enroll)
+    [ $# = 2 ] || die 2 "usage: enroll FINGER"
+    finger "$2"
+    dir=$(mktemp -d) || die 1 "cannot make a temporary directory"
+    trap 'rm -rf "$dir"' EXIT
+    mkfifo "$dir/out" || die 1 "cannot make a pipe"
+    "$service" enroll "$user" "$2" >"$dir/out" 2>&1 &
+    enroll=$!
+    # When its client is gone, the service stops by itself.
+    exec 3<&0
+    {
+        cat <&3
+        kill "$enroll"
+    } >/dev/null 2>&1 &
+    watcher=$!
+    while IFS= read -r line; do
+        case $line in
+        "EnrollStatus result: "*)
+            line=${line#EnrollStatus result: }
+            echo "${line% (done)}"
+            ;;
+        *) echo "$line" >&2 ;;
+        esac
+    done <"$dir/out"
+    wait "$enroll"
+    status=$?
+    kill "$watcher" 2>/dev/null
+    [ "$status" = 0 ] || exit 1
+    ;;
+delete)
+    [ $# -le 2 ] || die 2 "usage: delete [FINGER]"
+    [ $# = 1 ] || finger "$2"
+    "$service" delete "$user" "${2:-all}" >/dev/null || die 1 "cannot delete the fingerprint"
+    ;;
+*)
+    die 2 "usage: enroll FINGER | delete [FINGER]"
+    ;;
+esac

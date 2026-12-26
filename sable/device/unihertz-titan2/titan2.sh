@@ -10,6 +10,7 @@
 #                                   cameras added
 #   titan2.sh modem                 ModemManager with the Titan 2's modem, for
 #                                   calls, texts and mobile data
+#   titan2.sh fingerprint           Serlk's services for the fingerprint sensor
 #   titan2.sh android               the graphics driver for Android apps: the
 #                                   one in Marathon's Android is too old for
 #                                   this phone's chip
@@ -56,6 +57,9 @@ tools_rev=d3f83853e8f01f7ab197faa5756c0a5945d2cd7a
 boot_rev=358b88c8a3c011d0d83d7c8aa285171d324432a7
 linux_rev=fbb73db066ac2a04eaaa7052e6f07fd2b10ea027
 camera_rev=9ef92f24ab1f402a664c2c0efa86a06c8763099f
+fingerprint_rev=3ebf8fdb348e3f86a83f6c5d7c31d342011abfab
+# The loader for Android's libraries that his patches are for.
+loader_rev=ee37eb21c91409fe0eed833d0a5a0aa6b931bb7b
 # The ModemManager that his plugin is written for. The next versions change
 # what the plugin uses of it.
 modemmanager_rev=fcc9d19f5ed63eb6ca63e0f9af6d36d755c59a27
@@ -90,14 +94,16 @@ need_docker() {
     command -v docker >/dev/null || die "Docker is not installed. Serlk's build scripts need it."
 }
 
-# One commit of a repository, Serlk's unless $1 names another owner, in $2.
+# One commit of a repository on GitHub, Serlk's unless $1 names another owner
+# or is an address of its own, in $2.
 fetch() {
     local repo=$1
     [[ $repo == */* ]] || repo=Serlk/$repo
+    [[ $repo == https://* ]] || repo=https://github.com/$repo
     if [ "$(git -C "$2" rev-parse HEAD 2>/dev/null)" != "$3" ] || [ ! -e "$2/.git" ]; then
-        echo "== $1 ${3:0:12}"
+        echo "== ${1##*/} ${3:0:12}"
         git init -q "$2"
-        git -C "$2" fetch -q --depth 1 "https://github.com/$repo" "$3"
+        git -C "$2" fetch -q --depth 1 "$repo" "$3"
         git -C "$2" checkout -q --force --detach FETCH_HEAD
     fi
 }
@@ -137,6 +143,7 @@ sources() {
     fetch titan2-boot "$tools/titan2-boot" "$boot_rev"
     fetch titan2-linux "$tools/linux" "$linux_rev"
     fetch titan2-camera "$tools/titan2-camera" "$camera_rev"
+    fetch titan2-fingerprint "$tools/titan2-fingerprint" "$fingerprint_rev"
     if [ ! -x "$CLANG_DIR/bin/clang" ]; then
         echo "== The compiler (2 GB, once; 11 GB unpacked)"
         curl -fL --retry 5 -C - -o "$work/$llvm.tar.xz" \
@@ -151,8 +158,9 @@ sources() {
         rm "${work:?}/${llvm:?}.tar.xz"
     fi
 
-    # The cameras' drivers, and this device's own fixes.
-    patched "$tools/linux" "$linux_rev" "$tools"/titan2-camera/kernel/patches/*.patch "$here"/kernel/patches/*.patch
+    # The drivers of the cameras and the fingerprint sensor, and this device's own fixes.
+    patched "$tools/linux" "$linux_rev" "$tools"/titan2-camera/kernel/patches/*.patch "$here"/kernel/patches/*.patch \
+        "$tools"/titan2-fingerprint/kernel/patches/*.patch
     # SableOS's boards, and what the start does before systemd takes over.
     cp "$here"/kernel/*.dts "$here"/kernel/*.dtsi "$tools/linux/arch/arm64/boot/dts/mediatek/"
     local lib=$tools/tools/initramfs/rootfs/etc/t2/rootlib.sh
@@ -168,7 +176,8 @@ sources() {
 kernel() {
     sources
     echo "== The kernel"
-    local configs=("$tools/titan2-camera/kernel/titan2-camera.config" "$here/kernel/sable.config")
+    local configs=("$tools/titan2-camera/kernel/titan2-camera.config"
+        "$tools/titan2-fingerprint/kernel/titan2-fingerprint.config" "$here/kernel/sable.config")
     JOBS=${JOBS:-$(nproc)} FRAGMENTS="${configs[*]}" "$tools/scripts/build-mainline.sh"
     local built=$tools/out/mainline-build option missing=0
     # Options that something else turned off again.
@@ -261,6 +270,25 @@ modem() {
     docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$tools/tools:/tools:ro" \
         -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-modem /modem/build.sh
+}
+
+# The fingerprint sensor's services, and what loads Android's libraries for them.
+# The maker's own programs are not among them: the phone copies those from its Android.
+fingerprint() {
+    local folder=$work/fingerprint
+    need_docker
+    mkdir -p "$folder/out"
+    fetch titan2-tools "$tools" "$tools_rev"
+    fetch titan2-fingerprint "$tools/titan2-fingerprint" "$fingerprint_rev"
+    fetch https://gitlab.com/android_translation_layer/bionic_translation.git "$folder/loader" "$loader_rev"
+    patched "$folder/loader" "$loader_rev" \
+        "$tools"/tools/titan2-vendor-runtime/patches/bionic_translation/*.patch "$here"/fingerprint/*.patch
+    echo "== The fingerprint sensor's services"
+    docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
+    docker build -q -t sable-titan2-fingerprint -f "$here/fingerprint/Containerfile" "$here/fingerprint" >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$folder/loader:/loader:ro" \
+        -v "$tools/titan2-fingerprint:/source:ro" -v "$tools/tools/titan2-vendor-runtime:/runtime:ro" \
+        -v "$folder/out:/out" sable-titan2-fingerprint /fingerprint/build.sh
 }
 
 # Mesa for the Android that runs Android apps.
@@ -384,6 +412,10 @@ image() {
     [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
     [ -f "$work/android-mesa/out/lib64/libgallium_dri.so" ] ||
         die "There is no graphics driver for Android apps yet: run $0 android"
+    [ -f "$work/fingerprint/out/usr/share/dbus-1/system.d/t2-fprintd.conf" ] ||
+        die "There are no services for the fingerprint sensor yet: run $0 fingerprint"
+    [ -f "$built/modules/lib/modules/$(ls "$built/modules/lib/modules")/kernel/drivers/input/misc/focaltech_fp.ko" ] ||
+        die "The kernel is an old one: run $0 kernel"
     [ -f "$work/messages/usr/share/polkit-1/rules.d/50-marathon-mms.rules" ] ||
         die "There is no service for texts yet: run $0 system"
     if [ ! -f "$modem/bin/t2-sensors-cali" ] || [ ! -f "$work/apns/carrier_list.textpb" ]; then
@@ -404,6 +436,7 @@ image() {
     cp -a "$built/modules" "$camera" "$parts/build/"
     cp -a "$modem" "$parts/build/modem/"
     cp -a "$work/messages" "$parts/build/"
+    cp -a "$work/fingerprint/out" "$parts/build/fingerprint"
     cp -a "$work/apns" "$here/../common/image/apns.py" "$parts/build/"
     mv "$parts/build/apns.py" "$parts/build/apns/"
     cp -a "$work/android-mesa/out" "$parts/build/android"
@@ -465,7 +498,7 @@ bootmenu() {
 }
 
 case "${1:-}" in
-sources | kernel | system | camera | modem | android)
+sources | kernel | system | camera | modem | fingerprint | android)
     [ $# -eq 1 ] || { usage; exit 2; }
     "$1"
     ;;
@@ -484,6 +517,7 @@ all)
     [ -n "${Q25_IMAGE:-}" ] || system
     camera
     modem
+    fingerprint
     android
     bootmenu "$2"
     image "$2"

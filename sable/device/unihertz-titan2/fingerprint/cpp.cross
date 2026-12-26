@@ -1,0 +1,6 @@
+[binaries]
+cpp = 'clang++'
+
+[built-in options]
+cpp_args = ['--target=aarch64-alpine-linux-musl', '--sysroot=/arm64']
+cpp_link_args = ['--target=aarch64-alpine-linux-musl', '--sysroot=/arm64', '-fuse-ld=lld', '-rtlib=libgcc']

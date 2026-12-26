@@ -17,41 +17,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-SUPER = "/dev/disk/by-partlabel/super"
+from titan2_super import SUPER, partitions
+
 TABLE = "/usr/lib/firmware/s5kgd1sp_tnp.bin"
 SENSOR = b"s5kgd1sp"
 # Pairs of register and value. Serlk counted 1215 of them, nearly all to the
 # sensor's window into its memory.
 PAIRS = 1215
 WINDOW = {0x6F12, 0x602A, 0x6028}
-
-
-def partitions(disk):
-    """{name: [(offset, length)]} of Android's logical partitions, slot A."""
-    disk.seek(4096)
-    magic, _, _, size, _, _ = struct.unpack("<II32sIII", disk.read(52))
-    if magic != 0x616C4467:
-        sys.exit("this is not Android's super partition")
-    disk.seek(4096 * 3)
-    data = disk.read(size)
-    if data[:4] != b"0PLA":
-        sys.exit("super has no list of partitions")
-    header = struct.unpack_from("<I", data, 8)[0]
-    # Offset, number and size of the entries: of partitions, then of extents.
-    parts = struct.unpack_from("<III", data, 80)
-    pieces = struct.unpack_from("<III", data, 92)
-    extents = [
-        struct.unpack_from("<QIQI", data, header + pieces[0] + n * pieces[2]) for n in range(pieces[1])
-    ]
-    found = {}
-    for n in range(parts[1]):
-        name, _, first, count, _ = struct.unpack_from("<36sIIII", data, header + parts[0] + n * parts[2])
-        found[name.rstrip(b"\0").decode()] = [
-            (start * 512, sectors * 512)
-            for sectors, kind, start, _ in extents[first : first + count]
-            if kind == 0
-        ]
-    return found
 
 
 def registers(blob):

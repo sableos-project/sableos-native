@@ -10,7 +10,8 @@ titan2.sh, and needs no root: debugfs edits the image file.
 
 BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release>, the
 camera library in usr/, what the modem needs in modem/usr/, the service for texts
-in messages/usr/, Android's lists of carriers in apns/ and the drivers of Android's /vendor in android/.
+in messages/usr/, the fingerprint sensor's in fingerprint/usr/, Android's lists of
+carriers in apns/ and the drivers of Android's /vendor in android/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
 backup: firmware/, and the modem's in modem/. An image made with them is for
 that phone alone.
@@ -80,7 +81,9 @@ ENTRIES = [
     ("sableos-safe", "SableOS, simple screen", "sable-fb", f"{ROOT} loglevel=7 sable.gpu=off"),
     ("rescue", "Rescue (SSH over USB only)", "", "loglevel=7"),
 ]
-COMMON = "console=tty0 systemd.gpt_auto=0 systemd.confext=0 systemd.sysext=0"
+# The last one is for the phone's secure system, which the fingerprint sensor is behind: it lists
+# its services only to a caller that says it speaks the same version.
+COMMON = "console=tty0 systemd.gpt_auto=0 systemd.confext=0 systemd.sysext=0 ffa_module.redeclare_version=1"
 
 
 def die(message):
@@ -367,11 +370,11 @@ def add_modem(image, build):
     return files
 
 
-def add_messages(image, build):
-    """SableOS's service for texts, MMS and carrier codes in place of Marathon's."""
-    files = [path for path in sorted((build / "messages/usr").rglob("*")) if path.is_file()]
+def add_built(image, folder):
+    """What was built for the image as it is in it, some of it in place of Marathon's."""
+    files = [path for path in sorted((folder / "usr").rglob("*")) if path.is_file()]
     for path in files:
-        image.add(path, str(path.relative_to(build / "messages")))
+        image.add(path, str(path.relative_to(folder)))
     return files
 
 
@@ -466,7 +469,8 @@ def main():
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
         check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build)
-                        + add_messages(image, args.build))
+                        # The service for texts, MMS and carrier codes, and those of the fingerprint sensor.
+                        + add_built(image, args.build / "messages") + add_built(image, args.build / "fingerprint"))
         add_carriers(image, args.build)
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
