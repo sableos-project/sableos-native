@@ -1,0 +1,305 @@
+Subject: [PATCH] mtk-ccci: texts by the second SIM
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+SIM 2's commands go through a tunnel. A text went through it as AT+CMGS with
+the PDU after it in one string, which nobody had tried: the modem answered with
+its prompt and the text failed (2026-12-26). It now goes by AT+EMGS, MediaTek's
+one line for the same. If the modem doesn't know that, the PDU goes by itself
+once the prompt is there. What the modem answers is logged, without the number
+or the text.
+---
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c	2026-12-26 01:14:27.741172880 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c	2026-12-26 01:18:21.846522844 +0000
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include <config.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
+ 
+@@ -234,7 +235,8 @@
+ {
+     if (g_ascii_strncasecmp (cmd, "AT+COPS=?", 9) == 0)
+         return 180;
+-    if (g_ascii_strncasecmp (cmd, "AT+CMGS=", 8) == 0 || g_ascii_strncasecmp (cmd, "AT+CMSS=", 8) == 0)
++    if (g_ascii_strncasecmp (cmd, "AT+CMGS=", 8) == 0 || g_ascii_strncasecmp (cmd, "AT+CMSS=", 8) == 0 ||
++        g_str_has_prefix (cmd, "AT+EMGS="))
+         return 120;
+     if (g_ascii_strncasecmp (cmd, "ATD", 3) == 0 || g_ascii_strncasecmp (cmd, "AT+CUSD", 7) == 0 ||
+         g_ascii_strncasecmp (cmd, "AT+COPS=", 8) == 0)
+@@ -293,8 +295,75 @@
+     MMMtkCcciAtBridge *self;
+     guint              epoch;
+     gchar             *command;
++    gchar             *pdu;     /* what the prompt is answered with */
+ } Request;
+ 
++static void
++request_free (Request *req)
++{
++    bridge_unref (req->self);
++    g_free (req->command);
++    g_free (req->pdu);
++    g_free (req);
++}
++
++#define SUBMIT_COMMAND "AT+EMGS="
++
++/* A text is submitted as MediaTek's one-line AT+EMGS=<n>, "<pdu>", which has
++ * no prompt the tunnel would have to pass. Its answer is made that of
++ * AT+CMGS, which ModemManager waits for. */
++static gboolean
++is_submit (const gchar *command)
++{
++    return g_str_has_prefix (command, SUBMIT_COMMAND);
++}
++
++gchar *
++mm_mtk_ccci_at_bridge_submit_reply (const gchar *text)
++{
++    g_auto(GStrv) parts = NULL;
++
++    if (!text)
++        return NULL;
++    parts = g_strsplit (text, "+EMGS:", -1);
++    return g_strjoinv ("+CMGS:", parts);
++}
++
++/* A modem that doesn't know AT+EMGS says so without a +CMS ERROR, or with one
++ * of the command's own (300 to 309); any other is the network's or the SIM's
++ * answer to the text. Only the former sends it the other way, so that it never
++ * goes twice. */
++gchar *
++mm_mtk_ccci_at_bridge_submit_again (const gchar *command, const gchar *text, guint32 result)
++{
++    g_autofree gchar *reply = NULL;
++    const gchar      *pdu, *end;
++
++    if (!is_submit (command) || (text && (strstr (text, "+EMGS:") || strstr (text, "+CMGS:"))))
++        return NULL;
++    if (text && strstr (text, "+CMS ERROR") && !strstr (text, "+CMS ERROR: 30"))
++        return NULL;
++    reply = mm_mtk_ccci_at_bridge_frame_reply (text, result);
++    if (!strstr (reply, "ERROR"))
++        return NULL;
++    command += strlen (SUBMIT_COMMAND);
++    pdu = strchr (command, '"');
++    end = strrchr (command, '"');
++    if (!pdu || pdu == end)
++        return NULL;
++    return g_strdup_printf ("AT+CMGS=%d\r%.*s\x1a", atoi (command), (int) (end - pdu - 1), pdu + 1);
++}
++
++/* The tunnel stops at the prompt of a command with a PDU and answers ">": the
++ * PDU is then a request of its own. */
++static gboolean
++is_prompt (const gchar *text)
++{
++    g_autofree gchar *plain = text ? g_strstrip (g_strdup (text)) : NULL;
++
++    return plain && g_str_has_prefix (plain, ">");
++}
++
+ /* a read response with level 3 registration lines, in the <n> = 2 form for
+  * the generic parsers; NULL: nothing to change */
+ static gchar *
+@@ -343,9 +412,7 @@
+ 
+     if (self->closed || req->epoch != self->epoch) {
+         /* the client went away: the answer belongs to nobody */
+-        bridge_unref (self);
+-        g_free (req->command);
+-        g_free (req);
++        request_free (req);
+         return;
+     }
+     if (!cnf) {
+@@ -357,6 +424,41 @@
+         g_autofree gchar *plain = NULL;
+ 
+         text = mm_mipc_tlv_find_at_string (cnf->payload->data, cnf->payload->len);
++        if (req->pdu && is_prompt (text)) {
++            Item *item = g_new0 (Item, 1);
++
++            item->type = ITEM_TUNNEL;
++            item->text = g_steal_pointer (&req->pdu);
++            g_queue_push_head (&self->items, item);
++            self->busy = FALSE;
++            run_queue (self);
++            request_free (req);
++            return;
++        }
++        if (is_submit (req->command) || req->pdu || g_str_has_suffix (req->command, "\x1a")) {
++            g_autofree gchar *line = mm_mtk_ccci_at_one_line (text);
++            gchar            *again = mm_mtk_ccci_at_bridge_submit_again (req->command, text, cnf->result);
++            gchar            *as_cmgs;
++
++            /* never the command: it holds the number and the text */
++            mm_obj_msg (self->port, "AT bridge SIM%u: text by %.7s: %s [result %u]%s",
++                        self->slot, g_str_has_prefix (req->command, "AT") ? req->command : "its PDU", line ? line : "no answer", cnf->result,
++                        again ? ", sending it by AT+CMGS" : "");
++            if (again) {
++                Item *item = g_new0 (Item, 1);
++
++                item->type = ITEM_TUNNEL;
++                item->text = again;
++                g_queue_push_head (&self->items, item);
++                self->busy = FALSE;
++                run_queue (self);
++                request_free (req);
++                return;
++            }
++            as_cmgs = mm_mtk_ccci_at_bridge_submit_reply (text);
++            g_free (text);
++            text = as_cmgs;
++        }
+         plain = bridge_strip_reg_causes (text);
+         reply = mm_mtk_ccci_at_bridge_frame_reply (plain ? plain : text, cnf->result);
+         /* LTE-loss diagnostics: a registration read response on this port
+@@ -375,9 +477,7 @@
+     self->busy = FALSE;
+     write_text (self, reply);
+     run_queue (self);
+-    bridge_unref (self);
+-    g_free (req->command);
+-    g_free (req);
++    request_free (req);
+ }
+ 
+ static void
+@@ -405,15 +505,22 @@
+                 write_text (self, "\r\nERROR\r\n");
+                 break;
+             }
++            req = g_new0 (Request, 1);
++            /* a command with its PDU after it goes up to the prompt first */
++            if (g_str_has_prefix (item->text, "AT") && strchr (item->text, '\r')) {
++                gchar *pdu = strchr (item->text, '\r');
++
++                req->pdu = g_strdup (pdu + 1);
++                *pdu = 0;
++            }
+             tlvs = g_byte_array_new ();
+             mm_mipc_tlv_add_str (tlvs, MM_MIPC_T_AT_STRING, item->text);
+-            req = g_new0 (Request, 1);
+             req->self = bridge_ref (self);
+             req->epoch = self->epoch;
+             req->command = g_strdup (item->text);
+             self->busy = TRUE;
+             mm_port_mipc_request (self->port, MM_MIPC_SYS_AT_REQ, self->slot, tlvs,
+-                                  command_timeout (item->text), NULL,
++                                  g_str_has_suffix (item->text, "\x1a") ? 120 : command_timeout (item->text), NULL,
+                                   (GAsyncReadyCallback) tunnel_ready, req);
+             break;
+         default:
+@@ -469,7 +576,10 @@
+                 queue_item (self, ITEM_LOCAL_ERROR, NULL);
+                 continue;
+             }
+-            queue_item (self, ITEM_TUNNEL, g_strdup_printf ("%s\r%s\x1a", self->pdu_command, pdu));
++            if (g_ascii_strncasecmp (self->pdu_command, "AT+CMGS=", 8) == 0)
++                queue_item (self, ITEM_TUNNEL, g_strdup_printf (SUBMIT_COMMAND "%d, \"%s\"", atoi (self->pdu_command + 8), pdu));
++            else
++                queue_item (self, ITEM_TUNNEL, g_strdup_printf ("%s\r%s\x1a", self->pdu_command, pdu));
+             g_clear_pointer (&self->pdu_command, g_free);
+             continue;
+         }
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.h b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.h
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.h	2026-12-26 01:14:27.741224370 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.h	2026-12-26 01:18:21.847042732 +0000
+@@ -14,9 +14,11 @@
+  * (the CNF result decides OK/ERROR when the text has none). V.250 settings
+  * that only concern a serial line (ATZ, ATE, ATV1, ATX, AT&C, AT&F, AT) are
+  * answered here and never sent to the modem. AT+CMGS=/AT+CMGW= get the "> "
+- * prompt here; the PDU up to Ctrl-Z is then sent with the command as one
+- * tunnel string "AT+CMGS=<n>\r<pdu>\x1a" (unverified that the tunnel accepts
+- * it; Android's RIL sends SMS through the MIPC SMS group, which is not described).
++ * prompt here; the PDU up to Ctrl-Z is then sent as one line, of AT+CMGS as
++ * AT+EMGS=<n>, "<pdu>", or if the modem doesn't know that (and of AT+CMGW)
++ * as the command and, once the tunnel answers ">", "<pdu>\x1a" (in one string
++ * it takes the command only, 2026-12-26; Android's RIL sends SMS through the
++ * MIPC SMS group, which is not described).
+  * Unsolicited text of the slot (SYS_AT_IND) is written to the client when
+  * the port always has a handler for it (registration, +CMTI, +CUSD, +CIEV,
+  * the plugin's +EIND/+EFUN/+ESUO); anything else would end up in the reply
+@@ -54,6 +56,11 @@
+ /* exposed for unit tests: the reframed response for a tunnel reply */
+ gchar   *mm_mtk_ccci_at_bridge_frame_reply (const gchar *text, guint32 result);
+ 
++/* exposed for unit tests: the AT+CMGS answer for one of AT+EMGS */
++gchar   *mm_mtk_ccci_at_bridge_submit_reply (const gchar *text);
++/* exposed for unit tests: what to send if AT+EMGS isn't known, else NULL */
++gchar   *mm_mtk_ccci_at_bridge_submit_again (const gchar *command, const gchar *text, guint32 result);
++
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC (MMMtkCcciAtBridge, mm_mtk_ccci_at_bridge_free)
+ 
+ #endif /* MM_MTK_CCCI_AT_BRIDGE_H */
+diff -ru a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 01:18:54.735647595 +0000
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 01:20:24.087522112 +0000
+@@ -198,8 +198,16 @@
+     else if (g_str_equal (text, "AT+EMPTY")) {
+         reply = "";
+         result = 5;
+-    } else if (g_str_has_prefix (text, "AT+CMGS=10\r"))
+-        reply = "+CMGS: 5\r\nOK";
++    } else if (g_str_has_prefix (text, "AT+EMGS=10,"))
++        reply = "+EMGS: 5\r\nOK";
++    else if (g_str_has_prefix (text, "AT+EMGS=12,"))
++        reply = "+CMS ERROR: 38";
++    else if (g_str_has_prefix (text, "AT+EMGS="))
++        reply = "ERROR";
++    else if (g_str_has_prefix (text, "AT+CMGS="))
++        reply = "\r\n> ";    /* whatever comes after the line (2026-12-26) */
++    else if (g_str_has_suffix (text, "\x1a"))
++        reply = "+CMGS: 6\r\nOK";
+     tlvs = cnf (result);
+     mm_mipc_tlv_add_str (tlvs, MM_MIPC_T_AT_STRING, reply);
+     peer_send (MM_MIPC_SYS_AT_CNF, msg->txid, msg->slot, tlvs);
+@@ -1054,7 +1062,7 @@
+     g_assert_cmpstr (w.reply, ==, "+CPIN: READY");
+ 
+     /* SMS submit the way mm-sms-at.c does it: the command, the "> " prompt
+-     * (from the bridge), then the raw PDU with Ctrl-Z; one tunnel string */
++     * (from the bridge), then the raw PDU with Ctrl-Z; one line of AT+EMGS */
+     mark = peer.history->len;
+     at_sync (port, "+CMGS=10", FALSE, &w);
+     g_assert_no_error (w.error);
+@@ -1063,7 +1071,31 @@
+     g_assert_nonnull (strstr (w.reply, "+CMGS: 5"));
+     {
+         g_autofree gchar *h = history_from (mark);
+-        g_assert_cmpstr (h, ==, "2:AT+CMGS=10\r0011000B917000000000F00000AA03C8329B0D\x1a");
++        g_assert_cmpstr (h, ==, "2:AT+EMGS=10, \"0011000B917000000000F00000AA03C8329B0D\"");
++    }
++
++    /* a modem that doesn't know it: AT+CMGS, and the PDU at its prompt */
++    mark = peer.history->len;
++    at_sync (port, "+CMGS=11", FALSE, &w);
++    g_assert_no_error (w.error);
++    at_sync (port, "0011AA\x1a", TRUE, &w);
++    g_assert_no_error (w.error);
++    g_assert_nonnull (strstr (w.reply, "+CMGS: 6"));
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_cmpstr (h, ==, "2:AT+EMGS=11, \"0011AA\"|2:AT+CMGS=11|2:0011AA\x1a");
++    }
++
++    /* the network's refusal is an answer: the text doesn't go again */
++    mark = peer.history->len;
++    at_sync (port, "+CMGS=12", FALSE, &w);
++    g_assert_no_error (w.error);
++    at_sync (port, "0011AA\x1a", TRUE, &w);
++    g_assert_nonnull (w.error);
++    g_clear_error (&w.error);
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_cmpstr (h, ==, "2:AT+EMGS=12, \"0011AA\"");
+     }
+ 
+     /* the client goes away while an answer is in flight (ModemManager
