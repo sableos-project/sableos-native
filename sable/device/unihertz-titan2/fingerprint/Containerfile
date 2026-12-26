@@ -1,10 +1,6 @@
 # Builds what the fingerprint sensor needs on a PC, on top of modem/Containerfile,
 # whose compiler and phone libraries it shares.
 FROM sable-titan2-modem
-COPY ca.crt /tmp/ca.crt
-RUN cat /tmp/ca.crt >>/etc/ssl/cert.pem; cat /tmp/ca.crt >>/etc/ssl/certs/ca-certificates.crt; printf "https://dl-cdn.alpinelinux.org/alpine/edge/main\nhttps://dl-cdn.alpinelinux.org/alpine/edge/community\n" >/etc/apk/repositories; apk add --no-cache wget ca-certificates; cat /tmp/ca.crt >>/etc/ssl/certs/ca-certificates.crt
-COPY ca.crt /tmp/ca.crt
-RUN cat /tmp/ca.crt >>/etc/ssl/cert.pem; cat /tmp/ca.crt >>/etc/ssl/certs/ca-certificates.crt; printf "https://dl-cdn.alpinelinux.org/alpine/edge/main\nhttps://dl-cdn.alpinelinux.org/alpine/edge/community\n" >/etc/apk/repositories; apk add --no-cache wget ca-certificates; cat /tmp/ca.crt >>/etc/ssl/certs/ca-certificates.crt
 
 RUN apk --root /arm64 --arch aarch64 --no-scripts --no-cache add elfutils-dev g++ libbsd-dev libunwind-dev mesa-dev
 COPY cpp.cross build.sh /fingerprint/
