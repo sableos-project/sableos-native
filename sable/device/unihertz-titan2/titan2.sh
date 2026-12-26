@@ -214,6 +214,17 @@ system() {
         die "$ref does not know the Titan 2's keys yet. SABLE_REF names another branch or commit."
     with_patches=$(patched_ref)
     SABLE_WORK=$work/q25 SABLE_REF=$with_patches SABLE_DPI=480 "$here/../zinwa-q25/q25-shell.sh" image
+    messages
+}
+
+# The service for texts, MMS and carrier codes, which the Q25's image has as
+# Marathon built it: that one knows one SIM only.
+messages() {
+    local build=$work/q25/build/crates source=$work/q25/src/crates/marathon-telephonyd/data to=$work/messages/usr
+    rm -rf "${to:?}"
+    install -D -m 755 "$build/cargo/release/marathon-telephonyd" "$to/bin/marathon-telephonyd"
+    install -D -m 644 "$build/marathon-mms-bearer@.service" "$to/lib/systemd/system/marathon-mms-bearer@.service"
+    install -D -m 644 "$source/50-marathon-mms.rules" "$to/share/polkit-1/rules.d/50-marathon-mms.rules"
 }
 
 # Marathon's libcamera, as the image has it, with the Titan 2's cameras.
@@ -373,6 +384,8 @@ image() {
     [ -f "$camera/lib/libcamera/ipa/ipa_softisp.so.sign" ] || die "There is no camera library yet: run $0 camera"
     [ -f "$work/android-mesa/out/lib64/libgallium_dri.so" ] ||
         die "There is no graphics driver for Android apps yet: run $0 android"
+    [ -f "$work/messages/usr/share/polkit-1/rules.d/50-marathon-mms.rules" ] ||
+        die "There is no service for texts yet: run $0 system"
     if [ ! -f "$modem/bin/t2-sensors-cali" ] || [ ! -f "$work/apns/carrier_list.textpb" ]; then
         die "There is no software for the modem yet, or an old one: run $0 modem"
     fi
@@ -390,6 +403,7 @@ image() {
     cp "$built"/arch/arm64/boot/dts/mediatek/mt6878-unihertz-titan2*.dtb "$parts/build/dtbs/"
     cp -a "$built/modules" "$camera" "$parts/build/"
     cp -a "$modem" "$parts/build/modem/"
+    cp -a "$work/messages" "$parts/build/"
     cp -a "$work/apns" "$here/../common/image/apns.py" "$parts/build/"
     mv "$parts/build/apns.py" "$parts/build/apns/"
     cp -a "$work/android-mesa/out" "$parts/build/android"
