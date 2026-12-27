@@ -6,8 +6,11 @@
 mod bearer;
 mod history;
 mod mms;
+mod mmsc;
 mod modem;
 mod own_number;
+mod pdu;
+mod picture;
 mod sim_number;
 mod store;
 mod ussd;
@@ -18,7 +21,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 use marathon_rt::daemon::{admit, shell_data, Shared};
-use marathon_rt::{io, log};
+use marathon_rt::{io, log, sims::Choice};
 use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 use zbus::{fdo, interface, Connection};
@@ -73,6 +76,7 @@ impl Core {
     /// Stores an incoming message with its attachments and tells the apps.
     /// `status` is "received", or "incomplete" for a text a part of which
     /// never came.
+    #[allow(clippy::too_many_arguments, reason = "what a message is made of")]
     pub async fn receive(
         &self,
         sender: String,
@@ -81,6 +85,7 @@ impl Core {
         status: &'static str,
         mms_path: String,
         attachments: Vec<(String, String, Vec<u8>)>,
+        sim: i32,
     ) {
         let (from, body) = (sender.clone(), text.clone());
         let stored = self
@@ -94,6 +99,7 @@ impl Core {
                     outgoing: false,
                     status,
                     mms_path: &mms_path,
+                    sim,
                 };
                 let id = s.insert(&m)?;
                 for (content_type, name, data) in &attachments {
@@ -139,6 +145,24 @@ impl Core {
 
 struct SmsService(Core);
 
+impl SmsService {
+    /// The SIM a picture message goes by: the one asked for, else the chat's.
+    /// mmsd-tng, with one SIM in the phone, has only that.
+    async fn sim_for_mms(&self, slot: i32, to: &str) -> i32 {
+        let data = Choice::load().data;
+        if !mms::by_sim(&self.0) {
+            return data;
+        }
+        if matches!(slot, 1 | 2) {
+            return slot;
+        }
+        match modem::sim_for(&self.0, to.to_owned()).await {
+            0 => data,
+            slot => slot,
+        }
+    }
+}
+
 #[interface(name = "org.marathonos.Shell.Sms1")]
 impl SmsService {
     async fn get_conversations(
@@ -178,7 +202,28 @@ impl SmsService {
     ) -> fdo::Result<()> {
         admit(&self.0.bus, &h, "Sms", SMS).await?;
         let core = self.0.clone();
-        io::spawn(async move { modem::send(&core, recipient, text).await });
+        io::spawn(async move { modem::send(&core, recipient, text, 0).await });
+        Ok(())
+    }
+
+    /// The SIM slot a text to this number goes by unless told otherwise: the
+    /// chat's, or the one for texts if that was chosen since; 0 to ask.
+    async fn sim_for(&self, #[zbus(header)] h: Header<'_>, number: String) -> fdo::Result<i32> {
+        admit(&self.0.bus, &h, "Sms", SMS).await?;
+        Ok(modem::sim_for(&self.0, number).await)
+    }
+
+    /// `SendMessage` with the SIM in `slot`.
+    async fn send_message_from(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        recipient: String,
+        text: String,
+        slot: i32,
+    ) -> fdo::Result<()> {
+        admit(&self.0.bus, &h, "Sms", SMS).await?;
+        let core = self.0.clone();
+        io::spawn(async move { modem::send(&core, recipient, text, slot).await });
         Ok(())
     }
 
@@ -257,6 +302,7 @@ impl SmsService {
                 "received",
                 String::new(),
                 Vec::new(),
+                0,
             )
             .await;
         Ok(())
@@ -270,6 +316,18 @@ impl SmsService {
         recipients: Vec<String>,
         text: String,
         parts: Vec<(String, String, OwnedFd)>,
+    ) -> fdo::Result<i32> {
+        self.send_mms_from(h, recipients, text, parts, 0).await
+    }
+
+    /// `SendMms` with the SIM in `slot`, or for 0 the one the chat goes by.
+    async fn send_mms_from(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        recipients: Vec<String>,
+        text: String,
+        parts: Vec<(String, String, OwnedFd)>,
+        slot: i32,
     ) -> fdo::Result<i32> {
         admit(&self.0.bus, &h, "Sms", SMS).await?;
         if recipients.is_empty() || recipients.len() > 20 || parts.len() > 25 {
@@ -290,6 +348,7 @@ impl SmsService {
             self.0.send_failed(&to, "failed").await;
             return Ok(-1);
         }
+        let sim = self.sim_for_mms(slot, &to).await;
         let (recipient, body) = (to.clone(), text.clone());
         let stored = self
             .0
@@ -303,6 +362,7 @@ impl SmsService {
                     outgoing: true,
                     status: "sending",
                     mms_path: "",
+                    sim,
                 };
                 let id = s.insert(&m)?;
                 let mut kept = Vec::new();
@@ -330,7 +390,7 @@ impl SmsService {
             return Ok(id);
         };
         let core = self.0.clone();
-        io::spawn(async move { mms::send(&core, id, recipients, text, attachments).await });
+        io::spawn(async move { mms::send(&core, id, recipients, text, attachments, sim).await });
         Ok(id)
     }
 
@@ -492,6 +552,7 @@ impl CallHistory {
             .unwrap_or_default())
     }
 
+    #[allow(clippy::too_many_arguments, reason = "the bus gives a call's fields")]
     async fn add_call(
         &self,
         #[zbus(header)] h: Header<'_>,
@@ -500,6 +561,7 @@ impl CallHistory {
         kind: String,
         timestamp: i64,
         duration: i32,
+        sim: i32,
     ) -> fdo::Result<()> {
         admit(&self.bus, &h, "CallHistory", PHONE).await?;
         // A caller who withholds their number is logged too, without one.
@@ -510,7 +572,7 @@ impl CallHistory {
         };
         let id = self
             .log
-            .with(move |l| l.add(&number, &name, &kind, timestamp, duration))
+            .with(move |l| l.add(&number, &name, &kind, timestamp, duration, sim))
             .await
             .map_err(|e| failed(&e))?;
         self.changed(&emitter).await?;
@@ -564,7 +626,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let core = Core {
         bus: bus.clone(),
         store,
-        mms: Arc::default(),
+        mms: Arc::new(Mutex::new(mms::Service::open())),
     };
     bus.object_server()
         .at(SMS_PATH, SmsService(core.clone()))
@@ -591,7 +653,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
     bus.object_server()
-        .at(ussd::PATH, ussd::UssdService { core: core.clone() })
+        .at(ussd::PATH, ussd::UssdService::new(core.clone()))
         .await?;
     bus.request_name(BUS_NAME).await?;
     io::spawn(own_number::watch(core.clone(), numbers));

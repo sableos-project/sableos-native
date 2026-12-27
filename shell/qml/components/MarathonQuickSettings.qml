@@ -136,6 +136,12 @@ Item {
         CalendarEventsClient.refresh();
     }
 
+    // SableOS: the keyboard and the trackpad choose in it.
+    function takeKeys() {
+        if (sable.item)
+            sable.item.forceActiveFocus();
+    }
+
     // How far the content is uncovered, 0..1; drives its reveal so it
     // follows the finger.
     readonly property real openProgress: Math.min(1, height / contentFit)
@@ -158,7 +164,7 @@ Item {
             id: frost
 
             anchors.fill: parent
-            visible: supported && quickSettings.backdrops.length > 0
+            visible: supported && !SableLook.on && quickSettings.backdrops.length > 0
             sources: quickSettings.backdrops
             region: Qt.rect(quickSettings.x, quickSettings.y - quickSettings.surfaceTop, quickSettings.width, quickSettings.maxHeight + quickSettings.surfaceTop)
             light: AmbienceService.light
@@ -648,6 +654,7 @@ Item {
 
     // The shade's edge, Sailfish's glow line: lit along its foot.
     MGlowLine {
+        visible: !SableLook.on
         anchors.bottom: parent.bottom
         width: parent.width
         z: 2
@@ -664,7 +671,7 @@ Item {
         anchors.fill: parent
         // The shade grows over its content as it opens.
         clip: true
-        contentHeight: content.y + content.height + quickSettings.sectionGap
+        contentHeight: SableLook.on ? sable.height : content.y + content.height + quickSettings.sectionGap
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: MMotion.flickDecelerationFast
         maximumFlickVelocity: MMotion.flickVelocity
@@ -686,6 +693,8 @@ Item {
         onVisibleChanged: if (!visible) {
             contentY = 0;
             tilePager.positionViewAtBeginning();
+            if (sable.item)
+                sable.item.reset();
         }
 
         // A tap off the controls dismisses. An item beneath them, not a
@@ -697,9 +706,31 @@ Item {
             onClicked: quickSettings.closed()
         }
 
+        // SableOS's own page in place of the one below.
+        Loader {
+            id: sable
+
+            width: shadeScroll.width
+            active: SableLook.on
+            focus: true
+            sourceComponent: SableQuick {
+                shade: quickSettings
+                focus: true
+                onReveal: item => {
+                    const top = item.mapToItem(shadeScroll.contentItem, 0, 0).y;
+                    const seen = Math.min(shadeScroll.height, quickSettings.maxHeight);
+                    if (top < shadeScroll.contentY)
+                        shadeScroll.contentY = top;
+                    else if (top + item.height > shadeScroll.contentY + seen)
+                        shadeScroll.contentY = top + item.height - seen;
+                }
+            }
+        }
+
         Column {
             id: content
 
+            visible: !SableLook.on
             x: quickSettings.sideMargin
             y: quickSettings.sectionGap
             width: shadeScroll.width - quickSettings.sideMargin * 2

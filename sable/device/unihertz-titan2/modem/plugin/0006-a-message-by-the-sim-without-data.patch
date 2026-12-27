@@ -1,0 +1,351 @@
+Subject: [PATCH] mtk-ccci: lend the data to a message of the other SIM
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+The modem has mobile data on one SIM at a time, so a picture message of the
+other SIM had no connection. A bearer whose apn-type is MMS alone now borrows
+the data for its SIM and gives it back when it disconnects. What the SIM with
+data asks for meanwhile waits, for a minute at most.
+---
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c b/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c	2026-12-26 13:11:37.822777316 +0000
++++ b/src/plugins/mtk-ccci/mm-bearer-mtk-ccci.c	2026-12-26 13:12:24.448254911 +0000
+@@ -69,6 +69,7 @@
+     MMPort   *link;       /* the link netdev port, while connected */
+     gboolean  link_created;
+     gboolean  lost;
++    gboolean  lent;       /* has the data of the other SIM, for a message */
+     guint8    slot;
+ 
+     /* the MIPC port whose indications we follow, and the handler */
+@@ -165,6 +166,14 @@
+ static void
+ reset_connection_state (MMBearerMtkCcci *self)
+ {
++    if (self->priv->lent) {
++        g_autoptr(MMBaseModem) modem = NULL;
++
++        self->priv->lent = FALSE;
++        g_object_get (self, MM_BASE_BEARER_MODEM, &modem, NULL);
++        if (modem)
++            mm_broadband_modem_mtk_ccci_give_data_back (MM_BROADBAND_MODEM_MTK_CCCI (modem));
++    }
+     self->priv->lost = FALSE;
+     self->priv->aid = -1;
+     self->priv->tid = -1;
+@@ -729,6 +738,15 @@
+     connect_context_step (task);
+ }
+ 
++/* A bearer for picture messages alone: it takes the data only for a while. */
++static gboolean
++is_for_messages (MMBearerMtkCcci *self)
++{
++    MMBearerApnType type = mm_bearer_properties_get_apn_type (mm_base_bearer_peek_config (MM_BASE_BEARER (self)));
++
++    return type == MM_BEARER_APN_TYPE_MMS;
++}
++
+ static void
+ connect_context_step (GTask *task)
+ {
+@@ -781,6 +799,10 @@
+         /* fall through */
+ 
+     case CONNECT_STEP_PROFILES:
++        if (is_for_messages (self)) {
++            self->priv->lent = TRUE;
++            mm_broadband_modem_mtk_ccci_lend_data (ctx->modem);
++        }
+         mm_broadband_modem_mtk_ccci_prepare_data (ctx->modem, ctx->apn,
+                                                  (GAsyncReadyCallback) data_profiles_ready, task);
+         return;
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-26 13:11:37.823099493 +0000
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c	2026-12-26 13:12:24.447328907 +0000
+@@ -1913,23 +1913,81 @@
+ }
+ 
+ void
++mm_broadband_modem_mtk_ccci_lend_data (MMBroadbandModemMtkCcci *self)
++{
++    if (self->priv->dual && self->priv->shared)
++        mm_mtk_ccci_shared_lend_data (self->priv->shared, (guint8) (1u << (self->priv->sim_slot - 1)));
++}
++
++void
++mm_broadband_modem_mtk_ccci_give_data_back (MMBroadbandModemMtkCcci *self)
++{
++    if (self->priv->dual && self->priv->shared)
++        mm_mtk_ccci_shared_give_data_back (self->priv->shared, (guint8) (1u << (self->priv->sim_slot - 1)));
++}
++
++/* How long mobile data waits for a message of the other SIM, which has its own
++ * limits and is normally done in seconds. */
++#define LENT_DATA_WAIT_MS 500
++#define LENT_DATA_WAITS   120
++
++typedef struct {
++    gchar *apn;
++    guint  waits;
++} PrepareDataContext;
++
++static void
++prepare_data_context_free (PrepareDataContext *ctx)
++{
++    g_free (ctx->apn);
++    g_slice_free (PrepareDataContext, ctx);
++}
++
++static void prepare_data_step (GTask *task);
++
++static gboolean
++lent_data_wait_cb (GTask *task)
++{
++    prepare_data_step (task);
++    return G_SOURCE_REMOVE;
++}
++
++void
+ mm_broadband_modem_mtk_ccci_prepare_data (MMBroadbandModemMtkCcci *self, const gchar *apn,
+                                          GAsyncReadyCallback callback, gpointer user_data)
+ {
+     /* the result's source object is this modem (the bearer's callback takes
+      * it as the modem), not the shared IMS controller's owner */
+-    GTask *task = g_task_new (self, NULL, callback, user_data);
+-    MMMtkCcciIms *ims = self->priv->ims_enabled ? ims_of (self, self->priv->sim_slot) : NULL;
++    GTask              *task = g_task_new (self, NULL, callback, user_data);
++    PrepareDataContext *ctx = g_slice_new0 (PrepareDataContext);
++
++    ctx->apn = g_strdup (apn);
++    g_task_set_task_data (task, ctx, (GDestroyNotify) prepare_data_context_free);
++    prepare_data_step (task);
++}
++
++static void
++prepare_data_step (GTask *task)
++{
++    MMBroadbandModemMtkCcci *self = g_task_get_source_object (task);
++    PrepareDataContext      *ctx = g_task_get_task_data (task);
++    guint8                   slot = (guint8) (1u << (self->priv->sim_slot - 1));
++    MMMtkCcciIms            *ims = self->priv->ims_enabled ? ims_of (self, self->priv->sim_slot) : NULL;
+ 
+     if (self->priv->ims_enabled && !ims) {
+         g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_WRONG_STATE, "No IMS controller (no MIPC port)");
+         g_object_unref (task);
+         return;
+     }
+-    if (self->priv->dual && self->priv->shared)
+-        mm_mtk_ccci_shared_set_data_slot (self->priv->shared, (guint8) (1u << (self->priv->sim_slot - 1)));
++    if (self->priv->dual && self->priv->shared) {
++        if (mm_mtk_ccci_shared_data_is_lent (self->priv->shared, slot) && ctx->waits++ < LENT_DATA_WAITS) {
++            g_timeout_add (LENT_DATA_WAIT_MS, (GSourceFunc) lent_data_wait_cb, task);
++            return;
++        }
++        mm_mtk_ccci_shared_set_data_slot (self->priv->shared, slot);
++    }
+     if (ims) {
+-        mm_mtk_ccci_ims_prepare_data (ims, apn, (GAsyncReadyCallback) ims_prepare_data_ready, task);
++        mm_mtk_ccci_ims_prepare_data (ims, ctx->apn, (GAsyncReadyCallback) ims_prepare_data_ready, task);
+         return;
+     }
+     g_task_return_boolean (task, TRUE);
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.h b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.h
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.h	2026-12-26 13:11:37.772734875 +0000
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.h	2026-12-26 13:12:24.445500414 +0000
+@@ -96,6 +96,10 @@
+  * object's slots), followed by a serving-state snapshot */
+ void mm_broadband_modem_mtk_ccci_trace_event (MMBroadbandModemMtkCcci *self, guint8 slot, const gchar *what);
+ 
++/* The data of a picture message by this SIM while mobile data is the other's:
++ * before the message's bearer connects, and once it is gone. */
++void mm_broadband_modem_mtk_ccci_lend_data (MMBroadbandModemMtkCcci *self);
++void mm_broadband_modem_mtk_ccci_give_data_back (MMBroadbandModemMtkCcci *self);
+ /* Synchronize the selected SIM's internet APN with the connection manager. */
+ void mm_broadband_modem_mtk_ccci_prepare_data (MMBroadbandModemMtkCcci *self, const gchar *apn,
+                                              GAsyncReadyCallback callback, gpointer user_data);
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c	2026-12-26 13:11:37.823718391 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c	2026-12-26 13:12:24.445320333 +0000
+@@ -57,6 +57,7 @@
+     /* LTE start-up contract */
+     gboolean           lte_configured;
+     MMMtkCcciLteConfig lte;
++    guint8             lent_from;  /* the data SIM while the other has the data for a message, else 0 */
+     guint8             lte_pre_done;     /* slots whose pre-radio steps ran (this session) */
+     gboolean           lte_global_done;  /* multi-SIM config and DSBP sent (this session) */
+     guint8             lte_checked;      /* slots whose read-only checks ran */
+@@ -951,11 +952,39 @@
+ 
+     if (!self->lte_configured || config.data_slot == slot)
+         return;
++    self->lent_from = 0;
+     config.data_slot = slot;
+     mm_mtk_ccci_shared_set_lte_config (self, &config);
+ }
+ 
+ void
++mm_mtk_ccci_shared_lend_data (MMMtkCcciShared *self, guint8 slot)
++{
++    guint8 home = self->lte.data_slot;
++
++    if (!self->lte_configured || home == slot)
++        return;
++    mm_obj_msg (self, "mobile data goes by SIM%u for a message", slot == MM_MIPC_SLOT_SIM2 ? 2 : 1);
++    mm_mtk_ccci_shared_set_data_slot (self, slot);
++    self->lent_from = home;
++}
++
++void
++mm_mtk_ccci_shared_give_data_back (MMMtkCcciShared *self, guint8 slot)
++{
++    if (!self->lent_from || self->lte.data_slot != slot)
++        return;
++    mm_obj_msg (self, "mobile data goes by SIM%u again", self->lent_from == MM_MIPC_SLOT_SIM2 ? 2 : 1);
++    mm_mtk_ccci_shared_set_data_slot (self, self->lent_from);
++}
++
++gboolean
++mm_mtk_ccci_shared_data_is_lent (MMMtkCcciShared *self, guint8 slot)
++{
++    return self->lent_from && self->lte.data_slot != slot;
++}
++
++void
+ mm_mtk_ccci_shared_lte_session (MMMtkCcciShared *self, guint8 slots)
+ {
+     if (!self->lte_configured)
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h	2026-12-26 13:11:37.823857752 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.h	2026-12-26 13:12:24.444595999 +0000
+@@ -119,6 +119,12 @@
+ void     mm_mtk_ccci_shared_set_lte_config (MMMtkCcciShared *self, const MMMtkCcciLteConfig *config);
+ /* mobile data goes by @slot now: the data SIM of the data allow */
+ void     mm_mtk_ccci_shared_set_data_slot  (MMMtkCcciShared *self, guint8 slot);
++/* a picture message by @slot, whichever SIM mobile data goes by: @slot has the
++ * data until it is given back, then the SIM that had it does again */
++void     mm_mtk_ccci_shared_lend_data      (MMMtkCcciShared *self, guint8 slot);
++void     mm_mtk_ccci_shared_give_data_back (MMMtkCcciShared *self, guint8 slot);
++/* whether another SIM than @slot has the data for a picture message now */
++gboolean mm_mtk_ccci_shared_data_is_lent   (MMMtkCcciShared *self, guint8 slot);
+ /* enabling with the radio on (warm start): the checks, step 6 and the
+  * session's data-allow for @slots; fire and forget */
+ void     mm_mtk_ccci_shared_lte_session    (MMMtkCcciShared *self, guint8 slots);
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/tests/test-bearer-mipc.c b/src/plugins/mtk-ccci/tests/test-bearer-mipc.c
+--- a/src/plugins/mtk-ccci/tests/test-bearer-mipc.c	2026-12-26 13:11:37.823944359 +0000
++++ b/src/plugins/mtk-ccci/tests/test-bearer-mipc.c	2026-12-26 13:12:35.320769945 +0000
+@@ -29,7 +29,7 @@
+ #endif
+ 
+ typedef enum { CANCEL, LINK_ERROR, LINK_EXISTS, LINK_TIMEOUT, IMS_CONFLICT, MISSING_INTERFACE, STALE_LINK,
+-               PROFILE_ERROR, CANCEL_PROFILES } Scenario;
++               PROFILE_ERROR, CANCEL_PROFILES, MESSAGE } Scenario;
+ typedef struct {
+     GMainLoop *loop;
+     MMPortMipc *port;
+@@ -37,7 +37,7 @@
+     GByteArray *rx;
+     GIOChannel *channel;
+     gint master, slave;
+-    guint watch, profiles, activations, deactivations, adds, deletes;
++    guint watch, profiles, activations, deactivations, adds, deletes, lends, returns;
+     Scenario scenario;
+     GError *error;
+     MMBaseModem *modem;
+@@ -92,6 +92,16 @@
+ guint8 mm_broadband_modem_mtk_ccci_get_mipc_slot (MMBroadbandModemMtkCcci *self) { return MM_MIPC_SLOT_SIM2; }
+ void mm_broadband_modem_mtk_ccci_trace_event (MMBroadbandModemMtkCcci *self, guint8 slot, const gchar *what) { }
+ const gchar *mm_broadband_modem_mtk_ccci_get_wwan_device (MMBroadbandModemMtkCcci *self) { return "wwan-test"; }
++void mm_broadband_modem_mtk_ccci_lend_data (MMBroadbandModemMtkCcci *self)
++{
++    g_assert_cmpuint (current->activations, ==, 0);
++    current->lends++;
++}
++void mm_broadband_modem_mtk_ccci_give_data_back (MMBroadbandModemMtkCcci *self)
++{
++    g_assert_cmpuint (current->lends, ==, 1);
++    current->returns++;
++}
+ void mm_broadband_modem_mtk_ccci_prepare_data (MMBroadbandModemMtkCcci *self, const gchar *apn,
+                                              GAsyncReadyCallback callback, gpointer user_data)
+ {
+@@ -169,7 +179,7 @@
+                 mm_mipc_tlv_add_u32 (tlvs, MM_MIPC_T_CNF_TRANS_INTF_ID, 202);
+             mm_mipc_tlv_add (tlvs, MM_MIPC_T_CNF_V4_ADDRS, address, sizeof (address));
+             mm_mipc_tlv_add (tlvs, MM_MIPC_T_CNF_V4_DNS, dns, sizeof (dns));
+-            if (t->scenario == CANCEL)
++            if (t->scenario == CANCEL || t->scenario == MESSAGE)
+                 g_cancellable_cancel (t->cancel);
+             break;
+         case MM_MIPC_DATA_DEACT_CALL_REQ:
+@@ -250,13 +260,18 @@
+     }
+     mm_bearer_properties_set_apn (config, "internet.example");
+     mm_bearer_properties_set_ip_type (config, MM_BEARER_IP_FAMILY_IPV4);
++    if (t.scenario == MESSAGE)
++        mm_bearer_properties_set_apn_type (config, MM_BEARER_APN_TYPE_MMS);
+     bearer = mm_bearer_mtk_ccci_new (MM_BROADBAND_MODEM_MTK_CCCI (modem), config);
+     MM_BASE_BEARER_GET_CLASS (bearer)->connect (bearer, t.cancel, (GAsyncReadyCallback) connected, &t);
+     g_main_loop_run (t.loop);
+     g_assert_nonnull (t.error);
+-    if (t.scenario == CANCEL || t.scenario == CANCEL_PROFILES)
++    if (t.scenario == CANCEL || t.scenario == MESSAGE || t.scenario == CANCEL_PROFILES)
+         g_assert_error (t.error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+     g_assert_cmpuint (t.profiles, ==, 1);
++    /* only a message's bearer has the other SIM's data, and gives it back */
++    g_assert_cmpuint (t.lends, ==, t.scenario == MESSAGE ? 1 : 0);
++    g_assert_cmpuint (t.returns, ==, t.lends);
+     g_assert_cmpuint (t.activations, ==, (t.scenario == PROFILE_ERROR || t.scenario == CANCEL_PROFILES) ? 0 : 1);
+     g_assert_cmpuint (t.adds, ==, (t.scenario == LINK_ERROR || t.scenario == LINK_EXISTS || t.scenario == LINK_TIMEOUT || t.scenario == STALE_LINK) ? 1 : 0);
+     g_assert_cmpuint (t.deletes, ==, (t.scenario == LINK_TIMEOUT || t.scenario == STALE_LINK) ? 1 : 0);
+@@ -284,6 +299,7 @@
+     g_assert_true (mm_log_setup ("ERR", NULL, FALSE, FALSE, FALSE, FALSE, &error));
+     g_assert_no_error (error);
+     g_test_add_data_func ("/MM/mtk-ccci/bearer/cancel-after-activation", GINT_TO_POINTER (CANCEL), test_rollback);
++    g_test_add_data_func ("/MM/mtk-ccci/bearer/message", GINT_TO_POINTER (MESSAGE), test_rollback);
+     g_test_add_data_func ("/MM/mtk-ccci/bearer/link-error", GINT_TO_POINTER (LINK_ERROR), test_rollback);
+     g_test_add_data_func ("/MM/mtk-ccci/bearer/link-exists", GINT_TO_POINTER (LINK_EXISTS), test_rollback);
+     g_test_add_data_func ("/MM/mtk-ccci/bearer/link-timeout", GINT_TO_POINTER (LINK_TIMEOUT), test_rollback);
+diff -ruN -x nat -x .git a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 13:11:37.827628917 +0000
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 13:14:49.456184906 +0000
+@@ -1251,6 +1251,37 @@
+         g_assert_cmpstr (h, ==, ALLOW ("1") "|" ALLOW ("1") "|" ALLOW ("1"));
+     }
+ 
++    /* a message by SIM2: it has the data until it gives it back, once */
++    mark = peer.history->len;
++    mm_mtk_ccci_shared_lend_data (shared, MM_MIPC_SLOT_SIM1);
++    g_assert_false (mm_mtk_ccci_shared_data_is_lent (shared, MM_MIPC_SLOT_SIM2));
++    mm_mtk_ccci_shared_lend_data (shared, MM_MIPC_SLOT_SIM2);
++    g_assert_true (mm_mtk_ccci_shared_data_is_lent (shared, MM_MIPC_SLOT_SIM1));
++    g_assert_false (mm_mtk_ccci_shared_data_is_lent (shared, MM_MIPC_SLOT_SIM2));
++    mm_mtk_ccci_shared_set_data_slot (shared, MM_MIPC_SLOT_SIM2);
++    g_assert_true (mm_mtk_ccci_shared_data_is_lent (shared, MM_MIPC_SLOT_SIM1));
++    run_ms (1500);
++    mm_mtk_ccci_shared_give_data_back (shared, MM_MIPC_SLOT_SIM2);
++    g_assert_false (mm_mtk_ccci_shared_data_is_lent (shared, MM_MIPC_SLOT_SIM1));
++    run_ms (1500);
++    mm_mtk_ccci_shared_give_data_back (shared, MM_MIPC_SLOT_SIM1);
++    mm_mtk_ccci_shared_give_data_back (shared, MM_MIPC_SLOT_SIM2);
++    run_ms (300);
++    {
++        g_autoptr(GString) allows = g_string_new (NULL);
++        guint              i;
++
++        /* the registration is asked for now and then meanwhile */
++        for (i = mark; i < peer.history->len; i++) {
++            const gchar *entry = g_ptr_array_index (peer.history, i);
++
++            if (!strstr (entry, "+CIREG?"))
++                g_string_append_printf (allows, "%s|", entry);
++        }
++        g_assert_cmpstr (allows->str, ==, ALLOW ("2") "|" ALLOW ("2") "|" ALLOW ("2") "|"
++                                          ALLOW ("1") "|" ALLOW ("1") "|" ALLOW ("1") "|");
++    }
++
+     /* step 6 again on SIM2's channel (after the generic <n> = 2): not
+      * offered there, nothing sent; on slot 1 it is sent again */
+     mark = peer.history->len;

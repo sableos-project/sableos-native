@@ -1,20 +1,24 @@
 //! Texts through `ModemManager`: a received text moves from the modem's
-//! storage into `messages.db`; a sent one goes out through the first modem
-//! that has `Messaging`.
+//! storage into `messages.db`; a sent one goes out through a modem that has
+//! `Messaging`. Two SIMs are two modems.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use async_io::Timer;
 use futures_lite::StreamExt;
-use marathon_rt::{io, log};
+use marathon_rt::{
+    io, log,
+    sims::{self, Card, Choice},
+};
 use phonenumber::country;
 use zbus::fdo::{ObjectManagerProxy, PropertiesProxy};
 use zbus::{MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
+use crate::mmsc::Link;
 use crate::store::Message;
-use crate::{now_ms, Core, SmsService};
+use crate::{mms, now_ms, pdu, picture, Core, SmsService};
 
 const MM: &str = "org.freedesktop.ModemManager1";
 const MESSAGING: &str = "org.freedesktop.ModemManager1.Modem.Messaging";
@@ -25,7 +29,13 @@ const BEARER: &str = "org.freedesktop.ModemManager1.Bearer";
 pub const PROVIDERS: &str = "/usr/share/mobile-broadband-provider-info/serviceproviders.xml";
 /// Marathon's additions to the carrier database (marathon-base-config), in
 /// AOSP's apns-conf.xml format; read before it.
-pub const MARATHON_APNS: &str = "/usr/share/marathon/apns-conf.xml";
+const MARATHON_APNS: &str = "/usr/share/marathon/apns-conf.xml";
+/// `MARATHON_APNS`, or the file that the tests name.
+pub fn marathon_apns() -> String {
+    std::env::var("MARATHON_APNS_CONF").unwrap_or_else(|_| MARATHON_APNS.to_owned())
+}
+/// Android's carrier list with the device's own additions.
+pub const APNS: &str = "/usr/share/mobile-broadband-provider-info/apns-conf.xml";
 /// `MMSmsState`.
 const RECEIVING: u32 = 2;
 const RECEIVED: u32 = 3;
@@ -76,7 +86,15 @@ pub fn iso_ms(text: &str) -> Option<i64> {
     Some((utc.unix_time() - offset) * 1000)
 }
 
-async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<MessagingProxy<'static>>> {
+/// A SIM's modem.
+struct Line {
+    slot: i32,
+    has_sim: bool,
+    modem: MessagingProxy<'static>,
+}
+
+/// The modems with messaging, by slot.
+async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<Line>> {
     let manager = ObjectManagerProxy::builder(bus)
         .destination(MM)
         .path("/org/freedesktop/ModemManager1")
@@ -85,10 +103,47 @@ async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<MessagingProxy<'stat
     let mut found = Vec::new();
     for (path, interfaces) in manager.get_managed_objects().await? {
         if interfaces.keys().any(|i| i.as_str() == MESSAGING) {
-            found.push(MessagingProxy::builder(bus).path(path).build().await?);
+            let modem = interfaces
+                .iter()
+                .find(|(i, _)| i.as_str() == MODEM)
+                .map(|(_, properties)| properties);
+            let device = modem.and_then(|m| field::<String>(m, "Device"));
+            let sim = modem.and_then(|m| field::<OwnedObjectPath>(m, "Sim"));
+            found.push(Line {
+                slot: sims::slot(&device.unwrap_or_default()),
+                has_sim: sim.is_some_and(|sim| sim.as_str() != "/"),
+                modem: MessagingProxy::builder(bus).path(path).build().await?,
+            });
         }
     }
+    found.sort_by_key(|line| line.slot);
     Ok(found)
+}
+
+/// The line of the SIM in `slot`, else the first with a SIM, else the first.
+fn pick(lines: &[(i32, bool)], slot: i32) -> Option<usize> {
+    lines
+        .iter()
+        .position(|&line| line == (slot, true))
+        .or_else(|| lines.iter().position(|&(_, has_sim)| has_sim))
+        .or(if lines.is_empty() { None } else { Some(0) })
+}
+
+fn take(mut lines: Vec<Line>, slot: i32) -> Option<Line> {
+    let known: Vec<_> = lines.iter().map(|l| (l.slot, l.has_sim)).collect();
+    pick(&known, slot).map(|i| lines.swap_remove(i))
+}
+
+/// The modem of the SIM in `slot`, else of the only one there is.
+async fn modem_of(bus: &zbus::Connection, slot: i32) -> Option<MessagingProxy<'static>> {
+    Some(take(modems(bus).await.ok()?, slot)?.modem)
+}
+
+/// How many SIMs there are in the phone.
+pub async fn sims(bus: &zbus::Connection) -> usize {
+    modems(bus)
+        .await
+        .map_or(0, |lines| lines.iter().filter(|line| line.has_sim).count())
 }
 
 fn providers(text: &str) -> Option<roxmltree::Document<'_>> {
@@ -113,20 +168,20 @@ fn country_of(text: &str, mcc: &str) -> Option<country::Id> {
 }
 
 /// An operator's MMS settings, as mmsd-tng names them.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Carrier {
     pub apn: String,
     pub mmsc: String,
     pub proxy: String,
 }
 
-/// The carrier database's MMS settings for `operator` (MCC and MNC): the
-/// MMS APN that is `data_apn` if there is one, as mmsd-tng picks, else the
-/// first, as oFono's provisioning does.
-pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier> {
-    let doc = providers(text)?;
-    let mut found = doc
-        .descendants()
+/// The carrier database's MMS settings for `operator` (MCC and MNC), all of
+/// those that its carriers have.
+pub fn carriers_of(text: &str, operator: &str) -> Vec<Carrier> {
+    let Some(doc) = providers(text) else {
+        return Vec::new();
+    };
+    doc.descendants()
         .filter(|n| {
             n.has_tag_name("network-id")
                 && n.attribute("mcc")
@@ -152,7 +207,13 @@ pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier>
                 proxy: text("mmsproxy").unwrap_or_default(),
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// The one of `carriers_of` whose APN is `data_apn` if there is one, as
+/// mmsd-tng picks, else the first, as oFono's provisioning does.
+pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier> {
+    let mut found = carriers_of(text, operator);
     let pick = found
         .iter()
         .position(|c| c.apn.eq_ignore_ascii_case(data_apn))
@@ -160,31 +221,45 @@ pub fn carrier_of(text: &str, operator: &str, data_apn: &str) -> Option<Carrier>
     (!found.is_empty()).then(|| found.swap_remove(pick))
 }
 
-/// `operator`'s MMS settings in an apns-conf.xml (AOSP's format): the first
-/// entry for it whose type includes mms, its proxy and port joined.
-pub fn carrier_of_apns(text: &str, operator: &str) -> Option<Carrier> {
+/// The MMS settings for a SIM in an apns-conf.xml (AOSP's format). Rows of
+/// this very carrier on another's network come before the network's own, then
+/// one whose APN is `data_apn`, which needs no connection of its own.
+pub fn carrier_of_apns(text: &str, card: &Card, data_apn: &str) -> Option<Carrier> {
     let doc = roxmltree::Document::parse(text).ok()?;
+    let get = |n: &roxmltree::Node<'_, '_>, key: &str| {
+        n.attribute(key).unwrap_or_default().trim().to_owned()
+    };
     doc.descendants()
         .filter(|n| n.has_tag_name("apn"))
-        .find_map(|n| {
-            let id = format!("{}{}", n.attribute("mcc")?, n.attribute("mnc")?);
-            let mms = n
-                .attribute("type")
-                .is_some_and(|t| t.split(',').any(|t| t.trim() == "mms"));
-            if id != operator || !mms {
+        .filter(|n| {
+            card.operator
+                .strip_prefix(&get(n, "mcc"))
+                .is_some_and(|mnc| !mnc.is_empty() && mnc == get(n, "mnc"))
+                && get(n, "type")
+                    .split(',')
+                    .any(|t| matches!(t.trim(), "mms" | "*"))
+        })
+        .filter_map(|n| {
+            let own = card.is_for(&get(&n, "mvno_type"), &get(&n, "mvno_match_data"));
+            if !own && !get(&n, "mvno_type").is_empty() {
                 return None;
             }
-            let proxy = match (n.attribute("mmsproxy"), n.attribute("mmsport")) {
-                (Some(host), Some(port)) if !host.is_empty() => format!("{host}:{port}"),
-                (Some(host), _) => host.to_owned(),
-                _ => String::new(),
+            let (proxy, port) = (get(&n, "mmsproxy"), get(&n, "mmsport"));
+            let carrier = Carrier {
+                apn: get(&n, "apn"),
+                mmsc: get(&n, "mmsc"),
+                proxy: if proxy.is_empty() || port.is_empty() {
+                    proxy
+                } else {
+                    format!("{proxy}:{port}")
+                },
             };
-            Some(Carrier {
-                apn: n.attribute("apn")?.to_owned(),
-                mmsc: n.attribute("mmsc")?.to_owned(),
-                proxy,
-            })
+            let same = carrier.apn.eq_ignore_ascii_case(data_apn);
+            (!carrier.apn.is_empty() && !carrier.mmsc.is_empty())
+                .then_some(((!own, !same), carrier))
         })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, carrier)| carrier)
 }
 
 async fn properties(bus: &zbus::Connection, path: OwnedObjectPath) -> Option<PropertiesProxy<'_>> {
@@ -196,9 +271,9 @@ async fn properties(bus: &zbus::Connection, path: OwnedObjectPath) -> Option<Pro
         .ok()
 }
 
-/// The first modem's SIM's home network, as MCC and MNC.
-pub async fn home_operator(bus: &zbus::Connection) -> Option<String> {
-    let modem = modems(bus).await.ok()?.into_iter().next()?;
+/// The carrier of the SIM in `slot`.
+pub async fn card(bus: &zbus::Connection, slot: i32) -> Option<Card> {
+    let modem = modem_of(bus, slot).await?;
     let sim = properties(bus, modem.inner().path().to_owned().into())
         .await?
         .get(MODEM.try_into().ok()?, "Sim")
@@ -208,22 +283,31 @@ pub async fn home_operator(bus: &zbus::Connection) -> Option<String> {
     if sim.as_str() == "/" {
         return None;
     }
-    let operator = properties(bus, sim)
+    let card = properties(bus, sim)
         .await?
-        .get(SIM.try_into().ok()?, "OperatorIdentifier")
+        .get_all(SIM.try_into().ok()?)
         .await
         .ok()?;
-    String::try_from(operator).ok().filter(|o| o.len() >= 5)
+    Some(Card::read(&card)).filter(|card| card.operator.len() >= 5)
 }
 
-/// The APN of the first modem's connected bearer.
-pub async fn data_apn(bus: &zbus::Connection) -> Option<String> {
-    let modem = modems(bus).await.ok()?.into_iter().next()?;
+/// The data SIM's home network, as MCC and MNC.
+async fn home_operator(bus: &zbus::Connection) -> Option<String> {
+    Some(card(bus, Choice::load().data).await?.operator)
+}
+
+/// The connected bearers of the SIM in `slot`: the APN and all else of each.
+async fn bearers(
+    bus: &zbus::Connection,
+    slot: i32,
+) -> Option<Vec<(String, HashMap<String, OwnedValue>)>> {
+    let modem = modem_of(bus, slot).await?;
     let bearers = properties(bus, modem.inner().path().to_owned().into())
         .await?
         .get(MODEM.try_into().ok()?, "Bearers")
         .await
         .ok()?;
+    let mut connected = Vec::new();
     for bearer in Vec::<OwnedObjectPath>::try_from(bearers).ok()? {
         let Some(props) = properties(bus, bearer).await else {
             continue;
@@ -231,10 +315,37 @@ pub async fn data_apn(bus: &zbus::Connection) -> Option<String> {
         let bearer = props.get_all(BEARER.try_into().ok()?).await.ok()?;
         if field::<bool>(&bearer, "Connected") == Some(true) {
             let settings: HashMap<String, OwnedValue> = field(&bearer, "Properties")?;
-            return field(&settings, "apn");
+            connected.push((field(&settings, "apn").unwrap_or_default(), bearer));
         }
     }
-    None
+    Some(connected)
+}
+
+/// The APN of the connected bearer of the SIM in `slot`.
+pub async fn apn(bus: &zbus::Connection, slot: i32) -> Option<String> {
+    let (apn, _) = bearers(bus, slot).await?.into_iter().next()?;
+    Some(apn)
+}
+
+/// The connection of the SIM in `slot` on `apn`.
+pub async fn link(bus: &zbus::Connection, slot: i32, apn: &str) -> Option<Link> {
+    let (_, bearer) = bearers(bus, slot)
+        .await?
+        .into_iter()
+        .find(|(on, _)| on.eq_ignore_ascii_case(apn))?;
+    let config = |key: &str| field::<HashMap<String, OwnedValue>>(&bearer, key).unwrap_or_default();
+    let (v4, v6) = (config("Ip4Config"), config("Ip6Config"));
+    let dns = [&v4, &v6]
+        .iter()
+        .flat_map(|config| ["dns1", "dns2", "dns3"].map(|key| field::<String>(config, key)))
+        .filter_map(|server| server?.parse().ok())
+        .collect();
+    Some(Link {
+        interface: field(&bearer, "Interface").filter(|i: &String| !i.is_empty())?,
+        dns,
+        v4: field::<String>(&v4, "address").is_some(),
+        v6: field::<String>(&v6, "address").is_some(),
+    })
 }
 
 /// Rekeys the threads when the SIM's country is first known or changes.
@@ -275,6 +386,26 @@ fn field<T: TryFrom<OwnedValue>>(props: &HashMap<String, OwnedValue>, key: &str)
         .and_then(|v| T::try_from(v).ok())
 }
 
+/// A text without the code that Google Messages puts after one it could not
+/// send as a chat: " ~" and some sixteen letters and digits, which tell only
+/// that app something.
+fn without_chat_code(text: &str) -> &str {
+    let Some((said, code)) = text.trim_end().rsplit_once('~') else {
+        return text;
+    };
+    let is_code = (12..=24).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/-_=".contains(&b))
+        && code.bytes().any(|b| b.is_ascii_uppercase())
+        && code.bytes().any(|b| b.is_ascii_lowercase());
+    if is_code && said.ends_with(char::is_whitespace) && !said.trim_end().is_empty() {
+        said.trim_end()
+    } else {
+        text
+    }
+}
+
 /// How long a text of several parts waits for a missing part before the
 /// parts that came are kept: a network retries a part it could not deliver
 /// within minutes (one came six minutes late in testing). The tests shorten
@@ -293,6 +424,7 @@ async fn keep(
     props: &HashMap<String, OwnedValue>,
     text: String,
     status: &'static str,
+    slot: i32,
 ) -> bool {
     let sender: String = field(props, "Number").unwrap_or_default();
     let timestamp = field::<String>(props, "Timestamp")
@@ -305,8 +437,16 @@ async fn keep(
         .await
     {
         Ok(false) => {
-            core.receive(sender, text, timestamp, status, String::new(), Vec::new())
-                .await;
+            core.receive(
+                sender,
+                text,
+                timestamp,
+                status,
+                String::new(),
+                Vec::new(),
+                slot,
+            )
+            .await;
             true
         }
         Ok(true) => true,
@@ -323,7 +463,8 @@ async fn keep(
 /// Moves each received text into the store. A text still arriving is left
 /// until `parts_wait` after it was first seen in `arriving`, then its parts
 /// so far are kept as incomplete; a part that comes later arrives as a text
-/// of its own. One without text (an MMS notification) is left for mmsd-tng.
+/// of its own. One without text (an MMS notification) is left for mmsd-tng, or
+/// with two SIMs fetched by `picture`, which deletes it when done.
 /// Returns when the next text still arriving is due.
 async fn drain(
     core: &Core,
@@ -333,7 +474,8 @@ async fn drain(
     let wait = parts_wait();
     let mut seen = Vec::new();
     let mut due: Option<Instant> = None;
-    for modem in modems(bus).await? {
+    let by_sim = mms::by_sim(core);
+    for Line { slot, modem, .. } in modems(bus).await? {
         for path in modem.list().await? {
             let props = PropertiesProxy::builder(bus)
                 .destination(MM)
@@ -343,9 +485,19 @@ async fn drain(
             let props = props.get_all(SMS.try_into()?).await?;
             let state: u32 = field(&props, "State").unwrap_or_default();
             let text: String = field(&props, "Text").unwrap_or_default();
+            let text = without_chat_code(&text).to_owned();
             let done = match state {
                 SENT => true,
-                RECEIVED if !text.is_empty() => keep(core, &props, text, "received").await,
+                RECEIVED if text.is_empty() && by_sim => {
+                    let data: Vec<u8> = field(&props, "Data").unwrap_or_default();
+                    if let Some(told) = pdu::notification(&data) {
+                        picture::arrived(core, slot, path.clone(), told);
+                    } else {
+                        picture::unread(slot, &path, data.len());
+                    }
+                    false
+                }
+                RECEIVED if !text.is_empty() => keep(core, &props, text, "received", slot).await,
                 RECEIVING => {
                     let since = *arriving.entry(path.clone()).or_insert_with(Instant::now);
                     if since.elapsed() < wait {
@@ -356,7 +508,7 @@ async fn drain(
                         log::warn("Sms", format_args!("{path} never came in full"));
                         true
                     } else {
-                        keep(core, &props, text, "incomplete").await
+                        keep(core, &props, text, "incomplete", slot).await
                     }
                 }
                 _ => false,
@@ -435,7 +587,7 @@ pub async fn watch(core: &Core) {
         signals(&bus, added, "Messaging.Added")
             .await
             .or(signals(&bus, changed, "Sms changes").await);
-    let mut mcc = None;
+    let (mut mcc, mut carrier) = (None, None);
     let mut failing: Option<String> = None;
     let mut arriving = HashMap::new();
     loop {
@@ -449,6 +601,7 @@ pub async fn watch(core: &Core) {
         };
         let result = if present {
             follow_region(core, &bus, &mut mcc).await;
+            mms::follow_carrier(core, &mut carrier).await;
             drain(core, &bus, &mut arriving)
                 .await
                 .map(|next| due = next)
@@ -534,11 +687,11 @@ impl SendError {
 /// a few seconds after the modem, and again after it restarts.
 const MESSAGING_WAIT: Duration = Duration::from_secs(10);
 
-async fn messaging_modem(bus: &zbus::Connection) -> Option<MessagingProxy<'static>> {
+async fn messaging_modem(bus: &zbus::Connection, slot: i32) -> Option<Line> {
     let until = std::time::Instant::now() + MESSAGING_WAIT;
     loop {
         match modems(bus).await {
-            Ok(m) if !m.is_empty() => return m.into_iter().next(),
+            Ok(m) if !m.is_empty() => return take(m, slot),
             Ok(_) => {}
             Err(e) => log::warn("Sms", format_args!("no modem: {e}")),
         }
@@ -549,12 +702,22 @@ async fn messaging_modem(bus: &zbus::Connection) -> Option<MessagingProxy<'stati
     }
 }
 
-async fn send_through_modem(recipient: &str, text: &str) -> Result<(), SendError> {
+/// Sends through the SIM in `slot` if it is there; `used` is the one it went by.
+async fn send_through_modem(
+    recipient: &str,
+    text: &str,
+    slot: i32,
+    used: &mut i32,
+) -> Result<(), SendError> {
     let bus = io::system_bus().await.map_err(|e| {
         log::warn("Sms", format_args!("no system bus: {e}"));
         SendError::NoModem
     })?;
-    let modem = messaging_modem(&bus).await.ok_or(SendError::NoModem)?;
+    let line = messaging_modem(&bus, slot)
+        .await
+        .ok_or(SendError::NoModem)?;
+    *used = line.slot;
+    let modem = line.modem;
     let properties = HashMap::from([
         ("number", Value::from(recipient)),
         ("text", Value::from(text)),
@@ -580,12 +743,47 @@ async fn send_through_modem(recipient: &str, text: &str) -> Result<(), SendError
     })
 }
 
-/// Sends a text and stores it as sent, or as failed with `SendFailed`.
-pub async fn send(core: &Core, recipient: String, text: String) {
+/// Deletes a text of the SIM in `slot` from its modem.
+pub async fn delete(slot: i32, path: &OwnedObjectPath) -> bool {
+    let Ok(bus) = io::system_bus().await else {
+        return false;
+    };
+    let Some(modem) = modem_of(&bus, slot).await else {
+        return false;
+    };
+    modem
+        .delete(path)
+        .await
+        .inspect_err(|e| {
+            log::warn(
+                "Sms",
+                format_args!("cannot delete {path} from the modem: {e}"),
+            );
+        })
+        .is_ok()
+}
+
+/// The SIM a text to `recipient` goes by unless told otherwise, 0 to ask.
+pub async fn sim_for(core: &Core, recipient: String) -> i32 {
+    let last = core.store.with(move |s| s.last_sim(&recipient)).await;
+    Choice::load().for_text(last.unwrap_or_else(|e| {
+        log::warn("Sms", format_args!("cannot look up a chat's SIM: {e}"));
+        None
+    }))
+}
+
+/// Sends a text by the SIM in `slot`, or the one that fits for 0, and stores
+/// it as sent, or as failed with `SendFailed`.
+pub async fn send(core: &Core, recipient: String, text: String, slot: i32) {
     if recipient.is_empty() || text.is_empty() {
         return core.send_failed(&recipient, SendError::Failed.code()).await;
     }
-    let sent = send_through_modem(&recipient, &text).await;
+    let mut sim = if slot == 0 {
+        sim_for(core, recipient.clone()).await
+    } else {
+        slot
+    };
+    let sent = send_through_modem(&recipient, &text, sim, &mut sim).await;
     let timestamp = now_ms();
     let (to, body, ok) = (recipient.clone(), text, sent.is_ok());
     let stored = core
@@ -600,6 +798,7 @@ pub async fn send(core: &Core, recipient: String, text: String) {
                 outgoing: true,
                 status,
                 mms_path: "",
+                sim,
             })
         })
         .await;
@@ -622,7 +821,43 @@ pub async fn send(core: &Core, recipient: String, text: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{carrier_of, carrier_of_apns, country, country_of, iso_ms, Carrier, SendError};
+    use super::{
+        carrier_of, carrier_of_apns, country, country_of, iso_ms, pick, without_chat_code, Card,
+        Carrier, SendError,
+    };
+
+    #[test]
+    fn a_text_loses_only_the_code_of_a_chat_app() {
+        assert_eq!(
+            without_chat_code("Yes I got it ~RU8XAgBGku7A5Qgx"),
+            "Yes I got it"
+        );
+        assert_eq!(
+            without_chat_code("Two\nlines ~aB3-_xYz01234567"),
+            "Two\nlines"
+        );
+        for text in [
+            "",
+            "~RU8XAgBGku7A5Qgx",
+            "home in ~20 minutes",
+            "see you ~Alexandra",
+            "see /home/me~RU8XAgBGku7A5Qgx",
+            "it was ~extraordinarily late",
+            "ends in ~",
+        ] {
+            assert_eq!(without_chat_code(text), text);
+        }
+    }
+
+    #[test]
+    fn a_text_goes_by_the_chosen_sim_or_the_one_there_is() {
+        assert_eq!(pick(&[(1, true), (2, true)], 2), Some(1));
+        assert_eq!(pick(&[(1, true), (2, true)], 1), Some(0));
+        assert_eq!(pick(&[(1, true), (2, false)], 2), Some(0));
+        assert_eq!(pick(&[(1, false), (2, true)], 1), Some(1));
+        assert_eq!(pick(&[(1, false)], 1), Some(0));
+        assert_eq!(pick(&[], 1), None);
+    }
 
     #[test]
     #[allow(clippy::unwrap_used, reason = "tests")]
@@ -680,10 +915,17 @@ mod tests {
             mmsc: "http://mmc1/servlets/mms".to_owned(),
             proxy: "10.1.11.19:8080".to_owned(),
         };
-        assert_eq!(carrier_of_apns(xml, "27211"), Some(tesco));
+        let of = |operator: &str| {
+            let card = Card {
+                operator: operator.to_owned(),
+                ..Card::default()
+            };
+            carrier_of_apns(xml, &card, "")
+        };
+        assert_eq!(of("27211"), Some(tesco));
         // eir's entry is data only: its MMS settings come from the database.
-        assert_eq!(carrier_of_apns(xml, "27203"), None);
-        assert_eq!(carrier_of_apns(xml, "2721"), None);
+        assert_eq!(of("27203"), None);
+        assert_eq!(of("2721"), None);
     }
 
     #[test]
@@ -719,6 +961,32 @@ mod tests {
         assert_eq!(apn("27202", "").as_deref(), Some("3ireland.ie"));
         assert_eq!(carrier_of(providers, "2720", ""), None);
         assert_eq!(carrier_of(providers, "27201", ""), None);
+    }
+
+    #[test]
+    fn a_sims_own_mms_settings_come_first() {
+        let list = r#"<apns>
+  <apn carrier="Dish" mcc="310" mnc="240" apn="wireless.dish.com" mmsc="http://dish/mms" type="default,mms"/>
+  <apn carrier="Fi" mcc="310" mnc="240" apn="h2g2" mmsc="http://fi/mms" type="default,mms,ia" mvno_type="gid" mvno_match_data="4276"/>
+  <apn carrier="A" mcc="272" mnc="03" apn="data" type="default"/>
+  <apn carrier="B" mcc="272" mnc="03" apn="mms" mmsc="http://ie/mms" mmsproxy="10.0.0.1" mmsport="8080" type="mms"/>
+  <apn carrier="C" mcc="272" mnc="03" apn="Both" mmsc="http://ie/both" type="default,mms"/>
+</apns>"#;
+        let apn = |operator: &str, group: &str, data: &str| {
+            let card = Card {
+                operator: operator.to_owned(),
+                group: group.to_owned(),
+                ..Card::default()
+            };
+            carrier_of_apns(list, &card, data).map(|c| (c.apn, c.proxy))
+        };
+        let is = |apn: &str, proxy: &str| Some((apn.to_owned(), proxy.to_owned()));
+        assert_eq!(apn("310240", "4276ff", "wireless.dish.com"), is("h2g2", ""));
+        assert_eq!(apn("310240", "", ""), is("wireless.dish.com", ""));
+        assert_eq!(apn("27203", "", ""), is("mms", "10.0.0.1:8080"));
+        assert_eq!(apn("27203", "", "both"), is("Both", ""));
+        assert_eq!(apn("310", "", ""), None);
+        assert_eq!(apn("", "", ""), None);
     }
 
     #[test]

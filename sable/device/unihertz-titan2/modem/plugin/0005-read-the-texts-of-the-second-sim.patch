@@ -1,0 +1,58 @@
+Subject: [PATCH] mtk-ccci: read the texts of the second SIM
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied once apply.sh has put it in ModemManager.
+
+The tunnel's answer to AT+CMGL was handed to ModemManager with a blank line
+between a text's header and its PDU. ModemManager took the blank for the PDU,
+found no text in it and said nothing: SIM 2's texts stayed on the SIM
+(2026-12-26). The lines of an answer now follow each other, as a modem's do.
+---
+diff -ru a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c	2026-12-26 13:01:57.963606575 +0000
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-at-bridge.c	2026-12-26 13:01:57.963388286 +0000
+@@ -181,8 +181,10 @@
+ 
+     if (n && is_final_result (g_ptr_array_index (lines, n - 1)))
+         final = g_ptr_array_index (lines, --n);
++    /* as a modem's: no blank line between a +CMGL and its PDU, or ModemManager
++     * takes the blank for the PDU and finds no text */
+     for (i = 0; i < n; i++)
+-        g_string_append_printf (out, "\r\n%s\r\n", (const gchar *) g_ptr_array_index (lines, i));
++        g_string_append_printf (out, "%s%s\r\n", i ? "" : "\r\n", (const gchar *) g_ptr_array_index (lines, i));
+     /* no final result code in the text: the CNF result decides */
+     g_string_append_printf (out, "\r\n%s\r\n", final ? final : (result == 0 ? "OK" : "ERROR"));
+     return g_string_free (out, FALSE);
+diff -ru a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 13:01:57.963634985 +0000
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c	2026-12-26 13:01:57.963423053 +0000
+@@ -44,6 +44,7 @@
+ #include "mm-mtk-ccci-shared.h"
+ #include "mm-mtk-ccci-at-bridge.h"
+ #include "mm-base-modem-at.h"
++#include "mm-modem-helpers.h"
+ #include "mm-wwan-link.h"
+ #include "mm-port-serial-at.h"
+ #include "mm-serial-parsers.h"
+@@ -472,6 +473,7 @@
+ test_bridge_helpers (void)
+ {
+     g_autofree gchar *a = NULL, *b = NULL, *c = NULL, *d = NULL, *e = NULL;
++    GList            *texts;
+ 
+     g_assert_true (mm_mtk_ccci_at_bridge_urc_wanted ("+CEREG: 1,\"1A2B\",\"01A2B3C\",7"));
+     g_assert_true (mm_mtk_ccci_at_bridge_urc_wanted ("  +CMTI: \"SM\",3"));
+@@ -494,7 +496,11 @@
+     d = mm_mtk_ccci_at_bridge_frame_reply ("\r\n+CME ERROR: 10\r\n", 0);
+     g_assert_cmpstr (d, ==, "\r\n+CME ERROR: 10\r\n");
+     e = mm_mtk_ccci_at_bridge_frame_reply ("+CMGL: 1,1,,23\r\n0791AB\r\nOK", 0);
+-    g_assert_cmpstr (e, ==, "\r\n+CMGL: 1,1,,23\r\n\r\n0791AB\r\n\r\nOK\r\n");
++    g_assert_cmpstr (e, ==, "\r\n+CMGL: 1,1,,23\r\n0791AB\r\n\r\nOK\r\n");
++    texts = mm_3gpp_parse_pdu_cmgl_response (e, NULL);
++    g_assert_nonnull (texts);
++    g_assert_cmpstr (((MM3gppPduInfo *) texts->data)->pdu, ==, "0791AB");
++    mm_3gpp_pdu_info_list_free (texts);
+ }
+ 
+ static void

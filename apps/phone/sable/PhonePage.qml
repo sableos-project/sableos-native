@@ -8,6 +8,7 @@ import "../Phone.js" as Phone
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Sims.js" as Sims
 
 // Phone: the calls, by day, and the dial pad. Typing a name or a number
 // searches people and calls; a digit on the calls page starts dialling.
@@ -18,7 +19,11 @@ SablePage {
     readonly property var phone: desk.host
     property string tab: "calls"
     readonly property bool calls: tab === "calls"
-    readonly property var rows: search.text.trim() !== "" ? People.searchRows(desk.contacts, phone.callHistory, desk.names, search.text, desk.byLast) : People.callRows(phone.callHistory, desk.names, "")
+    // The SIM whose calls are listed, 0 for both; a search looks through all.
+    property int simShown: 0
+    readonly property bool twoSims: Telephony.sims.length > 1
+    readonly property var shown: !twoSims || simShown === 0 ? phone.callHistory : phone.callHistory.filter(c => c.sim === simShown)
+    readonly property var rows: search.text.trim() !== "" ? People.searchRows(desk.contacts, phone.callHistory, desk.names, search.text, desk.byLast) : People.callRows(shown, desk.names, "")
 
     // As PhoneApp asks for Marathon's page: 0 is the dialer, 1 the calls.
     readonly property QtObject tabs: QtObject {
@@ -96,7 +101,7 @@ SablePage {
         if (row.section === "people")
             return menu.show(row.contact.name, desk.personActions(row.contact));
         const known = row.number !== "";
-        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), [known ? desk.callLine(row.number) : null, known ? {
+        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), (known ? desk.callLines(row.number) : []).concat([known ? {
                 icon: "keypad",
                 name: qsTr("Edit before calling"),
                 act: () => {
@@ -111,7 +116,7 @@ SablePage {
                 icon: "add-person",
                 name: qsTr("Add to contacts"),
                 act: () => desk.edit(null, row.number)
-            } : null].concat(known ? desk.numberActions(row.number, row.name) : [], [
+            } : null], known ? desk.numberActions(row.number, row.name) : [], [
             {
                 icon: "delete",
                 name: qsTr("Delete from calls"),
@@ -141,6 +146,20 @@ SablePage {
                 name: qsTr("Blocked callers"),
                 act: () => desk.page("RulesPage.qml")
             },
+            calls && twoSims ? {
+                icon: "calls",
+                name: qsTr("Show calls of"),
+                act: () => menu.show(qsTr("Show calls of"), Sims.filters(Telephony.sims).map(f => ({
+                                icon: "calls",
+                                name: f.name,
+                                key: Number(f.id) === simShown ? qsTr("Now") : "",
+                                act: () => simShown = Number(f.id)
+                            })))
+            } : null, Telephony.sims.length > 1 ? {
+                icon: "call",
+                name: qsTr("SIM for calls"),
+                act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)))
+            } : null,
             {
                 icon: "voicemail",
                 name: qsTr("Voicemail number"),
@@ -256,9 +275,27 @@ SablePage {
         onClosed: page.forceActiveFocus()
     }
 
+    TabRow {
+        id: simTabs
+
+        objectName: "simTabs"
+        anchors.top: search.visible ? search.bottom : returnToCall.bottom
+        width: parent.width
+        u: page.u
+        visible: page.calls && page.twoSims && search.text.trim() === ""
+        height: visible ? 36 * u : 0
+        names: Sims.filters(Telephony.sims)
+        current: String(page.simShown)
+        onPicked: id => {
+            page.simShown = Number(id);
+            list.currentIndex = -1;
+            page.forceActiveFocus();
+        }
+    }
+
     Item {
         anchors {
-            top: search.visible ? search.bottom : returnToCall.bottom
+            top: simTabs.bottom
             bottom: bar.top
         }
         width: parent.width
@@ -361,8 +398,8 @@ SablePage {
         EmptyNote {
             u: page.u
             visible: page.calls && list.count === 0
-            title: search.text.trim() !== "" ? qsTr("Nobody found") : qsTr("No calls yet")
-            text: search.text.trim() !== "" ? "" : qsTr("Type a name or a number to call.")
+            title: search.text.trim() !== "" ? qsTr("Nobody found") : page.phone.callHistory.length > 0 ? qsTr("No calls on this SIM") : qsTr("No calls yet")
+            text: search.text.trim() !== "" || page.phone.callHistory.length > 0 ? "" : qsTr("Type a name or a number to call.")
         }
 
         DialPad {

@@ -8,6 +8,7 @@ import "../MessagesLogic.js" as Logic
 import "Chats.js" as Chats
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Sims.js" as Sims
 
 // The conversations, newest first. Typing searches them and the contacts;
 // blocked senders have a view of their own.
@@ -17,8 +18,11 @@ SablePage {
     property var desk
     readonly property var app: desk.host
     property string view: "chats"
+    // The SIM whose chats are listed, 0 for both; a search looks through all.
+    property int simShown: 0
+    readonly property bool twoSims: Telephony.sims.length > 1
     readonly property var rows: Chats.rows({
-        conversations: app.conversations,
+        conversations: !twoSims || simShown === 0 || search.text.trim() !== "" ? app.conversations : app.conversations.filter(c => c.sim === simShown),
         contacts: desk.contacts,
         pinnedIds: app.pinnedIds,
         archivedIds: app.archivedIds
@@ -112,8 +116,21 @@ SablePage {
                 icon: "block",
                 name: qsTr("Blocked senders"),
                 act: () => show("blocked")
-            }
-        ]);
+            },
+            twoSims ? {
+                icon: "message",
+                name: qsTr("Show chats of"),
+                act: () => menu.show(qsTr("Show chats of"), Sims.filters(Telephony.sims).map(f => ({
+                                icon: "message",
+                                name: f.name,
+                                key: Number(f.id) === simShown ? qsTr("Now") : "",
+                                act: () => simShown = Number(f.id)
+                            })))
+            } : null, Telephony.sims.length > 1 ? {
+                icon: "message",
+                name: qsTr("SIM for texts"),
+                act: () => menu.show(qsTr("SIM for texts"), Sims.defaults(Telephony.sims, "message", Telephony.textsSim, slot => Telephony.chooseSim(slot)))
+            } : null]);
     }
 
     RemorsePopup {
@@ -180,9 +197,26 @@ SablePage {
         onEntered: page.enterList()
         onClosed: page.forceActiveFocus()
     }
+    TabRow {
+        id: simTabs
+
+        objectName: "simTabs"
+        anchors.top: search.bottom
+        width: parent.width
+        u: page.u
+        visible: page.twoSims && search.text.trim() === ""
+        height: visible ? 36 * u : 0
+        names: Sims.filters(Telephony.sims)
+        current: String(page.simShown)
+        onPicked: id => {
+            page.simShown = Number(id);
+            list.currentIndex = -1;
+            page.forceActiveFocus();
+        }
+    }
     Item {
         anchors {
-            top: search.bottom
+            top: simTabs.bottom
             bottom: bar.top
         }
         width: parent.width

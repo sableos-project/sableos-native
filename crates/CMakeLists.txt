@@ -61,7 +61,7 @@ marathon_cxxqt_crate(marathon-app-native marathon_app_native)
 
 # The shell's QObject headers, which shell/CMakeLists.txt describes to QML.
 set(_shell_native_headers)
-foreach(_bridge access alarms ambience app_chooser apps audio bluetooth calendar_events clipboard
+foreach(_bridge access alarms ambience app_chooser apps audio back_screen bluetooth calendar_events clipboard
         contacts display file_model flashlight haptics layouts links location modem mpris network
         notifications permissions pilot portal power privacy search security session settings share
         storage tasks telephonyd text_input ui usb weather words)
@@ -293,3 +293,6 @@ if(BUILD_TESTING)
         COMMAND ${_cargo_env} "${MARATHON_CARGO}" test --workspace ${_cargo_flags}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
+# The names that the phones' build scripts (sable/device) know these two by.
+add_custom_target(marathon_shell_native_cargo DEPENDS marathon_crates_cargo)
+add_custom_target(marathon_app_native_cargo DEPENDS marathon_crates_cargo)

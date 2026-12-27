@@ -88,6 +88,8 @@ TestCase {
         hub.show("", "");
         settled();
         SableLook.prioritySenders = [];
+        SableLook.groupsSenders = true;
+        ContactsManager.people = ({});
         SettingsManagerCpp.store = ({});
         NotificationService.clear();
         NotificationService.notifications = [];
@@ -290,6 +292,75 @@ TestCase {
         hub.trackpadStep(-1, 0);
         hub.trackpadStep(1, 0);
         verify(!hub.accountsOpen);
+    }
+
+    // One person's text, chat and mails have one row, whichever app they are
+    // in, until the owner wants each.
+    function test_whatAPersonSentIsOneRow() {
+        const now = Date.now();
+        const note = (id, appId, title, minutesAgo, more) => Object.assign({
+                "id": id,
+                "appId": appId,
+                "title": title,
+                "body": "Body " + id,
+                "timestamp": now - minutesAgo * 60000,
+                "read": false
+            }, more);
+        NotificationService.clear();
+        // The stub counts its ids from 1.
+        const notes = [note(1, "messages", "Alex", 9, {
+                "tag": "sms:7",
+                "replyTarget": "+14155550142"
+            }), note(2, "messages", "Alex", 8, {
+                "tag": "sms:7",
+                "replyTarget": "+14155550142"
+            }), note(3, "deckard.com.whatsapp", "Alex (2 messages)", 7), note(4, "email", "Alex Kim", 6, {
+                "sender": "alex@example.com"
+            }), note(5, "email", "Alex", 5, {
+                "sender": "someone@example.org"
+            }), note(6, "phone", "Alex", 4), note(7, "updates", "Update ready", 3), note(8, "updates", "Update ready", 2)];
+        notes.forEach(n => add(n.appId, n.title, n.body, (now - n.timestamp) / 60000));
+        ContactsManager.people = {
+            "+14155550142": 1,
+            "alex@example.com": 1,
+            "Alex": 1
+        };
+        NotificationService.notifications = notes;
+        const ids = () => Array.from({
+                "length": list.count
+            }, (_, i) => list.itemAtIndex(i)?.notifId);
+        // A mail that only bears the name, a call and notices stay apart.
+        tryVerify(() => String(ids()) === "8,7,6,5,4");
+        waitForRendering(list);
+        compare(list.itemAtIndex(4).messages, 4);
+
+        // Opening it asks which; the two texts are one chat.
+        hub.open(4, "email");
+        verify(hub.menuOpen);
+        compare(hub.menu.items.map(item => item.label), ["Body 4", "Body 3", "Body 2"]);
+        tapRow("hubMenu", "Body 2");
+        compare(NotificationService.clicked, [2]);
+        compare(NotificationService.read, [2, 1]);
+
+        // An account has what is its own, though the newest is elsewhere.
+        hub.show("", "messages");
+        tryVerify(() => String(ids()) === "2");
+        hub.show("", "");
+        tryVerify(() => String(ids()) === "8,7,6,5,4");
+
+        // What is done to the row is done to all of it.
+        waitForRendering(list);
+        hub.openActions(list.itemAtIndex(4));
+        tapRow("hubMenu", "Delete");
+        compare(NotificationService.dismissed, [4, 3, 2, 1]);
+
+        tap("hubMore");
+        tapRow("hubMenu", "Show every message");
+        compare(SettingsManagerCpp.store["sable/hubGroupSenders"], false);
+        tryCompare(list, "count", 8);
+        tap("hubMore");
+        tapRow("hubMenu", "Group by sender");
+        tryCompare(list, "count", 5);
     }
 
     function test_tapOpensAndMarksRead() {

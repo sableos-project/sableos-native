@@ -121,6 +121,16 @@ TestCase {
         target: dock
         signalName: "appLaunched"
     }
+    SignalSpy {
+        id: callPressed
+        target: dock
+        signalName: "callPressed"
+    }
+    SignalSpy {
+        id: endPressed
+        target: dock
+        signalName: "endPressed"
+    }
 
     function init() {
         Tasks.clear();
@@ -128,7 +138,7 @@ TestCase {
         nav.isAppOpen = false;
         nav.peekEnabled = true;
         WeatherClient.forecast = ({});
-        for (const spy of [peekStarted, peekMoved, peekEnded, swipeRight, swipeBack, shortUp, longUp, minimize, pageAsked, launched])
+        for (const spy of [peekStarted, peekMoved, peekEnded, swipeRight, swipeBack, shortUp, longUp, minimize, pageAsked, launched, callPressed, endPressed])
             spy.clear();
     }
 
@@ -245,6 +255,28 @@ TestCase {
         mouseClick(findChild(dock, "dockSearch"));
         verify(UIStore.searchOpen);
         UIStore.searchOpen = false;
+    }
+
+    function test_theDockCallsAndHangsUpWhereNoKeyDoes() {
+        const call = findChild(dock, "dockCall");
+        const end = findChild(dock, "dockEnd");
+        const home = findChild(dock, "dockFrames");
+        const camera = findChild(dock, "dockCamera");
+        verify(!call.visible && !end.visible);
+        dock.callButtons = true;
+        tryCompare(home, "x", 2 * call.width);
+        compare(call.x, call.width, "between the Hub and home");
+        fuzzyCompare(end.x + end.width, camera.x, 0.5);
+        fuzzyCompare(camera.x + camera.width, dock.width, 0.5);
+        mouseClick(call);
+        compare([callPressed.count, endPressed.count], [1, 0]);
+        mouseClick(end);
+        compare([callPressed.count, endPressed.count], [1, 1]);
+        compare(end.name, "Running apps");
+        Modem.callState = "active";
+        compare(end.name, "End call");
+        Modem.callState = "idle";
+        dock.callButtons = false;
     }
 
     function test_theDockLightsThePageOnScreen() {

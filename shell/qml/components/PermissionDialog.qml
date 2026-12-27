@@ -45,8 +45,14 @@ Item {
         limitedSwitch.checked = false;
     }
 
-    function answer(granted) {
-        PermissionManager.respondWith(granted, granted && onceSwitch.visible && onceSwitch.checked, granted && preciseSwitch.visible && preciseSwitch.checked, granted && limitedSwitch.visible && limitedSwitch.checked);
+    function answer(granted, once, precise, limited) {
+        // SableOS's sheet passes its own choices.
+        if (once === undefined) {
+            once = onceSwitch.visible && onceSwitch.checked;
+            precise = preciseSwitch.visible && preciseSwitch.checked;
+            limited = limitedSwitch.visible && limitedSwitch.checked;
+        }
+        PermissionManager.respondWith(granted, granted && once, granted && precise, granted && limited);
     }
 
     function permissionTitle(p) {
@@ -121,7 +127,18 @@ Item {
     // A full-screen system dialog on the ambience, which asks for app
     // permissions: Deny and Allow in the header corners, the app, then each
     // permission requested.
+    // SableOS's sheet stands in place of all of the below.
+    Loader {
+        anchors.fill: parent
+        z: 1
+        active: SableLook.on
+        sourceComponent: SablePermission {
+            dialog: permissionDialog
+        }
+    }
+
     KeelAmbienceBackground {
+        visible: !SableLook.on
         width: permissionDialog.width
         height: permissionDialog.height
         wallpaper: AmbienceService.wallpaperUrl
@@ -137,6 +154,8 @@ Item {
 
     Item {
         id: header
+
+        visible: !SableLook.on
 
         anchors.left: parent.left
         anchors.right: parent.right
@@ -190,6 +209,7 @@ Item {
     // Scrolls when the permissions outgrow a short screen.
     Silica.SilicaFlickable {
         objectName: "permissionFlickable"
+        visible: !SableLook.on
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: header.bottom

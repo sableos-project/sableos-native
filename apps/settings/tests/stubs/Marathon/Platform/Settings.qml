@@ -24,6 +24,10 @@ QtObject {
     property bool keyCapture: false
     property string assistKeyHold: "pilot-voice"
     property bool pilotEnabled: true
+    property string fnKeyPress: "home"
+    property string fnKeyHold: "none"
+    property string sideKeyPress: "appsize"
+    property string sideKeyHold: "switcher"
     property string privacySwitch: "microphone,camera,location"
     property bool nfcEnabled: true
     property string trackpadMode: "gesture"

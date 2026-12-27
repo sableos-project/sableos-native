@@ -38,7 +38,7 @@ Pacific is a Marathon app that `marathon-app-runner` hosts, like Camera: the run
 - **Freeze and thaw** (`handleFreeze`, `handleThaw`): before the runner is frozen the session is saved and marked a clean exit, so a kill for memory brings the tabs back without "closed unexpectedly"; tabs behind give their web processes back under memory pressure; and `org.shipwright.pacific.ui` is released, so `openUrl` bus-activates the app (the shell thaws it) instead of timing out on a frozen process. Thawed, it takes the name back and wakes the tab in front.
 - **In the switcher** Pacific has no cover: its card is the page as it was left, the picture the shell takes of the window as it shrinks onto the card, so nothing changes or crossfades once it is there.
 - **Background work.** A download or a page playing sound holds a runner background task (`download`, `audio-playback`), so the app is not frozen meanwhile.
-- **Links from elsewhere.** `/usr/bin/shipwright-pacific URL...` calls `openUrl`; `mimeapps.list`'s `shipwright-pacific.desktop` (hidden from the app grid) runs it. The share sheet's "Open in Pacific" opens a shared link or searches shared text, and search's deep links open a new or private tab, bookmarks, history or downloads.
+- **Links from elsewhere.** `/usr/bin/shipwright-pacific URL...` calls `openUrl`; `mimeapps.list`'s `shipwright-pacific.desktop` (hidden from the app grid) runs it. The share sheet's "Open in Browser" opens a shared link or searches shared text, and search's deep links open a new or private tab, bookmarks, history or downloads.
 - "Add to app grid" is hidden in the runner: the sandbox's home is in memory, and the shell has no call yet to add a launcher entry for an app.
 
 ## Browser: core, app and UI

@@ -91,6 +91,14 @@ QtObject {
         SettingsManagerCpp.set("sable/hubPriority", JSON.stringify(prioritySenders));
     }
 
+    // The Hub shows all that one person sent in one row, not each in its own.
+    property bool groupsSenders: Constants.noSession || String(SettingsManagerCpp.get("sable/hubGroupSenders", true)) === "true"
+
+    function setGroupsSenders(on) {
+        groupsSenders = on;
+        SettingsManagerCpp.set("sable/hubGroupSenders", on);
+    }
+
     // The sound profiles, as crates/marathon-shell-native/src/sound_profiles.rs
     // plays them. All are for calls and alerts; music and alarms go on.
     readonly property var soundProfiles: [

@@ -43,7 +43,7 @@ Page {
 
         PullDownMenu {
             MenuItem {
-                text: qsTr("About Pacific")
+                text: qsTr("About Browser")
                 onClicked: pageStack.push(Qt.resolvedUrl("AboutPage.qml"))
             }
             MenuItem {
@@ -233,7 +233,7 @@ Page {
 
             TextSwitch {
                 text: qsTr("Fill logins with Shoal Keys")
-                description: qsTr("Offer to fill login forms from Shoal Keys. Pacific never stores passwords itself.")
+                description: qsTr("Offer to fill login forms from Shoal Keys. The browser never stores passwords itself.")
                 checked: page.s.keys_autofill
                 onClicked: page.set("keys_autofill", checked)
             }
@@ -259,7 +259,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.secondaryColor
-                text: qsTr("To open links from other apps in Pacific, choose it in Settings > Apps > Default apps.")
+                text: qsTr("To open links from other apps in the browser, choose it in Settings > Apps > Default apps.")
             }
         }
         VerticalScrollDecorator {}

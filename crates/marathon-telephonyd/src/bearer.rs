@@ -11,12 +11,16 @@ use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
-use marathon_rt::{io, log};
+use marathon_rt::{
+    io, log,
+    sims::{self, Choice},
+};
 use zbus::wire::Endian;
 use zbus::Connection;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
-use crate::{mms, now_ms};
+use crate::mmsc::Link;
+use crate::{mms, modem, now_ms};
 
 const MM: &str = "org.freedesktop.ModemManager1";
 const MM_PATH: &str = "/org/freedesktop/ModemManager1";
@@ -30,6 +34,8 @@ const STATE_DIR: &str = "/run/marathon-mms-bearer";
 /// `MMBearerIpFamily` IPv4: MMS proxies are IPv4.
 const IPV4: u32 = 1;
 const STATIC: u32 = 2;
+/// `MMBearerApnType` MMS.
+const FOR_MMS: u32 = 1 << 3;
 /// mmsd-tng found no bearer at all.
 const NO_BEARERS: u32 = 1;
 /// mmsd-tng found bearers, none on the MMS APN, and could add another.
@@ -70,11 +76,28 @@ fn valid_apn(apn: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// The template instance for `apn`, escaped as `systemd-escape` does.
-pub fn unit_for(apn: &str) -> Option<String> {
-    if !valid_apn(apn) {
-        return None;
+/// What the unit is told: the APN, after "2@" if it is the second SIM's.
+fn instance(slot: i32, apn: &str) -> String {
+    if slot == 2 {
+        format!("2@{apn}")
+    } else {
+        apn.to_owned()
     }
+}
+
+/// The SIM slot and the APN of an `instance`.
+fn slot_and_apn(instance: &str) -> Option<(i32, &str)> {
+    let (slot, apn) = instance
+        .strip_prefix("2@")
+        .map_or((1, instance), |apn| (2, apn));
+    valid_apn(apn).then_some((slot, apn))
+}
+
+/// The unit for `apn` with the SIM in `slot`, its instance escaped as
+/// `systemd-escape` does.
+fn unit_for(slot: i32, apn: &str) -> Option<String> {
+    let apn = instance(slot, apn);
+    slot_and_apn(&apn)?;
     let mut name = String::from("marathon-mms-bearer@");
     for (i, b) in apn.bytes().enumerate() {
         if b.is_ascii_alphanumeric() || b == b'_' || (b == b'.' && i > 0) {
@@ -179,13 +202,73 @@ pub async fn close_leftovers() {
     }
 }
 
+/// Starts `unit` and waits until its bearer is up.
+async fn start(system: &Connection, unit: &str) -> Result<(), String> {
+    unit_call(system, "StartUnit", unit)
+        .await
+        .map_err(|e| format!("cannot start {unit}: {e}"))?;
+    let mut state = None;
+    for _ in 0..180 {
+        state = unit_state(system, unit).await;
+        if matches!(state.as_deref(), Some("active" | "failed")) {
+            break;
+        }
+        async_io::Timer::after(Duration::from_millis(500)).await;
+    }
+    if state.as_deref() == Some("active") {
+        return Ok(());
+    }
+    unit_call(system, "StopUnit", unit).await.ok();
+    Err(format!("{unit} did not come up"))
+}
+
+/// One SIM's connection for messages at a time.
+static HELD: async_lock::Mutex<()> = async_lock::Mutex::new(());
+
+/// A SIM's connection for messages, up until it is released.
+pub struct Held {
+    link: Link,
+    unit: String,
+    system: Connection,
+    _only: async_lock::MutexGuard<'static, ()>,
+}
+
+impl Held {
+    pub const fn link(&self) -> &Link {
+        &self.link
+    }
+
+    pub async fn release(self) {
+        unit_call(&self.system, "StopUnit", &self.unit).await.ok();
+    }
+}
+
+/// The connection of the SIM in `slot` on `apn`, the one there is or one of
+/// our own.
+pub async fn hold(slot: i32, apn: &str) -> Result<Held, String> {
+    let only = HELD.lock().await;
+    let unit = unit_for(slot, apn).ok_or_else(|| format!("no bearer for MMS APN {apn:?}"))?;
+    let system = io::system_bus().await.map_err(|e| e.to_string())?;
+    start(&system, &unit).await?;
+    let Some(link) = modem::link(&system, slot, apn).await else {
+        unit_call(&system, "StopUnit", &unit).await.ok();
+        return Err(format!("{unit} has no connection"));
+    };
+    Ok(Held {
+        link,
+        unit,
+        system,
+        _only: only,
+    })
+}
+
 /// Brings the MMS bearer up for mmsd-tng, then has it retry its queue.
-pub async fn open(core: &crate::Core, apn: String) -> bool {
+pub async fn open(core: &crate::Core, apn: &str) -> bool {
     used();
     if OPEN.swap(true, Ordering::AcqRel) {
         return true;
     }
-    let Some(unit) = unit_for(&apn) else {
+    let Some(unit) = unit_for(Choice::load().data, apn) else {
         OPEN.store(false, Ordering::Release);
         log::warn("Mms", format_args!("no bearer for MMS APN {apn:?}"));
         return false;
@@ -194,23 +277,9 @@ pub async fn open(core: &crate::Core, apn: String) -> bool {
         OPEN.store(false, Ordering::Release);
         return false;
     };
-    if let Err(e) = unit_call(&system, "StartUnit", &unit).await {
+    if let Err(e) = start(&system, &unit).await {
         OPEN.store(false, Ordering::Release);
-        log::warn("Mms", format_args!("cannot start {unit}: {e}"));
-        return false;
-    }
-    let mut state = None;
-    for _ in 0..180 {
-        state = unit_state(&system, &unit).await;
-        if matches!(state.as_deref(), Some("active" | "failed")) {
-            break;
-        }
-        async_io::Timer::after(Duration::from_millis(500)).await;
-    }
-    if state.as_deref() != Some("active") {
-        OPEN.store(false, Ordering::Release);
-        unit_call(&system, "StopUnit", &unit).await.ok();
-        log::warn("Mms", format_args!("{unit} did not come up"));
+        log::warn("Mms", e);
         return false;
     }
     mms::process_queue(core).await;
@@ -259,25 +328,44 @@ fn field<T: TryFrom<OwnedValue>>(props: &Props, key: &str) -> Option<T> {
         .and_then(|v| T::try_from(v).ok())
 }
 
-async fn modem(bus: &Connection) -> Option<OwnedObjectPath> {
-    type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
-    let objects: Objects = bus
-        .call_method(
-            Some(MM),
-            MM_PATH,
-            Some("org.freedesktop.DBus.ObjectManager"),
-            "GetManagedObjects",
-            &(),
-        )
-        .await
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
-    objects
+type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
+
+async fn objects(bus: &Connection) -> Option<Objects> {
+    bus.call_method(
+        Some(MM),
+        MM_PATH,
+        Some("org.freedesktop.DBus.ObjectManager"),
+        "GetManagedObjects",
+        &(),
+    )
+    .await
+    .ok()?
+    .body()
+    .deserialize()
+    .ok()
+}
+
+async fn two_sims(bus: &Connection) -> bool {
+    let with_sim = |props: &Props| {
+        field::<OwnedObjectPath>(props, "Sim").is_some_and(|sim| sim.as_str() != "/")
+    };
+    objects(bus).await.is_some_and(|objects| {
+        let modems = objects.values().filter_map(|ifaces| ifaces.get(MODEM));
+        modems.filter(|modem| with_sim(modem)).count() > 1
+    })
+}
+
+/// The modem of the SIM in `slot`, else the only one there is.
+async fn modem_of(bus: &Connection, slot: i32) -> Option<OwnedObjectPath> {
+    objects(bus)
+        .await?
         .into_iter()
-        .find(|(_, ifaces)| ifaces.contains_key(MODEM))
-        .map(|(path, _)| path)
+        .filter_map(|(path, ifaces)| {
+            let device: String = field(ifaces.get(MODEM)?, "Device").unwrap_or_default();
+            Some((sims::slot(&device) != slot, path))
+        })
+        .min_by_key(|(other, path)| (*other, path.to_string()))
+        .map(|(_, path)| path)
 }
 
 /// A connected bearer already on `apn`.
@@ -330,16 +418,20 @@ fn addressing(interface: &str, config: &Props) -> Option<(String, String, Option
     })
 }
 
-fn state_file(apn: &str) -> std::path::PathBuf {
-    std::path::Path::new(STATE_DIR).join(apn)
+fn state_file(slot: i32, apn: &str) -> std::path::PathBuf {
+    std::path::Path::new(STATE_DIR).join(instance(slot, apn))
 }
 
-async fn up(bus: &Connection, apn: &str) -> Result<(), String> {
-    let modem = modem(bus).await.ok_or("no modem")?;
+async fn up(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
+    let modem = modem_of(bus, slot).await.ok_or("no modem")?;
     if connected_on(bus, modem.as_str(), apn).await {
         return Ok(());
     }
-    let settings = HashMap::from([("apn", Value::from(apn)), ("ip-type", Value::from(IPV4))]);
+    let mut settings = HashMap::from([("apn", Value::from(apn)), ("ip-type", Value::from(IPV4))]);
+    if two_sims(bus).await {
+        // The modem lends it the mobile data where that is the other SIM's.
+        settings.insert("apn-type", Value::from(FOR_MMS));
+    }
     let bearer: OwnedObjectPath = bus
         .call_method(
             Some(MM),
@@ -351,10 +443,10 @@ async fn up(bus: &Connection, apn: &str) -> Result<(), String> {
         .await
         .and_then(|r| r.body().deserialize())
         .map_err(|e| format!("cannot create a bearer: {e}"))?;
-    std::fs::write(state_file(apn), bearer.as_str()).map_err(|e| e.to_string())?;
+    std::fs::write(state_file(slot, apn), bearer.as_str()).map_err(|e| e.to_string())?;
     let connected = connect(bus, &bearer).await;
     if connected.is_err() {
-        down(bus, apn).await.ok();
+        down(bus, slot, apn).await.ok();
     }
     connected
 }
@@ -379,11 +471,11 @@ async fn connect(bus: &Connection, bearer: &OwnedObjectPath) -> Result<(), Strin
     ip(&["addr", "replace", &address, "dev", &interface])
 }
 
-async fn down(bus: &Connection, apn: &str) -> Result<(), String> {
-    let Ok(bearer) = std::fs::read_to_string(state_file(apn)) else {
+async fn down(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
+    let Ok(bearer) = std::fs::read_to_string(state_file(slot, apn)) else {
         return Ok(());
     };
-    std::fs::remove_file(state_file(apn)).ok();
+    std::fs::remove_file(state_file(slot, apn)).ok();
     let interface: String = get(bus, &bearer, BEARER, "Interface")
         .await
         .unwrap_or_default();
@@ -394,7 +486,7 @@ async fn down(bus: &Connection, apn: &str) -> Result<(), String> {
     bus.call_method(Some(MM), bearer.as_str(), Some(BEARER), "Disconnect", &())
         .await
         .ok();
-    if let Some(modem) = modem(bus).await {
+    if let Some(modem) = modem_of(bus, slot).await {
         let path = ObjectPath::try_from(bearer.as_str()).map_err(|e| e.to_string())?;
         bus.call_method(
             Some(MM),
@@ -411,18 +503,18 @@ async fn down(bus: &Connection, apn: &str) -> Result<(), String> {
 
 /// `marathon-telephonyd mms-bearer up|down <apn>`, run by root's unit.
 pub fn helper(args: &[String]) -> ExitCode {
-    let (Some(verb), Some(apn)) = (args.first(), args.get(1)) else {
+    let [verb, instance] = args else {
         return ExitCode::FAILURE;
     };
-    if !valid_apn(apn) {
-        log::warn("mms-bearer", format_args!("not an APN: {apn:?}"));
+    let Some((slot, apn)) = slot_and_apn(instance) else {
+        log::warn("mms-bearer", format_args!("not an APN: {instance:?}"));
         return ExitCode::FAILURE;
-    }
+    };
     let result = async_io::block_on(async {
         let bus = Connection::system().await.map_err(|e| e.to_string())?;
         match verb.as_str() {
-            "up" => up(&bus, apn).await,
-            "down" => down(&bus, apn).await,
+            "up" => up(&bus, slot, apn).await,
+            "down" => down(&bus, slot, apn).await,
             _ => Err(format!("unknown verb {verb}")),
         }
     });
@@ -443,23 +535,35 @@ mod tests {
     #[test]
     fn apns_name_their_unit_as_systemd_escapes_them() {
         assert_eq!(
-            unit_for("mms.mymeteor.ie").as_deref(),
+            unit_for(1, "mms.mymeteor.ie").as_deref(),
             Some("marathon-mms-bearer@mms.mymeteor.ie.service")
         );
         assert_eq!(
-            unit_for("mms-ie_1").as_deref(),
+            unit_for(1, "mms-ie_1").as_deref(),
             Some("marathon-mms-bearer@mms\\x2die_1.service")
         );
         assert_eq!(
-            unit_for(".odd").as_deref(),
+            unit_for(1, ".odd").as_deref(),
             Some("marathon-mms-bearer@\\x2eodd.service")
         );
     }
 
     #[test]
+    fn the_second_sims_unit_says_so() {
+        assert_eq!(
+            unit_for(2, "h2g2").as_deref(),
+            Some("marathon-mms-bearer@2\\x40h2g2.service")
+        );
+        assert_eq!(slot_and_apn("2@h2g2"), Some((2, "h2g2")));
+        assert_eq!(slot_and_apn("h2g2"), Some((1, "h2g2")));
+        assert_eq!(slot_and_apn("3@h2g2"), None);
+    }
+
+    #[test]
     fn anything_but_an_apn_is_refused() {
         for apn in ["", "../etc", "a b", "apn;reboot", "x/y", &"a".repeat(101)] {
-            assert_eq!(unit_for(apn), None, "{apn:?}");
+            assert_eq!(unit_for(1, apn), None, "{apn:?}");
+            assert_eq!(unit_for(2, apn), None, "{apn:?}");
         }
     }
 

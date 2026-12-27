@@ -124,6 +124,17 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/MarathonShell.qml`, `tests/ui/stubs/MarathonOS/Shell/Modem.qml` | `SableWaitingCall` over everything while a second call waits; the call and end keys answer and decline it | The approved design | No | 2026-12-26 |
 | `apps/phone/PhoneApp.qml`, `apps/phone/Phone.js`, `apps/phone/tests/` | With `sable` on the call page is `sable/CallPage.qml`; the app follows the call in front | The approved design | No | 2026-12-26 |
 | `shell/qml/components/IncomingCallOverlay.qml` | `SableRinging` over it while `SableLook.on`: ringing, and a call answered over the lock screen | The approved design; Marathon's keeps the ringing and the answering | No | 2026-12-26 |
+| `shell/qml/components/MarathonQuickSettings.qml`, `shell/qml/MarathonShell.qml` | With SableLook on, the shade's page is SableOS's (`sable/shell/qml/SableQuick.qml`), and the keys are the shade's while it is open | The approved quick settings, by touch, keyboard and trackpad | No | 2026-12-27 |
+| `crates/marathon-shell-native/src/notifications.rs` | The Hub keeps 500 entries for each app, not 500 in all, and forgets cleared ones first | Many texts pushed mail and calls out of the Hub | Yes | 2026-12-27 |
+| `devices/zinwa/q25/gnss/test_mtk_gnss_frames.py` | Loads the tool with `exec_module` | CI's newer Python dropped `load_module` | Yes | 2026-12-27 |
+| `shell/qml/components/PermissionDialog.qml` | With SableOS's look, `SablePermission` stands in place of the dialog's own parts; `answer` takes its choices | The permission sheet of the design | The loader, no | 2026-12-27 |
+| `shell/qml/components/PowerMenu.qml` | The same, with `SablePower` | The power menu of the design, with an emergency call | The loader, no | 2026-12-27 |
+| `shell/qml/components/ShareSheet.qml` | The same, with `SableShare` | The share panel of the design | The loader, no | 2026-12-27 |
+| `tests/ui/stubs/MarathonOS/Shell/qmldir` | Names `SablePermission`, `SablePower` and `SableShare` | The stubs list the module's types | No | 2026-12-27 |
+| `crates/marathon-shell-native/src/modem.rs`, `cards.rs`, `crates/marathon-app-native/src/modem.rs`, `telephony.rs`, `shell/qml/components/IncomingCallOverlay.qml`, `apps/phone/Phone.js`, `apps/settings/pages/SimPage.qml`, `SimNameDialog.qml`, `SettingsLogic.js` | Each SIM can be given a name and a color, kept by the card, and they show where the SIM is named | Two SIMs told apart at a glance | Yes | 2026-12-27 |
+| `.github/workflows/ci.yml`, `scripts/ci/build-and-test.sh` | A pull request of screens, pictures and notes only skips the Rust tests and clippy (`RUST_CHECKS`) | Those took most of a run | Yes | 2026-12-27 |
+| `crates/` (lint fixes), `scripts/ci/lint.sh` | Fix what clippy 1.101 in Alpine edge turned down; run that check on its own | CI's code check failed | Yes | 2026-12-27 |
+| `crates/marathon-telephonyd`, `marathon-shell-native` (`modem.rs`, `telephonyd.rs`), `marathon-app-native` (`history.rs`) | Keep the SIM of each call, and say which a conversation was last on | Phone and Messages list one SIM's | Yes | 2026-12-27 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

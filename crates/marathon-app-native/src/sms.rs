@@ -50,6 +50,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "sendMessage"]
         fn send_message(self: &Sms, recipient: &QString, text: &QString);
+        /// The SIM slot a text to this number goes by unless told otherwise,
+        /// 0 to ask.
+        #[qinvokable]
+        #[cxx_name = "simFor"]
+        fn sim_for(self: &Sms, number: &QString) -> i32;
+        /// `sendMessage` with the SIM in a slot.
+        #[qinvokable]
+        #[cxx_name = "sendMessageFrom"]
+        fn send_message_from(self: &Sms, recipient: &QString, text: &QString, slot: i32);
         #[qinvokable]
         #[cxx_name = "getMessages"]
         fn get_messages(self: &Sms, conversation_id: &QString) -> QList_QVariant;
@@ -81,6 +90,16 @@ pub mod qobject {
             recipients: &QStringList,
             text: &QString,
             attachments: &QList_QVariant,
+        ) -> i32;
+        /// `sendMms` with the SIM in `slot`, 1 or 2.
+        #[qinvokable]
+        #[cxx_name = "sendMmsFrom"]
+        fn send_mms_from(
+            self: &Sms,
+            recipients: &QStringList,
+            text: &QString,
+            attachments: &QList_QVariant,
+            slot: i32,
         ) -> i32;
         /// A received attachment as a file in the app's cache, where an
         /// `Image` can read it; empty if there is none.
@@ -186,11 +205,13 @@ async fn read(qt: &Qt, asked: &mut bool) {
 impl Sms {
     crate::shell::calls! { SMS;
         send_message(recipient: &QString, text: &QString) => "SendMessage";
+        send_message_from(recipient: &QString, text: &QString, slot: i32) => "SendMessageFrom";
         delete_conversation(conversation_id: &QString) => "DeleteConversation";
         mark_as_read(conversation_id: &QString) => "MarkAsRead";
         simulate_incoming_sms(sender: &QString, message: &QString) => "SimulateIncomingSMS";
     }
     crate::shell::asks! { SMS;
+        sim_for(number: &QString) -> i32 => "SimFor";
         delete_message(id: i32) -> bool => "DeleteMessage";
         get_messages(conversation_id: &QString) -> QList<QVariant> => "GetMessages";
         generate_conversation_id(number: &QString) -> QString => "GenerateConversationId";
@@ -211,6 +232,17 @@ impl Sms {
         recipients: &QStringList,
         text: &QString,
         attachments: &QList<QVariant>,
+    ) -> i32 {
+        self.send_mms_from(recipients, text, attachments, 0)
+    }
+
+    #[allow(clippy::unused_self, reason = "invokables are the QObject's methods")]
+    fn send_mms_from(
+        &self,
+        recipients: &QStringList,
+        text: &QString,
+        attachments: &QList<QVariant>,
+        slot: i32,
     ) -> i32 {
         let mut files = Vec::new();
         let mut kinds = Vec::new();
@@ -242,8 +274,13 @@ impl Sms {
             .zip(&files)
             .map(|((kind, name), file)| (kind.as_str(), name.as_str(), Fd::from(file.as_fd())))
             .collect();
-        SMS.ask_now("SendMms", &(recipients.wire(), text.to_string(), parts))
-            .unwrap_or(-1)
+        let (recipients, text) = (recipients.wire(), text.to_string());
+        if slot == 0 {
+            SMS.ask_now("SendMms", &(recipients, text, parts))
+        } else {
+            SMS.ask_now("SendMmsFrom", &(recipients, text, parts, slot))
+        }
+        .unwrap_or(-1)
     }
 
     fn open_attachment(&self, id: i32, name: &QString) -> QString {

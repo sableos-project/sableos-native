@@ -12,6 +12,7 @@
 #include "marathon-shell-native/src/app_chooser.cxxqt.h"
 #include "marathon-shell-native/src/apps.cxxqt.h"
 #include "marathon-shell-native/src/audio.cxxqt.h"
+#include "marathon-shell-native/src/back_screen.cxxqt.h"
 #include "marathon-shell-native/src/bluetooth.cxxqt.h"
 #include "marathon-shell-native/src/calendar_events.cxxqt.h"
 #include "marathon-shell-native/src/clipboard.cxxqt.h"
@@ -109,6 +110,7 @@ SHELL_SINGLETON(Haptics, HapticManager)
 SHELL_SINGLETON(Clipboard, ClipboardManagerCpp)
 SHELL_SINGLETON(Alarms, AlarmManagerCpp)
 SHELL_SINGLETON(Flashlight, FlashlightManagerCpp)
+SHELL_SINGLETON(BackScreen, BackScreen)
 SHELL_SINGLETON(Security, Security)
 SHELL_SINGLETON(Search, UnifiedSearchService)
 SHELL_SINGLETON(ScreenshotServiceCpp, ScreenshotService)

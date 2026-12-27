@@ -25,6 +25,27 @@ one-to-one MMS works.
 - Pictures are scaled down by the daemon to fit mmsd-tng's
   `TotalMaxAttachmentSize` (300 KB when mmsd-tng reports none).
 
+## Two SIMs
+
+mmsd-tng sees to one modem, and each SIM has its own. With two SIMs in the
+phone telephonyd therefore does MMS itself, for both (`picture.rs`), and
+mmsd-tng is told a modem number that none has, so that it leaves them alone:
+
+- a picture goes by the SIM of its chat, or the one picked beside the text
+  (`SendMmsFrom`), and one that arrives is fetched by the SIM it was sent to,
+  whichever has mobile data, and on Wi-Fi too;
+- the MMS settings are those of that SIM's own carrier (`mms::carrier`);
+- `mmsc.rs` talks to the carrier over sockets bound to that SIM's bearer, with
+  its own name servers, `pdu.rs` writes and reads the messages;
+- a message that could not be fetched stays on the SIM's modem and is tried
+  again after 1, 2, 5, 15 and 60 minutes, then every four hours. One the
+  carrier no longer has shows as incomplete.
+
+Back to one SIM for five minutes, mmsd-tng takes over again.
+
+A modem that has data on one SIM at a time, as the Titan 2's, lends it to the
+other for the message: its bearer is asked for with `apn-type` MMS.
+
 ## The MMS bearer
 
 mmsd-tng sends and fetches only over a connected bearer on `MMS_APN`, bound
@@ -58,6 +79,7 @@ that unit. NetworkManager can't do this: it hides the modem's network ports.
 | Member | |
 |---|---|
 | `SendMms(as recipients, s text, a(ssh) attachments) → i` | Each attachment is (content type, file name, fd). Returns the stored message id. |
+| `SendMmsFrom(as recipients, s text, a(ssh) attachments, i sim) → i` | The same by the SIM in slot 1 or 2; 0 for the chat's. |
 | `OpenAttachment(i id) → h` | A read-only fd of a stored attachment. |
 | `GetMessages(s conversationId)` | Each message gains `status` and `attachments` (`[{id, contentType, name, size}]`). |
 | `IsMmsAvailable() → b`, signal `MmsAvailableChanged(b)` | mmsd-tng is on the bus with a service. |

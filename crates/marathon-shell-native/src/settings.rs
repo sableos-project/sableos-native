@@ -104,6 +104,10 @@ pub mod qobject {
         #[qproperty(QString, assist_key_press, cxx_name = "assistKeyPress", READ, WRITE = set_assist_key_press, NOTIFY)]
         #[qproperty(QString, assist_key_hold, cxx_name = "assistKeyHold", READ, WRITE = set_assist_key_hold, NOTIFY)]
         #[qproperty(bool, pilot_enabled, cxx_name = "pilotEnabled", READ, WRITE = set_pilot_enabled, NOTIFY)]
+        #[qproperty(QString, fn_key_press, cxx_name = "fnKeyPress", READ, WRITE = set_fn_key_press, NOTIFY)]
+        #[qproperty(QString, fn_key_hold, cxx_name = "fnKeyHold", READ, WRITE = set_fn_key_hold, NOTIFY)]
+        #[qproperty(QString, side_key_press, cxx_name = "sideKeyPress", READ, WRITE = set_side_key_press, NOTIFY)]
+        #[qproperty(QString, side_key_hold, cxx_name = "sideKeyHold", READ, WRITE = set_side_key_hold, NOTIFY)]
         #[qproperty(QString, privacy_switch, cxx_name = "privacySwitch", READ, WRITE = set_privacy_switch, NOTIFY)]
         #[qproperty(QString, trackpad_mode, cxx_name = "trackpadMode", READ, WRITE = set_trackpad_mode, NOTIFY)]
         #[qproperty(bool, trackpad_natural_scroll, cxx_name = "trackpadNaturalScroll", READ, WRITE = set_trackpad_natural_scroll, NOTIFY)]
@@ -226,6 +230,14 @@ pub mod qobject {
         fn set_assist_key_hold(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setPilotEnabled"]
         fn set_pilot_enabled(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setFnKeyPress"]
+        fn set_fn_key_press(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setFnKeyHold"]
+        fn set_fn_key_hold(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setSideKeyPress"]
+        fn set_side_key_press(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setSideKeyHold"]
+        fn set_side_key_hold(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setPrivacySwitch"]
         fn set_privacy_switch(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setTrackpadMode"]
@@ -587,6 +599,11 @@ properties! {
     assist_key_hold: QString = QString::from("pilot-voice"), "keys/assistHold", "assistKeyHold", assist_key_hold_changed, on_assist_key_hold_changed, set_assist_key_hold(&QString);
     // Pilot, the assistant: off, it and the models it runs on stay stopped.
     pilot_enabled: bool = true, "pilot/enabled", "pilotEnabled", pilot_enabled_changed, on_pilot_enabled_changed, set_pilot_enabled(bool);
+    // The Titan 2's Fn and second side key: an action of runKeyAction() in MarathonShell.qml.
+    fn_key_press: QString = QString::from("home"), "keys/fnPress", "fnKeyPress", fn_key_press_changed, on_fn_key_press_changed, set_fn_key_press(&QString);
+    fn_key_hold: QString = QString::from("none"), "keys/fnHold", "fnKeyHold", fn_key_hold_changed, on_fn_key_hold_changed, set_fn_key_hold(&QString);
+    side_key_press: QString = QString::from("appsize"), "keys/sidePress", "sideKeyPress", side_key_press_changed, on_side_key_press_changed, set_side_key_press(&QString);
+    side_key_hold: QString = QString::from("switcher"), "keys/sideHold", "sideKeyHold", side_key_hold_changed, on_side_key_hold_changed, set_side_key_hold(&QString);
     // The privacy switch: "silent", else what it cuts, of "microphone,camera,location".
     privacy_switch: QString = QString::from("microphone,camera,location"), "keys/privacySwitch", "privacySwitch", privacy_switch_changed, on_privacy_switch_changed, set_privacy_switch(&QString);
     // The keyboard's trackpad: "gesture" (scroll, caret, Enter) or "mouse" (pointer).
