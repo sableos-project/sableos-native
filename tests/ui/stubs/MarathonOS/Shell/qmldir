@@ -98,4 +98,7 @@ SableHub 1.0 ../../../../../sable/shell/qml/SableHub.qml
 SableLock 1.0 ../../../../../sable/shell/qml/SableLock.qml
 SableRinging 1.0 ../../../../../sable/shell/qml/SableRinging.qml
 SableQuick 1.0 ../../../../../sable/shell/qml/SableQuick.qml
+SablePermission 1.0 ../../../../../sable/shell/qml/SablePermission.qml
+SablePower 1.0 ../../../../../sable/shell/qml/SablePower.qml
+SableShare 1.0 ../../../../../sable/shell/qml/SableShare.qml
 MediaPlaybackManager 1.0 ../../../../../shell/qml/components/MediaPlaybackManager.qml

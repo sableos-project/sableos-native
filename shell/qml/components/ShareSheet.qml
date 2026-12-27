@@ -54,7 +54,7 @@ Item {
 
     anchors.fill: parent
     z: 2900
-    visible: shown || panel.y < height
+    visible: shown || (look.item ? look.item.leaving : panel.y < height)
 
     Connections {
         function onPairingSucceeded() {
@@ -68,8 +68,21 @@ Item {
         target: shareSheet.pairing ? BluetoothManagerCpp : null
     }
 
+    // SableOS's panel stands in place of all of the below.
+    Loader {
+        id: look
+
+        anchors.fill: parent
+        z: 1
+        active: SableLook.on
+        sourceComponent: SableShare {
+            sheet: shareSheet
+        }
+    }
+
     Rectangle {
         objectName: "shareScrim"
+        visible: !SableLook.on
         anchors.fill: parent
         color: "black"
         opacity: shareSheet.shown ? 0.5 : 0
@@ -92,6 +105,7 @@ Item {
         id: panel
 
         objectName: "sharePanel"
+        visible: !SableLook.on
         width: parent.width
         height: content.implicitHeight + Constants.safeAreaBottom + Silica.Theme.paddingLarge
         y: (shareSheet.shown ? parent.height - height : parent.height) + shareSheet.dragOffset

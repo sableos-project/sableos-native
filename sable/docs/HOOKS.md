@@ -127,6 +127,10 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `shell/qml/components/MarathonQuickSettings.qml`, `shell/qml/MarathonShell.qml` | With SableLook on, the shade's page is SableOS's (`sable/shell/qml/SableQuick.qml`), and the keys are the shade's while it is open | The approved quick settings, by touch, keyboard and trackpad | No | 2026-12-27 |
 | `crates/marathon-shell-native/src/notifications.rs` | The Hub keeps 500 entries for each app, not 500 in all, and forgets cleared ones first | Many texts pushed mail and calls out of the Hub | Yes | 2026-12-27 |
 | `devices/zinwa/q25/gnss/test_mtk_gnss_frames.py` | Loads the tool with `exec_module` | CI's newer Python dropped `load_module` | Yes | 2026-12-27 |
+| `shell/qml/components/PermissionDialog.qml` | With SableOS's look, `SablePermission` stands in place of the dialog's own parts; `answer` takes its choices | The permission sheet of the design | The loader, no | 2026-12-27 |
+| `shell/qml/components/PowerMenu.qml` | The same, with `SablePower` | The power menu of the design, with an emergency call | The loader, no | 2026-12-27 |
+| `shell/qml/components/ShareSheet.qml` | The same, with `SableShare` | The share panel of the design | The loader, no | 2026-12-27 |
+| `tests/ui/stubs/MarathonOS/Shell/qmldir` | Names `SablePermission`, `SablePower` and `SableShare` | The stubs list the module's types | No | 2026-12-27 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

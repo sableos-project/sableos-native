@@ -91,11 +91,22 @@ Item {
         }
     }
 
+    // SableOS's band stands in place of all of the below.
+    Loader {
+        anchors.fill: parent
+        z: 1
+        active: SableLook.on
+        sourceComponent: SablePower {
+            menu: root
+        }
+    }
+
     // The frosted ambience behind the choices; a tap on it cancels.
     Item {
         id: backdrop
 
         anchors.fill: parent
+        visible: !SableLook.on
         opacity: 0
 
         KeelAmbienceBackground {
@@ -118,6 +129,7 @@ Item {
         id: dialog
 
         anchors.fill: parent
+        visible: !SableLook.on
         opacity: 0
         scale: 0.9
 
