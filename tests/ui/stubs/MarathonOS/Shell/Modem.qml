@@ -19,6 +19,13 @@ QtObject {
     property var sims: []
     property int callSim: 0
     property int dataSim: 1
+    property int callsSim: 1
+    function setSimFor(kind, slot) {
+        callLog = callLog.concat([kind + " " + slot]);
+    }
+    function setSimLabel(slot, name, color) {
+        callLog = callLog.concat(["label " + slot + " " + name + " " + color]);
+    }
     property bool speakerphone: false
     property bool callMuted: false
     function setSpeakerphone(on) {

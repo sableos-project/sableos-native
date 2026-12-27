@@ -96,6 +96,7 @@ SableHomeHeader 1.0 ../../../../../sable/shell/qml/SableHomeHeader.qml
 SableSplat 1.0 ../../../../../sable/shell/qml/SableSplat.qml
 SableHub 1.0 ../../../../../sable/shell/qml/SableHub.qml
 SableLock 1.0 ../../../../../sable/shell/qml/SableLock.qml
+SableSetup 1.0 ../../../../../sable/shell/qml/SableSetup.qml
 SableRinging 1.0 ../../../../../sable/shell/qml/SableRinging.qml
 SableQuick 1.0 ../../../../../sable/shell/qml/SableQuick.qml
 SablePermission 1.0 ../../../../../sable/shell/qml/SablePermission.qml

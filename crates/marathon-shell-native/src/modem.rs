@@ -148,6 +148,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimFor"]
         fn set_sim_for(self: Pin<&mut Modem>, kind: &QString, slot: i32);
+        /// What the person calls the SIM in `slot`, and its color.
+        #[qinvokable]
+        #[cxx_name = "setSimLabel"]
+        fn name_sim(self: Pin<&mut Modem>, slot: i32, name: &QString, color: i32);
         /// Dials with one SIM; 0 for the one calls go by.
         #[qinvokable]
         #[cxx_name = "dialFrom"]
@@ -562,6 +566,10 @@ impl Modem {
         } else {
             self.place(number, false, slot);
         }
+    }
+
+    fn name_sim(self: Pin<&mut Self>, slot: i32, name: &QString, color: i32) {
+        self.set_sim_label(slot, &name.to_string(), color);
     }
 
     fn set_sim_for(mut self: Pin<&mut Self>, kind: &QString, slot: i32) {

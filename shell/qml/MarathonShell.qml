@@ -1,4 +1,5 @@
 import "./components" as Comp
+import "components/oobe"
 import MarathonOS.Shell 1.0
 import Nemo.Configuration 1.0
 import QtQuick
@@ -3704,16 +3705,43 @@ Item {
 
     // Never needed again once setup is done, so it isn't built.
     Loader {
+        id: setup
+
         anchors.fill: parent
         z: Constants.zIndexModalOverlay
         active: !SettingsManagerCpp.firstRunComplete
-        sourceComponent: MarathonOOBE {
-            // The passcode was just entered twice; land on the home screen.
-            onSetupComplete: {
-                Logger.info("Shell", "OOBE setup completed");
-                SessionStore.unlock();
-                pageView.playEntrance();
+        sourceComponent: SableLook.on ? sableSetup : marathonSetup
+        // The passcode was just entered twice; land on the home screen.
+        function done() {
+            Logger.info("Shell", "OOBE setup completed");
+            SessionStore.unlock();
+            pageView.playEntrance();
+        }
+    }
+    Component {
+        id: marathonSetup
+
+        MarathonOOBE {
+            onSetupComplete: setup.done()
+        }
+    }
+    Component {
+        id: sableSetup
+
+        SableSetup {
+            onlinePage: Component {
+                OobeOnline {}
             }
+            passcodePage: Component {
+                OobePasscode {}
+            }
+            fingerprintPage: Component {
+                OobeFingerprint {}
+            }
+            sizePage: Component {
+                OobeSize {}
+            }
+            onSetupComplete: setup.done()
         }
     }
 

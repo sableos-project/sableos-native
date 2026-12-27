@@ -135,6 +135,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `.github/workflows/ci.yml`, `scripts/ci/build-and-test.sh` | A pull request of screens, pictures and notes only skips the Rust tests and clippy (`RUST_CHECKS`) | Those took most of a run | Yes | 2026-12-27 |
 | `crates/` (lint fixes), `scripts/ci/lint.sh` | Fix what clippy 1.101 in Alpine edge turned down; run that check on its own | CI's code check failed | Yes | 2026-12-27 |
 | `crates/marathon-telephonyd`, `marathon-shell-native` (`modem.rs`, `telephonyd.rs`), `marathon-app-native` (`history.rs`) | Keep the SIM of each call, and say which a conversation was last on | Phone and Messages list one SIM's | Yes | 2026-12-27 |
+| `shell/qml/MarathonShell.qml` | SableOS loads SableSetup for first setup, with Marathon's Wi-Fi, PIN, fingerprint and size pages inside | The approved design's setup | No | 2026-12-27 |
+| `crates/marathon-shell-native/src/modem.rs` (`setSimLabel` on Modem) | First setup names the SIMs | Same | Yes | 2026-12-27 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
