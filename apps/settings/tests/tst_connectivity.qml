@@ -867,6 +867,12 @@ TestCase {
         tryCompare(use, "checked", false);
         use.clicked(null);
         tryCompare(use, "checked", true);
+
+        // A ringtone of its own.
+        const entry = child(sim, "toneEntry");
+        compare(entry.subtitle, "The phone's ringtone");
+        Modem.setSimRingtone(2, "file:///usr/share/sounds/Bell.ogg");
+        verify(entry.subtitle !== "The phone's ringtone");
     }
 
     function test_theNumberOfASim() {

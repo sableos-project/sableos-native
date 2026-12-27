@@ -77,6 +77,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimOff"]
         fn set_sim_off(self: &Modem, slot: i32, off: bool);
+        #[qinvokable]
+        #[cxx_name = "setSimRingtone"]
+        fn set_sim_ringtone(self: &Modem, slot: i32, tone: &QString);
 
         #[qsignal]
         #[cxx_name = "apnChanged"]
@@ -191,6 +194,7 @@ impl Modem {
         set_sim_modes(slot: i32, allowed: u32) => "SetSimModes";
         set_sim_label(slot: i32, name: &QString, color: i32) => "SetSimLabel";
         set_sim_off(slot: i32, off: bool) => "SetSimOff";
+        set_sim_ringtone(slot: i32, tone: &QString) => "SetSimRingtone";
     }
 
     fn load_cards(&self) {

@@ -47,7 +47,7 @@ Item {
         callerName = name || "";
         answered = false;
         isRinging = true;
-        AudioManagerCpp.playRingtone();
+        AudioManagerCpp.playRingtoneFor(Modem.sims.find(s => s.slot === Modem.callSim)?.ringtone ?? "");
         HapticManager.vibrate(1000);
         Logger.info("IncomingCallOverlay", "Showing call from: " + number);
     }

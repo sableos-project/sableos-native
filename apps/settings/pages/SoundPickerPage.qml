@@ -9,13 +9,16 @@ Page {
 
     // "ringtone", "notification", "alarm" or "timer".
     property string soundType: "ringtone"
+    // A ringtone for one SIM: its slot and the sound it has, "" for the phone's.
+    property int simSlot: 0
+    property string simTone
     readonly property string key: ({
             ringtone: "ringtone",
             notification: "notificationSound",
             alarm: "alarmSound",
             timer: "timerSound"
         })[soundType]
-    readonly property string current: Settings[key]
+    readonly property string current: simSlot > 0 ? simTone : Settings[key]
     readonly property string title: ({
             ringtone: qsTr("Ringtone"),
             notification: qsTr("Notification sound"),
@@ -24,7 +27,12 @@ Page {
         })[soundType]
 
     function choose(path) {
-        Settings[key] = path;
+        if (simSlot > 0) {
+            simTone = path;
+            Modem.setSimRingtone(simSlot, path);
+        } else {
+            Settings[key] = path;
+        }
         Audio.previewSound(path);
     }
 
@@ -39,9 +47,28 @@ Page {
                 alarm: Settings.availableAlarmSounds,
                 timer: Settings.availableTimerSounds
             })[page.soundType]()
-        header: PageHeader {
-            title: page.title
-            description: qsTr("Tap a sound to choose and hear it")
+        header: Column {
+            width: view.width
+
+            PageHeader {
+                title: page.title
+                description: qsTr("Tap a sound to choose and hear it")
+            }
+            ListItem {
+                objectName: "phoneRingtone"
+                visible: page.simSlot > 0
+                onClicked: {
+                    page.simTone = "";
+                    Modem.setSimRingtone(page.simSlot, "");
+                }
+
+                Label {
+                    x: Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("The phone's ringtone")
+                    color: page.simTone === "" || parent.highlighted ? Theme.highlightColor : Theme.primaryColor
+                }
+            }
         }
 
         delegate: ListItem {

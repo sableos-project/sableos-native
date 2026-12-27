@@ -4313,7 +4313,7 @@ Item {
             ringing = number;
             if (!Modem.isQuietCaller(number)) {
                 Display.turnScreenOn("incoming call");
-                AudioManagerCpp.playRingtone();
+                AudioManagerCpp.playRingtoneFor(Modem.sims.find(s => s.slot === Modem.callSim)?.ringtone ?? "");
                 if (AudioManagerCpp.buzzes(true))
                     HapticManager.vibratePattern([1000, 500]);
             }

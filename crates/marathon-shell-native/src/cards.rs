@@ -74,6 +74,38 @@ fn labels_file() -> PathBuf {
     marathon_rt::dirs::data().join("marathon/sim-labels")
 }
 
+/// The ringtone of each SIM that has one of its own: a line of ICCID and the
+/// sound's address each.
+fn tones_file() -> PathBuf {
+    marathon_rt::dirs::data().join("marathon/sim-tones")
+}
+
+fn tones_in(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(sim, tone)| (sim.to_owned(), tone.to_owned()))
+        .collect()
+}
+
+pub fn tones() -> BTreeMap<String, String> {
+    tones_in(&std::fs::read_to_string(tones_file()).unwrap_or_default())
+}
+
+/// Keeps the ringtone of the SIM with this ICCID, "" for the phone's.
+pub fn give_tone(iccid: &str, tone: &str) -> std::io::Result<()> {
+    let mut tones = tones();
+    if tone.is_empty() || tone.contains('\n') {
+        tones.remove(iccid);
+    } else {
+        tones.insert(iccid.to_owned(), tone.to_owned());
+    }
+    let mut lines = String::new();
+    for (sim, tone) in &tones {
+        lines.extend([sim.as_str(), " ", tone, "\n"]);
+    }
+    sims::keep(&tones_file(), &lines)
+}
+
 /// The longest name a SIM is given.
 const NAME_LENGTH: usize = 24;
 /// The colors there are to choose from; 0 stands for none chosen.

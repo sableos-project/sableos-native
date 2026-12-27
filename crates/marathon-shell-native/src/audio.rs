@@ -79,6 +79,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "playRingtone"]
         fn play_ringtone(self: &Audio);
+        /// With `tone`, or the phone's ringtone for "".
+        #[qinvokable]
+        #[cxx_name = "playRingtoneFor"]
+        fn play_ringtone_for(self: &Audio, tone: &QString);
         #[qinvokable]
         #[cxx_name = "stopRingtone"]
         fn stop_ringtone(self: &Audio);
@@ -501,12 +505,22 @@ impl Audio {
 
     #[allow(clippy::unused_self, reason = "QML calls it on the object")]
     fn play_ringtone(&self) {
-        settings::with(|s| {
+        self.play_ringtone_for(&QString::default());
+    }
+
+    #[allow(clippy::unused_self, reason = "QML calls it on the object")]
+    fn play_ringtone_for(&self, tone: &QString) {
+        let tone = tone.to_string();
+        settings::with(move |s| {
             let plan = plan(&s.audio_profile().to_string());
             if plan.calls_ring && !*s.dnd_enabled() {
                 play(
                     Role::Ringtone,
-                    &s.ringtone().to_string(),
+                    &if tone.is_empty() {
+                        s.ringtone().to_string()
+                    } else {
+                        tone
+                    },
                     *s.ringtone_volume(),
                     true,
                 );

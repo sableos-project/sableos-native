@@ -115,6 +115,39 @@ Page {
                 onClicked: Modem.setSimOff(page.slot, !page.sim.off)
             }
             ListItem {
+                id: toneEntry
+
+                readonly property string subtitle: page.sim.ringtone ? Settings.formatSoundName(page.sim.ringtone) : qsTr("The phone's ringtone")
+
+                objectName: "toneEntry"
+                visible: page.twoSims
+                contentHeight: Theme.itemSizeMedium
+                Accessible.name: qsTr("Ringtone") + ", " + subtitle
+                onClicked: pageStack.push(Qt.resolvedUrl("SoundPickerPage.qml"), {
+                    simSlot: page.slot,
+                    simTone: page.sim.ringtone || ""
+                })
+
+                Column {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Ringtone")
+                        color: toneEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    }
+                    Label {
+                        width: parent.width
+                        text: toneEntry.subtitle
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: toneEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor
+                    }
+                }
+            }
+            ListItem {
                 id: numberEntry
 
                 readonly property string subtitle: !page.twoSims && OwnNumber.text !== "" ? OwnNumber.text : page.number !== "" ? Logic.phoneNumber(page.number) : qsTr("Not known. Tap to add it.")

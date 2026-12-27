@@ -4,6 +4,9 @@ import QtQml
 QtObject {
     property bool ringing: false
     property string output: ""
+    function playRingtoneFor(tone) {
+        playRingtone();
+    }
     function playRingtone() {
         ringing = true;
     }

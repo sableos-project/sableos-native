@@ -622,6 +622,21 @@ impl Modem {
         self.command(Command::SimPower(slot, !off));
     }
 
+    /// Keeps the ringtone of the SIM in `slot`.
+    fn set_sim_ringtone(self: Pin<&mut Self>, slot: i32, tone: &str) {
+        let Some(line) = self
+            .lines
+            .iter()
+            .find(|l| l.slot == slot && !l.iccid.is_empty())
+        else {
+            return;
+        };
+        if let Err(e) = crate::cards::give_tone(&line.iccid, tone) {
+            log::warn("modem", format_args!("the SIM's ringtone is not kept: {e}"));
+        }
+        self.relabel();
+    }
+
     fn relabel(mut self: Pin<&mut Self>) {
         let mut lines = self.lines.clone();
         label(&mut lines);
@@ -1400,7 +1415,9 @@ fn label(lines: &mut [Line]) {
     }
     let labels = crate::cards::labels();
     let off = Choice::load().off;
+    let mut tones = crate::cards::tones();
     for line in lines {
+        line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
         (line.color, line.name) = labels.get(&line.iccid).cloned().unwrap_or_default();
     }
@@ -1510,6 +1527,17 @@ impl Modem1 {
     ) -> fdo::Result<()> {
         ipc::admit(&h, "Modem", &["system"]).await?;
         ipc::on_gui(&self.qt, move |obj| obj.set_sim_off(slot, off)).await
+    }
+
+    /// The ringtone of the SIM in `slot`, "" for the phone's.
+    async fn set_sim_ringtone(
+        &self,
+        slot: i32,
+        tone: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_ringtone(slot, &tone)).await
     }
 
     /// The name and color the person gives the SIM in `slot`, "" and 0 for
@@ -1821,6 +1849,8 @@ struct Line {
     color: i32,
     /// Switched off by the person.
     off: bool,
+    /// Its own ringtone, "" for the phone's.
+    ringtone: String,
     operator: String,
     registered: bool,
     strength: i32,
@@ -1849,6 +1879,10 @@ impl Line {
             ("name", QVariant::from(&QString::from(self.name.as_str()))),
             ("color", QVariant::from(&self.color)),
             ("off", QVariant::from(&self.off)),
+            (
+                "ringtone",
+                QVariant::from(&QString::from(self.ringtone.as_str())),
+            ),
         ] {
             map.insert(QString::from(key), value);
         }
@@ -1868,6 +1902,7 @@ impl Line {
             ("name".to_owned(), value(self.name.clone())),
             ("color".to_owned(), value(self.color)),
             ("off".to_owned(), value(self.off)),
+            ("ringtone".to_owned(), value(self.ringtone.clone())),
         ])
     }
 }
@@ -2073,6 +2108,7 @@ impl Snapshot {
             name: String::new(),
             color: 0,
             off: false,
+            ringtone: String::new(),
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
