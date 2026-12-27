@@ -1286,9 +1286,9 @@ int main(int argc, char *argv[]) {
     auto *flashlightManager = new Flashlight();
     flashlightManager->setParent(&app);
     shellSingleton<Flashlight> = flashlightManager;
-    auto *backScreen = new BackScreen();
+    auto *backScreen           = new BackScreen();
     backScreen->setParent(&app);
-    qmlRegisterSingletonInstance<BackScreen>("MarathonOS.Shell", 1, 0, "BackScreen", backScreen);
+    shellSingleton<BackScreen> = backScreen;
     auto *security             = new Security();
     security->setParent(&app);
     shellSingleton<Security> = security;

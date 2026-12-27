@@ -146,17 +146,20 @@ struct Systemd(Arc<Mutex<Vec<String>>>);
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
 impl Systemd {
-    fn start_unit(&self, name: &str, _mode: &str) -> OwnedObjectPath {
+    fn start_unit(&self, name: &str, mode: &str) -> OwnedObjectPath {
+        let _ = mode;
         self.0.lock().unwrap().push(format!("+{name}"));
         path("job")
     }
 
-    fn stop_unit(&self, name: &str, _mode: &str) -> OwnedObjectPath {
+    fn stop_unit(&self, name: &str, mode: &str) -> OwnedObjectPath {
+        let _ = mode;
         self.0.lock().unwrap().push(format!("-{name}"));
         path("job")
     }
 
-    fn get_unit(&self, _name: &str) -> OwnedObjectPath {
+    fn get_unit(&self, name: &str) -> OwnedObjectPath {
+        let _ = name;
         path("unit")
     }
 }
@@ -180,35 +183,38 @@ fn waiting() -> Vec<u8> {
     pdu
 }
 
+/// What the centre was sent: the request's first line and its body.
+type Heard = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
 /// The centre: hands the message out, and takes what is posted.
-fn centre(heard: Arc<Mutex<Vec<(String, Vec<u8>)>>>) -> u16 {
+fn centre(heard: Heard) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
-            let (head, body) = loop {
+            let (asked, body) = loop {
                 let length = stream.read(&mut buffer).unwrap();
                 request.extend(&buffer[..length]);
                 let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
                     continue;
                 };
-                let head = String::from_utf8(request[..end].to_vec()).unwrap();
-                let wanted = head
+                let text = String::from_utf8(request[..end].to_vec()).unwrap();
+                let wanted = text
                     .lines()
                     .find_map(|line| line.strip_prefix("Content-Length: "))
                     .map_or(0, |length| length.parse().unwrap());
                 if request.len() >= end + 4 + wanted {
-                    break (head, request[end + 4..].to_vec());
+                    break (text, request[end + 4..].to_vec());
                 }
             };
-            let answer = match (head.starts_with("GET"), body.get(1)) {
+            let answer = match (asked.starts_with("GET"), body.get(1)) {
                 (true, _) => waiting(),
                 (false, Some(0x80)) => b"\x8c\x81\x98T\0\x8d\x92\x92\x80".to_vec(),
                 (false, _) => Vec::new(),
             };
-            let first = head.lines().next().unwrap().to_owned();
+            let first = asked.lines().next().unwrap().to_owned();
             heard.lock().unwrap().push((first, body));
             write!(
                 stream,
