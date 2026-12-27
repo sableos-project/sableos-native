@@ -7,6 +7,7 @@ import Marathon.Platform 1.0
 import "GalleryModel.js" as Model
 import "pages"
 import "cover"
+import "sable"
 
 ApplicationWindow {
     id: root
@@ -70,7 +71,21 @@ ApplicationWindow {
             photo: root.viewerPhoto
         }
     }
-    initialPage: Component {
+    // SableOS's Photos in place of the list of collections (sable/).
+    property bool sable: true
+
+    initialPage: sable ? photosPage : galleryPage
+
+    Component {
+        id: photosPage
+
+        PhotosPage {
+            store: root
+        }
+    }
+    Component {
+        id: galleryPage
+
         GalleryPage {
             store: root
         }

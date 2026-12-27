@@ -1,2 +1,3 @@
 module Marathon.Platform
 singleton MediaLibrary 1.0 MediaLibrary.qml
+singleton Navigation 1.0 Navigation.qml

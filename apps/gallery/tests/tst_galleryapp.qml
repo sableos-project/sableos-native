@@ -18,6 +18,7 @@ TestCase {
     Component {
         id: appComponent
         GalleryApp {
+            sable: false
             width: 720
             height: 1440
         }
