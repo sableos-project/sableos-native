@@ -287,7 +287,8 @@ const NAME: &str = "org.freedesktop.Notifications";
 const SOURCE_NAME: &str = "x-marathon-app-name";
 /// NAME's own connection, so a sender's image-data never stalls the shell's.
 static SERVER_BUS: Mutex<Option<zbus::Connection>> = Mutex::new(None);
-/// The Hub's history, bounded.
+/// The Hub's history, bounded for each app: many of one app's don't push
+/// out another's.
 const KEEP: i64 = 500;
 const ROLES: [&str; 12] = [
     "id",
@@ -532,8 +533,8 @@ fn load(db: &rusqlite::Connection) -> Vec<Row> {
     )
     .ok();
     let query = || -> rusqlite::Result<Vec<Row>> {
-        let mut select = db.prepare("SELECT id, app_id, title, body, icon, timestamp, read, actions, metadata FROM notifications WHERE dismissed = 0 ORDER BY timestamp DESC, id DESC LIMIT ?1")?;
-        let rows = select.query_map([KEEP], |r| {
+        let mut select = db.prepare("SELECT id, app_id, title, body, icon, timestamp, read, actions, metadata FROM notifications WHERE dismissed = 0 ORDER BY timestamp DESC, id DESC")?;
+        let rows = select.query_map([], |r| {
             let text = |i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
             let json = |s: String| serde_json::from_str::<Json>(&s).unwrap_or(Json::Null);
             Ok(Row {
@@ -561,6 +562,26 @@ fn load(db: &rusqlite::Connection) -> Vec<Row> {
         rows.retain(|r| r.id != id);
     }
     rows
+}
+
+/// Forgets what an app has over `KEEP`: cleared ones first, then the oldest.
+fn trim(db: &rusqlite::Connection) -> rusqlite::Result<usize> {
+    db.execute(
+        "DELETE FROM notifications WHERE id IN (SELECT id FROM (SELECT id, row_number()
+         OVER (PARTITION BY app_id ORDER BY dismissed, id DESC) AS place FROM notifications)
+         WHERE place > ?1)",
+        [KEEP],
+    )
+}
+
+/// The newest `KEEP` of each app, from rows listed newest first.
+fn bound(rows: &mut Vec<Row>) {
+    let mut kept = HashMap::<String, i64>::new();
+    rows.retain(|r| {
+        let n = kept.entry(r.app_id.clone()).or_default();
+        *n += 1;
+        *n <= KEEP
+    });
 }
 
 /// The rows a later one repeats: the mail service knows the later one.
@@ -842,9 +863,9 @@ impl Notifications {
         role_names(&ROLES)
     }
 
-    /// The list changes as a whole: the Hub holds a few hundred at most.
+    /// The list changes as a whole.
     fn set_rows(mut self: Pin<&mut Self>, mut rows: Vec<Row>) {
-        rows.truncate(usize::try_from(KEEP).unwrap_or_default());
+        bound(&mut rows);
         let unread = i32::try_from(rows.iter().filter(|r| !r.read).count()).unwrap_or(i32::MAX);
         status_led::notifications(
             rows.iter()
@@ -1195,7 +1216,7 @@ impl Notifications {
             .map_err(|e| log::warn("notifications", format_args!("not kept: {e}")))
             .ok()?;
             let id = db.last_insert_rowid();
-            db.execute("DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT ?1)", [KEEP]).ok();
+            trim(db).ok();
             Some(id)
         });
         let id = match stored {
@@ -2089,7 +2110,8 @@ fn edits(old: &[Row], new: &[Row]) -> Option<Vec<Edit>> {
 mod tests {
     use super::{
         app_from_cgroup, dated, edits, held_until, installed_in, plain_text, repeated_mail,
-        retain_source_name, seen_at, source_summaries, Edit, Row, SOURCE_NAME, UPDATE_EVERY,
+        retain_source_name, seen_at, source_summaries, trim, Edit, Row, KEEP, SOURCE_NAME,
+        UPDATE_EVERY,
     };
     use crate::apps::App;
     use serde_json::json;
@@ -2382,5 +2404,42 @@ mod tests {
         assert_eq!(plain_text("Tom & Jerry"), "Tom & Jerry");
         assert_eq!(plain_text("5 <3"), "5 <3");
         assert_eq!(plain_text("an &unknown; entity"), "an &unknown; entity");
+    }
+
+    #[test]
+    fn one_apps_many_do_not_push_out_anothers() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,
+             app_id TEXT NOT NULL, dismissed INTEGER DEFAULT 0)",
+        )
+        .unwrap();
+        let add = |app: &str, dismissed: bool| {
+            db.execute(
+                "INSERT INTO notifications (app_id, dismissed) VALUES (?1, ?2)",
+                rusqlite::params![app, dismissed],
+            )
+            .unwrap();
+        };
+        add("email", false);
+        add("messages", false);
+        for _ in 0..KEEP {
+            add("messages", true);
+        }
+        add("messages", false);
+        trim(&db).unwrap();
+        let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(
+            count("SELECT count(*) FROM notifications WHERE app_id = 'email'"),
+            1
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM notifications WHERE app_id = 'messages'"),
+            KEEP
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM notifications WHERE app_id = 'messages' AND dismissed = 0"),
+            2
+        );
     }
 }

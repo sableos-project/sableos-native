@@ -125,6 +125,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/phone/PhoneApp.qml`, `apps/phone/Phone.js`, `apps/phone/tests/` | With `sable` on the call page is `sable/CallPage.qml`; the app follows the call in front | The approved design | No | 2026-12-26 |
 | `shell/qml/components/IncomingCallOverlay.qml` | `SableRinging` over it while `SableLook.on`: ringing, and a call answered over the lock screen | The approved design; Marathon's keeps the ringing and the answering | No | 2026-12-26 |
 | `shell/qml/components/MarathonQuickSettings.qml`, `shell/qml/MarathonShell.qml` | With SableLook on, the shade's page is SableOS's (`sable/shell/qml/SableQuick.qml`), and the keys are the shade's while it is open | The approved quick settings, by touch, keyboard and trackpad | No | 2026-12-27 |
+| `crates/marathon-shell-native/src/notifications.rs` | The Hub keeps 500 entries for each app, not 500 in all, and forgets cleared ones first | Many texts pushed mail and calls out of the Hub | Yes | 2026-12-27 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
