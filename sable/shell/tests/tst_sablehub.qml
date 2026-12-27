@@ -296,6 +296,18 @@ TestCase {
 
     // One person's text, chat and mails have one row, whichever app they are
     // in, until the owner wants each.
+    // The Q25 and Titan 2 are square; a Pixel 7 is the same width in design
+    // units and more than twice as tall.
+    function test_whatAPersonSentIsOneRowOnATallPhone() {
+        const window = () => [win.height, scene.item.height, page.height];
+        const before = window();
+        win.height = scene.item.height = 1560;
+        page.height = 1444;
+        tryCompare(win.contentItem, "height", 1560);
+        test_whatAPersonSentIsOneRow();
+        [win.height, scene.item.height, page.height] = before;
+    }
+
     function test_whatAPersonSentIsOneRow() {
         const now = Date.now();
         const note = (id, appId, title, minutesAgo, more) => Object.assign({
