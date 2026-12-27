@@ -54,6 +54,11 @@ QtObject {
                 number: number
             }) : c);
     }
+    function setSimOff(slot, off) {
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                    off: off
+                }) : s);
+    }
     function setSimLabel(slot, name, color) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
                 name: name,

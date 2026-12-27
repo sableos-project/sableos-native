@@ -137,6 +137,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-telephonyd`, `marathon-shell-native` (`modem.rs`, `telephonyd.rs`), `marathon-app-native` (`history.rs`) | Keep the SIM of each call, and say which a conversation was last on | Phone and Messages list one SIM's | Yes | 2026-12-27 |
 | `shell/qml/MarathonShell.qml` | SableOS loads SableSetup for first setup, with Marathon's Wi-Fi, PIN, fingerprint and size pages inside | The approved design's setup | No | 2026-12-27 |
 | `crates/marathon-shell-native/src/modem.rs` (`setSimLabel` on Modem) | First setup names the SIMs | Same | Yes | 2026-12-27 |
+| `crates/marathon-rt` (`sims.rs`), `marathon-telephonyd`, `marathon-shell-native`, `marathon-app-native` (`modem.rs`), `apps/settings/pages/SimPage.qml` | Switch one of two SIMs off: its modem disabled, left out of calls and texts | Dual SIM, as Android has it | Yes | 2026-12-27 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

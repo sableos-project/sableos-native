@@ -103,6 +103,17 @@ Page {
                     }
                 }
             }
+            TextSwitch {
+                objectName: "simSwitch"
+                // The SIM for data stays on.
+                visible: page.twoSims
+                enabled: Modem.dataSim !== page.slot
+                automaticCheck: false
+                checked: !page.sim.off
+                text: qsTr("Use this SIM")
+                description: Modem.dataSim === page.slot ? qsTr("Mobile data uses it. Choose the other SIM for data to switch this one off.") : qsTr("Off: it is left out of calls and texts, and its modem is disabled.")
+                onClicked: Modem.setSimOff(page.slot, !page.sim.off)
+            }
             ListItem {
                 id: numberEntry
 

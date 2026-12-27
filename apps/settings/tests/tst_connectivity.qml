@@ -846,6 +846,29 @@ TestCase {
         compare(child(sim, "imeiItem").value, "3502");
     }
 
+    function test_aSimSwitchedOff() {
+        Modem.sims = [1, 2].map(slot => ({
+                    slot: slot,
+                    operator: "Carrier " + slot,
+                    registered: true,
+                    strength: 50,
+                    networkType: "LTE",
+                    roaming: false,
+                    modes: [],
+                    allowed: 0
+                }));
+        Modem.dataSim = 1;
+        const sim = openSim(open("cellular"), 2);
+        const use = child(sim, "simSwitch");
+        verify(use.checked);
+        tryCompare(use, "enabled", true);
+        use.clicked(null);
+        verify(Modem.sims[1].off);
+        tryCompare(use, "checked", false);
+        use.clicked(null);
+        tryCompare(use, "checked", true);
+    }
+
     function test_theNumberOfASim() {
         Modem.cards = [
             {

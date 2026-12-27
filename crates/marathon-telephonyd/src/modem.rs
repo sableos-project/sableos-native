@@ -101,6 +101,7 @@ async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<Line>> {
         .build()
         .await?;
     let mut found = Vec::new();
+    let off = Choice::load().off;
     for (path, interfaces) in manager.get_managed_objects().await? {
         if interfaces.keys().any(|i| i.as_str() == MESSAGING) {
             let modem = interfaces
@@ -109,9 +110,11 @@ async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<Line>> {
                 .map(|(_, properties)| properties);
             let device = modem.and_then(|m| field::<String>(m, "Device"));
             let sim = modem.and_then(|m| field::<OwnedObjectPath>(m, "Sim"));
+            let slot = sims::slot(&device.unwrap_or_default());
             found.push(Line {
-                slot: sims::slot(&device.unwrap_or_default()),
-                has_sim: sim.is_some_and(|sim| sim.as_str() != "/"),
+                slot,
+                // A SIM switched off is as good as none.
+                has_sim: sim.is_some_and(|sim| sim.as_str() != "/") && slot != off,
                 modem: MessagingProxy::builder(bus).path(path).build().await?,
             });
         }

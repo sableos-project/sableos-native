@@ -26,6 +26,9 @@ pub struct Choice {
     pub data: i32,
     /// When the one for texts was chosen, in milliseconds since 1970.
     pub texts_since: i64,
+    /// The slot of the SIM that is switched off, 0 with both on. Never the
+    /// one for mobile data.
+    pub off: i32,
 }
 
 impl Default for Choice {
@@ -35,6 +38,7 @@ impl Default for Choice {
             texts: 1,
             data: 1,
             texts_since: 0,
+            off: 0,
         }
     }
 }
@@ -58,17 +62,22 @@ impl Choice {
         choice
     }
 
-    /// Sets the SIM for "calls", "texts" or "data"; whether that changed it.
+    /// Sets the SIM for "calls", "texts" or "data", or the one that is "off";
+    /// whether that changed it. Choosing the off one for data switches it on.
     pub fn set(&mut self, kind: &str, slot: i32) -> bool {
         let (field, least) = match kind {
             "calls" => (&mut self.calls, 0),
             "texts" => (&mut self.texts, 0),
             "data" => (&mut self.data, 1),
+            "off" if slot != self.data => (&mut self.off, 0),
             _ => return false,
         };
         let changed = (least..=2).contains(&slot) && *field != slot;
         if changed {
             *field = slot;
+            if self.off == self.data {
+                self.off = 0;
+            }
         }
         changed
     }
@@ -103,8 +112,8 @@ impl Choice {
         keep(
             &file(),
             &format!(
-                "calls={}\ntexts={}\ndata={}\ntexts_since={}\n",
-                self.calls, self.texts, self.data, self.texts_since
+                "calls={}\ntexts={}\ndata={}\ntexts_since={}\noff={}\n",
+                self.calls, self.texts, self.data, self.texts_since, self.off
             ),
         )
     }
@@ -182,6 +191,16 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::{slot, Card, Choice};
+
+    #[test]
+    fn the_sim_for_data_is_never_off() {
+        let mut choice = Choice::default();
+        assert!(!choice.set("off", 1));
+        assert!(choice.set("off", 2));
+        assert_eq!(Choice::parse("data=1\noff=2\n").off, 2);
+        assert!(choice.set("data", 2));
+        assert_eq!((choice.data, choice.off), (2, 0));
+    }
 
     #[test]
     fn a_card_is_told_by_its_group_name_or_number() {

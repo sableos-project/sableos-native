@@ -152,6 +152,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimLabel"]
         fn name_sim(self: Pin<&mut Modem>, slot: i32, name: &QString, color: i32);
+        /// Switches the SIM in `slot` off or on.
+        #[qinvokable]
+        #[cxx_name = "setSimOff"]
+        fn set_sim_off(self: Pin<&mut Modem>, slot: i32, off: bool);
         /// Dials with one SIM; 0 for the one calls go by.
         #[qinvokable]
         #[cxx_name = "dialFrom"]
@@ -426,6 +430,8 @@ enum Command {
     Dial(String, i32),
     /// Another SIM for mobile data.
     DataSim,
+    /// The SIM in a slot switched off (false) or on.
+    SimPower(i32, bool),
     /// Powers the radio on for an emergency call to the number, then dials it.
     Wake(String),
     /// The emergency hold may have run out.
@@ -578,6 +584,7 @@ impl Modem {
             texts: self.texts_sim,
             data: self.data_sim,
             texts_since: Choice::load().texts_since,
+            off: Choice::load().off,
         };
         let kind = kind.to_string();
         if !choice.set(&kind, slot) {
@@ -593,8 +600,32 @@ impl Modem {
         (rust.calls_sim, rust.texts_sim, rust.data_sim) = (choice.calls, choice.texts, choice.data);
         self.as_mut().sims_changed();
         if kind == "data" {
+            self.as_mut().relabel();
             self.command(Command::DataSim);
         }
+    }
+
+    /// Switches the SIM in `slot` off or on. Not the one for mobile data, nor
+    /// the only one.
+    fn set_sim_off(mut self: Pin<&mut Self>, slot: i32, off: bool) {
+        if off && self.lines.len() < 2 {
+            return;
+        }
+        let mut choice = Choice::load();
+        if !choice.set("off", if off { slot } else { 0 }) {
+            return;
+        }
+        if let Err(e) = choice.save() {
+            log::warn("modem", format_args!("the SIM's switch is not kept: {e}"));
+        }
+        self.as_mut().relabel();
+        self.command(Command::SimPower(slot, !off));
+    }
+
+    fn relabel(mut self: Pin<&mut Self>) {
+        let mut lines = self.lines.clone();
+        label(&mut lines);
+        self.as_mut().show_lines(lines);
     }
 
     fn show_lines(mut self: Pin<&mut Self>, lines: Vec<Line>) {
@@ -609,7 +640,7 @@ impl Modem {
     }
 
     /// Keeps what the person calls the SIM in `slot`.
-    fn set_sim_label(mut self: Pin<&mut Self>, slot: i32, name: &str, color: i32) {
+    fn set_sim_label(self: Pin<&mut Self>, slot: i32, name: &str, color: i32) {
         let Some(line) = self
             .lines
             .iter()
@@ -620,9 +651,7 @@ impl Modem {
         if let Err(e) = crate::cards::give_label(&line.iccid, name, color) {
             log::warn("modem", format_args!("the SIM's name is not kept: {e}"));
         }
-        let mut lines = self.lines.clone();
-        label(&mut lines);
-        self.as_mut().show_lines(lines);
+        self.relabel();
     }
 
     fn set_call_sim(mut self: Pin<&mut Self>, slot: i32) {
@@ -1370,7 +1399,9 @@ fn label(lines: &mut [Line]) {
         return;
     }
     let labels = crate::cards::labels();
+    let off = Choice::load().off;
     for line in lines {
+        line.off = line.slot == off;
         (line.color, line.name) = labels.get(&line.iccid).cloned().unwrap_or_default();
     }
 }
@@ -1385,6 +1416,7 @@ fn lines(modem: &Modem) -> Sims {
     let sims = modem
         .lines
         .iter()
+        .filter(|l| !l.off)
         .map(|l| (l.slot, l.operator.clone(), l.name.clone(), l.color));
     (
         sims.collect(),
@@ -1467,6 +1499,17 @@ impl Modem1 {
         crate::cards::give_number(&bus, slot, &number)
             .await
             .map_err(fdo::Error::Failed)
+    }
+
+    /// Switches the SIM in `slot` off or on.
+    async fn set_sim_off(
+        &self,
+        slot: i32,
+        off: bool,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_off(slot, off)).await
     }
 
     /// The name and color the person gives the SIM in `slot`, "" and 0 for
@@ -1776,6 +1819,8 @@ struct Line {
     /// As the person calls it, "" for none, and its color, 0 for none.
     name: String,
     color: i32,
+    /// Switched off by the person.
+    off: bool,
     operator: String,
     registered: bool,
     strength: i32,
@@ -1803,6 +1848,7 @@ impl Line {
             ),
             ("name", QVariant::from(&QString::from(self.name.as_str()))),
             ("color", QVariant::from(&self.color)),
+            ("off", QVariant::from(&self.off)),
         ] {
             map.insert(QString::from(key), value);
         }
@@ -1821,12 +1867,14 @@ impl Line {
             ("allowed".to_owned(), value(self.allowed)),
             ("name".to_owned(), value(self.name.clone())),
             ("color".to_owned(), value(self.color)),
+            ("off".to_owned(), value(self.off)),
         ])
     }
 }
 
 /// The modem's properties across its interfaces, as `ModemManager` last said.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "each a fact of its own")]
 struct Snapshot {
     path: Option<OwnedObjectPath>,
     slot: i32,
@@ -1855,6 +1903,9 @@ struct Snapshot {
     power_asked: Option<u32>,
     /// Low power was asked for this modem object.
     radio_off: bool,
+    /// Its SIM is switched off, and whether it was asked to disable.
+    off: bool,
+    disable_asked: bool,
     data_retries: Backoff,
 }
 
@@ -2021,6 +2072,7 @@ impl Snapshot {
             iccid: self.iccid.clone(),
             name: String::new(),
             color: 0,
+            off: false,
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
@@ -2074,6 +2126,7 @@ impl Modems {
             (
                 emergency && !m.registered(),
                 m.sim.is_none(),
+                m.off,
                 m.slot != slot,
             )
         };
@@ -2284,6 +2337,8 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     let mut emergency: Option<Instant> = None;
     let mut in_call = false;
     loop {
+        follow_off(&bus, &mut state.main, choice.off);
+        follow_off(&bus, &mut state.other, choice.off);
         if !wwan {
             radio_off(&bus, &mut state.main);
             radio_off(&bus, &mut state.other);
@@ -2375,6 +2430,13 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 match mobile_data(&bus, &state.main, on, roaming).await {
                     Ok(()) => continue,
                     Err(e) => log::warn("modem", e),
+                }
+            }
+            Some(Event::Command(Command::SimPower(slot, on))) => {
+                choice = Choice::load();
+                let modem = state.at(slot);
+                if on && modem.slot == slot && modem.state == MODEM_DISABLED {
+                    enable_modem(&bus, modem.path.clone(), true);
                 }
             }
             Some(Event::Command(Command::DataSim)) => {
@@ -2710,6 +2772,40 @@ async fn nm_events(bus: &zbus::Connection) -> stream::Boxed<Event> {
         events = events.or(states).boxed();
     }
     events
+}
+
+/// Keeps the modem of a switched-off SIM disabled, asking once each time it
+/// comes up.
+fn follow_off(bus: &zbus::Connection, state: &mut Snapshot, off: i32) {
+    state.off = state.path.is_some() && state.slot == off;
+    // ModemManager's states: 3 disabled, 6 enabled and up.
+    if !state.off || state.state <= MODEM_DISABLED {
+        state.disable_asked = false;
+    } else if state.state >= 6 && !state.disable_asked {
+        state.disable_asked = true;
+        enable_modem(bus, state.path.clone(), false);
+    }
+}
+
+/// Enables or disables a modem off the actor, as it takes seconds to answer.
+fn enable_modem(bus: &zbus::Connection, path: Option<OwnedObjectPath>, on: bool) {
+    let Some(path) = path else {
+        return;
+    };
+    let bus = bus.clone();
+    io::spawn(async move {
+        let set = async {
+            ManagedModemProxy::builder(&bus)
+                .path(path)
+                .build()
+                .await?
+                .enable(on)
+                .await
+        };
+        if let Err(e) = set.await {
+            log::warn("modem", format_args!("modem enabled {on}: {e}"));
+        }
+    });
 }
 
 // With WWAN switched off (airplane mode) NetworkManager only disables the
@@ -3145,6 +3241,7 @@ async fn act(
         Command::Roaming(allowed) => data_roaming(bus, allowed).await,
         Command::Data(..)
         | Command::DataSim
+        | Command::SimPower(..)
         | Command::DataRetry(_)
         | Command::Inhibit(_)
         | Command::Wake(_)
