@@ -2785,6 +2785,15 @@ Item {
         function onQuickSettingsOpenChanged() {
             if (UIStore.quickSettingsOpen)
                 HapticManager.tick();
+            // SableOS: the keys are the shade's while it is open.
+            if (!SableLook.on || SessionStore.isLocked)
+                return;
+            if (UIStore.quickSettingsOpen)
+                quickSettings.takeKeys();
+            else if (UIStore.appWindowOpen)
+                appWindow.focusApp();
+            else
+                shell.forceActiveFocus();
         }
 
         target: UIStore
