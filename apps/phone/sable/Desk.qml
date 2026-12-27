@@ -164,8 +164,8 @@ QtObject {
         if (sims.length < 2 || usual === 0 || Phone.isEmergency(number))
             return [callLine(number)];
         return [callLine(number)].concat(Sims.lines(sims, "call", slot => host.call(number, slot)).filter((l, i) => sims[i].slot !== usual).map(l => Object.assign(l, {
-                    name: qsTr("Call with %1").arg(l.name)
-                })));
+                name: qsTr("Call with %1").arg(l.name)
+            })));
     }
 
     // Calls a person: their one number, or the one picked from the menu.

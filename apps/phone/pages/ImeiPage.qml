@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Sailfish.Silica 1.0
+import Marathon.Silica
 import Marathon.Platform 1.0
 
 // *#06#: the IMEI of each SIM slot.

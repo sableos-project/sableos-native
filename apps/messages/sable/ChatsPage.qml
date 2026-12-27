@@ -118,8 +118,7 @@ SablePage {
                 icon: "message",
                 name: qsTr("SIM for texts"),
                 act: () => menu.show(qsTr("SIM for texts"), Sims.defaults(Telephony.sims, "message", Telephony.textsSim, slot => Telephony.chooseSim(slot)))
-            } : null
-        ]);
+            } : null]);
     }
 
     RemorsePopup {

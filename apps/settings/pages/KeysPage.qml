@@ -23,9 +23,9 @@ Page {
         property string setting
         property string title
         readonly property var choices: Logic.keyActions.concat(page.apps.map(a => ({
-                        id: "app:" + a.id,
-                        title: qsTr("Open %1").arg(a.name)
-                    })))
+                    id: "app:" + a.id,
+                    title: qsTr("Open %1").arg(a.name)
+                })))
 
         objectName: "keyActionPicker"
 
