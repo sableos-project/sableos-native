@@ -8,6 +8,7 @@ import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
 import "ui/Printed.js" as Printed
+import "ui/Sims.js" as Sims
 
 // The number being dialled, the people it may be, and the keypad. On the
 // keyboard the letters type the signs printed on them, without Alt.
@@ -21,7 +22,15 @@ FocusScope {
     readonly property bool wide: width > height
     readonly property bool canCall: number !== "" && (Telephony.hasModem || Phone.isEmergency(number))
     readonly property string last: Phone.lastOutgoing(phone.callHistory)
+    // With two SIMs, the one to call with: the one for calls until the button
+    // beside Call picks the other, for this number; 0 to be asked.
+    readonly property bool twoSims: Telephony.sims.length > 1 && !Phone.isEmergency(number)
+    property int otherSim: 0
+    readonly property int sim: otherSim || Telephony.callsSim
     readonly property var found: People.dialMatches(desk.contacts, number, wide ? 2 : 3)
+
+    onNumberChanged: if (number === "")
+        otherSim = 0
 
     signal menuRequested
 
@@ -36,7 +45,7 @@ FocusScope {
     // With nothing dialled, the last number comes back; again calls it.
     function call() {
         if (canCall)
-            phone.call(number);
+            phone.call(number, twoSims ? sim : 0);
         else if (number === "" && last !== "")
             phone.dialedNumber = last;
     }
@@ -143,7 +152,7 @@ FocusScope {
                     objectName: "match"
                     width: side.width
                     height: 44 * pad.u
-                    onClicked: pad.phone.call(modelData.number)
+                    onClicked: pad.phone.call(modelData.number, pad.twoSims ? pad.sim : 0)
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Call %1").arg(modelData.contact.name)
                     Accessible.onPressAction: clicked(null)
@@ -181,6 +190,37 @@ FocusScope {
         }
 
         MouseArea {
+            id: simButton
+
+            objectName: "simButton"
+            anchors {
+                right: parent.right
+                rightMargin: 16 * pad.u
+                verticalCenter: callButton.verticalCenter
+            }
+            width: 62 * pad.u
+            height: callButton.height
+            visible: pad.twoSims
+            onClicked: pad.otherSim = Sims.other(Telephony.sims, pad.sim)
+            Accessible.role: Accessible.Button
+            Accessible.name: pad.sim === 0 ? qsTr("Choose a SIM") : qsTr("Call with %1").arg(Phone.simName(Telephony.sims, pad.sim))
+            Accessible.onPressAction: clicked(null)
+
+            Rectangle {
+                anchors.fill: parent
+                color: simButton.pressed ? Look.raised : Look.black
+                border.width: Math.max(1, 1.5 * pad.u)
+                border.color: Look.call
+            }
+            Text {
+                anchors.centerIn: parent
+                text: pad.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(pad.sim)
+                color: Look.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: 15 * pad.u
+            }
+        }
+        MouseArea {
             id: callButton
 
             objectName: "callButton"
@@ -190,7 +230,7 @@ FocusScope {
                 bottom: parent.bottom
                 margins: 14 * pad.u
                 leftMargin: 16 * pad.u
-                rightMargin: 16 * pad.u
+                rightMargin: (simButton.visible ? simButton.width + 24 * pad.u : 16 * pad.u)
             }
             height: 46 * pad.u
             enabled: pad.canCall || (pad.number === "" && pad.last !== "")

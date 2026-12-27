@@ -6,7 +6,7 @@
 // end, under More, so that nothing is ever missing.
 const groups = [
     { title: qsTr("Used most"), pages: ["wifi", "cellular", "bluetooth", "display", "sound", "battery"] },
-    { title: qsTr("Phone"), pages: ["security", "notifications", "keyboard", "trackpad", "assistkey", "quicksettings", "ambience", "datetime", "storage", "nfc"] },
+    { title: qsTr("Phone"), pages: ["security", "notifications", "keyboard", "trackpad", "assistkey", "keys", "quicksettings", "ambience", "datetime", "storage", "nfc"] },
     { title: qsTr("Accounts and apps"), pages: ["accounts", "appmanager", "android", "store", "pilot", "appsort", "hiddenapps", "themedapps"] },
     { title: qsTr("System"), pages: ["about", "updates", "developer", "terminal", "erase"] }
 ];
@@ -16,7 +16,7 @@ const inside = ["permissions", "adblock", "privacyswitch"];
 
 const icons = {
     wifi: "wifi", cellular: "signal", bluetooth: "bluetooth", display: "sun", sound: "speaker", battery: "battery",
-    security: "shield", notifications: "bell", keyboard: "keyboard", trackpad: "gestures", assistkey: "keypad",
+    security: "shield", notifications: "bell", keyboard: "keyboard", trackpad: "gestures", assistkey: "keypad", keys: "keypad",
     quicksettings: "equalizer", ambience: "picture", datetime: "clock", storage: "storage", nfc: "tap",
     accounts: "inbox", appmanager: "apps", android: "android", store: "store", pilot: "assistant",
     appsort: "grid", hiddenapps: "hidden", themedapps: "palette", about: "info", updates: "refresh",

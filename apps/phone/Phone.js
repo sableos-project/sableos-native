@@ -61,6 +61,22 @@ function isUssd(code) {
     return /^[*#][0-9*#]*#$/.test(c) && c.length >= 2 && c !== "*#06#";
 }
 
+// The codes the phone answers itself, as soon as they are typed.
+const serviceCodes = {
+    "*#06#": "imei",
+    "*#*#4636#*#*": "network"
+};
+
+function serviceCode(text) {
+    return serviceCodes[String(text || "").trim()] || "";
+}
+
+// A code of the kind makers use for their own tests, *#*#1234#*#*. One this
+// phone doesn't know is not a number to call.
+function isServiceCode(text) {
+    return /^\*#\*#[0-9]+#\*#\*$/.test(String(text || "").trim());
+}
+
 function isEmergency(number) {
     return emergencyNumbers.indexOf(String(number || "").trim()) !== -1;
 }
@@ -165,4 +181,14 @@ function contactEntries(contact, listKey, key, kind) {
         : contact && contact[key] ? [{ type: kind, value: contact[key] }] : [];
     const out = list.map(e => ({ type: e.type || kind, value: String(e.value || "") }));
     return out.length > 0 ? out : [{ type: kind, value: "" }];
+}
+
+// "SIM 2 · T-Mobile", "" with one SIM only. The operator is left out while
+// only its number is known.
+function simName(sims, slot) {
+    const sim = sims.length > 1 ? sims.find(s => s.slot === slot) : undefined;
+    if (!sim)
+        return "";
+    const name = qsTr("SIM %1").arg(slot);
+    return sim.operator && !/^[0-9]+$/.test(sim.operator) ? name + " · " + sim.operator : name;
 }

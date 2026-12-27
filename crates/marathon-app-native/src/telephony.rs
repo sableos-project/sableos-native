@@ -4,10 +4,10 @@
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
 use futures_lite::StreamExt;
 
-use crate::shell::{allowed, answers, relay, Service};
+use crate::shell::{allowed, answers, maps, relay, Service, State};
 use marathon_rt::io;
 
 #[cxx_qt::bridge(namespace = "marathon::platform")]
@@ -16,6 +16,8 @@ pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
     }
 
     extern "RustQt" {
@@ -26,6 +28,17 @@ pub mod qobject {
         /// Every call there is, the one in front first, as JSON:
         /// `[{number, state, incoming, answeredMs}]`.
         #[qproperty(QString, calls, READ, NOTIFY = calls_changed)]
+        /// Each SIM in the phone: maps of slot and operator.
+        #[qproperty(QList_QVariant, sims, READ, NOTIFY = sims_changed)]
+        /// The SIM slot for calls and for texts, 0 to ask every time; the one
+        /// for data; and the one of the call there is, else 0.
+        #[qproperty(i32, calls_sim, cxx_name = "callsSim", READ, NOTIFY = sims_changed)]
+        #[qproperty(i32, texts_sim, cxx_name = "textsSim", READ, NOTIFY = sims_changed)]
+        #[qproperty(i32, data_sim, cxx_name = "dataSim", READ, NOTIFY = sims_changed)]
+        #[qproperty(i32, call_sim, cxx_name = "callSim", READ, NOTIFY = sims_changed)]
+        /// Each SIM slot after loadCards(): maps of slot, present, number,
+        /// carrier, iccid and imei. For the Phone app only.
+        #[qproperty(QList_QVariant, cards, READ, NOTIFY = cards_changed)]
         type Telephony = super::TelephonyRust;
 
         #[qsignal]
@@ -35,6 +48,26 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "callActionFailed"]
         fn call_action_failed(self: Pin<&mut Self>);
+        #[qsignal]
+        #[cxx_name = "cardsChanged"]
+        fn cards_changed(self: Pin<&mut Self>);
+        #[qinvokable]
+        #[cxx_name = "loadCards"]
+        fn load_cards(self: &Telephony);
+
+        #[qsignal]
+        #[cxx_name = "simsChanged"]
+        fn sims_changed(self: Pin<&mut Self>);
+        /// Sets the SIM slot calls go by, from Phone, or texts, from Messages;
+        /// 0 to ask every time.
+        #[qinvokable]
+        #[cxx_name = "chooseSim"]
+        fn choose_sim(self: &Telephony, slot: i32);
+        /// Dials with the SIM in a slot, 0 for the one calls go by.
+        #[qinvokable]
+        #[cxx_name = "dialFrom"]
+        fn dial_from(self: &Telephony, number: &QString, slot: i32);
+
         #[qsignal]
         #[cxx_name = "callStateChanged"]
         fn call_state_changed(self: Pin<&mut Self>, state: &QString);
@@ -65,10 +98,11 @@ pub mod qobject {
         #[cxx_name = "ussdFailed"]
         fn ussd_failed(self: Pin<&mut Self>, reason: &QString);
 
-        /// Sends a USSD code such as `*100#` to the network.
+        /// Sends a USSD code such as `*100#` to the network, with the SIM in a
+        /// slot, 0 for the one calls go by.
         #[qinvokable]
         #[cxx_name = "sendUssd"]
-        fn send_ussd(self: &Telephony, code: &QString);
+        fn send_ussd(self: &Telephony, code: &QString, slot: i32);
         /// Answers the network's USSD question.
         #[qinvokable]
         #[cxx_name = "respondUssd"]
@@ -125,7 +159,17 @@ pub struct TelephonyRust {
     has_modem: bool,
     active_number: QString,
     calls: QString,
+    sims: QList<QVariant>,
+    calls_sim: i32,
+    texts_sim: i32,
+    data_sim: i32,
+    call_sim: i32,
+    cards: QList<QVariant>,
 }
+
+/// Slots and operators, the SIM for calls, texts and data, the SIM of the call
+/// there is.
+type Sims = (Vec<(i32, String)>, i32, i32, i32, i32);
 
 type Qt = cxx_qt::CxxQtThread<Telephony>;
 
@@ -149,6 +193,14 @@ impl cxx_qt::Initialize for Telephony {
             TELEPHONY,
             "ActiveNumberChanged",
             |obj, (n,): (String,)| show_number(obj, &n),
+        );
+        relay(
+            qt.clone(),
+            TELEPHONY,
+            "SimsChanged",
+            |obj, sims: (Sims,)| {
+                show_sims(obj, &sims.0);
+            },
         );
         relay(
             qt.clone(),
@@ -192,9 +244,13 @@ async fn refresh(qt: &Qt, asked: &mut bool) {
     let modem = TELEPHONY.ask::<_, bool>("HasModem", &()).await;
     let number = TELEPHONY.ask::<_, String>("ActiveNumber", &()).await;
     let calls = TELEPHONY.ask::<_, String>("Calls", &()).await;
+    let sims = TELEPHONY.ask::<_, Sims>("Sims", &()).await;
     qt.queue(move |mut obj| {
         if let Ok(c) = calls {
             show_calls(obj.as_mut(), &c);
+        }
+        if let Ok(sims) = sims {
+            show_sims(obj.as_mut(), &sims);
         }
         if let Ok(s) = state {
             show_state(obj.as_mut(), &s);
@@ -240,6 +296,28 @@ fn show_number(mut obj: Pin<&mut Telephony>, number: &str) {
     }
 }
 
+fn show_sims(mut obj: Pin<&mut Telephony>, (sims, calls, texts, data, call): &Sims) {
+    let list = sims
+        .iter()
+        .map(|(slot, operator)| {
+            let mut map = QMap::<QMapPair_QString_QVariant>::default();
+            map.insert(QString::from("slot"), QVariant::from(slot));
+            map.insert(
+                QString::from("operator"),
+                QVariant::from(&QString::from(operator.as_str())),
+            );
+            QVariant::from(&map)
+        })
+        .collect();
+    let mut rust = obj.as_mut().rust_mut();
+    rust.sims = list;
+    rust.calls_sim = *calls;
+    rust.texts_sim = *texts;
+    rust.data_sim = *data;
+    rust.call_sim = *call;
+    obj.sims_changed();
+}
+
 impl Telephony {
     crate::shell::calls! { TELEPHONY;
         answer() => "Answer";
@@ -249,6 +327,8 @@ impl Telephony {
         set_speakerphone(on: bool) => "SetSpeakerphone";
         set_call_muted(muted: bool) => "SetCallMuted";
         dial(number: &QString) => "Dial";
+        dial_from(number: &QString, slot: i32) => "DialFrom";
+        choose_sim(slot: i32) => "ChooseSim";
         send_dtmf(digit: &QString) => "SendDTMF";
         simulate_incoming_call(number: &QString) => "SimulateIncomingCall";
         simulate_call_state_change(state: &QString) => "SimulateCallStateChange";
@@ -262,10 +342,27 @@ impl Telephony {
         self.dial(number);
     }
 
-    fn ussd(&self, method: &'static str, text: &QString) {
-        let (qt, text) = (self.qt_thread(), text.to_string());
+    fn load_cards(&self) {
+        let qt = self.qt_thread();
         io::spawn(async move {
-            let reply = USSD.ask::<_, (String, bool)>(method, &(text,)).await;
+            let Ok(cards) = TELEPHONY.ask::<_, Vec<State>>("Cards", &()).await else {
+                return;
+            };
+            qt.queue(move |mut obj| {
+                obj.as_mut().rust_mut().cards = maps(&cards);
+                obj.cards_changed();
+            })
+            .ok();
+        });
+    }
+
+    fn ussd<B>(&self, method: &'static str, body: B)
+    where
+        B: serde::Serialize + zbus::DynamicType + Send + Sync + 'static,
+    {
+        let qt = self.qt_thread();
+        io::spawn(async move {
+            let reply = USSD.ask::<_, (String, bool)>(method, &body).await;
             qt.queue(move |obj| match reply {
                 Ok((text, waiting)) => obj.ussd_reply(&QString::from(&text), waiting),
                 Err(e) => obj.ussd_failed(&QString::from(&crate::shell::message(&e))),
@@ -274,12 +371,17 @@ impl Telephony {
         });
     }
 
-    fn send_ussd(&self, code: &QString) {
-        self.ussd("Initiate", code);
+    fn send_ussd(&self, code: &QString, slot: i32) {
+        let code = code.to_string();
+        if slot == 0 {
+            self.ussd("Initiate", (code,));
+        } else {
+            self.ussd("InitiateFrom", (code, slot));
+        }
     }
 
     fn respond_ussd(&self, text: &QString) {
-        self.ussd("Respond", text);
+        self.ussd("Respond", (text.to_string(),));
     }
 
     fn cancel_ussd(&self) {

@@ -286,6 +286,28 @@ TestCase {
 
     // An e-paper panel's refresh: where it rests, automatic clears and a
     // clear now. Reduce motion has nothing to reduce there.
+    function test_backScreen() {
+        Settings.set("backScreen/there", "false");
+        verify(!child(open("display").page, "backScreen").visible);
+
+        Settings.set("backScreen/there", "true");
+        const page = open("display").page;
+        verify(child(page, "backScreen").visible);
+        const charging = child(page, "backChargingSwitch");
+        verify(!charging.checked);
+        charging.clicked(null);
+        verify(charging.checked);
+        compare(Settings.get("backScreen/charging", ""), "true");
+        compare(child(page, "backNotificationsCombo").currentIndex, 1);
+        pick(child(page, "backNotificationsCombo"), 0);
+        compare(Settings.get("backScreen/notifications", ""), "all");
+        pick(child(page, "backSecondsCombo"), 2);
+        compare(Settings.get("backScreen/seconds", ""), "30");
+        child(page, "backOnSwitch").clicked(null);
+        compare(Settings.get("backScreen/on", ""), "false");
+        verify(!charging.visible);
+    }
+
     function test_displayEpaper() {
         Display.refreshControls = true;
         const s = open("display");
@@ -743,5 +765,25 @@ TestCase {
         compare(Object.keys(Settings.keyRemaps).length, 0);
         Settings.keyRemaps = {};
         AndroidApps.reset();
+    }
+
+    function test_keysTakeAnActionOrAnApp() {
+        Apps.reset();
+        Power.hasFnKey = true;
+        Settings.fnKeyPress = "home";
+        const s = open("keys");
+        const press = child(s.page, "fnKeyPressButton");
+        compare(press.value, "Home");
+        compare(child(s.page, "sideKeyPressButton").value, "Change an Android app's size");
+        press.clicked(null);
+        const picker = pushed(s.app, s.page);
+        compare(picker.objectName, "keyActionPicker");
+        verify(child(picker, "keyAction-home").chosen);
+        child(picker, "keyAction-flashlight").clicked(null);
+        compare(Settings.fnKeyPress, "flashlight");
+        compare(press.value, "Flashlight");
+        Settings.fnKeyPress = "app:notes";
+        compare(press.value, "Open Notes");
+        Settings.fnKeyPress = "home";
     }
 }

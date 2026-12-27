@@ -8,6 +8,7 @@ import "../Phone.js" as Phone
 import "People.js" as People
 import "ui"
 import "ui/Look.js" as Look
+import "ui/Sims.js" as Sims
 
 // Phone: the calls, by day, and the dial pad. Typing a name or a number
 // searches people and calls; a digit on the calls page starts dialling.
@@ -96,7 +97,7 @@ SablePage {
         if (row.section === "people")
             return menu.show(row.contact.name, desk.personActions(row.contact));
         const known = row.number !== "";
-        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), [known ? desk.callLine(row.number) : null, known ? {
+        menu.show(row.name || Phone.format(row.number) || qsTr("Hidden number"), (known ? desk.callLines(row.number) : []).concat([known ? {
                 icon: "keypad",
                 name: qsTr("Edit before calling"),
                 act: () => {
@@ -111,7 +112,7 @@ SablePage {
                 icon: "add-person",
                 name: qsTr("Add to contacts"),
                 act: () => desk.edit(null, row.number)
-            } : null].concat(known ? desk.numberActions(row.number, row.name) : [], [
+            } : null], known ? desk.numberActions(row.number, row.name) : [], [
             {
                 icon: "delete",
                 name: qsTr("Delete from calls"),
@@ -141,6 +142,11 @@ SablePage {
                 name: qsTr("Blocked callers"),
                 act: () => desk.page("RulesPage.qml")
             },
+            Telephony.sims.length > 1 ? {
+                icon: "call",
+                name: qsTr("SIM for calls"),
+                act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)))
+            } : null,
             {
                 icon: "voicemail",
                 name: qsTr("Voicemail number"),

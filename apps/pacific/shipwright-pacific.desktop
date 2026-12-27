@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Pacific
+Name=Browser
 Comment=Browse the web
 Icon=shipwright-pacific
 Exec=/usr/bin/shipwright-pacific %U

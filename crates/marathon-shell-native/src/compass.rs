@@ -50,8 +50,8 @@ pub(crate) enum Ask {
 /// An IIO device's three axes of one kind, in the device frame.
 struct Axes {
     files: [PathBuf; 3],
-    offset: f64,
-    scale: f64,
+    offset: Vector,
+    scale: Vector,
     matrix: [Vector; 3],
 }
 
@@ -74,10 +74,17 @@ impl Axes {
         .iter()
         .find_map(|name| matrix(&std::fs::read_to_string(dir.join(name)).ok()?))
         .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        // One for all axes, or one for each.
+        let each = |what: &str| -> Option<Vector> {
+            let shared = read(dir.join(format!("in_{kind}_{what}")));
+            let [x, y, z] = ["x", "y", "z"]
+                .map(|a| shared.or_else(|| read(dir.join(format!("in_{kind}_{a}_{what}")))));
+            Some([x?, y?, z?])
+        };
         Some(Self {
             files: ["x", "y", "z"].map(|a| dir.join(format!("in_{kind}_{a}_raw"))),
-            offset: read(dir.join(format!("in_{kind}_offset"))).unwrap_or(0.0),
-            scale: read(dir.join(format!("in_{kind}_scale")))?,
+            offset: each("offset").unwrap_or_default(),
+            scale: each("scale")?,
             matrix,
         })
     }
@@ -85,15 +92,19 @@ impl Axes {
     /// Each read starts a measurement and waits for it.
     fn read(&self) -> Option<Vector> {
         let mut raw = [0.0; 3];
-        for (value, file) in raw.iter_mut().zip(&self.files) {
-            *value = (read::<f64>(file)? + self.offset) * self.scale;
+        for (axis, value) in raw.iter_mut().enumerate() {
+            *value = self.axis(axis)?;
         }
         Some(self.matrix.map(|row| (0..3).map(|i| row[i] * raw[i]).sum()))
     }
 
     /// The first axis on its own, as the sensor has it.
     fn first(&self) -> Option<f64> {
-        Some((read::<f64>(&self.files[0])? + self.offset) * self.scale)
+        self.axis(0)
+    }
+
+    fn axis(&self, axis: usize) -> Option<f64> {
+        Some((read::<f64>(&self.files[axis])? + self.offset[axis]) * self.scale[axis])
     }
 
     fn is(&self, chip: &str) -> bool {
@@ -115,10 +126,14 @@ fn matrix(text: &str) -> Option<[Vector; 3]> {
     Some([row(0)?, row(1)?, row(2)?])
 }
 
-/// Starts the compass if the phone has a magnetometer and an accelerometer.
-pub(crate) fn start(root: &Path) {
+/// Starts the compass if the phone has a magnetometer and an accelerometer;
+/// whether it runs.
+pub(crate) fn start(root: &Path) -> bool {
+    if available() {
+        return true;
+    }
     let (Some(field), Some(gravity)) = (Axes::find(root, "magn"), Axes::find(root, "accel")) else {
-        return;
+        return false;
     };
     let sensors = Sensors {
         may_swamp: field.is("mmc56"),
@@ -128,7 +143,7 @@ pub(crate) fn start(root: &Path) {
     };
     let (tx, rx) = async_channel::bounded(16);
     if ASKS.set(tx).is_err() {
-        return;
+        return true;
     }
     let (left, gone) = async_channel::bounded(16);
     io::each_session_bus(move |session| crate::location::follow_left(session, left.clone()));
@@ -136,6 +151,7 @@ pub(crate) fn start(root: &Path) {
         let asks = rx.or(gone.map(Ask::Left));
         run(sensors, asks).await;
     });
+    true
 }
 
 pub(crate) fn available() -> bool {
@@ -451,7 +467,26 @@ impl Reading {
 
 #[cfg(test)]
 mod tests {
-    use super::matrix;
+    use super::{matrix, Axes};
+
+    #[test]
+    fn the_scale_may_be_for_all_axes_or_for_each() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("iio:device0");
+        std::fs::create_dir(&dir).unwrap();
+        let file = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        for (axis, raw) in [("x", "-20\n"), ("y", "30\n"), ("z", "4\n")] {
+            file(&format!("in_magn_{axis}_raw"), raw);
+        }
+        let field = || Axes::find(root.path(), "magn")?.read();
+        assert_eq!(field(), None);
+        file("in_magn_x_scale", "0.5\n");
+        file("in_magn_y_scale", "0.25\n");
+        file("in_magn_z_scale", "2\n");
+        assert_eq!(field(), Some([-10.0, 7.5, 8.0]));
+        file("in_magn_scale", "0.5\n");
+        assert_eq!(field(), Some([-10.0, 15.0, 2.0]));
+    }
 
     #[test]
     fn reads_an_iio_mount_matrix() {

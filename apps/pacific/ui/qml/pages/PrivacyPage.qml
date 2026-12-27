@@ -139,7 +139,7 @@ Page {
             }
             TextSwitch {
                 text: qsTr("Reject cookie banners")
-                description: Pacific.autoconsentScript.length > 0 ? qsTr("Answers cookie banners with \"Reject all\" for you") : qsTr("Not available in this build of Pacific")
+                description: Pacific.autoconsentScript.length > 0 ? qsTr("Answers cookie banners with \"Reject all\" for you") : qsTr("Not available in this version of the browser")
                 enabled: Pacific.autoconsentScript.length > 0
                 checked: page.s.cookie_banners
                 onClicked: page.set("cookie_banners", checked)
@@ -188,7 +188,7 @@ Page {
                 }
             }
             TextSwitch {
-                text: qsTr("Clear browsing data when Pacific closes")
+                text: qsTr("Clear browsing data when the browser closes")
                 checked: page.s.clear_on_exit
                 onClicked: page.set("clear_on_exit", checked)
             }

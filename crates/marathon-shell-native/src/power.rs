@@ -692,12 +692,19 @@ fn battery_warning(
     }
 }
 
+/// The Titan 2's second side key and its Fn. Its device tree has them send
+/// codes with no name, which libinput drops, so that no app gets them.
+const KEY_SIDE: KeyCode = KeyCode(250);
+const KEY_FN: KeyCode = KeyCode(251);
+
 /// The side keys besides power, by the name `sideKeyPressed` gives them.
 fn side_key(code: KeyCode) -> Option<&'static str> {
     match code {
         KeyCode::KEY_VOLUMEUP => Some("volumeUp"),
         KeyCode::KEY_VOLUMEDOWN => Some("volumeDown"),
         KeyCode::KEY_ASSISTANT | KeyCode::KEY_VOICECOMMAND => Some("assist"),
+        KEY_SIDE => Some("side"),
+        KEY_FN => Some("fn"),
         _ => None,
     }
 }
@@ -784,6 +791,10 @@ fn read_keys(qt: &Qt, path: &Path, mut device: evdev::Device) -> bool {
         k.contains(KeyCode::KEY_ASSISTANT) || k.contains(KeyCode::KEY_VOICECOMMAND)
     }) {
         HAS_ASSIST_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
+        state_changed();
+    }
+    if device.supported_keys().is_some_and(|k| k.contains(KEY_FN)) {
+        HAS_FN_KEY.store(true, std::sync::atomic::Ordering::Relaxed);
         state_changed();
     }
     if device
@@ -1445,7 +1456,10 @@ fn write(path: &str, value: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
-    use super::{battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value};
+    use super::{
+        battery_warning, has_shell_keys, is_background_wake, measurement, Battery, Value, KEY_FN,
+        KEY_SIDE,
+    };
     use evdev::{AttributeSet, KeyCode, SwitchCode};
 
     #[test]
@@ -1642,6 +1656,8 @@ mod tests {
         assert!(reads(&[KeyCode::KEY_A, KeyCode::KEY_VOLUMEDOWN], &[]));
         assert!(reads(&[KeyCode::KEY_ASSISTANT], &[]));
         assert!(reads(&[KeyCode::KEY_VOICECOMMAND], &[]));
+        assert!(reads(&[KeyCode::KEY_A, KEY_FN], &[]));
+        assert!(reads(&[KEY_SIDE], &[]));
         assert!(reads(&[], &[SwitchCode::SW_LID]));
         assert!(reads(&[], &[SwitchCode::SW_MUTE_DEVICE]));
         assert!(!reads(
@@ -1662,6 +1678,8 @@ mod tests {
 static POWER: OnceLock<cxx_qt::CxxQtThread<Power>> = OnceLock::new();
 // An input device has an assistant key: Settings offers the key's actions.
 static HAS_ASSIST_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The keyboard has KEY_FN: Settings offers the actions of it and of KEY_SIDE.
+static HAS_FN_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // An input device has the privacy switch: Settings offers what it does.
 static HAS_PRIVACY_SWITCH: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -1696,6 +1714,10 @@ fn state(power: &Power) -> State {
         (
             "hasAssistKey".to_owned(),
             value(HAS_ASSIST_KEY.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
+        (
+            "hasFnKey".to_owned(),
+            value(HAS_FN_KEY.load(std::sync::atomic::Ordering::Relaxed)),
         ),
         (
             "hasPrivacySwitch".to_owned(),

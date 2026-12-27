@@ -311,6 +311,20 @@ pub fn relay<T, A>(
     });
 }
 
+/// A list of states as QML has it.
+pub fn maps(states: &[State]) -> cxx_qt_lib::QList<cxx_qt_lib::QVariant> {
+    states
+        .iter()
+        .map(|state| {
+            let mut map = cxx_qt_lib::QMap::<cxx_qt_lib::QMapPair_QString_QVariant>::default();
+            for (key, value) in state {
+                map.insert(cxx_qt_lib::QString::from(key), crate::variant::to_qt(value));
+            }
+            cxx_qt_lib::QVariant::from(&map)
+        })
+        .collect()
+}
+
 /// A state entry as the property's type; absent or of another type, the
 /// type's default, as `QVariant::to*` gave.
 pub fn get<T: Field>(state: &State, key: &str) -> T {

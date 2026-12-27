@@ -20,6 +20,13 @@ Item {
         const words = callerName.trim().split(/\s+/).filter(w => w.length > 0);
         return words.slice(0, 2).map(w => w[0].toUpperCase()).join("");
     }
+    // The network, and the SIM with two.
+    readonly property string line: {
+        const name = Modem.sims.length > 1 && Modem.callSim > 0 ? qsTr("SIM %1").arg(Modem.callSim) : "";
+        const sim = Modem.sims.find(s => s.slot === Modem.callSim);
+        const network = name === "" ? Modem.operatorName : sim && !/^[0-9]+$/.test(sim.operator) ? sim.operator : "";
+        return name !== "" && network !== "" ? name + " · " + network : name + network;
+    }
     property real answeredAt: 0
     property int elapsed: 0
     readonly property real side: Math.min(width, height)
@@ -207,7 +214,7 @@ Item {
             id: status
 
             anchors.horizontalCenter: parent.horizontalCenter
-            text: callOverlay.isRinging ? (Modem.operatorName ? qsTr("Incoming call · %1").arg(Modem.operatorName) : qsTr("Incoming call")) : qsTr("On call · %1").arg(callOverlay.duration(callOverlay.elapsed))
+            text: callOverlay.isRinging ? (callOverlay.line ? qsTr("Incoming call · %1").arg(callOverlay.line) : qsTr("Incoming call")) : qsTr("On call · %1").arg(callOverlay.duration(callOverlay.elapsed))
             font.pixelSize: Silica.Theme.fontSizeSmall
             font.features: ({
                     "tnum": 1

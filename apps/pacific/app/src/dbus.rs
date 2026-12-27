@@ -106,7 +106,7 @@ impl MprisRoot {
     }
     #[zbus(property)]
     fn identity(&self) -> &'static str {
-        "Pacific"
+        "Browser"
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> &'static str {

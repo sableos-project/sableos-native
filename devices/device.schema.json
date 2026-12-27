@@ -270,6 +270,7 @@
         "pin_letters": {"description": "The letters whose keys have 0 to 9 printed on them, in that order: they type their digit in a PIN without Alt. Default: a BlackBerry keyboard's, 1 to 9 on WERSDFZXC.", "type": "string", "pattern": "^[A-Z]{10}$"},
         "key_signs": {"description": "What Alt types on the letters A to Z, 26 signs: number fields, the timer and the calculator take the sign printed on a letter without Alt. pin_letters must agree. Default: a BlackBerry keyboard's.", "type": "string", "pattern": "^[!-~]{26}$"},
         "touch_keys": {"description": "The keys feel touch: the size of the surface under them in mm, 55.4x27.7. A slide over them is a trackpad's; while typing, a quick swipe up takes a suggested word and one left deletes a word.", "type": "string", "pattern": "^[0-9.]+x[0-9.]+$"},
+        "call_buttons": {"description": "Phone and end call buttons in the bar of home, for a phone with no keys for them. Default: on for the Titan 2.", "type": "boolean"},
         "navigation_keys": {"description": "Back, home and app-switcher keys: the shell's navigation bar may be hidden, and starts hidden.", "type": "boolean"},
         "runner_pool": {"description": "Warm spare app runners: 1 in the sandbox recent launches needed, 2 one with the media folders and one without, 0 none.", "type": "integer", "minimum": 0, "maximum": 2},
         "panel_depth": {"description": "Bits per channel; below 8 the shell dithers the frame.", "type": "integer", "minimum": 4, "maximum": 10},

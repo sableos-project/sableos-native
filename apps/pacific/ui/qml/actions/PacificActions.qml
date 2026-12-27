@@ -361,7 +361,7 @@ Item {
 
     KeelAction {
         name: "browser.search"
-        title: qsTr("Search in Pacific")
+        title: qsTr("Search in Browser")
         description: "Show the person a web search in a new Pacific tab, with their chosen search engine. Only when they ask to see a search in the browser: a question to answer is not one."
         openWorld: true
         notDestructiveBecause: "It only shows search results."

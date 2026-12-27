@@ -95,6 +95,8 @@ TestCase {
                     phone: p[1]
                 }));
         Telephony.hasModem = true;
+        Telephony.sims = [];
+        Telephony.textsSim = Telephony.dataSim = 1;
         Navigation.launches = [];
         Clipboard.text = "";
     }
@@ -191,6 +193,27 @@ TestCase {
         verify(findChild(page, "problem").text.indexOf("No mobile network") >= 0);
         compare(findChild(page, "input").text, "ok");
         verify(page.canSend);
+    }
+
+    function test_aFailedTextIsInTheChat() {
+        const page = openFirst(makeApp());
+        type("ok");
+        keyClick(Qt.Key_Return);
+        Sms.messages = {
+            alex: [
+                {
+                    id: 9,
+                    text: "ok",
+                    timestamp: now,
+                    isOutgoing: true,
+                    status: "failed"
+                }
+            ]
+        };
+        Sms.sendFailed("+12125550142", "failed");
+        compare(page.messages.length, 1);
+        compare(findChild(page, "input").text, "");
+        verify(findChild(page, "problem").visible);
     }
 
     function test_noSimSaysSo() {
@@ -355,5 +378,66 @@ TestCase {
         compare(Chats.when(new Date(2026, 11, 14, 9).getTime(), at, en), "Dec 14");
         compare(Chats.when(new Date(2025, 11, 14, 9).getTime(), at, en), "Dec 14, 2025");
         compare(Chats.links("See https://a.example/b, https://a.example/b and http://c.example."), ["https://a.example/b", "http://c.example"]);
+    }
+
+    function test_theSimForTexts() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Google Fi"
+            },
+            {
+                slot: 2,
+                operator: "Infimobile"
+            }
+        ];
+        const app = makeApp();
+        const chats = app.pageStack.currentPage;
+        chats.mainMenu();
+        pick(chats, "SIM for texts");
+        pick(chats, "Ask every time");
+        compare(Telephony.textsSim, 0);
+
+        // Nothing says which SIM: it asks, and the text goes by the one picked.
+        const page = openFirst(app);
+        compare(page.sim, 0);
+        type("yes");
+        keyClick(Qt.Key_Return);
+        compare(Sms.sent, []);
+        compare(page.menu.title, "Send with");
+        pick(page, "SIM 2 · Infimobile");
+        compare(Sms.sent, [
+            {
+                recipient: "+12125550142",
+                text: "yes",
+                sim: 2
+            }
+        ]);
+        shot(app, "sim");
+
+        // The button picks the other one.
+        const button = findChild(page, "simButton");
+        verify(button.visible);
+        mouseClick(button);
+        compare(page.sim, 1);
+        // Pictures go by the chat's SIM too, not by the one for data.
+        Telephony.dataSim = 2;
+        page.attachments = [
+            {
+                contentType: "image/png",
+                filePath: "/p.png",
+                name: "p.png"
+            }
+        ];
+        compare(page.sim, 1);
+        // The text above went.
+        page.pendingText = "";
+        page.send();
+        compare(Sms.sentMms.map(m => m.sim), [1]);
+        // Another choice for texts holds for the open chat too.
+        Telephony.textsSim = 2;
+        compare(page.sim, 2);
+        mouseClick(button);
+        compare(page.sim, 1);
     }
 }

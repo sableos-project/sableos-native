@@ -145,6 +145,135 @@ Page {
                 onClicked: Display.fullRefresh()
             }
 
+            // The small screen some phones have on the back
+            // (shell/qml/components/BackScreenKeeper.qml).
+            Column {
+                id: back
+
+                // Set here; Settings.get tells of no change.
+                property var chosen: ({})
+
+                // Text in the settings' file, as the shell reads them.
+                function get(key, otherwise) {
+                    return key in chosen ? chosen[key] : String(Settings.get("backScreen/" + key, otherwise));
+                }
+                function set(key, value) {
+                    chosen = Object.assign({}, chosen, {
+                        [key]: String(value)
+                    });
+                    Settings.set("backScreen/" + key, String(value));
+                }
+
+                readonly property bool on: get("on", "true") === "true"
+
+                objectName: "backScreen"
+                width: parent.width
+                visible: get("there", "false") === "true"
+
+                SectionHeader {
+                    text: qsTr("Back screen")
+                }
+                TextSwitch {
+                    objectName: "backOnSwitch"
+                    text: qsTr("Use the back screen")
+                    description: qsTr("Shows the time, new notifications, who calls and what plays")
+                    automaticCheck: false
+                    checked: back.on
+                    onClicked: back.set("on", !checked)
+                }
+                TextSwitch {
+                    objectName: "backLeavingSwitch"
+                    visible: back.on
+                    text: qsTr("When the main screen goes off")
+                    automaticCheck: false
+                    checked: back.get("leaving", "true") === "true"
+                    onClicked: back.set("leaving", !checked)
+                }
+                TextSwitch {
+                    objectName: "backChargingSwitch"
+                    visible: back.on
+                    text: qsTr("Always while charging")
+                    automaticCheck: false
+                    checked: back.get("charging", "false") === "true"
+                    onClicked: back.set("charging", !checked)
+                }
+                ComboBox {
+                    id: backNotifications
+
+                    readonly property var modes: [
+                        {
+                            id: "all",
+                            title: qsTr("With their text")
+                        },
+                        {
+                            id: "title",
+                            title: qsTr("Who or what they are from")
+                        },
+                        {
+                            id: "none",
+                            title: qsTr("Not shown")
+                        }
+                    ]
+
+                    objectName: "backNotificationsCombo"
+                    visible: back.on
+                    width: parent.width
+                    label: qsTr("Notifications")
+                    Binding on currentIndex {
+                        value: Math.max(0, backNotifications.modes.findIndex(m => m.id === back.get("notifications", "title")))
+                    }
+                    menu: ContextMenu {
+                        Repeater {
+                            model: backNotifications.modes
+
+                            MenuItem {
+                                required property var modelData
+
+                                text: modelData.title
+                                onClicked: back.set("notifications", modelData.id)
+                            }
+                        }
+                    }
+                }
+                ComboBox {
+                    id: backSeconds
+
+                    readonly property var times: [5, 10, 30, 60]
+
+                    objectName: "backSecondsCombo"
+                    visible: back.on
+                    width: parent.width
+                    label: qsTr("Stays lit")
+                    Binding on currentIndex {
+                        value: Math.max(0, backSeconds.times.indexOf(Number(back.get("seconds", "10"))))
+                    }
+                    menu: ContextMenu {
+                        Repeater {
+                            model: backSeconds.times
+
+                            MenuItem {
+                                required property int modelData
+
+                                text: qsTr("%n seconds", "", modelData)
+                                onClicked: back.set("seconds", modelData)
+                            }
+                        }
+                    }
+                }
+                Slider {
+                    objectName: "backBrightnessSlider"
+                    visible: back.on
+                    width: parent.width
+                    label: qsTr("Brightness")
+                    minimumValue: 5
+                    maximumValue: 100
+                    stepSize: 5
+                    value: Number(back.get("brightness", "50"))
+                    valueText: qsTr("%1%").arg(Math.round(sliderValue))
+                    onReleased: back.set("brightness", Math.round(value))
+                }
+            }
+
             SectionHeader {
                 text: qsTr("Night light")
             }

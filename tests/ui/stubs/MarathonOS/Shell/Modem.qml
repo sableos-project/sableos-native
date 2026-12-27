@@ -16,6 +16,9 @@ QtObject {
     function declineWaiting() {
         callLog = callLog.concat(["decline"]);
     }
+    property var sims: []
+    property int callSim: 0
+    property int dataSim: 1
     property bool speakerphone: false
     property bool callMuted: false
     function setSpeakerphone(on) {

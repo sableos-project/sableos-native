@@ -64,7 +64,7 @@ QtObject {
                 ["SettingsPage.qml", { browser: b }], ["PrivacyPage.qml", { browser: b }],
                 ["HistoryPage.qml", { browser: b }], ["BookmarksPage.qml", { browser: b }],
                 ["DownloadsPage.qml", { browser: b }], ["TabsPage.qml", { browser: b }],
-                ["AddressPage.qml", { browser: b, initialText: "sailfish" }], ["FirstRunPage.qml", { browser: b }],
+                ["AddressPage.qml", { browser: b, initialText: "sailfish" }],
                 ["AboutPage.qml", {}], ["SearchEnginesPage.qml", {}], ["FilterListsPage.qml", {}],
                 ["SpellingPage.qml", {}], ["SitesPage.qml", { kind: "cookies" }],
                 ["AddEngineDialog.qml", {}], ["ClearDataDialog.qml", {}],

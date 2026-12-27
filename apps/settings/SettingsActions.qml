@@ -167,7 +167,7 @@ Item {
     KeelPage {
         name: "cellular"
         title: qsTr("Mobile network")
-        description: "Mobile data, data roaming, network mode, the operator and signal."
+        description: "Mobile data, data roaming, and each SIM's number, network mode, access point, MMS, operator and signal."
         onShow: root.open(name)
     }
     KeelPage {
@@ -258,6 +258,12 @@ Item {
         name: "assistkey"
         title: qsTr("Assistant key")
         description: "What pressing and holding the key between the volume keys does."
+        onShow: root.open(name)
+    }
+    KeelPage {
+        name: "keys"
+        title: qsTr("Fn and side keys")
+        description: "What pressing and holding the Fn key and the two side keys does."
         onShow: root.open(name)
     }
     KeelPage {

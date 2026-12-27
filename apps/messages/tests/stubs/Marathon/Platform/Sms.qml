@@ -39,6 +39,18 @@ QtObject {
             }
         ]);
     }
+    function simFor(number) {
+        return Telephony.textsSim;
+    }
+    function sendMessageFrom(recipient, text, slot) {
+        sent = sent.concat([
+            {
+                recipient: recipient,
+                text: text,
+                sim: slot
+            }
+        ]);
+    }
     function deleteConversation(id) {
         deleted = deleted.concat([id]);
         conversations = conversations.filter(c => c.id !== id);
@@ -58,6 +70,17 @@ QtObject {
                 recipients: recipients,
                 text: text,
                 attachments: attachments
+            }
+        ]);
+        return 100 + sentMms.length;
+    }
+    function sendMmsFrom(recipients, text, attachments, slot) {
+        sentMms = sentMms.concat([
+            {
+                recipients: recipients,
+                text: text,
+                attachments: attachments,
+                sim: slot
             }
         ]);
         return 100 + sentMms.length;

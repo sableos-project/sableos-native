@@ -90,7 +90,9 @@ TestCase {
 
     function test_entryOnMobileNetwork() {
         const s = open("cellular");
-        const entry = child(s.page, "mmsEntry");
+        child(s.page, "simEntry1").clicked(null);
+        tryVerify(() => s.app.pageStack.currentPage.objectName === "simPage" && !s.app.pageStack.busy);
+        const entry = child(s.app.pageStack.currentPage, "mmsEntry");
         compare(entry.subtitle, "live.vodafone.com");
         MmsSettings.available = false;
         compare(entry.subtitle, "Not available");
@@ -109,6 +111,10 @@ TestCase {
         auto.clicked(null);
         compare(MmsSettings.calls[MmsSettings.calls.length - 1], ["setAutoDownload", false]);
         verify(!child(s.page, "placeholder").enabled);
+
+        child(s.page, "automaticItem").clicked();
+        compare(MmsSettings.calls[MmsSettings.calls.length - 1], ["save", "http://mms.invalid", "apn.invalid", ""]);
+        compare(child(s.page, "mmscItem").value, "Not set");
 
         MmsSettings.proxy = "";
         MmsSettings.mmsc = "";
