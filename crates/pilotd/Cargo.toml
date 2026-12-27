@@ -43,7 +43,7 @@ tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "io-
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 # async-io, as the rest of the workspace: zbus/tokio would unify into every
 # crate.
-zbus = { version = "=6.1.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "=6.9.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
 # The real keel-mcp server, in process over a pipe, for the MCP tests.

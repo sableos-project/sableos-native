@@ -52,7 +52,7 @@ tz-rs = "0.7.3"
 url = "2.5.8"
 ureq = "3.5.0"
 walkdir = "2.5.0"
-zbus = { version = "=6.1.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "=6.9.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 i18n-embed = { version = "0.16.0", features = ["fluent-system"] }
 i18n-embed-fl = "0.10.1"
 rust-embed = "8.13.0"
