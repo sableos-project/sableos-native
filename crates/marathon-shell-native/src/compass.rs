@@ -470,6 +470,7 @@ mod tests {
     use super::{matrix, Axes};
 
     #[test]
+    #[allow(clippy::unwrap_used, reason = "tests")]
     fn the_scale_may_be_for_all_axes_or_for_each() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("iio:device0");

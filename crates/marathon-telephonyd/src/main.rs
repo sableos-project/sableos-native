@@ -76,6 +76,7 @@ impl Core {
     /// Stores an incoming message with its attachments and tells the apps.
     /// `status` is "received", or "incomplete" for a text a part of which
     /// never came.
+    #[allow(clippy::too_many_arguments, reason = "what a message is made of")]
     pub async fn receive(
         &self,
         sender: String,

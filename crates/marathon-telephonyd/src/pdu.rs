@@ -122,8 +122,10 @@ fn lossy(text: &[u8]) -> String {
 fn decode(charset: usize, text: &[u8]) -> String {
     let wide = |of: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = text
-            .chunks_exact(2)
-            .map(|pair| of([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| of(*pair))
             .collect();
         String::from_utf16_lossy(&units)
             .trim_start_matches('\u{FEFF}')
@@ -131,10 +133,9 @@ fn decode(charset: usize, text: &[u8]) -> String {
     };
     match charset {
         4 => text.iter().map(|b| char::from(*b)).collect(),
-        1000 | 1013 => wide(u16::from_be_bytes),
         1014 => wide(u16::from_le_bytes),
         1015 if text.starts_with(&[0xFF, 0xFE]) => wide(u16::from_le_bytes),
-        1015 => wide(u16::from_be_bytes),
+        1000 | 1013 | 1015 => wide(u16::from_be_bytes),
         _ => lossy(text),
     }
 }
@@ -450,12 +451,11 @@ fn put_text(to: &mut Vec<u8>, text: &str) {
 }
 
 fn put_data(to: &mut Vec<u8>, data: &[u8]) {
-    match u8::try_from(data.len()) {
-        Ok(length @ 0..=30) => to.push(length),
-        _ => {
-            to.push(31);
-            put_uintvar(to, data.len());
-        }
+    if let Ok(length @ 0..=30) = u8::try_from(data.len()) {
+        to.push(length);
+    } else {
+        to.push(31);
+        put_uintvar(to, data.len());
     }
     to.extend(data);
 }
@@ -506,7 +506,7 @@ pub fn send(transaction: &str, recipients: &[String], parts: &[Part]) -> Vec<u8>
         put_text(&mut kind, &part.content_type);
         if part.content_type.starts_with("text/") {
             // UTF-8
-            kind.extend([0x81, 106 | 0x80]);
+            kind.extend([0x81, 0x6A | 0x80]);
         }
         kind.push(0x85);
         put_text(&mut kind, &part.name);

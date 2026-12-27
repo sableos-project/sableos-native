@@ -286,7 +286,8 @@ mod tests {
         for minutes in [1, 2, 5, 15, 60, 240, 240] {
             put_off(&mut waiting, "a", now);
             let at = now + Duration::from_mins(minutes);
-            assert!(!due(&mut waiting, "a", at - Duration::from_secs(1)));
+            let early = now + Duration::from_secs(minutes * 60 - 1);
+            assert!(!due(&mut waiting, "a", early));
             assert!(due(&mut waiting, "a", at));
         }
     }

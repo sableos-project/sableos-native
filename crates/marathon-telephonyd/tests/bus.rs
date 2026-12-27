@@ -460,6 +460,7 @@ fn mmsd_text(value: &str) -> OwnedValue {
     OwnedValue::from(zbus::Str::from(value.to_owned()))
 }
 
+#[allow(clippy::unused_self, reason = "the bus takes `&self`")]
 #[zbus::interface(name = "org.ofono.mms.Manager")]
 impl Mmsd {
     fn get_services(&self) -> Vec<(zbus::OwnedObjectPath, MmsdProps)> {
@@ -472,6 +473,7 @@ impl Mmsd {
 
 struct MmsdService(std::sync::atomic::AtomicUsize);
 
+#[allow(clippy::unused_self, reason = "the bus takes `&self`")]
 #[zbus::interface(name = "org.ofono.mms.Service")]
 impl MmsdService {
     fn get_properties(&self) -> MmsdProps {
@@ -488,10 +490,12 @@ impl MmsdService {
 
     fn send_message(
         &self,
-        _recipients: Vec<String>,
-        _options: OwnedValue,
-        _parts: Vec<(String, String, String)>,
+        recipients: Vec<String>,
+        options: OwnedValue,
+        parts: Vec<(String, String, String)>,
     ) -> zbus::OwnedObjectPath {
+        // The bus gives them; this stand-in has no use for them.
+        drop((recipients, options, parts));
         let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         zbus::ObjectPath::try_from(MMSD_MESSAGES[n]).unwrap().into()
     }
@@ -508,8 +512,7 @@ async fn status_of(app: &Connection, id: i32, wanted: &str) {
         last = messages
             .iter()
             .find(|m| i32::try_from(m["id"].try_clone().unwrap()).unwrap() == id)
-            .map(|m| text(m, "status"))
-            .unwrap_or_default();
+            .map_or_default(|m| text(m, "status"));
         if last == wanted {
             return;
         }

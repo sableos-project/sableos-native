@@ -1,6 +1,7 @@
 //! What is said to a carrier's MMS centre: plain HTTP over one SIM's own
 //! connection, whichever network the phone's other traffic goes by.
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -110,10 +111,12 @@ impl Link {
             url.authority(),
         );
         if let Some(body) = body {
-            request += &format!(
+            write!(
+                request,
                 "Content-Type: {MESSAGE}\r\nContent-Length: {}\r\n",
                 body.len()
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
         request += "\r\n";
         let mut stream = self.connect(&host, port)?;
@@ -345,9 +348,9 @@ mod tests {
         answer.extend([0xC0, 45, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 10, 1, 2, 3]);
         let found = [IpAddr::from([10, 1, 2, 3])];
         assert_eq!(addresses(&answer, [1, 2]), found);
-        assert!(addresses(&answer, [1, 3]).is_empty());
+        assert_eq!(addresses(&answer, [1, 3]), [] as [IpAddr; 0]);
         for end in 0..answer.len() {
-            assert!(addresses(&answer[..end], [1, 2]).is_empty());
+            assert_eq!(addresses(&answer[..end], [1, 2]), [] as [IpAddr; 0]);
         }
     }
 

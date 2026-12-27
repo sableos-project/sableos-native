@@ -2166,6 +2166,7 @@ mod tests {
     };
 
     #[test]
+    #[allow(clippy::unwrap_used, reason = "tests")]
     fn a_proximity_sensor_may_be_a_device_of_its_own() {
         let root = tempfile::tempdir().unwrap();
         let file = |device: &str, name: &str, text: &str| {

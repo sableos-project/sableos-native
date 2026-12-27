@@ -287,12 +287,11 @@ async fn follow_sims(core: &Core, system: &zbus::Connection) {
     let sims = modem::sims(system).await;
     let by_sim = {
         let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
-        let alone = match sims {
-            1 => state.alone.get_or_insert_with(Instant::now).elapsed() >= ONE_SIM_WAIT,
-            _ => {
-                state.alone = None;
-                false
-            }
+        let alone = if sims == 1 {
+            state.alone.get_or_insert_with(Instant::now).elapsed() >= ONE_SIM_WAIT
+        } else {
+            state.alone = None;
+            false
         };
         match sims {
             2.. => true,
