@@ -51,6 +51,7 @@ pub mod qobject {
             kind: &QString,
             started_ms: i64,
             duration_seconds: i32,
+            sim: i32,
         );
     }
 
@@ -209,12 +210,20 @@ impl Telephonyd {
         mark_read(thread.to_string());
     }
 
-    fn log_call(&self, number: &QString, kind: &QString, started_ms: i64, duration_seconds: i32) {
+    fn log_call(
+        &self,
+        number: &QString,
+        kind: &QString,
+        started_ms: i64,
+        duration_seconds: i32,
+        sim: i32,
+    ) {
         let body = (
             number.to_string(),
             kind.to_string(),
             started_ms,
             duration_seconds,
+            sim,
         );
         call(
             "/org/marathonos/Shell/CallHistory",

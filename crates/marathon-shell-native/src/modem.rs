@@ -187,6 +187,7 @@ pub mod qobject {
             kind: &QString,
             started_ms: i64,
             duration_seconds: i32,
+            sim: i32,
         );
 
         #[qinvokable]
@@ -816,11 +817,14 @@ impl Modem {
             return;
         };
         if let Some(call) = other.logged {
+            // Both calls are on one SIM.
+            let sim = self.call_sim;
             self.as_mut().call_ended(
                 &QString::from(call.number.as_str()),
                 &QString::from(call.kind()),
                 call.started_ms,
                 call.duration(now_ms()),
+                sim,
             );
         }
         self.show_calls();
@@ -964,6 +968,7 @@ impl Modem {
             self.as_mut().set_speakerphone(false);
             self.as_mut().set_call_muted(false);
             self.as_mut().rust_mut().call = None;
+            let sim = self.call_sim;
             self.as_mut().set_call_sim(0);
             self.as_mut().set_active_number("");
             if let Some(call) = self.as_mut().rust_mut().logged.take() {
@@ -972,6 +977,7 @@ impl Modem {
                     &QString::from(call.kind()),
                     call.started_ms,
                     call.duration(now_ms()),
+                    sim,
                 );
             }
         }
@@ -994,24 +1000,31 @@ impl Modem {
             self.as_mut().incoming_call(&number);
         }
         if let Some(call) = ended.logged {
+            let sim = self.call_sim;
             self.call_ended(
                 &QString::from(call.number.as_str()),
                 &QString::from(call.kind()),
                 call.started_ms,
                 call.duration(now_ms()),
+                sim,
             );
         }
     }
 
     /// A call on the other SIM while there is one: the network has turned the
     /// caller away already, so it is a missed call and nothing more.
-    fn call_missed(mut self: Pin<&mut Self>, number: &str) {
+    fn call_missed(mut self: Pin<&mut Self>, number: &str, sim: i32) {
         let kind = match call_rules::verdict(number, now_ms()) {
             Verdict::Block => "blocked",
             _ => "missed",
         };
-        self.as_mut()
-            .call_ended(&QString::from(number), &QString::from(kind), now_ms(), 0);
+        self.as_mut().call_ended(
+            &QString::from(number),
+            &QString::from(kind),
+            now_ms(),
+            0,
+            sim,
+        );
     }
 
     fn call_added(mut self: Pin<&mut Self>, path: String, incoming: bool, number: &str, slot: i32) {
@@ -1025,6 +1038,7 @@ impl Modem {
                 &QString::from("blocked"),
                 now_ms(),
                 0,
+                slot,
             );
         } else if incoming && !over(&self.call_state.to_string()) {
             if self.call.as_deref() == Some(path.as_str())
@@ -1044,6 +1058,7 @@ impl Modem {
                     &QString::from(logged.kind()),
                     logged.started_ms,
                     0,
+                    slot,
                 );
             }
             self.as_mut().rust_mut().other = Some(OtherCall {
@@ -2468,7 +2483,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
                 // Turned away by the network, as the other SIM was in a call.
                 if get("Direction") == Some(1) && call_state == Some(7) {
-                    qt.queue(move |obj| obj.call_missed(&number)).ok();
+                    qt.queue(move |obj| obj.call_missed(&number, slot)).ok();
                     continue;
                 }
                 // The state it had before this saw it: a change may have come first.

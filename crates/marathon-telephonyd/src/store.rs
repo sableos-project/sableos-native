@@ -177,7 +177,10 @@ impl Store {
     pub fn conversations(&self) -> rusqlite::Result<Vec<Row>> {
         let mut query = self.db.prepare(
             "SELECT conversationId, text, recipient, MAX(timestamp) AS last,
-                    SUM(isRead = 0 AND isOutgoing = 0)
+                    SUM(isRead = 0 AND isOutgoing = 0),
+                    (SELECT sim FROM messages AS s WHERE s.conversationId = messages.conversationId
+                         AND s.sim > 0 AND (s.isOutgoing = 0 OR s.mmsPath = '')
+                     ORDER BY s.timestamp DESC LIMIT 1)
              FROM messages GROUP BY conversationId ORDER BY last DESC",
         )?;
         let rows = query.query_map([], |row| {
@@ -199,6 +202,10 @@ impl Store {
                 ("lastMessage", Value::from(row.get::<_, String>(1)?)),
                 ("lastTimestamp", Value::from(row.get::<_, i64>(3)?)),
                 ("unreadCount", Value::from(row.get::<_, i32>(4)?)),
+                (
+                    "sim",
+                    Value::from(row.get::<_, Option<i32>>(5)?.unwrap_or(0)),
+                ),
             ]))
         })?;
         rows.collect()

@@ -46,6 +46,7 @@ pub mod qobject {
             kind: &QString,
             timestamp: i64,
             duration: i32,
+            sim: i32,
         );
         #[qinvokable]
         #[cxx_name = "deleteCall"]
@@ -110,7 +111,7 @@ async fn read(qt: &Qt) {
 
 impl CallHistory {
     crate::shell::calls! { HISTORY;
-        add_call(number: &QString, kind: &QString, timestamp: i64, duration: i32) => "AddCall";
+        add_call(number: &QString, kind: &QString, timestamp: i64, duration: i32, sim: i32) => "AddCall";
         delete_call(id: i32) => "DeleteCall";
         clear_history() => "ClearHistory";
     }

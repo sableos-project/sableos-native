@@ -285,6 +285,35 @@ TestCase {
         compare(page.menu.items.map(i => i.name + i.key), ["PersonalNow", "Work", "Ask every time"]);
     }
 
+    function test_oneSimsCalls() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Google Fi",
+                name: "Personal",
+                color: 1
+            },
+            {
+                slot: 2,
+                operator: "310260"
+            }
+        ];
+        CallHistory.history = CallHistory.history.map((c, i) => Object.assign({}, c, {
+                    sim: i === 0 ? 2 : 1
+                }));
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        const all = page.rows.length;
+        verify(all > 1);
+        page.mainMenu();
+        menuPick(page, "Show calls of");
+        compare(page.menu.items.map(i => i.name + i.key), ["AllNow", "Personal", "SIM 2"]);
+        menuPick(page, "SIM 2");
+        compare(page.rows.length, 1);
+        page.simShown = 0;
+        compare(page.rows.length, all);
+    }
+
     function test_theSimForCalls() {
         Telephony.sims = [
             {

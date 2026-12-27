@@ -93,7 +93,7 @@ fn texts_and_calls_are_kept_for_permitted_apps() {
             &app,
             "CallHistory",
             "AddCall",
-            &("+14155550142", "missed", 1_i64, 0_i32),
+            &("+14155550142", "missed", 1_i64, 0_i32, 2_i32),
         )
         .await
         .unwrap();

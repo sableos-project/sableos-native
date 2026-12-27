@@ -15,7 +15,7 @@ pub struct CallLog {
 }
 
 const COLUMNS: &str =
-    "SELECT id, number, contact_name, type, timestamp, duration FROM call_history";
+    "SELECT id, number, contact_name, type, timestamp, duration, sim FROM call_history";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     Ok(Row::from([
@@ -28,6 +28,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
         ("type", Value::from(r.get::<_, String>(3)?)),
         ("timestamp", Value::from(r.get::<_, i64>(4)?)),
         ("duration", Value::from(r.get::<_, i32>(5)?)),
+        ("sim", Value::from(r.get::<_, i32>(6)?)),
     ]))
 }
 
@@ -41,8 +42,13 @@ impl CallLog {
             "PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS call_history (id INTEGER PRIMARY KEY AUTOINCREMENT,
                  number TEXT NOT NULL, contact_name TEXT, type TEXT NOT NULL,
-                 timestamp INTEGER NOT NULL, duration INTEGER DEFAULT 0);",
+                 timestamp INTEGER NOT NULL, duration INTEGER DEFAULT 0,
+                 sim INTEGER NOT NULL DEFAULT 0);",
         )?;
+        // Calls logged before the SIM was kept have 0.
+        if db.prepare("SELECT sim FROM call_history").is_err() {
+            db.execute_batch("ALTER TABLE call_history ADD COLUMN sim INTEGER NOT NULL DEFAULT 0")?;
+        }
         Ok(Self { db })
     }
 
@@ -76,10 +82,11 @@ impl CallLog {
         kind: &str,
         timestamp: i64,
         duration: i32,
+        sim: i32,
     ) -> rusqlite::Result<i32> {
         self.db.execute(
-            "INSERT INTO call_history (number, contact_name, type, timestamp, duration) VALUES (?, ?, ?, ?, ?)",
-            params![number, name, kind, timestamp, duration],
+            "INSERT INTO call_history (number, contact_name, type, timestamp, duration, sim) VALUES (?, ?, ?, ?, ?, ?)",
+            params![number, name, kind, timestamp, duration, sim],
         )?;
         let id = self.db.last_insert_rowid();
         self.db.execute(
@@ -109,7 +116,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = CallLog::open(&dir.path().join("callhistory.db")).unwrap();
         for at in 0..=KEPT {
-            log.add("+15550100", "Unknown", "missed", at, 0).unwrap();
+            log.add("+15550100", "Unknown", "missed", at, 0, 1).unwrap();
         }
         let calls = log.calls(None).unwrap();
         assert_eq!(calls.len(), 500);

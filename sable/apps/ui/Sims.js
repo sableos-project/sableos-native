@@ -53,3 +53,14 @@ function other(sims, slot) {
     const sim = sims.find(s => s.slot !== slot);
     return sim ? sim.slot : slot;
 }
+
+// The tabs that narrow a list to one SIM.
+function filters(sims) {
+    return [{
+        id: "0",
+        name: qsTr("All")
+    }].concat(sims.map(s => ({
+        id: String(s.slot),
+        name: tag(sims, s.slot)
+    })));
+}

@@ -552,6 +552,7 @@ impl CallHistory {
             .unwrap_or_default())
     }
 
+    #[allow(clippy::too_many_arguments, reason = "the bus gives a call's fields")]
     async fn add_call(
         &self,
         #[zbus(header)] h: Header<'_>,
@@ -560,6 +561,7 @@ impl CallHistory {
         kind: String,
         timestamp: i64,
         duration: i32,
+        sim: i32,
     ) -> fdo::Result<()> {
         admit(&self.bus, &h, "CallHistory", PHONE).await?;
         // A caller who withholds their number is logged too, without one.
@@ -570,7 +572,7 @@ impl CallHistory {
         };
         let id = self
             .log
-            .with(move |l| l.add(&number, &name, &kind, timestamp, duration))
+            .with(move |l| l.add(&number, &name, &kind, timestamp, duration, sim))
             .await
             .map_err(|e| failed(&e))?;
         self.changed(&emitter).await?;

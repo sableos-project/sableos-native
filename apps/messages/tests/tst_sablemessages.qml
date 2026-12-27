@@ -380,6 +380,32 @@ TestCase {
         compare(Chats.links("See https://a.example/b, https://a.example/b and http://c.example."), ["https://a.example/b", "http://c.example"]);
     }
 
+    function test_oneSimsChats() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Google Fi"
+            },
+            {
+                slot: 2,
+                operator: "Infimobile"
+            }
+        ];
+        Sms.conversations = Sms.conversations.map((c, i) => Object.assign({}, c, {
+                    sim: i === 0 ? 2 : 1
+                }));
+        const app = makeApp();
+        const chats = app.pageStack.currentPage;
+        const all = chats.rows.length;
+        verify(all > 1);
+        chats.mainMenu();
+        pick(chats, "Show chats of");
+        pick(chats, "SIM 2");
+        compare(chats.rows.length, 1);
+        chats.simShown = 0;
+        compare(chats.rows.length, all);
+    }
+
     function test_theSimForTexts() {
         Telephony.sims = [
             {
