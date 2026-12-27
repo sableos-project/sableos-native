@@ -70,6 +70,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimModes"]
         fn set_sim_modes(self: &Modem, slot: i32, allowed: u32);
+        /// What the SIM in a slot is called and its color, "" and 0 for none.
+        #[qinvokable]
+        #[cxx_name = "setSimLabel"]
+        fn set_sim_label(self: &Modem, slot: i32, name: &QString, color: i32);
 
         #[qsignal]
         #[cxx_name = "apnChanged"]
@@ -182,6 +186,7 @@ impl Modem {
         set_allowed_modes(allowed: u32) => "SetAllowedModes";
         set_sim_for(kind: &QString, slot: i32) => "SetSimFor";
         set_sim_modes(slot: i32, allowed: u32) => "SetSimModes";
+        set_sim_label(slot: i32, name: &QString, color: i32) => "SetSimLabel";
     }
 
     fn load_cards(&self) {

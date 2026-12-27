@@ -54,6 +54,12 @@ QtObject {
                 number: number
             }) : c);
     }
+    function setSimLabel(slot, name, color) {
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                name: name,
+                color: color
+            }) : s);
+    }
     function setSimModes(slot, mask) {
         if (sims.length === 0)
             allowedModes = mask;

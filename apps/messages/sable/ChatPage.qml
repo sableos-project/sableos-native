@@ -589,8 +589,10 @@ SablePage {
                     }
                     Text {
                         anchors.centerIn: parent
-                        text: page.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(page.sim)
-                        color: Look.ink
+                        text: page.sim === 0 ? qsTr("Ask") : Sims.tag(Telephony.sims, page.sim)
+                        width: Math.min(implicitWidth, parent.width - 10 * page.u)
+                        elide: Text.ElideRight
+                        color: Sims.color(Telephony.sims, page.sim, Look.ink)
                         font.family: Theme.fontFamily
                         font.pixelSize: 14 * page.u
                     }

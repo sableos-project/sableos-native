@@ -189,6 +189,8 @@ function simName(sims, slot) {
     const sim = sims.length > 1 ? sims.find(s => s.slot === slot) : undefined;
     if (!sim)
         return "";
+    if (sim.name)
+        return sim.name;
     const name = qsTr("SIM %1").arg(slot);
     return sim.operator && !/^[0-9]+$/.test(sim.operator) ? name + " · " + sim.operator : name;
 }

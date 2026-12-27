@@ -886,6 +886,18 @@ TestCase {
         Modem.setNumber(1, "+353851234567");
         compare(entry.subtitle, "+353851234567");
         verify(!child(sim, "imeiItem").visible);
+
+        // A name and color of one's own.
+        const name = child(sim, "nameEntry");
+        name.clicked(null);
+        tryVerify(() => s.app.pageStack.currentPage.objectName === "simNameDialog" && !s.app.pageStack.busy);
+        const naming = s.app.pageStack.currentPage;
+        child(naming, "simNameField").text = " Work ";
+        naming.colorChosen = 2;
+        naming.accept();
+        tryVerify(() => s.app.pageStack.currentPage === sim && !s.app.pageStack.busy);
+        compare([Modem.sims[0].name, Modem.sims[0].color], ["Work", 2]);
+        compare(sim.sim.name, "Work");
     }
 
     function test_aSimShowsTheApnSet() {

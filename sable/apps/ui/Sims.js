@@ -3,9 +3,27 @@
 // The phone's SIMs as Phone and Messages name and offer them. `sims` is
 // Telephony.sims; slot 0 stands for "ask every time".
 
-// "SIM 2 · T-Mobile"; the operator is left out while only its number is known.
+// The colors a SIM is given, by number; 0 is none.
+const COLORS = ["", "#2E9BD6", "#E8A33D", "#3DBB6F", "#B376E0", "#E0607A", "#4FC3C9"];
+
+// The color of the SIM in `slot`, `otherwise` with none given.
+function color(sims, slot, otherwise) {
+    const sim = sims.find(s => s.slot === slot);
+    return sim && COLORS[sim.color] ? COLORS[sim.color] : otherwise;
+}
+
+// What the SIM is called where there is little room: "Work", else "SIM 2".
+function tag(sims, slot) {
+    const sim = sims.find(s => s.slot === slot);
+    return sim && sim.name ? sim.name : qsTr("SIM %1").arg(slot);
+}
+
+// The name it was given, else "SIM 2 · T-Mobile"; the operator is left out
+// while only its number is known.
 function name(sims, slot) {
     const sim = sims.find(s => s.slot === slot);
+    if (sim && sim.name)
+        return sim.name;
     const short = qsTr("SIM %1").arg(slot);
     return sim && sim.operator && !/^[0-9]+$/.test(sim.operator) ? short + " · " + sim.operator : short;
 }

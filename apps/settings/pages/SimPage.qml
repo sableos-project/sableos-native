@@ -5,6 +5,7 @@ import Marathon.Silica 1.0
 import Marathon.Platform 1.0
 import MarathonOS.Settings 1.0
 import "../SettingsLogic.js" as Logic
+import "../sable/ui/Sims.js" as Sims
 
 // One SIM: its number, network and what is set for it.
 Page {
@@ -22,6 +23,14 @@ Page {
 
     // The only SIM's number is written to it too, by telephonyd.
     readonly property string number: !twoSims && OwnNumber.number !== "" ? OwnNumber.number : card.number || ""
+
+    function editName() {
+        const dialog = pageStack.push(Qt.resolvedUrl("SimNameDialog.qml"), {
+            name: sim.name || "",
+            colorChosen: sim.color || 0
+        });
+        dialog.accepted.connect(() => Modem.setSimLabel(page.slot, dialog.name.trim(), dialog.colorChosen));
+    }
 
     function editNumber() {
         const dialog = pageStack.push(Qt.resolvedUrl("OwnNumberDialog.qml"), {
@@ -62,6 +71,37 @@ Page {
 
             PageHeader {
                 title: Logic.simTitle(page.sim, page.card, page.twoSims)
+            }
+            ListItem {
+                id: nameEntry
+
+                objectName: "nameEntry"
+                // Kept by the SIM card: without one there is nothing to name.
+                visible: page.twoSims
+                contentHeight: Theme.itemSizeMedium
+                Accessible.name: qsTr("Name and color") + ", " + nameValue.text
+                onClicked: page.editName()
+
+                Column {
+                    x: Theme.horizontalPageMargin
+                    width: parent.width - 2 * Theme.horizontalPageMargin
+                    anchors.verticalCenter: parent.verticalCenter
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Name and color")
+                        color: nameEntry.highlighted ? Theme.highlightColor : Theme.primaryColor
+                    }
+                    Label {
+                        id: nameValue
+
+                        width: parent.width
+                        text: page.sim.name || qsTr("Such as Personal or Work")
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeExtraSmall
+                        color: Sims.color([page.sim], page.slot, nameEntry.highlighted ? Theme.secondaryHighlightColor : Theme.secondaryColor)
+                    }
+                }
             }
             ListItem {
                 id: numberEntry

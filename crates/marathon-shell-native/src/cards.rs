@@ -68,6 +68,57 @@ fn with(text: &str, sim: &str, number: &str) -> Option<String> {
     Some(lines)
 }
 
+/// The name and color the person gave each SIM: a line of ICCID, color and
+/// name each.
+fn labels_file() -> PathBuf {
+    marathon_rt::dirs::data().join("marathon/sim-labels")
+}
+
+/// The longest name a SIM is given.
+const NAME_LENGTH: usize = 24;
+/// The colors there are to choose from; 0 stands for none chosen.
+pub const COLORS: i32 = 6;
+
+fn labels_in(text: &str) -> BTreeMap<String, (i32, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (sim, rest) = line.split_once(' ')?;
+            let (color, name) = rest.split_once(' ')?;
+            Some((sim.to_owned(), (color.parse().ok()?, name.to_owned())))
+        })
+        .collect()
+}
+
+/// `text` with what a SIM is called changed: "" and 0 for nothing given.
+fn labelled(text: &str, sim: &str, name: &str, color: i32) -> String {
+    let mut labels = labels_in(text);
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().take(NAME_LENGTH).collect();
+    let color = color.clamp(0, COLORS);
+    if name.is_empty() && color == 0 {
+        labels.remove(sim);
+    } else {
+        labels.insert(sim.to_owned(), (color, name));
+    }
+    let mut lines = String::new();
+    for (sim, (color, name)) in &labels {
+        // Writing to a String cannot fail.
+        writeln!(lines, "{sim} {color} {name}").ok();
+    }
+    lines
+}
+
+/// The name and color of each SIM that has been given one, by ICCID.
+pub fn labels() -> BTreeMap<String, (i32, String)> {
+    labels_in(&std::fs::read_to_string(labels_file()).unwrap_or_default())
+}
+
+/// Keeps what the person calls the SIM with this ICCID.
+pub fn give_label(iccid: &str, name: &str, color: i32) -> std::io::Result<()> {
+    let now = std::fs::read_to_string(labels_file()).unwrap_or_default();
+    sims::keep(&labels_file(), &labelled(&now, iccid, name, color))
+}
+
 struct Card {
     slot: i32,
     /// Of the modem: its IMEI.
@@ -174,7 +225,20 @@ pub async fn give_number(bus: &zbus::Connection, slot: i32, number: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{given, normalise, with};
+    use super::{given, labelled, labels_in, normalise, with};
+
+    #[test]
+    fn a_sim_keeps_its_name_and_color() {
+        let one = labelled("", "8901", "  My   work ", 2);
+        assert_eq!(one, "8901 2 My work\n");
+        let two = labelled(&one, "8902", "", 3);
+        assert_eq!(
+            labels_in(&two).get("8902").map(|(c, n)| (*c, n.as_str())),
+            Some((3, ""))
+        );
+        assert_eq!(labelled(&two, "8901", "", 0), "8902 3 \n");
+        assert_eq!(labelled("", "8901", &"x".repeat(40), 9).len(), 32);
+    }
 
     #[test]
     fn a_number_is_kept_as_digits() {

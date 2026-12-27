@@ -22,8 +22,8 @@ Item {
     }
     // The network, and the SIM with two.
     readonly property string line: {
-        const name = Modem.sims.length > 1 && Modem.callSim > 0 ? qsTr("SIM %1").arg(Modem.callSim) : "";
         const sim = Modem.sims.find(s => s.slot === Modem.callSim);
+        const name = Modem.sims.length > 1 && Modem.callSim > 0 ? (sim && sim.name ? sim.name : qsTr("SIM %1").arg(Modem.callSim)) : "";
         const network = name === "" ? Modem.operatorName : sim && !/^[0-9]+$/.test(sim.operator) ? sim.operator : "";
         return name !== "" && network !== "" ? name + " · " + network : name + network;
     }

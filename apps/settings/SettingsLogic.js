@@ -811,6 +811,8 @@ function cardOf(cards, slot) {
 
 // "SIM 1 · Google Fi": the carrier's name from the SIM, else the network's.
 function simTitle(sim, card, numbered) {
+    if (sim.name)
+        return sim.name;
     const isName = name => name && !/^[0-9]+$/.test(name);
     const carrier = [card.carrier, sim.operator].find(isName) || "";
     const slot = qsTr("SIM %1").arg(sim.slot);

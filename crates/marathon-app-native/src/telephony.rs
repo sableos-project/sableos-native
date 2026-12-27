@@ -167,9 +167,9 @@ pub struct TelephonyRust {
     cards: QList<QVariant>,
 }
 
-/// Slots and operators, the SIM for calls, texts and data, the SIM of the call
-/// there is.
-type Sims = (Vec<(i32, String)>, i32, i32, i32, i32);
+/// Each SIM's slot, operator, name and color; the SIM for calls, texts and
+/// data; the SIM of the call there is.
+type Sims = (Vec<(i32, String, String, i32)>, i32, i32, i32, i32);
 
 type Qt = cxx_qt::CxxQtThread<Telephony>;
 
@@ -299,13 +299,18 @@ fn show_number(mut obj: Pin<&mut Telephony>, number: &str) {
 fn show_sims(mut obj: Pin<&mut Telephony>, (sims, calls, texts, data, call): &Sims) {
     let list = sims
         .iter()
-        .map(|(slot, operator)| {
+        .map(|(slot, operator, name, color)| {
             let mut map = QMap::<QMapPair_QString_QVariant>::default();
             map.insert(QString::from("slot"), QVariant::from(slot));
             map.insert(
                 QString::from("operator"),
                 QVariant::from(&QString::from(operator.as_str())),
             );
+            map.insert(
+                QString::from("name"),
+                QVariant::from(&QString::from(name.as_str())),
+            );
+            map.insert(QString::from("color"), QVariant::from(color));
             QVariant::from(&map)
         })
         .collect();

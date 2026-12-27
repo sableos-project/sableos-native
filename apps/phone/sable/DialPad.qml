@@ -214,8 +214,10 @@ FocusScope {
             }
             Text {
                 anchors.centerIn: parent
-                text: pad.sim === 0 ? qsTr("Ask") : qsTr("SIM %1").arg(pad.sim)
-                color: Look.ink
+                text: pad.sim === 0 ? qsTr("Ask") : Sims.tag(Telephony.sims, pad.sim)
+                width: Math.min(implicitWidth, parent.width - 8 * pad.u)
+                elide: Text.ElideRight
+                color: Sims.color(Telephony.sims, pad.sim, Look.ink)
                 font.family: Theme.fontFamily
                 font.pixelSize: 15 * pad.u
             }

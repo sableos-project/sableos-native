@@ -263,6 +263,28 @@ TestCase {
         verify(!other.visible);
     }
 
+    function test_aSimGoesByItsName() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Google Fi",
+                name: "Personal",
+                color: 1
+            },
+            {
+                slot: 2,
+                operator: "310260",
+                name: "Work",
+                color: 2
+            }
+        ];
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        page.mainMenu();
+        menuPick(page, "SIM for calls");
+        compare(page.menu.items.map(i => i.name + i.key), ["PersonalNow", "Work", "Ask every time"]);
+    }
+
     function test_theSimForCalls() {
         Telephony.sims = [
             {

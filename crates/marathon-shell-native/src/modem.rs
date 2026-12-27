@@ -105,7 +105,7 @@ pub mod qobject {
         #[qproperty(bool, speakerphone, READ, NOTIFY = call_audio_changed)]
         #[qproperty(bool, call_muted, cxx_name = "callMuted", READ, NOTIFY = call_audio_changed)]
         /// Each SIM in the phone, by slot: maps of `slot`, `operator`,
-        /// `registered`, `strength` and `networkType`.
+        /// `registered`, `strength`, `networkType`, `name` and `color`.
         #[qproperty(QList_QVariant, sims, READ, NOTIFY = sims_changed)]
         /// The SIM for calls, for a text to someone new and for mobile data.
         #[qproperty(i32, calls_sim, cxx_name = "callsSim", READ, NOTIFY = sims_changed)]
@@ -586,6 +586,34 @@ impl Modem {
         if kind == "data" {
             self.command(Command::DataSim);
         }
+    }
+
+    fn show_lines(mut self: Pin<&mut Self>, lines: Vec<Line>) {
+        if self.lines == lines {
+            return;
+        }
+        let sims = lines.iter().map(|l| QVariant::from(&l.map())).collect();
+        let mut rust = self.as_mut().rust_mut();
+        rust.sims = sims;
+        rust.lines = lines;
+        self.as_mut().sims_changed();
+    }
+
+    /// Keeps what the person calls the SIM in `slot`.
+    fn set_sim_label(mut self: Pin<&mut Self>, slot: i32, name: &str, color: i32) {
+        let Some(line) = self
+            .lines
+            .iter()
+            .find(|l| l.slot == slot && !l.iccid.is_empty())
+        else {
+            return;
+        };
+        if let Err(e) = crate::cards::give_label(&line.iccid, name, color) {
+            log::warn("modem", format_args!("the SIM's name is not kept: {e}"));
+        }
+        let mut lines = self.lines.clone();
+        label(&mut lines);
+        self.as_mut().show_lines(lines);
     }
 
     fn set_call_sim(mut self: Pin<&mut Self>, slot: i32) {
@@ -1216,17 +1244,10 @@ impl Modem {
             sim_emergency_numbers_changed,
             numbers
         );
-        if self.lines != view.lines {
-            let sims = view
-                .lines
-                .iter()
-                .map(|l| QVariant::from(&l.map()))
-                .collect();
-            let mut rust = self.as_mut().rust_mut();
-            rust.sims = sims;
-            rust.lines.clone_from(&view.lines);
-            self.as_mut().sims_changed();
-        }
+        let mut lines = view.lines.clone();
+        // What a SIM is called is read only as the SIMs change.
+        label(&mut lines);
+        self.as_mut().show_lines(lines);
         let modes: QList<QVariant> = view.modes.iter().map(QVariant::from).collect();
         let allowed = view.allowed;
         if self.supported_modes != modes || self.current_modes != allowed {
@@ -1320,14 +1341,28 @@ fn firmware_missing(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Gives each SIM the name and color kept for it.
+fn label(lines: &mut [Line]) {
+    if lines.is_empty() {
+        return;
+    }
+    let labels = crate::cards::labels();
+    for line in lines {
+        (line.color, line.name) = labels.get(&line.iccid).cloned().unwrap_or_default();
+    }
+}
+
 /// For the Phone app: each SIM's slot and operator, the one calls go by and
 /// the one of the call there is.
 /// The SIMs for the apps: slots and operators, the SIM for calls, texts and
 /// data, and the one of the call there is.
-type Sims = (Vec<(i32, String)>, i32, i32, i32, i32);
+type Sims = (Vec<(i32, String, String, i32)>, i32, i32, i32, i32);
 
 fn lines(modem: &Modem) -> Sims {
-    let sims = modem.lines.iter().map(|l| (l.slot, l.operator.clone()));
+    let sims = modem
+        .lines
+        .iter()
+        .map(|l| (l.slot, l.operator.clone(), l.name.clone(), l.color));
     (
         sims.collect(),
         modem.calls_sim,
@@ -1409,6 +1444,19 @@ impl Modem1 {
         crate::cards::give_number(&bus, slot, &number)
             .await
             .map_err(fdo::Error::Failed)
+    }
+
+    /// The name and color the person gives the SIM in `slot`, "" and 0 for
+    /// none.
+    async fn set_sim_label(
+        &self,
+        slot: i32,
+        name: String,
+        color: i32,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_label(slot, &name, color)).await
     }
 
     async fn set_sim_for(
@@ -1700,6 +1748,11 @@ struct View {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Line {
     slot: i32,
+    /// Of the SIM, by which its name and color are kept; not told.
+    iccid: String,
+    /// As the person calls it, "" for none, and its color, 0 for none.
+    name: String,
+    color: i32,
     operator: String,
     registered: bool,
     strength: i32,
@@ -1725,6 +1778,8 @@ impl Line {
                 "networkType",
                 QVariant::from(&QString::from(self.network_type)),
             ),
+            ("name", QVariant::from(&QString::from(self.name.as_str()))),
+            ("color", QVariant::from(&self.color)),
         ] {
             map.insert(QString::from(key), value);
         }
@@ -1741,6 +1796,8 @@ impl Line {
             ("roaming".to_owned(), value(self.roaming)),
             ("modes".to_owned(), value(self.modes.clone())),
             ("allowed".to_owned(), value(self.allowed)),
+            ("name".to_owned(), value(self.name.clone())),
+            ("color".to_owned(), value(self.color)),
         ])
     }
 }
@@ -1763,6 +1820,8 @@ struct Snapshot {
     registration: u32,
     emergency_only: bool,
     emergency_numbers: Vec<String>,
+    /// Of the SIM in it, "" with none or one that doesn't say.
+    iccid: String,
     supported: Vec<(u32, u32)>,
     current: u32,
     nm_device: Option<OwnedObjectPath>,
@@ -1936,6 +1995,9 @@ impl Snapshot {
         let view = self.view(true);
         Some(Line {
             slot: self.slot,
+            iccid: self.iccid.clone(),
+            name: String::new(),
+            color: 0,
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
@@ -2354,6 +2416,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
                 if modem.sim != sim {
                     modem.emergency_numbers = emergency_numbers(&bus, modem.sim.as_ref()).await;
+                    modem.iccid = iccid(&bus, modem.sim.as_ref()).await;
                     if state.choose(choice.data) {
                         leave_data(&bus, &state.other).await;
                         was_registered = false;
@@ -2496,6 +2559,7 @@ async fn discover(
             }
         }
         modem.emergency_numbers = emergency_numbers(bus, modem.sim.as_ref()).await;
+        modem.iccid = iccid(bus, modem.sim.as_ref()).await;
         follow_nm(bus, &mut modem).await;
         if modems.is_empty() {
             saved_data(bus, qt).await;
@@ -2905,6 +2969,17 @@ async fn properties(
     props.await.unwrap_or_default()
 }
 
+async fn iccid(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> String {
+    let Some(sim) = sim else {
+        return String::new();
+    };
+    properties(bus, sim, SIM)
+        .await
+        .get("SimIdentifier")
+        .and_then(text)
+        .unwrap_or_default()
+}
+
 // The SIM's EF_ECC list: readable while it is PIN-locked.
 async fn emergency_numbers(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> Vec<String> {
     let Some(sim) = sim else { return Vec::new() };
@@ -2943,6 +3018,7 @@ async fn load_broadcast(bus: &zbus::Connection, qt: &Qt, path: OwnedObjectPath) 
     qt.queue(move |obj| obj.broadcast(broadcast)).ok();
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm for each command")]
 async fn act(
     bus: &zbus::Connection,
     modems: &Modems,
