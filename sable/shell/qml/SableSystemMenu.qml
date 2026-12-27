@@ -156,7 +156,8 @@ FocusScope {
 
                 objectName: "entry-" + modelData.id
                 width: list.width
-                height: SableLook.dp(38)
+                // Nine rows must fit the square screens; a tall one has room for a finger.
+                height: SableLook.dp(Constants.isSquareScreen ? 38 : 48)
                 onClicked: menu.choose(modelData)
                 Accessible.role: Accessible.MenuItem
                 Accessible.name: modelData.name
