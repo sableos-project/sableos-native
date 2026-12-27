@@ -121,13 +121,12 @@ SablePage {
                 icon: "message",
                 name: qsTr("Show chats of"),
                 act: () => menu.show(qsTr("Show chats of"), Sims.filters(Telephony.sims).map(f => ({
-                            icon: "message",
-                            name: f.name,
-                            key: Number(f.id) === simShown ? qsTr("Now") : "",
-                            act: () => simShown = Number(f.id)
-                        })))
-            } : null,
-            Telephony.sims.length > 1 ? {
+                                icon: "message",
+                                name: f.name,
+                                key: Number(f.id) === simShown ? qsTr("Now") : "",
+                                act: () => simShown = Number(f.id)
+                            })))
+            } : null, Telephony.sims.length > 1 ? {
                 icon: "message",
                 name: qsTr("SIM for texts"),
                 act: () => menu.show(qsTr("SIM for texts"), Sims.defaults(Telephony.sims, "message", Telephony.textsSim, slot => Telephony.chooseSim(slot)))

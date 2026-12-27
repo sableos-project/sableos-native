@@ -150,13 +150,12 @@ SablePage {
                 icon: "calls",
                 name: qsTr("Show calls of"),
                 act: () => menu.show(qsTr("Show calls of"), Sims.filters(Telephony.sims).map(f => ({
-                            icon: "calls",
-                            name: f.name,
-                            key: Number(f.id) === simShown ? qsTr("Now") : "",
-                            act: () => simShown = Number(f.id)
-                        })))
-            } : null,
-            Telephony.sims.length > 1 ? {
+                                icon: "calls",
+                                name: f.name,
+                                key: Number(f.id) === simShown ? qsTr("Now") : "",
+                                act: () => simShown = Number(f.id)
+                            })))
+            } : null, Telephony.sims.length > 1 ? {
                 icon: "call",
                 name: qsTr("SIM for calls"),
                 act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)))

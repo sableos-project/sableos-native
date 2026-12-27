@@ -392,8 +392,8 @@ TestCase {
             }
         ];
         Sms.conversations = Sms.conversations.map((c, i) => Object.assign({}, c, {
-                    sim: i === 0 ? 2 : 1
-                }));
+                sim: i === 0 ? 2 : 1
+            }));
         const app = makeApp();
         const chats = app.pageStack.currentPage;
         const all = chats.rows.length;

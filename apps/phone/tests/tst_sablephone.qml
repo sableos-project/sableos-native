@@ -299,8 +299,8 @@ TestCase {
             }
         ];
         CallHistory.history = CallHistory.history.map((c, i) => Object.assign({}, c, {
-                    sim: i === 0 ? 2 : 1
-                }));
+                sim: i === 0 ? 2 : 1
+            }));
         const app = makeApp();
         const page = app.pageStack.currentPage;
         const all = page.rows.length;
