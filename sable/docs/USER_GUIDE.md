@@ -81,6 +81,9 @@ Alt has to be held for these. Tapped, it still types the next key's symbol.
 
 ### In the Hub and in a call
 
+Backspace removes nothing from the Hub or from quick settings' messages, and
+**Clear all** leaves unread mail.
+
 In the Hub: **T** top, **B** bottom, **Space** a page down (with Shift, up),
 **R** reply, **U** or **O** mark as read, **Del** dismiss. In a call: **M** mute,
 **S** speaker, **D** keypad. With the keypad open the letters type the digits

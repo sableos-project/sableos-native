@@ -1122,7 +1122,7 @@ Rectangle {
                         root.forRow(row.notifId, id => NotificationService.markAsRead(id));
                     else if (event.key === Qt.Key_R && root.canReply(row))
                         root.reply(row.notifId, row.title);
-                    else if ((event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) && !row.ongoing)
+                    else if (event.key === Qt.Key_Delete && !row.ongoing)
                         root.forRow(row.notifId, id => NotificationService.dismissNotification(id));
                     else
                         event.accepted = false;

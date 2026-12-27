@@ -267,9 +267,6 @@ FocusScope {
         case Qt.Key_Delete:
             return _remove();
         case Qt.Key_Backspace:
-            if (at.startsWith("message-"))
-                return _remove();
-            return shade.closed();
         case Qt.Key_Escape:
         case Qt.Key_Back:
             return shade.closed();

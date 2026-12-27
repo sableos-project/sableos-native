@@ -164,14 +164,18 @@ TestCase {
         compare(page.at, "clear");
         keyClick(Qt.Key_Down);
         compare(page.at, "message-2");
+        // Backspace goes back and takes no message with it.
+        keyClick(Qt.Key_Backspace);
+        compare(NotificationService.dismissed, []);
+        compare(closed.count, 1);
         keyClick(Qt.Key_Delete);
         compare(NotificationService.dismissed, [2]);
         compare(page.at, "message-1");
         keyClick(Qt.Key_Return);
         compare(NotificationService.clicked, [1]);
-        compare(closed.count, 1);
-        keyClick(Qt.Key_Escape);
         compare(closed.count, 2);
+        keyClick(Qt.Key_Escape);
+        compare(closed.count, 3);
     }
 
     function test_aSwipeDeletesAMessage() {

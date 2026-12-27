@@ -369,6 +369,12 @@ impl Row {
         self.ongoing() || self.hint("resident").as_bool().unwrap_or(false)
     }
 
+    /// What "Clear all" leaves in the Hub: that, and mail not read yet.
+    fn survives_clear(&self) -> bool {
+        let mail = |c: &str| c == "email" || c.starts_with("email.");
+        self.stays_on_clear() || (!self.read && self.hint("category").as_str().is_some_and(mail))
+    }
+
     /// Whether `other` tells of the same mail: the message its route names,
     /// or, for a row from before mail had a route, the one an old mail's row
     /// repeats: same sender and subject, told of within a day of its date.
@@ -1382,7 +1388,7 @@ impl Notifications {
     /// rebuilt the list and its bindings for each and held the shell still.
     fn dismiss_all_notifications(mut self: Pin<&mut Self>) {
         let (kept, gone): (Vec<Row>, Vec<Row>) =
-            self.rows.iter().cloned().partition(Row::stays_on_clear);
+            self.rows.iter().cloned().partition(Row::survives_clear);
         if gone.is_empty() {
             return;
         }
@@ -2241,6 +2247,18 @@ mod tests {
         assert!(row(json!({"value": 40})).stays_on_clear());
         assert!(!row(json!({"resident": false})).stays_on_clear());
         assert!(!row(json!({"category": "im.received"})).stays_on_clear());
+    }
+
+    #[test]
+    fn clearing_the_hub_keeps_unread_mail() {
+        let row = |category: &str, read| Row {
+            read,
+            hints: json!({"category": category}).as_object().unwrap().clone(),
+            ..Row::default()
+        };
+        assert!(row("email.arrived", false).survives_clear());
+        assert!(!row("email.arrived", true).survives_clear());
+        assert!(!row("im.received", false).survives_clear());
     }
 
     #[test]
