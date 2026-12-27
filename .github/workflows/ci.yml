@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.diff.outputs.build }}
+      rust: ${{ steps.diff.outputs.rust }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -48,6 +49,16 @@ jobs:
             build=false
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
+          # A pull request that changes only screens, their pictures and notes
+          # skips the Rust tests and clippy. Anything else runs them, as does
+          # every run on main. Pacific, Reef and Games are Rust apps.
+          rust=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -n "$files" ] &&
+            ! grep -qvE '^(apps|shell|sable|tests/ui|marathon-silica|docs)/(.*\.(qml|js|svg|png|jpg|ttf|md)|(.*/)?qmldir)$|\.md$' <<<"$files" &&
+            ! grep -qE '^(apps/(pacific|reef|games)|shell/resources)/|^docs/PERMISSION_GUIDE\.md$' <<<"$files"; then
+            rust=false
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   # The kernel options, patches and device rules the phones' battery life
   # depends on; kernel-only changes too.
@@ -160,10 +171,12 @@ jobs:
       - name: Build and test in alpine:edge
         id: build
         timeout-minutes: 80
+        env:
+          RUST_CHECKS: ${{ needs.changes.outputs.rust }}
         run: |
           mkdir -p "$RUNNER_TEMP/ci-cache" "$RUNNER_TEMP/keel"
           CONTAINER_ENGINE=docker bash scripts/ci/alpine-compat.sh "$RUNNER_TEMP"
-          docker run --rm --name ci-build -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/ci-cache:/cache" -v "$RUNNER_TEMP/keel:/keel" \
+          docker run --rm --name ci-build -e RUST_CHECKS -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/ci-cache:/cache" -v "$RUNNER_TEMP/keel:/keel" \
             docker.io/library/alpine:edge /src/scripts/ci/build-and-test.sh
 
       - name: Stop the build and own its caches

@@ -53,6 +53,8 @@ chown -R ci:ci /cache /keel
 cp -a /src /home/ci/src
 chown -R ci:ci /home/ci/src
 
+export RUST_CHECKS="${RUST_CHECKS:-true}"
+
 exec su ci -c 'set -eu
 cd /home/ci/src
 export LANG=C
@@ -76,11 +78,17 @@ cmake --build build
 # How much of the QML of each module qmlcachegen compiled to C++.
 cmake --build build --target all_aotstats >/dev/null
 grep -E "^Module .*: [0-9]|^Total" build/.rcc/qmlcache/all_aotstats.txt
-ctest --test-dir build --output-on-failure --timeout 900 -j"$(nproc)"
+# RUST_CHECKS=false (ci.yml, for a change of screens only) leaves out the Rust
+# tests and clippy.
+skip=
+[ "$RUST_CHECKS" != false ] || skip="-E ^(Rust_|Sable_Crates|Sable_Games|keel_silica_native_cargo_test)"
+# shellcheck disable=SC2086 # two words, or none
+ctest --test-dir build --output-on-failure --timeout 900 -j"$(nproc)" $skip
 # ctest shows no output for a suite that passes, so print the totals of each.
 awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} /^Totals:/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
 # ctest ran tests/ui under C; dates and times read differently under en_US.
 LANG=en_US.UTF-8 sh tests/ui/run.sh
 sh scripts/ci/count-skips.sh build/Testing/Temporary/LastTest.log tests/expected-skips.txt
-cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings
+[ "$RUST_CHECKS" = false ] ||
+	cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings
 sccache --show-stats'
