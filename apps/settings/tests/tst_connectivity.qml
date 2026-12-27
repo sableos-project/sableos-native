@@ -868,6 +868,13 @@ TestCase {
         use.clicked(null);
         tryCompare(use, "checked", true);
 
+        // Data may move between the SIMs.
+        const data = openSim(open("cellular"), 1);
+        const move = child(data, "failoverSwitch");
+        verify(!move.checked);
+        move.clicked(null);
+        tryCompare(move, "checked", true);
+
         // A ringtone of its own.
         const entry = child(sim, "toneEntry");
         compare(entry.subtitle, "The phone's ringtone");

@@ -583,8 +583,7 @@ impl Modem {
             calls: self.calls_sim,
             texts: self.texts_sim,
             data: self.data_sim,
-            texts_since: Choice::load().texts_since,
-            off: Choice::load().off,
+            ..Choice::load()
         };
         let kind = kind.to_string();
         if !choice.set(&kind, slot) {
@@ -599,7 +598,7 @@ impl Modem {
         let mut rust = self.as_mut().rust_mut();
         (rust.calls_sim, rust.texts_sim, rust.data_sim) = (choice.calls, choice.texts, choice.data);
         self.as_mut().sims_changed();
-        if kind == "data" {
+        if kind == "data" || kind == "failover" {
             self.as_mut().relabel();
             self.command(Command::DataSim);
         }
@@ -1414,11 +1413,13 @@ fn label(lines: &mut [Line]) {
         return;
     }
     let labels = crate::cards::labels();
-    let off = Choice::load().off;
+    let choice = Choice::load();
+    let off = choice.off;
     let mut tones = crate::cards::tones();
     for line in lines {
         line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
+        line.failover = choice.failover == 1;
         (line.color, line.name) = labels.get(&line.iccid).cloned().unwrap_or_default();
     }
 }
@@ -1840,6 +1841,7 @@ struct View {
 
 /// A SIM as Settings, the status bar and the Phone app show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "each a fact of its own")]
 struct Line {
     slot: i32,
     /// Of the SIM, by which its name and color are kept; not told.
@@ -1849,6 +1851,8 @@ struct Line {
     color: i32,
     /// Switched off by the person.
     off: bool,
+    /// Whether data may move between the SIMs; of the phone, told with each.
+    failover: bool,
     /// Its own ringtone, "" for the phone's.
     ringtone: String,
     operator: String,
@@ -1879,6 +1883,7 @@ impl Line {
             ("name", QVariant::from(&QString::from(self.name.as_str()))),
             ("color", QVariant::from(&self.color)),
             ("off", QVariant::from(&self.off)),
+            ("failover", QVariant::from(&self.failover)),
             (
                 "ringtone",
                 QVariant::from(&QString::from(self.ringtone.as_str())),
@@ -1902,6 +1907,7 @@ impl Line {
             ("name".to_owned(), value(self.name.clone())),
             ("color".to_owned(), value(self.color)),
             ("off".to_owned(), value(self.off)),
+            ("failover".to_owned(), value(self.failover)),
             ("ringtone".to_owned(), value(self.ringtone.clone())),
         ])
     }
@@ -2109,6 +2115,7 @@ impl Snapshot {
             color: 0,
             off: false,
             ringtone: String::new(),
+            failover: false,
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
@@ -2173,6 +2180,18 @@ impl Modems {
         }
     }
 
+    /// Whether the SIM in `data` has service, and the slot of another that
+    /// could carry it at home.
+    fn service(&self, data: i32) -> (bool, Option<i32>) {
+        let both = [&self.main, &self.other];
+        let served = both.iter().any(|m| m.slot == data && m.registered());
+        let spare = both
+            .iter()
+            .find(|m| m.slot != data && m.sim.is_some() && !m.off && m.registration == 1)
+            .map(|m| m.slot);
+        (served, spare)
+    }
+
     /// The identifier of the SIM for mobile data, if there are two.
     async fn data_sim(&self, bus: &zbus::Connection) -> Option<String> {
         self.other.sim.as_ref()?;
@@ -2198,6 +2217,41 @@ impl Modems {
         view.lines.sort_by_key(|l| l.slot);
         view
     }
+}
+
+/// How long a SIM is without service, or back, before data moves.
+const FAILOVER_HOLD: Duration = Duration::from_secs(15);
+
+/// Moves data to the `spare` SIM once the chosen one has had no service for
+/// `FAILOVER_HOLD`, and back once it has had service as long; whether it
+/// moved. `away` is where it is, `since` when the change began to be wanted.
+fn failover(
+    now: Instant,
+    may: bool,
+    served: bool,
+    spare: Option<i32>,
+    away: &mut Option<i32>,
+    since: &mut Option<Instant>,
+) -> bool {
+    if !may {
+        *since = None;
+        return away.take().is_some();
+    }
+    let wanted = if away.is_some() {
+        served
+    } else {
+        !served && spare.is_some()
+    };
+    if !wanted {
+        *since = None;
+        return false;
+    }
+    if now.duration_since(*since.get_or_insert(now)) < FAILOVER_HOLD {
+        return false;
+    }
+    *since = None;
+    *away = if away.is_some() { None } else { spare };
+    true
 }
 
 fn network_type(access: u32) -> &'static str {
@@ -2307,6 +2361,8 @@ enum Event {
     NmState(OwnedObjectPath, u32),
     /// `NetworkManager`'s WWAN switch, off in airplane mode.
     Wwan(bool),
+    /// Time to look again at where data goes.
+    Tick,
 }
 
 #[allow(
@@ -2358,6 +2414,10 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
         Err(_) => true,
     };
     let mut daemon = discover(&bus, &manager, &qt, &mut state, choice.data).await;
+    // The SIM data has moved to while the chosen one has no service, and
+    // since when the two have wanted to change.
+    let mut away: Option<i32> = None;
+    let mut lost: Option<Instant> = None;
     // The UI hears the modem at most every VIEW_GAP: a modem in trouble
     // flips its registration many times a second, and each view re-renders
     // the status bar. A change held back goes out when the gap ends.
@@ -2375,6 +2435,18 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     loop {
         follow_off(&bus, &mut state.main, choice.off);
         follow_off(&bus, &mut state.other, choice.off);
+        let may = choice.failover == 1 && wwan && state.other.path.is_some();
+        let (served, spare) = state.service(choice.data);
+        let moved = failover(Instant::now(), may, served, spare, &mut away, &mut lost);
+        if moved && state.choose(away.unwrap_or(choice.data)) {
+            log::warn(
+                "modem",
+                format_args!("mobile data goes by SIM {}", state.main.slot),
+            );
+            leave_data(&bus, &state.other).await;
+            was_registered = false;
+            data_tried = None;
+        }
         if !wwan {
             radio_off(&bus, &mut state.main);
             radio_off(&bus, &mut state.other);
@@ -2404,7 +2476,17 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 modem_event(main.events.get_mut()),
                 modem_event(other.events.get_mut()),
             );
-            future::or(shared.next(), own).await
+            let due = async {
+                match lost {
+                    Some(since) => {
+                        let wait = FAILOVER_HOLD.saturating_sub(since.elapsed());
+                        async_io::Timer::after(wait).await;
+                        Some(Event::Tick)
+                    }
+                    None => future::pending().await,
+                }
+            };
+            future::or(future::or(shared.next(), own), due).await
         };
         let since = |shown: Option<Instant>| shown.map_or(VIEW_GAP, |t| t.elapsed());
         let event = if view_held {
@@ -2477,12 +2559,14 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             }
             Some(Event::Command(Command::DataSim)) => {
                 choice = Choice::load();
-                if state.choose(choice.data) {
+                (away, lost) = (None, None);
+                if state.choose(away.unwrap_or(choice.data)) {
                     leave_data(&bus, &state.other).await;
                     was_registered = false;
                     data_tried = None;
                 }
             }
+            Some(Event::Tick) => {}
             Some(Event::Command(Command::DataRetry(generation))) => {
                 if wwan && state.main.data_retries.due(generation) {
                     if crate::apn::fill_without_attach(&bus).await {
@@ -2502,12 +2586,14 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
             }
             Some(Event::Objects) => {
-                daemon = discover(&bus, &manager, &qt, &mut state, choice.data).await;
+                daemon =
+                    discover(&bus, &manager, &qt, &mut state, away.unwrap_or(choice.data)).await;
             }
             Some(Event::Restarted) => {
                 state.main.path = None;
                 state.other.path = None;
-                daemon = discover(&bus, &manager, &qt, &mut state, choice.data).await;
+                daemon =
+                    discover(&bus, &manager, &qt, &mut state, away.unwrap_or(choice.data)).await;
             }
             Some(Event::NmDevices) => {
                 follow_nm(&bus, &mut state.main).await;
@@ -2538,7 +2624,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 if modem.sim != sim {
                     modem.emergency_numbers = emergency_numbers(&bus, modem.sim.as_ref()).await;
                     modem.iccid = iccid(&bus, modem.sim.as_ref()).await;
-                    if state.choose(choice.data) {
+                    if state.choose(away.unwrap_or(choice.data)) {
                         leave_data(&bus, &state.other).await;
                         was_registered = false;
                         data_tried = None;
@@ -3698,6 +3784,78 @@ mod tests {
             main: first,
             other: second,
         }
+    }
+
+    #[test]
+    fn data_moves_only_after_a_while_without_service() {
+        use super::failover;
+        use std::time::{Duration, Instant};
+
+        let start = Instant::now();
+        let later = |s| start + Duration::from_secs(s);
+        let (mut away, mut since) = (None, None);
+        assert!(!failover(
+            start,
+            true,
+            false,
+            Some(2),
+            &mut away,
+            &mut since
+        ));
+        assert!(!failover(
+            later(14),
+            true,
+            false,
+            Some(2),
+            &mut away,
+            &mut since
+        ));
+        assert!(failover(
+            later(15),
+            true,
+            false,
+            Some(2),
+            &mut away,
+            &mut since
+        ));
+        assert_eq!(away, Some(2));
+        // Back, but not for a moment's signal.
+        assert!(!failover(
+            later(20),
+            true,
+            true,
+            None,
+            &mut away,
+            &mut since
+        ));
+        assert!(!failover(
+            later(25),
+            true,
+            false,
+            None,
+            &mut away,
+            &mut since
+        ));
+        assert!(!failover(
+            later(30),
+            true,
+            true,
+            None,
+            &mut away,
+            &mut since
+        ));
+        assert!(failover(later(45), true, true, None, &mut away, &mut since));
+        assert_eq!(away, None);
+        // Switched off, a move ends at once.
+        away = Some(2);
+        assert!(failover(
+            later(46),
+            false,
+            false,
+            None,
+            &mut away,
+            &mut since
+        ));
     }
 
     #[test]

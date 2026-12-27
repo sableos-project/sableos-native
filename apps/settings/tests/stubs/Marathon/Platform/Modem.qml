@@ -40,6 +40,10 @@ QtObject {
             callsSim = slot;
         else if (kind === "texts")
             textsSim = slot;
+        else if (kind === "failover")
+            sims = sims.map(s => Object.assign({}, s, {
+                    failover: slot === 1
+                }));
         else
             dataSim = slot;
     }

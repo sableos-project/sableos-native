@@ -114,6 +114,15 @@ Page {
                 description: Modem.dataSim === page.slot ? qsTr("Mobile data uses it. Choose the other SIM for data to switch this one off.") : qsTr("Off: it is left out of calls and texts, and its modem is disabled.")
                 onClicked: Modem.setSimOff(page.slot, !page.sim.off)
             }
+            TextSwitch {
+                objectName: "failoverSwitch"
+                visible: page.twoSims && page.forData
+                automaticCheck: false
+                checked: !!page.sim.failover
+                text: qsTr("Use the other SIM when there is no service")
+                description: qsTr("Mobile data moves after 15 seconds and comes back the same way. Not while the other SIM is roaming.")
+                onClicked: Modem.setSimFor("failover", page.sim.failover ? 0 : 1)
+            }
             ListItem {
                 id: toneEntry
 

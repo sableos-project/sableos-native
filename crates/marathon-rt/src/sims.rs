@@ -29,6 +29,8 @@ pub struct Choice {
     /// The slot of the SIM that is switched off, 0 with both on. Never the
     /// one for mobile data.
     pub off: i32,
+    /// 1 to move mobile data to the other SIM while its own has no service.
+    pub failover: i32,
 }
 
 impl Default for Choice {
@@ -39,6 +41,7 @@ impl Default for Choice {
             data: 1,
             texts_since: 0,
             off: 0,
+            failover: 0,
         }
     }
 }
@@ -70,6 +73,7 @@ impl Choice {
             "texts" => (&mut self.texts, 0),
             "data" => (&mut self.data, 1),
             "off" if slot != self.data => (&mut self.off, 0),
+            "failover" if (0..=1).contains(&slot) => (&mut self.failover, 0),
             _ => return false,
         };
         let changed = (least..=2).contains(&slot) && *field != slot;
@@ -112,8 +116,8 @@ impl Choice {
         keep(
             &file(),
             &format!(
-                "calls={}\ntexts={}\ndata={}\ntexts_since={}\noff={}\n",
-                self.calls, self.texts, self.data, self.texts_since, self.off
+                "calls={}\ntexts={}\ndata={}\ntexts_since={}\noff={}\nfailover={}\n",
+                self.calls, self.texts, self.data, self.texts_since, self.off, self.failover
             ),
         )
     }
