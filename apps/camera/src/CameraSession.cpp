@@ -276,7 +276,8 @@ void CameraSession::discover(bool hardwareIsp) {
         if (m_backend == camera_policy::Backend::Q25) {
             const auto model = props.get(properties::Model);
             qWarning() << "[CameraSession] Q25 sensor" << info.id
-                       << (model ? QString::fromStdString(*model) : QStringLiteral("unknown"))
+                       << (model ? QString::fromStdString(std::string(*model)) :
+                                   QStringLiteral("unknown"))
                        << "location" << info.location << "policy" << int(info.sensor);
         }
         if (camera_policy::supportsPhotoProcessing(info.sensor)) {
