@@ -17,6 +17,8 @@ set(SOURCES
     src/CameraController.h
     src/CameraSession.cpp
     src/CameraSession.h
+    src/backend/CameraPolicy.h
+    src/backend/Q25PhotoProcessing.h
     src/Level.cpp
     src/Level.h
     src/Recorder.cpp

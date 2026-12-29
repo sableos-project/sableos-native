@@ -21,6 +21,8 @@ QtObject {
 
     readonly property CameraController _controller: camera ? camera.controller : null
     readonly property bool ready: !!_controller && camera.configured
+    readonly property bool fullFramePreferred: !!_controller && _controller.fullFramePreferred
+    readonly property bool photoProcessingSupported: ready && _controller.photoProcessingSupported && supportedImageResolutions.length > 0
     // The software ISP debayers each frame the viewfinder (or a video) gets:
     // nothing over 1080 lines, or a 12 MP sensor's full frame is offered. A
     // hardware ISP gives only its sensor's modes: if all are taller, the

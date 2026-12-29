@@ -178,6 +178,17 @@ namespace {
             list.set(controls::FrameDurationLimits, {kFrameDuration, kFrameDuration});
     }
 
+    camera_policy::Sensor qualifiedSensor(const Camera &camera, camera_policy::Backend backend) {
+        const auto &props    = camera.properties();
+        const auto  model    = props.get(properties::Model);
+        const auto  location = props.get(properties::Location);
+        if (!model || !location)
+            return camera_policy::Sensor::Unqualified;
+        return camera_policy::identifyQ25Sensor(backend, *model,
+                                                *location == properties::LocationBack,
+                                                *location == properties::LocationFront);
+    }
+
     // A photo's buffer, mapped, and the allocator that owns it.
     struct StillHold {
         std::shared_ptr<FrameBufferAllocator> allocator;
@@ -188,8 +199,9 @@ namespace {
 
 } // namespace
 
-CameraSession::CameraSession()
-    : m_controls(controls::controls)
+CameraSession::CameraSession(camera_policy::Backend backend)
+    : m_backend(backend)
+    , m_controls(controls::controls)
     , m_sticky(controls::controls) {}
 
 CameraSession::~CameraSession() {
@@ -232,7 +244,8 @@ void CameraSession::discover(bool hardwareIsp) {
     }
     QList<CameraInfo> cameras;
     for (const std::shared_ptr<Camera> &camera : m_manager->cameras()) {
-        CameraInfo         info{QString::fromStdString(camera->id()), {}};
+        CameraInfo info;
+        info.id                  = QString::fromStdString(camera->id());
         const ControlList &props = camera->properties();
         if (const auto location = props.get(properties::Location))
             info.location = *location;
@@ -242,7 +255,7 @@ void CameraSession::discover(bool hardwareIsp) {
             info.pixels = qint64(array->width) * array->height;
         const std::unique_ptr<CameraConfiguration> config =
             camera->generateConfiguration({StreamRole::Viewfinder});
-        if (config) {
+        if (config && config->size() > 0) {
             // A hardware ISP gives NV12 at its sensor modes only.
             const StreamFormats &formats = config->at(0).formats();
             const auto           offered = formats.pixelformats();
@@ -258,6 +271,52 @@ void CameraSession::discover(bool hardwareIsp) {
             std::sort(info.sizes.begin(), info.sizes.end(), [](const QSize &a, const QSize &b) {
                 return a.width() * a.height() > b.width() * b.height();
             });
+        }
+        info.sensor = qualifiedSensor(*camera, m_backend);
+        if (m_backend == camera_policy::Backend::Q25) {
+            const auto model = props.get(properties::Model);
+            qWarning() << "[CameraSession] Q25 sensor" << info.id
+                       << (model ? QString::fromStdString(std::string(*model)) :
+                                   QStringLiteral("unknown"))
+                       << "location" << info.location << "policy" << int(info.sensor);
+        }
+        if (camera_policy::supportsPhotoProcessing(info.sensor)) {
+            // StillCapture and Viewfinder can advertise different sizes. Validate
+            // every candidate against the processed still stream, not the preview.
+            const auto   cap        = camera_policy::standardLimit(info.sensor);
+            QList<QSize> candidates = info.sizes;
+            candidates.append(QSize(cap.width, cap.height));
+            const auto still = camera->generateConfiguration({StreamRole::StillCapture});
+            if (still && still->size() > 0) {
+                const auto &formats = still->at(0).formats();
+                const auto  offered = formats.pixelformats();
+                const auto  pixelFormat =
+                    std::count(offered.begin(), offered.end(), kFormat) ? kFormat : formats::NV12;
+                auto sizes = formats.sizes(pixelFormat);
+                sizes.push_back(formats.range(pixelFormat).max);
+                for (const auto &size : sizes)
+                    candidates.append(QSize(int(size.width), int(size.height)));
+            }
+            for (const auto &size : candidates) {
+                if (!camera_policy::standardStillSize(info.sensor, {size.width(), size.height()}) ||
+                    info.stillSizes.contains(size))
+                    continue;
+                auto test = camera->generateConfiguration({StreamRole::StillCapture});
+                if (!test || test->size() == 0)
+                    continue;
+                auto &stream       = test->at(0);
+                stream.pixelFormat = kFormat;
+                stream.size        = Size(size.width(), size.height());
+                if (test->validate() != CameraConfiguration::Invalid &&
+                    (stream.pixelFormat == kFormat || stream.pixelFormat == formats::NV12) &&
+                    stream.size == Size(size.width(), size.height()))
+                    info.stillSizes.append(size);
+            }
+            std::sort(info.stillSizes.begin(), info.stillSizes.end(),
+                      [](const QSize &a, const QSize &b) {
+                          return qint64(a.width()) * a.height() > qint64(b.width()) * b.height();
+                      });
+            qWarning() << "[CameraSession] Q25 still modes" << info.id << info.stillSizes;
         }
         cameras.append(info);
     }
@@ -339,7 +398,8 @@ void CameraSession::reconcile() {
 
 bool CameraSession::open(const QString &id) {
     std::shared_ptr<Camera> camera = m_manager->get(id.toStdString());
-    if (!camera && !m_manager->cameras().empty())
+    if (!camera && (m_backend != camera_policy::Backend::Q25 || id.isEmpty()) &&
+        !m_manager->cameras().empty())
         camera = m_manager->cameras().front();
     if (!camera) {
         emit error(QStringLiteral("No camera"));
@@ -352,6 +412,7 @@ bool CameraSession::open(const QString &id) {
     camera->requestCompleted.connect(this, &CameraSession::requestCompleted);
     m_camera       = std::move(camera);
     m_cameraId     = id;
+    m_sensor       = qualifiedSensor(*m_camera, m_backend);
     m_hasAutofocus = m_camera->controls().count(&controls::AfMode) > 0;
     QMutexLocker locked(&m_controlLock);
     m_controls.clear();
@@ -382,6 +443,7 @@ void CameraSession::close() {
     m_camera->release();
     m_camera.reset();
     m_cameraId.clear();
+    m_sensor = camera_policy::Sensor::Unqualified;
 }
 
 bool CameraSession::configureViewfinder(const QSize &size) {
@@ -396,6 +458,10 @@ bool CameraSession::configureViewfinder(const QSize &size) {
 
     std::unique_ptr<CameraConfiguration> config =
         m_camera->generateConfiguration({StreamRole::Viewfinder});
+    if (!config || config->size() == 0) {
+        fail(QStringLiteral("Camera has no viewfinder configuration"));
+        return false;
+    }
     StreamConfiguration &stream = config->at(0);
     stream.pixelFormat          = kFormat;
     if (size.isValid())
@@ -600,6 +666,11 @@ void CameraSession::requestCompleted(Request *request) {
     if (request->cookie() == kStillCookie) {
         if (--m_stillFrames != 0)
             return;
+        if (buffer->metadata().status != FrameMetadata::FrameSuccess) {
+            emit error(QStringLiteral("Camera returned a failed still frame"));
+            QMetaObject::invokeMethod(this, &CameraSession::finishStill, Qt::QueuedConnection);
+            return;
+        }
         const StreamConfiguration &stream = request->buffers().begin()->first->configuration();
         auto *hold = new StillHold{m_stillAllocator, nullptr, mappedLength(buffer),
                                    buffer->planes().front().fd.get()};
@@ -734,10 +805,22 @@ void CameraSession::takeStill(const QSize &size) {
         emit stillFinished();
         return;
     }
+    const bool qualified = camera_policy::supportsPhotoProcessing(m_sensor);
+    if (qualified && !camera_policy::standardStillSize(m_sensor, {size.width(), size.height()})) {
+        emit error(QStringLiteral("Unsupported Q25 still resolution"));
+        emit stillFinished();
+        return;
+    }
     stopCamera();
     m_configured = false;
     std::unique_ptr<CameraConfiguration> config =
         m_camera->generateConfiguration({StreamRole::StillCapture});
+    if (!config || config->size() == 0) {
+        emit error(QStringLiteral("Camera has no still configuration"));
+        emit stillFinished();
+        reconcile();
+        return;
+    }
     StreamConfiguration &stream = config->at(0);
     stream.pixelFormat          = kFormat;
     stream.size                 = Size(size.width(), size.height());
@@ -745,6 +828,7 @@ void CameraSession::takeStill(const QSize &size) {
     auto allocator              = std::make_shared<FrameBufferAllocator>(m_camera);
     if (config->validate() == CameraConfiguration::Invalid ||
         (stream.pixelFormat != kFormat && stream.pixelFormat != formats::NV12) ||
+        (qualified && stream.size != Size(size.width(), size.height())) ||
         m_camera->configure(config.get()) < 0 || allocator->allocate(stream.stream()) < 0) {
         emit error(QStringLiteral("Could not take a photo at %1x%2")
                        .arg(QString::number(size.width()), QString::number(size.height())));
@@ -756,8 +840,17 @@ void CameraSession::takeStill(const QSize &size) {
     m_stillAllocator = std::move(allocator);
     for (const std::unique_ptr<FrameBuffer> &buffer : m_stillAllocator->buffers(stream.stream())) {
         std::unique_ptr<Request> request = m_camera->createRequest(kStillCookie);
-        request->addBuffer(stream.stream(), buffer.get());
+        if (!request || request->addBuffer(stream.stream(), buffer.get()) < 0) {
+            emit error(QStringLiteral("Could not prepare a still request"));
+            finishStill();
+            return;
+        }
         m_stillRequests.push_back(std::move(request));
+    }
+    if (m_stillRequests.empty()) {
+        emit error(QStringLiteral("Camera allocated no still buffers"));
+        finishStill();
+        return;
     }
     // Reconfigured, the autofocus starts a new scan: the photo keeps the lens where it was.
     ControlList &first = m_stillRequests.front()->controls();
@@ -781,8 +874,24 @@ void CameraSession::takeStill(const QSize &size) {
         finishStill();
         return;
     }
-    for (const std::unique_ptr<Request> &request : m_stillRequests)
-        m_camera->queueRequest(request.get());
+    const auto serial = ++m_stillSerial;
+    for (const std::unique_ptr<Request> &request : m_stillRequests) {
+        if (m_camera->queueRequest(request.get()) < 0) {
+            emit error(QStringLiteral("Could not queue a still frame"));
+            finishStill();
+            return;
+        }
+    }
+    if (qualified) {
+        // Bound a stalled software ISP shot. The serial prevents an old timer
+        // from cancelling a later capture.
+        QTimer::singleShot(8000, this, [this, serial] {
+            if (m_stillActive && m_stillSerial == serial && m_stillFrames > 0) {
+                emit error(QStringLiteral("Q25 photo timed out"));
+                finishStill();
+            }
+        });
+    }
 }
 
 void CameraSession::finishStill() {

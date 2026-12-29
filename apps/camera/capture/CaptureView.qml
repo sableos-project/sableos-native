@@ -244,6 +244,11 @@ FocusScope {
         }
     }
 
+    function _pickQ25Preview(resolutions, ratio, targetHeight) {
+        const fits = resolutions.filter(s => s.height > 0 && Math.abs(s.width / s.height - ratio) < 0.05 && s.height >= targetHeight);
+        return fits.length > 0 ? fits.reduce((a, b) => a.width * a.height < b.width * b.height ? a : b) : null;
+    }
+
     function _pickViewfinderResolution(resolutions, aspectRatio) {
         var ratio;
         if (aspectRatio === CameraConfigs.AspectRatio_16_9) {
@@ -261,6 +266,15 @@ FocusScope {
                 if (resolution.height === S.Screen.width && resolution.width === targetWidth) {
                     return resolution;
                 }
+            }
+            // Q25 still preview only: choose the smallest matching stream that
+            // covers the panel instead of making the largest preview by default.
+            // Recording and the other device backends keep the existing choice.
+            if (CameraConfigs.fullFramePreferred && camera.captureMode === Camera.CaptureStillImage) {
+                const targetHeight = Math.min(1080, S.Screen.width);
+                const fit = _pickQ25Preview(resolutions, ratio, targetHeight);
+                if (fit)
+                    return fit;
             }
             return _pickResolution(resolutions, aspectRatio);
         }
@@ -467,6 +481,8 @@ FocusScope {
         id: camera
 
         hardwareIsp: Settings.global.hardwareIsp
+        photoStyle: Settings.global.q25PhotoStyle
+        noiseReduction: Settings.global.q25NoiseReduction
         square: captureMode === Camera.CaptureStillImage && Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 && !(Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0)
 
         function lockAutoFocus() {

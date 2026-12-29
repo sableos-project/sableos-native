@@ -16,8 +16,20 @@
 #include <utility>
 #include <ZXing/ReadBarcode.h>
 #include "SoftwareVideoOutput.h"
+#include "backend/Q25PhotoProcessing.h"
 
 namespace {
+    camera_policy::Backend detectBackend() {
+        QFile compatible(QStringLiteral("/sys/firmware/devicetree/base/compatible"));
+        if (!compatible.open(QIODevice::ReadOnly))
+            return camera_policy::Backend::Generic;
+        const auto bytes = compatible.read(4097);
+        if (bytes.size() > 4096)
+            return camera_policy::Backend::Generic;
+        return camera_policy::identifyBackend(
+            std::string_view(bytes.constData(), size_t(bytes.size())));
+    }
+
     // QCameraDevice::Position's values, which the QML takes.
     enum Position : quint8 {
         UnspecifiedPosition,
@@ -86,8 +98,10 @@ namespace {
 }
 
 CameraController::CameraController(QObject *parent)
-    : QObject(parent) {
-    m_session = new CameraSession;
+    : QObject(parent)
+    , m_backend(detectBackend()) {
+    m_session = new CameraSession(m_backend);
+    qWarning() << "[CameraController] backend" << backendId();
     m_session->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_session, &QObject::deleteLater);
     connect(m_session, &CameraSession::discovered, this, &CameraController::onDiscovered);
@@ -122,6 +136,12 @@ CameraController::CameraController(QObject *parent)
     m_thread.setObjectName("camera");
     m_thread.start();
 
+    m_focusTimeout.setSingleShot(true);
+    m_focusTimeout.setInterval(3000);
+    connect(&m_focusTimeout, &QTimer::timeout, this, [this] {
+        if (m_focusState == FocusSearching)
+            unlockFocus();
+    });
     m_codeHold.setSingleShot(true);
     m_codeHold.setInterval(kCodeHold);
     connect(&m_codeHold, &QTimer::timeout, this, [this] { setWifiCode(QString()); });
@@ -289,8 +309,10 @@ void CameraController::setWifiCode(const QString &code) {
 
 // From the exposure shown, which the frames already have.
 void CameraController::meterAt(qreal x, qreal y) {
-    m_meterPoint     = QPointF(std::clamp(x, 0.0, 1.0), std::clamp(y, 0.0, 1.0));
-    m_meterFrames    = 0;
+    if (!std::isfinite(x) || !std::isfinite(y))
+        return;
+    m_meterPoint  = QPointF(std::clamp(x, qreal(0), qreal(1)), std::clamp(y, qreal(0), qreal(1)));
+    m_meterFrames = 0;
     m_meterCorrected = 0;
     m_meterExposure  = m_session->exposure();
     m_meterMoved     = true;
@@ -357,6 +379,8 @@ qreal CameraController::exposureCompensation() const {
 }
 
 void CameraController::setExposureCompensation(qreal stops) {
+    if (!std::isfinite(stops))
+        return;
     stops = std::clamp(stops, -kMeterRange + 0.5, kMeterRange - 0.5);
     if (qFuzzyCompare(1 + m_exposureCompensation, 1 + stops))
         return;
@@ -383,17 +407,45 @@ void CameraController::setExposureLocked(bool locked) {
     emit exposureLockedChanged();
 }
 
+QString CameraController::backendId() const {
+    const auto name = camera_policy::backendName(m_backend);
+    return QString::fromLatin1(name.data(), qsizetype(name.size()));
+}
+
+bool CameraController::fullFramePreferred() const {
+    return m_backend == camera_policy::Backend::Q25;
+}
+
+bool CameraController::photoProcessingSupported() const {
+    return m_currentCameraIndex >= 0 && m_currentCameraIndex < m_cameras.size() &&
+        camera_policy::supportsPhotoProcessing(m_cameras.at(m_currentCameraIndex).sensor);
+}
+
 void CameraController::capturePhoto(const QString &path, int rotation) {
     if (!m_active || !m_still.first.isEmpty()) {
         fail("Camera not ready");
         return;
     }
+    QSize size    = m_photoResolution.isValid() ? m_photoResolution : m_viewfinderResolution;
+    m_stillSensor = camera_policy::Sensor::Unqualified;
+    if (photoProcessingSupported()) {
+        const auto &info = m_cameras.at(m_currentCameraIndex);
+        if (info.stillSizes.isEmpty()) {
+            fail(QStringLiteral("No validated Q25 still resolution"));
+            return;
+        }
+        if (!m_photoResolution.isValid() || !info.stillSizes.contains(size))
+            size = info.stillSizes.first();
+        m_stillSensor = info.sensor;
+    }
     m_photoClock.start();
-    m_still     = {path, rotation};
-    m_stillZoom = m_zoomLevel;
-    emit        takingStillChanged();
-    const QSize size = m_photoResolution.isValid() ? m_photoResolution : m_viewfinderResolution;
-    const auto  take = [session = m_session, size] { session->takeStill(size); };
+    m_still        = {path, rotation};
+    m_stillZoom    = m_zoomLevel;
+    m_stillSquare  = m_squarePhotos;
+    m_stillStyle   = camera_policy::photoStyle(m_photoStyle);
+    m_stillDenoise = m_noiseReduction;
+    emit       takingStillChanged();
+    const auto take = [session = m_session, size] { session->takeStill(size); };
     // The flash lights first, and the exposure settles on it.
     const bool flash = m_flashAvailable && m_flashMode != kFlashTorch &&
         (m_flashMode == kFlashOn ||
@@ -467,10 +519,14 @@ bool CameraController::isRecording() const {
 }
 
 void CameraController::focusOnPoint(qreal x, qreal y) {
-    if (!m_active || !focusSupported())
+    if (!m_active || !focusSupported() || !std::isfinite(x) || !std::isfinite(y))
         return;
-    if (m_session->focusOn(QPointF(x, y)))
+    if (m_session->focusOn(
+            QPointF(std::clamp(x, qreal(0), qreal(1)), std::clamp(y, qreal(0), qreal(1))))) {
         setFocusState(FocusSearching);
+        if (m_backend == camera_policy::Backend::Q25)
+            m_focusTimeout.start();
+    }
 }
 
 void CameraController::unlockFocus() {
@@ -488,6 +544,8 @@ CameraController::FocusState CameraController::focusState() const {
 }
 
 void CameraController::setFocusState(FocusState state) {
+    if (state != FocusSearching)
+        m_focusTimeout.stop();
     if (m_focusState == state)
         return;
     m_focusState = state;
@@ -635,7 +693,12 @@ void CameraController::followTorch() {
 }
 
 QVariantList CameraController::photoResolutions() const {
-    return previewResolutions();
+    if (!photoProcessingSupported())
+        return previewResolutions();
+    QVariantList list;
+    for (const auto &size : m_cameras.at(m_currentCameraIndex).stillSizes)
+        list.append(size);
+    return list;
 }
 
 QSize CameraController::photoResolution() const {
@@ -716,14 +779,36 @@ static QByteArray encodePhoto(const QImage &image, int rotation, bool square, qr
 void CameraController::savePhoto(const QImage &image, const QString &fileName, int rotation) {
     QPointer<CameraController> self(this);
     const qint64               exposedAfter = m_photoClock.elapsed();
-    const bool                 square       = m_squarePhotos;
+    const bool                 square       = m_stillSquare;
     const qreal                zoom         = m_stillZoom;
+    const auto                 sensor       = m_stillSensor;
+    const auto                 style        = m_stillStyle;
+    const bool                 denoise      = m_stillDenoise;
     QThreadPool::globalInstance()->start([self, image, fileName, rotation, square, zoom,
-                                          exposedAfter] {
+                                          exposedAfter, sensor, style, denoise] {
         QElapsedTimer clock;
         clock.start();
-        QString          error;
-        const QByteArray jpeg = encodePhoto(image, rotation, square, zoom, &error);
+        QString error;
+        QImage  photo = image;
+        if (camera_policy::processPhoto(sensor, style, denoise)) {
+            const QImage source = image.convertToFormat(QImage::Format_RGBX8888);
+            QImage       output(source.size(), QImage::Format_RGBX8888);
+            const bool   processed = !source.isNull() && !output.isNull() &&
+                camera_policy::processRgbx(
+                    sensor, style, denoise,
+                    std::span<const uint8_t>(source.constBits(), size_t(source.sizeInBytes())),
+                    size_t(source.bytesPerLine()),
+                    std::span<uint8_t>(output.bits(), size_t(output.sizeInBytes())),
+                    size_t(output.bytesPerLine()), {source.width(), source.height()});
+            if (processed)
+                photo = std::move(output);
+            else {
+                photo = QImage();
+                error = QStringLiteral("Could not process Q25 photo");
+            }
+        }
+        const QByteArray jpeg =
+            photo.isNull() ? QByteArray() : encodePhoto(photo, rotation, square, zoom, &error);
         // Under another name until whole: the camera roll shows the folder.
         const QString part = fileName + ".part";
         QFile         file(part);

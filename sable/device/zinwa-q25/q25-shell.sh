@@ -221,6 +221,9 @@ build() {
                 install -D -m 755 /work/build-sabled/release/sabled /work/system/usr/bin/sabled
                 sh /sable/sable/crates/sabled/data/install.sh /work/system
                 sh /common/extras.sh /extras /work/system
+                # Camera QR scanning needs the matching ZXing runtime.
+                cmp -s /sysroot/usr/lib/libZXing.so.3 /work/system/usr/lib/libZXing.so.3 ||
+                    { echo "Camera ZXing runtime missing or mismatched" >&2; exit 1; }
                 cp -r /image/files/. /work/system/
             fi
             sed -n "s/^Version: //p" /sysroot/usr/lib/pkgconfig/Qt6Core.pc >/work/qt-version' sh "$version" "$profile"
