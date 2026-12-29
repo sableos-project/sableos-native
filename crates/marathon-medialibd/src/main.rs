@@ -5,12 +5,13 @@
 
 mod library;
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_io::Timer;
-use futures_lite::future;
 use marathon_rt::daemon::{admit, shell_cache, shell_data, Shared};
 use marathon_rt::{io, log};
 use zbus::message::Header;
@@ -27,6 +28,29 @@ const PATH: &str = "/org/marathonos/Shell/MediaLibrary";
 struct Progress {
     scanning: bool,
     percent: i32,
+    pending: Option<ScanRequest>,
+}
+
+#[derive(Debug)]
+enum ScanRequest {
+    Full,
+    Paths(HashSet<PathBuf>),
+}
+
+impl ScanRequest {
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Paths(mut a), Self::Paths(b)) => {
+                a.extend(b);
+                if a.len() > 512 {
+                    Self::Full
+                } else {
+                    Self::Paths(a)
+                }
+            }
+            _ => Self::Full,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -75,43 +99,122 @@ impl Core {
         MediaLibrary::scan_progress_changed(&e, percent).await.ok();
     }
 
-    /// Adds what is new under Pictures and DCIM, with thumbnails, and drops
-    /// what went.
-    async fn scan(&self) {
-        if self
+    /// Coalesce requests arriving during a scan instead of dropping them.
+    async fn scan(&self, request: ScanRequest) {
+        let Some(mut request) = self
             .progress
-            .with(|p| std::mem::replace(&mut p.scanning, true))
+            .with(move |p| {
+                if p.scanning {
+                    p.pending = Some(match p.pending.take() {
+                        Some(previous) => previous.merge(request),
+                        None => request,
+                    });
+                    None
+                } else {
+                    p.scanning = true;
+                    Some(request)
+                }
+            })
             .await
-        {
+        else {
             return;
-        }
+        };
         self.show(Some(true), 0).await;
-        let found = blocking::unblock(|| library::walk(&roots())).await;
-        let todo = self
-            .library
-            .with(move |l| l.reconcile(found))
-            .await
-            .unwrap_or_else(|e| {
-                log::warn("MediaLibrary", format_args!("cannot read the library: {e}"));
-                Vec::new()
-            });
-        let total = todo.len();
+        loop {
+            self.scan_once(request).await;
+            let next = self
+                .progress
+                .with(|p| {
+                    let next = p.pending.take();
+                    if next.is_none() {
+                        p.scanning = false;
+                        p.percent = 100;
+                    }
+                    next
+                })
+                .await;
+            match next {
+                Some(pending) => request = pending,
+                None => break,
+            }
+        }
         let e = self.emitter();
-        for (done, file) in todo.into_iter().enumerate() {
-            let (file, path) = self.library.with(move |l| (l.add(&file), file)).await;
-            match file {
+        MediaLibrary::scanning_changed(&e, false).await.ok();
+        MediaLibrary::scan_progress_changed(&e, 100).await.ok();
+    }
+
+    async fn scan_once(&self, request: ScanRequest) {
+        let todo = match request {
+            ScanRequest::Full => {
+                let found = blocking::unblock(|| library::walk(&roots())).await;
+                self.library.with(move |l| l.reconcile(found)).await
+            }
+            ScanRequest::Paths(paths) => {
+                self.library
+                    .with(move |l| l.reconcile_paths(paths.into_iter().collect()))
+                    .await
+            }
+        }
+        .unwrap_or_else(|e| {
+            log::warn("MediaLibrary", format_args!("cannot read the library: {e}"));
+            Vec::new()
+        });
+        // Newest captures first, particularly when restoring a large library.
+        let mut todo = todo;
+        todo.sort_by_key(|f| std::cmp::Reverse(f.timestamp()));
+        let e = self.emitter();
+        let total = todo.len();
+        // Index the complete batch before any thumbnail work. Publish one
+        // library change immediately, even if all thumbnails are pending.
+        for file in &todo {
+            let path = (*file).clone();
+            match self.library.with(move |l| l.index(&path)).await {
                 Ok(true) => {
-                    MediaLibrary::new_media_added(&e, path.path()).await.ok();
+                    MediaLibrary::new_media_added(&e, file.path()).await.ok();
                 }
                 Ok(false) => {}
-                Err(err) => log::warn(
-                    "MediaLibrary",
-                    format_args!("cannot add {}: {err}", path.path()),
-                ),
+                Err(err) => log::warn("MediaLibrary", format_args!("cannot index media: {err}")),
             }
-            if done % 25 == 24 {
-                self.show(None, i32::try_from(done * 100 / total).unwrap_or(100))
+        }
+        MediaLibrary::albums_changed(&e).await.ok();
+        MediaLibrary::library_changed(&e).await.ok();
+        let (dir, size) = self.library.with(|l| (l.thumbnails.clone(), l.size)).await;
+        for (done, file) in todo.into_iter().enumerate() {
+            let source = file.clone();
+            let dir = dir.clone();
+            // The Shared<Library> lock is not held during decode or FFmpeg.
+            let completion =
+                blocking::unblock(move || library::complete_media(&source, &dir, size)).await;
+            if let Err(err) = self
+                .library
+                .with(move |l| l.complete(&file, &completion))
+                .await
+            {
+                log::warn("MediaLibrary", format_args!("cannot complete media: {err}"));
+            }
+            // Update recent thumbnails quickly, then batch older ones.
+            if done == 0 || done % 8 == 7 || done + 1 == total {
+                MediaLibrary::library_changed(&e).await.ok();
+                self.show(None, i32::try_from((done + 1) * 100 / total).unwrap_or(100))
                     .await;
+            }
+            // Only one background thumbnail at a time; let the phone breathe.
+            Timer::after(Duration::from_millis(50)).await;
+            // New captures get priority over an older thumbnail backlog.
+            if done + 1 < total
+                && self
+                    .progress
+                    .with(|p| {
+                        if p.pending.is_some() {
+                            p.pending = Some(ScanRequest::Full);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .await
+            {
+                break;
             }
         }
         let (photos, videos) = self
@@ -121,7 +224,6 @@ impl Core {
         MediaLibrary::albums_changed(&e).await.ok();
         MediaLibrary::scan_complete(&e, photos, videos).await.ok();
         MediaLibrary::library_changed(&e).await.ok();
-        self.show(Some(false), 100).await;
     }
 }
 
@@ -150,7 +252,7 @@ impl MediaLibrary {
 
     fn start_scan(&self) {
         let core = self.0.clone();
-        io::spawn(async move { core.scan().await });
+        io::spawn(async move { core.scan(ScanRequest::Full).await });
     }
 }
 
@@ -228,12 +330,16 @@ impl MediaLibrary {
             .strip_prefix("file://")
             .unwrap_or(&file_path)
             .to_owned();
-        Ok(self
+        let (dir, size) = self
             .0
             .library
-            .with(move |l| library::thumbnail(&path, &l.thumbnails, l.size))
-            .await
-            .unwrap_or_default())
+            .with(|l| (l.thumbnails.clone(), l.size))
+            .await;
+        Ok(
+            blocking::unblock(move || library::thumbnail(&path, &dir, size))
+                .await
+                .unwrap_or_default(),
+        )
     }
 
     async fn delete_media(&self, #[zbus(header)] h: Header<'_>, media_id: i32) -> fdo::Result<()> {
@@ -270,51 +376,127 @@ impl MediaLibrary {
     async fn scan_progress_changed(e: &SignalEmitter<'_>, progress: i32) -> zbus::Result<()>;
 }
 
-/// Scans two seconds after Pictures last changed.
-async fn watch(core: Core) {
-    let Some(pictures) = pictures() else { return };
-    std::fs::create_dir_all(&pictures).ok();
-    let (tx, rx) = async_channel::bounded::<()>(1);
-    let follow = move || -> std::io::Result<()> {
-        use inotify::{Inotify, WatchMask};
-        let mut inotify = Inotify::init()?;
-        let mask = WatchMask::CREATE
-            | WatchMask::DELETE
-            | WatchMask::MOVED_FROM
-            | WatchMask::MOVED_TO
-            | WatchMask::CLOSE_WRITE;
-        inotify.watches().add(&pictures, mask)?;
-        let mut buffer = [0; 4096];
-        loop {
-            inotify.read_events_blocking(&mut buffer)?;
-            tx.try_send(()).ok();
+/// Register every existing media subdirectory, without following symlinks.
+fn media_watches(
+    inotify: &mut inotify::Inotify,
+) -> std::io::Result<HashMap<inotify::WatchDescriptor, PathBuf>> {
+    use inotify::WatchMask;
+    let mask = WatchMask::CREATE
+        | WatchMask::DELETE
+        | WatchMask::MOVED_FROM
+        | WatchMask::MOVED_TO
+        | WatchMask::CLOSE_WRITE
+        | WatchMask::DELETE_SELF
+        | WatchMask::MOVE_SELF
+        | WatchMask::ONLYDIR
+        | WatchMask::DONT_FOLLOW;
+    let mut watched = HashMap::new();
+    for root in roots() {
+        for dir in walkdir::WalkDir::new(root)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_dir())
+        {
+            let wd = inotify.watches().add(dir.path(), mask)?;
+            watched.insert(wd, dir.into_path());
         }
-    };
+    }
+    Ok(watched)
+}
+
+/// Watch finalized media writes, moves and deletes. Normal captures only
+/// touch their own database rows. Directory changes and overflow recover
+/// with a full scan and a fresh watch tree.
+fn follow(
+    tx: &async_channel::Sender<()>,
+    pending: &Mutex<Option<ScanRequest>>,
+) -> std::io::Result<()> {
+    use inotify::{EventMask, Inotify};
+    let mut inotify = Inotify::init()?;
+    let mut watched = media_watches(&mut inotify)?;
+    let mut buffer = [0; 4096];
+    loop {
+        let mut full = false;
+        let mut paths = HashSet::new();
+        for event in inotify.read_events_blocking(&mut buffer)? {
+            if event
+                .mask
+                .intersects(EventMask::Q_OVERFLOW | EventMask::DELETE_SELF | EventMask::MOVE_SELF)
+                || (event.mask.contains(EventMask::ISDIR)
+                    && event.mask.intersects(
+                        EventMask::CREATE
+                            | EventMask::DELETE
+                            | EventMask::MOVED_FROM
+                            | EventMask::MOVED_TO,
+                    ))
+            {
+                full = true;
+            } else if event.mask.intersects(
+                EventMask::CLOSE_WRITE
+                    | EventMask::MOVED_TO
+                    | EventMask::MOVED_FROM
+                    | EventMask::DELETE,
+            ) {
+                if let (Some(dir), Some(name)) = (watched.get(&event.wd), event.name) {
+                    let path = dir.join(name);
+                    if library::is_media_path(&path) {
+                        paths.insert(path);
+                    }
+                }
+            }
+        }
+        if full {
+            inotify = Inotify::init()?;
+            watched = media_watches(&mut inotify)?;
+        }
+        let request = if full {
+            ScanRequest::Full
+        } else if paths.is_empty() {
+            continue;
+        } else {
+            ScanRequest::Paths(paths)
+        };
+        if let Ok(mut queued) = pending.lock() {
+            *queued = Some(match queued.take() {
+                Some(previous) => previous.merge(request),
+                None => request,
+            });
+        }
+        // One wake signal suffices; paths are merged in the mailbox, so
+        // a full signal channel cannot lose a file event.
+        tx.try_send(()).ok();
+    }
+}
+
+/// Coalesce file activity for a short, bounded time without polling.
+async fn watch(core: Core) {
+    let (tx, rx) = async_channel::bounded::<()>(1);
+    let pending = Arc::new(Mutex::new(None::<ScanRequest>));
+    let mailbox = Arc::clone(&pending);
     let watcher = std::thread::Builder::new()
         .name("pictures-watch".into())
         .spawn(move || {
-            if let Err(e) = follow() {
+            if let Err(e) = follow(&tx, &mailbox) {
                 log::warn(
                     "MediaLibrary",
-                    format_args!("stopped watching Pictures: {e}"),
+                    format_args!("stopped watching media folders: {e}"),
                 );
             }
         });
     if let Err(e) = watcher {
-        return log::warn("MediaLibrary", format_args!("cannot watch Pictures: {e}"));
+        return log::warn(
+            "MediaLibrary",
+            format_args!("cannot watch media folders: {e}"),
+        );
     }
     while rx.recv().await.is_ok() {
-        loop {
-            let quiet = future::or(async { rx.recv().await.is_err() }, async {
-                Timer::after(Duration::from_secs(2)).await;
-                true
-            })
-            .await;
-            if quiet {
-                break;
-            }
+        // A fixed 350ms batch also lets Camera finish writing its poster.
+        Timer::after(Duration::from_millis(350)).await;
+        let request = pending.lock().ok().and_then(|mut p| p.take());
+        if let Some(request) = request {
+            let scan = core.clone();
+            io::spawn(async move { scan.scan(request).await });
         }
-        core.scan().await;
     }
 }
 
@@ -340,7 +522,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     bus.request_name(BUS_NAME).await?;
     watch(core).await;
-    future::pending().await
+    std::future::pending().await
 }
 
 fn main() -> ExitCode {
@@ -350,5 +532,25 @@ fn main() -> ExitCode {
             log::warn("marathon-medialibd", e);
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_paths_coalesce_without_losing_a_capture() {
+        let first = PathBuf::from("/pictures/Marathon/VID_1.mp4");
+        let second = PathBuf::from("/pictures/Marathon/VID_2.mp4");
+        let merged = ScanRequest::Paths(HashSet::from([first.clone()]))
+            .merge(ScanRequest::Paths(HashSet::from([second.clone()])));
+        assert!(
+            matches!(merged, ScanRequest::Paths(paths) if paths == HashSet::from([first, second]))
+        );
+        assert!(matches!(
+            ScanRequest::Paths(HashSet::new()).merge(ScanRequest::Full),
+            ScanRequest::Full
+        ));
     }
 }

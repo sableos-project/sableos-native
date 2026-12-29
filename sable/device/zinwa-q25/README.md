@@ -57,7 +57,11 @@ as SableOS 2.0 for Android does. A new phone has it off, because a wrong
 backlight leaves the screen dark; on the phone it was made for it works.
 `q25-shell.sh backlight <phone address> try`
 starts the phone with it once, `keep` makes it stay, and `off` ends it.
-`backlight/build.sh` builds the module that `image/backlight` keeps.
+`backlight/build.sh` builds the original PWM source against the exact r98
+kernel and installed configuration using Docker. It checks a pinned r98
+sensor module's ELF module structure size as well as vermagic, and writes
+a binary and provenance receipt under `image/backlight`. Image packaging
+refuses a mismatching module; a one-shot boot trial remains mandatory.
 
 `q25-shell.sh android-auto on` puts Google's Android Auto stub into the images
 made from then on. Android Auto works only as a privileged app, which one

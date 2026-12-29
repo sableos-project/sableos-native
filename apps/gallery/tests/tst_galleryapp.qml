@@ -129,6 +129,24 @@ TestCase {
         verify(findChild(app.pageStack.currentPage, "placeholder").enabled);
     }
 
+    function test_videoAppearsBeforeThumbnail() {
+        const app = makeApp(threePhotos(), [video(2)]);
+        app.pageStack.currentPage.open({
+            kind: "videos"
+        });
+        tryCompare(app.pageStack, "busy", false);
+        const grid = findChild(app.pageStack.currentPage, "grid");
+        tryCompare(grid, "count", 1);
+        tryVerify(() => grid.itemAtIndex(0) !== null);
+        compare(grid.itemAtIndex(0).source.toString(), "");
+        verify(findChild(grid.itemAtIndex(0), "videoMark").visible);
+        const item = video(2);
+        item.thumbnailPath = Qt.resolvedUrl("data/photo1.png").toString();
+        MediaLibrary.videos = [item];
+        MediaLibrary.libraryChanged();
+        tryVerify(() => grid.itemAtIndex(0) !== null && grid.itemAtIndex(0).source.toString() === item.thumbnailPath);
+    }
+
     function test_rowsLeadWithTheItemCount() {
         const app = makeApp(threePhotos(), [video(2)]);
         const list = findChild(app.pageStack.currentPage, "collections");
@@ -296,7 +314,9 @@ TestCase {
         tryCompare(grid, "count", 2);
         tryVerify(() => grid.itemAtIndex(1) !== null);
         verify(findChild(grid.itemAtIndex(0), "videoMark").visible);
-        verify(!findChild(grid.itemAtIndex(1), "videoMark").visible, "Keel already shows a video icon without a thumbnail");
+        compare(grid.itemAtIndex(0).source.toString(), withThumb.thumbnailPath);
+        compare(grid.itemAtIndex(1).source.toString(), "");
+        verify(findChild(grid.itemAtIndex(1), "videoMark").visible, "A video without a thumbnail must remain identifiable");
     }
 
     function test_tappingAPhotoBesideVideosOpensThatPhoto() {

@@ -94,7 +94,7 @@ ApplicationWindow {
                 return;
             root.activate();
             root.openRoute(route, JSON.stringify(params || {}));
-            // Pictures' subfolders are not watched: a new screenshot needs a scan.
+            // Explicit opens can race a pending filesystem event; request a scan.
             if (root.pendingUrl !== "")
                 MediaLibrary.scanLibraryAsync();
         }

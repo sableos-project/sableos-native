@@ -100,7 +100,7 @@ Page {
             size: grid.cellWidth
             // Keel's ThumbnailImage fixes its height, which leaves no room for the menu.
             height: implicitHeight
-            source: modelData.thumbnailPath || modelData.path
+            source: Model.isVideo(modelData) ? (modelData.thumbnailPath || "") : (modelData.thumbnailPath || modelData.path)
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: (Model.isVideo(modelData) ? qsTr("Video %1") : "%1").arg(Model.fileName(modelData))
@@ -131,7 +131,7 @@ Page {
                     bottom: parent.bottom
                     margins: Theme.paddingSmall
                 }
-                visible: Model.isVideo(thumb.modelData) && !!thumb.modelData.thumbnailPath
+                visible: Model.isVideo(thumb.modelData)
                 source: "image://theme/icon-s-video"
                 color: Theme.lightPrimaryColor
             }

@@ -48,12 +48,22 @@ zstd -q -d -f --sparse "$base" -o "$root"
 debugfs -R 'ls -p /usr/lib' "$root" 2>/dev/null | grep -qF "/libQt6Qml.so.$qt/" ||
 	die "the shell was built for Qt $qt, which the image does not have, so it would not start"
 
+kernel=/usr/lib/modules/7.0.0-q25
+# A matching release name/vermagic is not enough. Compare the rebuilt
+# module's ELF layout against the actual r98 module in the pinned base.
+get "$kernel/kernel/drivers/media/i2c/s5kjn1.ko.zst"
+python3 "$here/backlight/verify-pwm.py" verify \
+    "$here/backlight/sable-q25-backlight.ko" "$tmp/s5kjn1.ko.zst" \
+    "$here/backlight/pwm-r98.json" || die "PWM module compatibility check failed"
+
 echo "== Putting SableOS into it"
 llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
 # The apps, their services and the added packages, file by file.
 [ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
+[ -s "$system/usr/bin/marathon-medialibd" ] && [ -f "$system/usr/share/marathon-apps/gallery/manifest.json" ] ||
+    die "updated Gallery and media service were not built"
 (cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do
 	debugfs -R "stat ${dir#.}" "$root" 2>/dev/null | grep -q 'Type: directory' ||
 		debugfs -w -R "mkdir ${dir#.}" "$root" >/dev/null 2>&1
@@ -147,25 +157,28 @@ put "$here/${dtb##*/}" $dtb 644
 # first, whose files the kernel writes over the first's.
 theme=/usr/share/plymouth/themes/marathon
 get $theme/marathon.script
-# 26122801 uses a wordmark PNG instead of the old spaced text. Keep
-# the reviewed upstream boot, charging, progress and password callbacks.
+# Keep the exact upstream script, including all boot/charging/PIN callbacks.
+# Replace the actual raster wordmark in both display scales (not Image.Text,
+# which depends on fonts in early boot). Keep the existing SableOS shield.
 [ "$(sha256sum <"$tmp/marathon.script" | cut -d' ' -f1)" = 2c332ca9edbe65aeee9fd23a015755cab0d017a2222f330e3f3c082cc01fd3a1 ] ||
-	die "the base image's startup script is not the reviewed 26122801 version"
-[ "$(grep -cFx 'wordmark.image = Image("marathon-wordmark" + suffix + ".png");' "$tmp/marathon.script")" = 1 ] ||
-	die "the startup wordmark is not as expected"
-sed -i 's/^wordmark\.image = Image("marathon-wordmark" + suffix + "\.png");$/wordmark.image = Image.Text("SableOS", 1.0, 1.0, 1.0, 1.0, font(20));/' "$tmp/marathon.script"
-grep -qxF 'wordmark.image = Image.Text("SableOS", 1.0, 1.0, 1.0, 1.0, font(20));' "$tmp/marathon.script" ||
-	die "the startup wordmark was not replaced"
+    die "the base image's startup script is not the reviewed 26122801 version"
+grep -qxF 'wordmark.image = Image("marathon-wordmark" + suffix + ".png");' "$tmp/marathon.script" ||
+    die "the startup wordmark is not as expected"
 mkdir -p "$tmp/early$theme"
 cp "$common"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
+cp "$here"/branding/*.png "$tmp/early$theme/"
 for file in "$tmp/early$theme"/*; do
 	put "$file" "$theme/${file##*/}" 644
 done
 get /boot/initramfs
 zstd -q -dc "$tmp/initramfs" >"$tmp/initramfs.cpio"
 chmod 644 "$tmp/early$theme"/*
-(cd "$tmp/early" && find . -type f | sort | cpio -o -H newc -R 0:0 2>/dev/null) >>"$tmp/initramfs.cpio"
+# Save and verify the last archive, which overrides original early-boot files.
+(cd "$tmp/early" && find . -type f | sort | cpio -o -H newc -R 0:0 2>/dev/null) >"$tmp/sable-brand.cpio"
+cat "$tmp/sable-brand.cpio" >>"$tmp/initramfs.cpio"
 zstd -q -19 -T0 -f "$tmp/initramfs.cpio" -o "$tmp/initramfs.new"
+zstd -q -dc "$tmp/initramfs.new" | tail -c "$(wc -c <"$tmp/sable-brand.cpio")" >"$tmp/brand-check.cpio"
+cmp -s "$tmp/sable-brand.cpio" "$tmp/brand-check.cpio" || die "early boot branding archive verification failed"
 put "$tmp/initramfs.new" /boot/initramfs 644
 
 # The screen's PWM backlight (backlight/), off until the owner tries it.
