@@ -17,6 +17,8 @@ set(SOURCES
     src/CameraController.h
     src/CameraSession.cpp
     src/CameraSession.h
+    src/backend/CameraPolicy.h
+    src/backend/Q25PhotoProcessing.h
     src/Level.cpp
     src/Level.h
     src/Recorder.cpp
@@ -46,3 +48,11 @@ set_target_properties(${APP_NAME} PROPERTIES CXX_STANDARD 20)
 install_keel_actions(${APP_NAME} keel-actions.json)
 # The capture, settings and gallery QML is the Jolla Camera's (BSD-3-Clause).
 install(FILES LICENSE.BSD-3-Clause DESTINATION "${MARATHON_APPS_DIR}/${APP_NAME}")
+
+
+# Hardware-independent camera policy and post-processing regression tests.
+if(BUILD_TESTING)
+    add_executable(camera_backend_policy_test tests/cpp/CameraBackendPolicyTest.cpp)
+    set_target_properties(camera_backend_policy_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    add_test(NAME Camera_BackendPolicy COMMAND camera_backend_policy_test)
+endif()

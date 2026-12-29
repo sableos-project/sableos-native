@@ -9,6 +9,11 @@ QtObject {
         FocusLocked
     }
 
+    property string backendId: "generic"
+    property bool fullFramePreferred: backendId === "zinwa-q25"
+    property bool photoProcessingSupported: backendId === "zinwa-q25" && cameraId !== "wide"
+    property int photoStyle: 0
+    property bool noiseReduction: false
     property QtObject videoSink: null
     property bool discovered: false
     property bool active: false

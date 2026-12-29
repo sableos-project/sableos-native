@@ -30,8 +30,9 @@ SettingsBase {
     // Video takes the camera's shape; a photo mode with no stored ratio
     // takes photoAspectRatio.
     readonly property int aspectRatio: global.captureMode !== "image" ? CameraConfigs.videoAspectRatio : mode.aspectRatio !== -1 ? mode.aspectRatio : photoAspectRatio
-    // A square screen takes square photos: the viewfinder fills it.
-    readonly property int photoAspectRatio: S.Screen.width === S.Screen.height ? CameraConfigs.AspectRatio_1_1 : CameraConfigs.AspectRatio_4_3
+    // Q25 defaults to its full 4:3 frame; other devices keep their old default.
+    // An explicitly saved ratio, including 1:1, is never overwritten.
+    readonly property int photoAspectRatio: !CameraConfigs.fullFramePreferred && S.Screen.width === S.Screen.height ? CameraConfigs.AspectRatio_1_1 : CameraConfigs.AspectRatio_4_3
     property var viewfinderGridValues: ["none", "thirds"]
 
     readonly property var settingsDefaults: ({
@@ -112,6 +113,9 @@ SettingsBase {
         property var exposureCompensationValues: [4, 3, 2, 1, 0, -1, -2, -3, -4]
         property string viewfinderGrid: "none"
         property bool hardwareIsp: false
+        // Q25 still-photo processing only; other device backends ignore these.
+        property int q25PhotoStyle: 0
+        property bool q25NoiseReduction: false
 
         ConfigurationGroup {
             id: modeSettings
@@ -142,7 +146,7 @@ SettingsBase {
                     "exposureMode": Camera.ExposureManual,
                     "meteringMode": Camera.MeteringMatrix,
                     "timer": 0,
-                    "aspectRatio": globalSettings.captureMode === "image" ? root.photoAspectRatio : CameraConfigs.AspectRatio_16_9,
+                    "aspectRatio": globalSettings.captureMode === "image" ? -1 : CameraConfigs.AspectRatio_16_9,
                     "enableHighres": false
                 };
                 for (var key in defaults) {

@@ -21,6 +21,7 @@ Item {
     readonly property bool photo: camera.captureMode === Camera.CaptureStillImage
     readonly property bool recording: view.recording
     readonly property bool hasFlash: CameraConfigs.supportedFlashModes.length > 1
+    readonly property bool hasPhotoProcessing: photo && CameraConfigs.photoProcessingSupported
 
     // What just changed, for a moment: a word, or a value among its steps.
     property string message
@@ -35,7 +36,7 @@ Item {
     // What up and down go on with while its steps show.
     property var _adjust: null
 
-    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]]
+    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]].concat(hasPhotoProcessing ? [["P", qsTr("Photo style")], ["K", qsTr("Photo noise reduction")]] : [])
 
     function say(text) {
         steps = [];
@@ -136,6 +137,20 @@ Item {
         showStep(qsTr("Shape"), ["1:1", "4:3"], square ? 1 : 0);
     }
 
+    function nextPhotoStyle() {
+        if (!hasPhotoProcessing)
+            return;
+        Settings.global.q25PhotoStyle = Settings.global.q25PhotoStyle === 1 ? 0 : 1;
+        say(Settings.global.q25PhotoStyle === 1 ? qsTr("Vivid photo") : qsTr("Natural photo"));
+    }
+
+    function toggleNoiseReduction() {
+        if (!hasPhotoProcessing)
+            return;
+        Settings.global.q25NoiseReduction = !Settings.global.q25NoiseReduction;
+        say(Settings.global.q25NoiseReduction ? qsTr("Photo noise reduction on") : qsTr("Photo noise reduction off"));
+    }
+
     function toggleLines() {
         const shown = Settings.global.viewfinderGrid !== "none";
         Settings.global.viewfinderGrid = shown ? "none" : "thirds";
@@ -213,6 +228,16 @@ Item {
                 name: qsTr("Shape: %1").arg(Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 ? "1:1" : "4:3"),
                 key: "R",
                 act: nextShape
+            } : null, hasPhotoProcessing ? {
+                icon: "photo",
+                name: Settings.global.q25PhotoStyle === 1 ? qsTr("Photo style: Vivid") : qsTr("Photo style: Natural"),
+                key: "P",
+                act: nextPhotoStyle
+            } : null, hasPhotoProcessing ? {
+                icon: "photo",
+                name: Settings.global.q25NoiseReduction ? qsTr("Photo denoise: on") : qsTr("Photo denoise: off"),
+                key: "K",
+                act: toggleNoiseReduction
             } : null,
             {
                 icon: "grid",
@@ -302,6 +327,10 @@ Item {
             [Qt.Key_G]: () => view.galleryRequested(),
             [Qt.Key_Menu]: openMenu
         };
+        if (hasPhotoProcessing) {
+            idle[Qt.Key_P] = nextPhotoStyle;
+            idle[Qt.Key_K] = toggleNoiseReduction;
+        }
         const act = once[key] || idle[key];
         if (!act)
             return false;
