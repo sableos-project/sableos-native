@@ -59,6 +59,14 @@ ApplicationWindow {
         }, PageStackAction.Immediate);
     }
 
+    // Keel Actions releases its bus name before cgroup freeze. The runner
+    // calls this hook first; it also covers a pending foreground transition.
+    function handleFreeze() {
+        const page = pageStack.currentPage;
+        if (page && typeof page.releasePlayback === "function")
+            page.releasePlayback();
+    }
+
     function deletePhoto(id) {
         MediaLibrary.deleteMedia(id);
     }

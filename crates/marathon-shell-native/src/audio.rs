@@ -637,7 +637,9 @@ impl Audio {
             }
             self.as_mut().rust_mut().streams = list;
             self.as_mut().streams_changed();
-            set!(self, is_playing, is_playing_changed, !streams.is_empty());
+        }
+        if let Some(active) = report.playback_active {
+            set!(self, is_playing, is_playing_changed, active);
         }
         if let Some(output) = report.output {
             set!(self, output, output_changed, QString::from(output.as_str()));
@@ -659,6 +661,7 @@ struct Report {
     default: Option<String>,
     level: Option<(f64, bool)>,
     streams: Option<Vec<Stream>>,
+    playback_active: Option<bool>,
     output: Option<String>,
 }
 
@@ -673,6 +676,7 @@ enum Event {
 struct Cache {
     volume: f64,
     muted: bool,
+    reports_playback_activity: bool,
 }
 
 impl Cache {
@@ -696,6 +700,10 @@ impl Cache {
         let streams = props
             .get("Streams")
             .and_then(|v| Vec::<Stream>::try_from(v.try_clone().ok()?).ok());
+        let active = props
+            .get("PlaybackActive")
+            .and_then(|v| v.downcast_ref::<bool>().ok());
+        let playback_active = self.playback_activity(active, streams.as_deref());
         let output = props
             .get("Output")
             .and_then(|v| v.downcast_ref::<&str>().ok())
@@ -717,7 +725,26 @@ impl Cache {
             default,
             level,
             streams,
+            playback_active,
             output,
+        }
+    }
+
+    // Older device images may still have an audiod without PlaybackActive.
+    // Keep their conservative mixer-based behavior until a full new snapshot
+    // advertises the property. Stream-only updates must not overwrite it.
+    fn playback_activity(
+        &mut self,
+        active: Option<bool>,
+        streams: Option<&[Stream]>,
+    ) -> Option<bool> {
+        if active.is_some() {
+            self.reports_playback_activity = true;
+        }
+        if self.reports_playback_activity {
+            active
+        } else {
+            streams.map(|s| !s.is_empty())
         }
     }
 }
@@ -791,7 +818,10 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                     .await;
                 let report =
                     match all.and_then(|m| m.body().deserialize::<HashMap<String, OwnedValue>>()) {
-                        Ok(props) => cache.apply(&props),
+                        Ok(props) => {
+                            cache.reports_playback_activity = false;
+                            cache.apply(&props)
+                        }
                         Err(e) => {
                             log::warn("audio", format_args!("marathon-audiod: {e}"));
                             gone(&mut cache)
@@ -990,13 +1020,34 @@ fn gone(cache: &mut Cache) -> Report {
         default: Some(String::new()),
         level: None,
         streams: Some(Vec::new()),
+        playback_active: Some(false),
         output: Some(String::new()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{paplay, Role, Sink};
+    use super::{paplay, Cache, Role, Sink};
+
+    #[test]
+    fn active_playback_takes_precedence_over_stream_inventory() {
+        let streams = [(7, "player".to_owned(), 0.0, true)];
+        let mut cache = Cache::default();
+        assert_eq!(cache.playback_activity(None, Some(&streams)), Some(true));
+        assert_eq!(
+            cache.playback_activity(Some(false), Some(&streams)),
+            Some(false)
+        );
+        assert_eq!(cache.playback_activity(None, Some(&streams)), None);
+        assert_eq!(cache.playback_activity(Some(true), None), Some(true));
+        assert_eq!(cache.playback_activity(Some(false), None), Some(false));
+        assert_eq!(cache.playback_activity(None, Some(&[])), None);
+
+        // A full refresh from an older daemon returns to conservative logic.
+        cache.reports_playback_activity = false;
+        assert_eq!(cache.playback_activity(None, Some(&streams)), Some(true));
+        assert_eq!(cache.playback_activity(None, Some(&[])), Some(false));
+    }
 
     #[test]
     fn each_sound_plays_on_its_role() {

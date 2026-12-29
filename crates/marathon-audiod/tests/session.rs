@@ -406,7 +406,8 @@ fn controls_a_private_pipewire_session() {
     let wp_log = fs::read_to_string(session.dir.join("logs/wireplumber.log")).unwrap();
     assert!(wp_log.contains("enabling plugin 'script:marathon/call-routing.lua'"));
 
-    // Per-app volume.
+    // Per-app volume and the independent playback activity property.
+    assert!(!property::<bool>(&audio, "PlaybackActive"));
     let wav = session.dir.join("silence.wav");
     fs::write(&wav, silence(60)).unwrap();
     session.spawn("pw-cat", &["--playback", &wav.display().to_string()]);
@@ -415,6 +416,9 @@ fn controls_a_private_pipewire_session() {
         streams = property(&audio, "Streams");
         !streams.is_empty()
     });
+    eventually("a running playback stream", || {
+        property::<bool>(&audio, "PlaybackActive")
+    });
     let id = streams[0].0;
     zbus::block_on(audio.call_method("SetStreamVolume", &(id, 0.5f64))).unwrap();
     assert_eq!(session.wpctl_volume(&id.to_string()), "Volume: 0.50");
@@ -422,6 +426,14 @@ fn controls_a_private_pipewire_session() {
         let s: Vec<(u32, String, f64, bool)> = property(&audio, "Streams");
         s.iter()
             .any(|(i, _, v, _)| *i == id && (v - 0.5).abs() < 1e-3)
+    });
+    let mut children = session.children.borrow_mut();
+    let playback = children.last_mut().unwrap();
+    playback.kill().unwrap();
+    playback.wait().unwrap();
+    drop(children);
+    eventually("playback activity to clear", || {
+        !property::<bool>(&audio, "PlaybackActive")
     });
 }
 

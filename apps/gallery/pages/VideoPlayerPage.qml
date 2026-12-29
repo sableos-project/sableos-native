@@ -16,18 +16,54 @@ FullscreenContentPage {
     property bool controlsRequested: true
     readonly property bool controlsShown: !playing || controlsRequested
 
+    // A video page does not own a background playback capability. Release the
+    // media source, not just the display inhibitor, before the app can freeze.
+    property bool releasingPlayback: false
+    property string playbackError: ""
+
+    function releasePlayback() {
+        if (releasingPlayback || String(player.source) === "")
+            return;
+        releasingPlayback = true;
+        if (player.playbackState !== MediaPlayer.StoppedState)
+            player.stop();
+        player.source = "";
+        controlsRequested = true;
+        releasingPlayback = false;
+    }
+
     function toggle() {
-        if (playing)
+        if (status !== PageStatus.Active || !video || !video.path)
+            return;
+        if (playing) {
             player.pause();
-        else
-            player.play();
+        } else {
+            playbackError = "";
+            if (String(player.source) === "")
+                player.source = video.path;
+            if (String(player.source) !== "")
+                player.play();
+        }
     }
 
     // Vertical drags open the pulley, so the page goes back sideways.
     navigationStyle: PageNavigation.Horizontal
     palette.colorScheme: Theme.LightOnDark
-    onStatusChanged: if (status === PageStatus.Active)
-        forceActiveFocus()
+    onStatusChanged: {
+        if (status === PageStatus.Active)
+            forceActiveFocus();
+        else if (status === PageStatus.Deactivating || status === PageStatus.Inactive)
+            releasePlayback();
+    }
+
+    Connections {
+        target: root.store || null
+
+        function onApplicationActiveChanged() {
+            if (!root.store.applicationActive)
+                root.releasePlayback();
+        }
+    }
     Keys.onSpacePressed: toggle()
     Keys.onEscapePressed: pageStack.pop()
 
@@ -66,12 +102,28 @@ FullscreenContentPage {
             }
         }
 
+        Image {
+            anchors.fill: parent
+            visible: String(player.source) === ""
+            source: visible && root.video && root.video.thumbnailPath ? root.video.thumbnailPath : ""
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+        }
+
         Video {
             id: player
 
             objectName: "player"
             anchors.fill: parent
-            source: root.video ? root.video.path : ""
+            // Load on an explicit play request; merely browsing a video does
+            // not keep its decoder and audio stream open.
+            source: ""
+            visible: String(source) !== ""
+            onStopped: root.releasePlayback()
+            onErrorOccurred: {
+                root.playbackError = qsTr("Couldn't play this video");
+                root.releasePlayback();
+            }
             fillMode: VideoOutput.PreserveAspectFit
             Accessible.role: Accessible.Animation
             Accessible.name: Model.fileName(root.video)
@@ -93,12 +145,24 @@ FullscreenContentPage {
     }
 
     IconButton {
+        id: playButton
+
         objectName: "playButton"
         anchors.centerIn: parent
         visible: root.controlsShown && !menu.active
         icon.source: root.playing ? "image://theme/icon-l-pause" : "image://theme/icon-l-play"
         Accessible.name: root.playing ? qsTr("Pause") : qsTr("Play")
         onClicked: root.toggle()
+    }
+
+    Label {
+        anchors.top: playButton.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: parent.width - 2 * Theme.horizontalPageMargin
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        visible: root.controlsShown && !menu.active && root.playbackError !== ""
+        text: root.playbackError
     }
 
     Slider {
@@ -142,6 +206,6 @@ FullscreenContentPage {
     }
 
     DisplayBlanking {
-        preventBlanking: root.playing
+        preventBlanking: root.playing && root.status === PageStatus.Active && !!root.store && root.store.applicationActive
     }
 }

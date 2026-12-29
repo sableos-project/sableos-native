@@ -285,7 +285,7 @@ TestCase {
         tryCompare(app.pageStack, "busy", false);
         const player = app.pageStack.currentPage;
         compare(player.video.id, 9);
-        compare(String(findChild(player, "player").source), "file:///videos/VID_9.mp4");
+        compare(String(findChild(player, "player").source), "", "do not load a decoder until Play");
         verify(findChild(player, "playButton").visible);
         verify(findChild(player, "positionSlider").visible);
     }
@@ -345,19 +345,32 @@ TestCase {
         compare(app.videos.length, 0);
     }
 
-    function test_playerPlaysAndPauses() {
+    function openClip() {
         const app = makeApp(threePhotos());
         const clip = {
             id: 1,
             path: Qt.resolvedUrl("data/clip.mp4").toString(),
-            timestamp: 0
+            timestamp: 0,
+            width: 0,
+            height: 0,
+            album: "",
+            thumbnailPath: ""
         };
         app.pageStack.push(Qt.resolvedUrl("../pages/VideoPlayerPage.qml"), {
             store: app,
             video: clip
         });
         tryCompare(app.pageStack, "busy", false);
-        const page = app.pageStack.currentPage;
+        return {
+            app: app,
+            page: app.pageStack.currentPage,
+            player: findChild(app.pageStack.currentPage, "player")
+        };
+    }
+
+    function test_playerPlaysAndPauses() {
+        const t = openClip();
+        const page = t.page;
         mouseClick(findChild(page, "playButton"));
         tryVerify(function () {
             return page.playing;
@@ -370,5 +383,44 @@ TestCase {
         tryVerify(function () {
             return !page.playing;
         });
+        verify(String(t.player.source).endsWith("/data/clip.mp4"));
+        mouseClick(findChild(page, "playButton"));
+        tryVerify(() => page.playing);
+    }
+
+    function test_playerReleasesAtEnd() {
+        const t = openClip();
+        t.page.toggle();
+        tryVerify(() => t.page.playing, 5000);
+        tryVerify(() => String(t.player.source) === "", 5000);
+        // A cleared source is an empty URL, not a loaded media file.
+        compare(String(t.player.source), "");
+        verify(!t.page.playing);
+        t.page.toggle();
+        tryVerify(() => t.page.playing, 5000);
+    }
+
+    function test_playerReleasesBeforeFreeze() {
+        const t = openClip();
+        t.page.toggle();
+        tryVerify(() => t.page.playing, 5000);
+        t.app.handleFreeze();
+        compare(String(t.player.source), "");
+        verify(!t.page.playing);
+        t.app.handleFreeze();
+        compare(String(t.player.source), "");
+    }
+
+    function test_playerReleasesWhenCovered() {
+        const t = openClip();
+        t.page.toggle();
+        tryVerify(() => t.page.playing, 5000);
+        findChild(t.page, "detailsAction").clicked();
+        tryCompare(t.app.pageStack, "busy", false);
+        compare(String(t.player.source), "");
+        verify(!t.page.playing);
+        t.app.pageStack.pop();
+        tryCompare(t.app.pageStack, "busy", false);
+        compare(String(t.player.source), "", "do not automatically resume");
     }
 }

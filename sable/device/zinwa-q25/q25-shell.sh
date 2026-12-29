@@ -206,7 +206,7 @@ build() {
                 (cd /src && CARGO_TARGET_DIR=/work/build-pilotd /usr/local/bin/cargo-aarch64 build \
                     --profile release-unwind --locked --manifest-path crates/Cargo.toml -p pilotd)
                 install -D -m 755 /work/build-pilotd/release-unwind/pilotd /work/system/usr/bin/pilotd
-                for daemon in marathon-radiod marathon-maild marathon-davd marathon-medialibd; do
+                for daemon in marathon-radiod marathon-maild marathon-davd marathon-medialibd marathon-audiod; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
                 done
                 install -D -m 755 /src/packaging/packages/marathon-shell/marathon-shell-session \
