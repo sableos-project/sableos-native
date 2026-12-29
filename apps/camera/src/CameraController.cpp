@@ -1,11 +1,16 @@
 #include "CameraController.h"
 #include <algorithm>
 #include <QCoreApplication>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QGuiApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDebug>
+#include <QRect>
+#include <string>
 #include <QFile>
 #include <QFileInfo>
 #include <QThreadPool>
@@ -17,6 +22,7 @@
 #include <ZXing/ReadBarcode.h>
 #include "SoftwareVideoOutput.h"
 #include "backend/Q25PhotoProcessing.h"
+#include "backend/QrPayload.h"
 
 namespace {
     camera_policy::Backend detectBackend() {
@@ -128,6 +134,8 @@ CameraController::CameraController(QObject *parent)
     });
     connect(m_session, &CameraSession::recordingChanged, this, [this](bool recording) {
         m_recording = recording;
+        if (recording)
+            clearQrContext();
         emit recordingChanged();
     });
     connect(m_session, &CameraSession::recordingFinished, this,
@@ -211,11 +219,13 @@ void CameraController::start() {
 }
 
 void CameraController::stop() {
+    clearQrContext();
     m_wantStreaming = false;
     want();
 }
 
 void CameraController::release() {
+    clearQrContext();
     m_wantStreaming = false;
     want();
     QMetaObject::invokeMethod(m_session, &CameraSession::release, Qt::QueuedConnection);
@@ -224,6 +234,8 @@ void CameraController::release() {
 }
 
 void CameraController::onStreamingChanged(bool streaming) {
+    if (!streaming)
+        clearQrContext();
     if (!streaming && m_still.first.isEmpty())
         setFocusState(FocusUnlocked);
     if (m_active == streaming)
@@ -267,7 +279,9 @@ void CameraController::onFrameReady() {
 // Off the UI thread, on a small grey copy: the frame itself goes back to
 // the session's pool at once.
 void CameraController::readCode(const QImage &frame) {
-    if (m_readingCode || m_recording ||
+    if (m_readingCode || m_recording || !m_wantStreaming || !m_active || takingStill() ||
+        (m_backend == camera_policy::Backend::Q25 && m_shown.cameraId != currentId()) ||
+        (m_qrScanEnabled && !m_qrText.isEmpty()) ||
         (m_codeClock.isValid() && m_codeClock.elapsed() < kCodeEvery))
         return;
     m_codeClock.start();
@@ -276,22 +290,30 @@ void CameraController::readCode(const QImage &frame) {
     const QImage               grey = frame.scaled(kCodeSize, kCodeSize, Qt::KeepAspectRatio)
                                           .convertToFormat(QImage::Format_Grayscale8);
     QPointer<CameraController> self(this);
-    QThreadPool::globalInstance()->start([self, grey] {
+    const quint64              generation = m_qrGeneration;
+    QThreadPool::globalInstance()->start([self, grey, generation] {
         ZXing::ReaderOptions options;
         options.setFormats(ZXing::BarcodeFormat::QRCode);
         const ZXing::Result code =
             ZXing::ReadBarcode({grey.constBits(), grey.width(), grey.height(),
                                 ZXing::ImageFormat::Lum, int(grey.bytesPerLine())},
                                options);
-        const QString text = code.isValid() ? QString::fromStdString(code.text()) : QString();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, text] {
+        const std::string payload = code.isValid() ? code.text() : std::string();
+        const QString     text =
+            camera_policy::boundedQr(payload) ? QString::fromStdString(payload) : QString();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, text, generation] {
             if (!self)
                 return;
             self->m_readingCode = false;
+            if (generation != self->m_qrGeneration || !self->m_active || !self->m_wantStreaming ||
+                self->m_recording || self->takingStill())
+                return;
             if (text.startsWith(QLatin1String("WIFI:"), Qt::CaseInsensitive)) {
                 self->setWifiCode(text);
                 self->m_codeHold.start();
             }
+            if (self->m_qrScanEnabled && !text.isEmpty() && self->m_qrText.isEmpty())
+                self->setQrResult(text);
         });
     });
 }
@@ -305,6 +327,97 @@ void CameraController::setWifiCode(const QString &code) {
         return;
     m_wifiCode = code;
     emit wifiCodeChanged();
+}
+
+bool CameraController::qrScanEnabled() const {
+    return m_qrScanEnabled;
+}
+
+void CameraController::setQrScanEnabled(bool enabled) {
+    enabled = enabled && m_backend == camera_policy::Backend::Q25 && m_active && m_wantStreaming &&
+        !m_recording && !takingStill();
+    if (m_qrScanEnabled == enabled)
+        return;
+    ++m_qrGeneration;
+    m_qrScanEnabled = enabled;
+    setQrResult(QString());
+    emit qrScanEnabledChanged();
+}
+
+void CameraController::clearQrContext() {
+    if (m_backend != camera_policy::Backend::Q25)
+        return;
+    ++m_qrGeneration;
+    setQrScanEnabled(false);
+    m_codeHold.stop();
+    setWifiCode(QString());
+}
+
+void CameraController::resetQrResult() {
+    if (!m_qrScanEnabled)
+        return;
+    ++m_qrGeneration;
+    setQrResult(QString());
+}
+
+void CameraController::setQrResult(const QString &text) {
+    if (m_qrText == text)
+        return;
+    m_qrText = text;
+    emit qrResultChanged();
+}
+
+QString CameraController::qrText() const {
+    return m_qrText;
+}
+
+QUrl CameraController::validatedQrWebsite() const {
+    const auto bytes = m_qrText.toUtf8();
+    if (!camera_policy::webQrCandidate(std::string_view(bytes.constData(), size_t(bytes.size()))))
+        return {};
+    for (const QChar c : m_qrText) {
+        if (c.isSpace() || c.category() == QChar::Other_Control ||
+            c.category() == QChar::Other_Format)
+            return {};
+    }
+    const QUrl url(m_qrText, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+        url.authority().contains(QLatin1Char('@')) ||
+        (url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http")))
+        return {};
+    return url;
+}
+
+QString CameraController::qrKind() const {
+    if (m_qrText.isEmpty())
+        return {};
+    const auto             bytes = m_qrText.toUtf8();
+    const std::string_view text(bytes.constData(), size_t(bytes.size()));
+    if (camera_policy::wifiQr(text))
+        return QStringLiteral("wifi");
+    if (camera_policy::contactQr(text))
+        return QStringLiteral("contact");
+    if (!validatedQrWebsite().isEmpty())
+        return QStringLiteral("website");
+    return QStringLiteral("text");
+}
+
+bool CameraController::copyQrResult() {
+    // Wi-Fi credentials never enter the clipboard through this scanner.
+    if (!m_qrScanEnabled || m_qrText.isEmpty() || qrKind() == QStringLiteral("wifi"))
+        return false;
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return false;
+    clipboard->setText(m_qrText);
+    return true;
+}
+
+bool CameraController::openQrWebsite() {
+    if (!m_qrScanEnabled)
+        return false;
+    const QUrl url = validatedQrWebsite();
+    return !url.isEmpty() && QDesktopServices::openUrl(url);
 }
 
 // From the exposure shown, which the frames already have.
@@ -422,7 +535,7 @@ bool CameraController::photoProcessingSupported() const {
 }
 
 void CameraController::capturePhoto(const QString &path, int rotation) {
-    if (!m_active || !m_still.first.isEmpty()) {
+    if (!m_active || !m_still.first.isEmpty() || m_qrScanEnabled) {
         fail("Camera not ready");
         return;
     }
@@ -482,7 +595,7 @@ bool CameraController::takingStill() const {
 
 void CameraController::startRecording(const QString &path, const QString &posterPath,
                                       int rotation) {
-    if (!m_active || m_recording) {
+    if (!m_active || m_recording || m_qrScanEnabled) {
         fail("Camera not ready for recording");
         return;
     }
@@ -604,6 +717,7 @@ QString CameraController::cameraId() const {
 void CameraController::setCameraId(const QString &id) {
     if (id == cameraId())
         return;
+    clearQrContext();
     m_cameraId = id;
     for (int i = 0; i < m_cameras.size(); ++i) {
         if (m_cameras.at(i).id == id)
@@ -731,11 +845,13 @@ static QByteArray encodePhoto(const QImage &image, int rotation, bool square, qr
     }
     // Whole 16-pixel blocks, so the turn below is lossless; a square from the
     // middle; the zoom's middle of that.
-    const int    side   = int(std::min(image.width(), image.height()) / zoom) & ~15;
-    const int    width  = square ? side : int(image.width() / zoom) & ~15;
-    const int    height = square ? side : int(image.height() / zoom) & ~15;
-    const uchar *top    = image.constBits() + (image.width() - width) / 2 * 4 +
-        (image.height() - height) / 2 * image.bytesPerLine();
+    const auto crop  = camera_policy::jpegCrop({image.width(), image.height()}, square, zoom);
+    const int  width = crop.width, height = crop.height;
+    if (width <= 0 || height <= 0) {
+        *error = QStringLiteral("Invalid photo crop");
+        return {};
+    }
+    const uchar   *top = image.constBits() + crop.x * 4 + crop.y * image.bytesPerLine();
 
     tjhandle       encoder = tjInitCompress();
     unsigned char *jpeg    = nullptr;
@@ -789,26 +905,44 @@ void CameraController::savePhoto(const QImage &image, const QString &fileName, i
         QElapsedTimer clock;
         clock.start();
         QString error;
-        QImage  photo = image;
+        QImage  photo   = image;
+        bool    cropped = false;
         if (camera_policy::processPhoto(sensor, style, denoise)) {
-            const QImage source = image.convertToFormat(QImage::Format_RGBX8888);
+            // Avoid filtering pixels the JPEG crop would discard. Keep a one-pixel
+            // halo when possible so the five-tap filter sees the original edges.
+            const auto region =
+                camera_policy::jpegCrop({image.width(), image.height()}, square, zoom);
+            const QRect crop(region.x, region.y, region.width, region.height);
+            const QRect halo = crop.adjusted(-1, -1, 1, 1).intersected(image.rect());
+            // For near-full-frame captures the extra copy would cost more than
+            // the few skipped edge pixels, so encode the original full output.
+            const bool early = qint64(halo.width()) * halo.height() * 4 <
+                qint64(image.width()) * image.height() * 3;
+            const QRect  area   = early ? halo : image.rect();
+            const QImage source = (area == image.rect() ? image : image.copy(area))
+                                      .convertToFormat(QImage::Format_RGBX8888);
             QImage       output(source.size(), QImage::Format_RGBX8888);
-            const bool   processed = !source.isNull() && !output.isNull() &&
+            const bool   processed = !crop.isEmpty() && !source.isNull() && !output.isNull() &&
                 camera_policy::processRgbx(
                     sensor, style, denoise,
                     std::span<const uint8_t>(source.constBits(), size_t(source.sizeInBytes())),
                     size_t(source.bytesPerLine()),
                     std::span<uint8_t>(output.bits(), size_t(output.sizeInBytes())),
                     size_t(output.bytesPerLine()), {source.width(), source.height()});
-            if (processed)
-                photo = std::move(output);
-            else {
+            if (processed) {
+                const QRect inner = crop.translated(-area.topLeft());
+                photo             = early ? output.copy(inner) : std::move(output);
+                cropped           = early;
+            } else {
                 photo = QImage();
                 error = QStringLiteral("Could not process Q25 photo");
             }
         }
-        const QByteArray jpeg =
-            photo.isNull() ? QByteArray() : encodePhoto(photo, rotation, square, zoom, &error);
+        const qint64     processedIn = clock.elapsed();
+        const QByteArray jpeg        = photo.isNull() ?
+            QByteArray() :
+            encodePhoto(photo, rotation, cropped ? false : square, cropped ? 1.0 : zoom, &error);
+        const qint64     encodedIn   = clock.elapsed() - processedIn;
         // Under another name until whole: the camera roll shows the folder.
         const QString part = fileName + ".part";
         QFile         file(part);
@@ -824,7 +958,9 @@ void CameraController::savePhoto(const QImage &image, const QString &fileName, i
         }
         const qint64 writtenIn = clock.elapsed();
         QMetaObject::invokeMethod(
-            QCoreApplication::instance(), [self, saved, fileName, error, exposedAfter, writtenIn] {
+            QCoreApplication::instance(),
+            [self, saved, fileName, error, exposedAfter, writtenIn, processedIn, encodedIn,
+             sensor] {
                 if (!self)
                     return;
                 if (!saved) {
@@ -834,6 +970,10 @@ void CameraController::savePhoto(const QImage &image, const QString &fileName, i
                 qWarning().noquote()
                     << "[CameraController] Photo saved:" << fileName << "- exposed after"
                     << exposedAfter << "ms, written in" << writtenIn << "ms";
+                if (camera_policy::supportsPhotoProcessing(sensor))
+                    qWarning() << "[CameraController] Q25 photo stages: process" << processedIn
+                               << "ms, encode" << encodedIn << "ms, disk"
+                               << (writtenIn - processedIn - encodedIn) << "ms";
                 emit self->photoSaved(QUrl::fromLocalFile(fileName).toString());
             });
     });

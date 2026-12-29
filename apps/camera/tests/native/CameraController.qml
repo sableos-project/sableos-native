@@ -63,6 +63,37 @@ QtObject {
     readonly property bool exposureLockSupported: true
     property bool exposureLocked: false
     property string wifiCode: ""
+    property bool qrScanEnabled: false
+    property string qrText: ""
+    property string qrKind: ""
+    property int qrCopies: 0
+    property int qrOpens: 0
+
+    signal qrResultChanged
+
+    onQrTextChanged: qrResultChanged()
+    onQrKindChanged: qrResultChanged()
+    onQrScanEnabledChanged: {
+        if (!qrScanEnabled)
+            resetQrResult();
+    }
+
+    function resetQrResult() {
+        qrText = "";
+        qrKind = "";
+    }
+    function copyQrResult() {
+        if (!qrScanEnabled || qrText === "" || qrKind === "wifi")
+            return false;
+        ++qrCopies;
+        return true;
+    }
+    function openQrWebsite() {
+        if (!qrScanEnabled || qrKind !== "website")
+            return false;
+        ++qrOpens;
+        return true;
+    }
 
     signal readyChanged
     signal viewfinderRestarted
@@ -80,9 +111,11 @@ QtObject {
         active = discovered;
     }
     function stop() {
+        qrScanEnabled = false;
         active = false;
     }
     function release() {
+        qrScanEnabled = false;
         active = false;
     }
     function capturePhoto(path, rotation) {

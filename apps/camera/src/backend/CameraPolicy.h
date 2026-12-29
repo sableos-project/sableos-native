@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cmath>
+#include <algorithm>
 #include <string_view>
 
 namespace camera_policy {
@@ -98,6 +100,45 @@ namespace camera_policy {
             return false;
         const auto delta = 3 * size.width - 4 * size.height;
         return 20 * (delta < 0 ? -delta : delta) <= 4 * size.height;
+    }
+
+    // Q25 metadata may lag the trigger request, and Idle is not a terminal
+    // focus outcome. A scan followed by a terminal state, or a terminal
+    // after three completions, is accepted; the controller bounds the wait.
+    constexpr bool focusComplete(bool terminal, bool sawScan, int frames) {
+        return terminal && (sawScan || frames >= 3);
+    }
+
+    inline bool stableChannels(double exposure, double previousExposure, bool hasGains, double red,
+                               double blue, double previousRed, double previousBlue,
+                               double tolerance) {
+        const auto near = [tolerance](double a, double b) {
+            return std::isfinite(a) && std::isfinite(b) &&
+                std::abs(a - b) <= tolerance * std::max(std::abs(a), std::abs(b));
+        };
+        const bool ae = std::isfinite(exposure) && exposure > 0;
+        const bool awb =
+            hasGains && std::isfinite(red) && std::isfinite(blue) && red > 0 && blue > 0;
+        return (ae || awb) && (!ae || near(exposure, previousExposure)) &&
+            (!awb || (near(red, previousRed) && near(blue, previousBlue)));
+    }
+
+    struct PhotoCrop {
+        int x;
+        int y;
+        int width;
+        int height;
+    };
+
+    // Same MCU alignment and central framing as D01's encoder. Share it
+    // across the early processing crop and the JPEG path.
+    inline PhotoCrop jpegCrop(Resolution size, bool square, double zoom) {
+        if (size.width <= 0 || size.height <= 0 || !std::isfinite(zoom) || zoom < 1)
+            return {};
+        const int side   = int(std::min(size.width, size.height) / zoom) & ~15;
+        const int width  = square ? side : int(size.width / zoom) & ~15;
+        const int height = square ? side : int(size.height / zoom) & ~15;
+        return {(size.width - width) / 2, (size.height - height) / 2, width, height};
     }
 
     constexpr PhotoStyle photoStyle(int value) {

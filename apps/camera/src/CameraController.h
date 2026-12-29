@@ -9,6 +9,7 @@
 #include <QPointF>
 #include <QThread>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -84,43 +85,54 @@ class CameraController : public QObject {
     // The text of a Wi-Fi join code (a QR code's WIFI:) in view; "" once
     // none has been seen for a few seconds.
     Q_PROPERTY(QString wifiCode READ wifiCode NOTIFY wifiCodeChanged)
+    Q_PROPERTY(
+        bool qrScanEnabled READ qrScanEnabled WRITE setQrScanEnabled NOTIFY qrScanEnabledChanged)
+    Q_PROPERTY(QString qrText READ qrText NOTIFY qrResultChanged)
+    Q_PROPERTY(QString qrKind READ qrKind NOTIFY qrResultChanged)
 
   public:
     explicit CameraController(QObject *parent = nullptr);
     ~CameraController() override;
 
-    QString      backendId() const;
-    bool         fullFramePreferred() const;
-    bool         photoProcessingSupported() const;
-    QObject     *videoSink() const;
-    void         setVideoSink(QObject *sink);
+    QString          backendId() const;
+    bool             fullFramePreferred() const;
+    bool             photoProcessingSupported() const;
+    QObject         *videoSink() const;
+    void             setVideoSink(QObject *sink);
 
-    bool         isDiscovered() const;
-    bool         isActive() const;
-    int          cameraCount() const;
-    QVariantList cameras() const;
-    QString      defaultCameraId() const;
-    QString      cameraId() const;
-    void         setCameraId(const QString &id);
-    QVariantList previewResolutions() const;
-    QSize        viewfinderResolution() const;
-    void         setViewfinderResolution(const QSize &size);
+    bool             isDiscovered() const;
+    bool             isActive() const;
+    int              cameraCount() const;
+    QVariantList     cameras() const;
+    QString          defaultCameraId() const;
+    QString          cameraId() const;
+    void             setCameraId(const QString &id);
+    QVariantList     previewResolutions() const;
+    QSize            viewfinderResolution() const;
+    void             setViewfinderResolution(const QSize &size);
 
-    qreal        zoomLevel() const;
-    void         setZoomLevel(qreal level);
-    qreal        maxZoom() const;
+    qreal            zoomLevel() const;
+    void             setZoomLevel(qreal level);
+    qreal            maxZoom() const;
 
-    int          flashMode() const;
-    void         setFlashMode(int mode);
-    bool         flashAvailable() const;
+    int              flashMode() const;
+    void             setFlashMode(int mode);
+    bool             flashAvailable() const;
 
-    QVariantList photoResolutions() const;
-    QSize        photoResolution() const;
-    void         setPhotoResolution(const QSize &size);
+    QVariantList     photoResolutions() const;
+    QSize            photoResolution() const;
+    void             setPhotoResolution(const QSize &size);
 
-    bool         isRecording() const;
-    bool         takingStill() const;
-    QString      wifiCode() const;
+    bool             isRecording() const;
+    bool             takingStill() const;
+    QString          wifiCode() const;
+    bool             qrScanEnabled() const;
+    void             setQrScanEnabled(bool enabled);
+    QString          qrText() const;
+    QString          qrKind() const;
+    Q_INVOKABLE void resetQrResult();
+    Q_INVOKABLE bool copyQrResult();
+    Q_INVOKABLE bool openQrWebsite();
 
     // Enumerates the cameras without starting one.
     Q_INVOKABLE void discover();
@@ -190,6 +202,8 @@ class CameraController : public QObject {
     void squarePhotosChanged();
     void hardwareIspChanged();
     void wifiCodeChanged();
+    void qrScanEnabledChanged();
+    void qrResultChanged();
     void errorOccurred(const QString &message);
     void photoExposed();
     void photoSaved(const QString &url);
@@ -204,6 +218,9 @@ class CameraController : public QObject {
     void    meter(const QImage &frame);
     void    readCode(const QImage &frame);
     void    setWifiCode(const QString &code);
+    void    clearQrContext();
+    void    setQrResult(const QString &text);
+    QUrl    validatedQrWebsite() const;
     void    sendExposure();
     void    setTorch(bool on);
     void    followTorch();
@@ -280,4 +297,7 @@ class CameraController : public QObject {
     bool          m_readingCode = false;
     QString       m_wifiCode;
     QTimer        m_codeHold;
+    bool          m_qrScanEnabled = false;
+    quint64       m_qrGeneration  = 0;
+    QString       m_qrText;
 };

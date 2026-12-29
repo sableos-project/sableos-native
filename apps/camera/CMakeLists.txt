@@ -19,6 +19,7 @@ set(SOURCES
     src/CameraSession.h
     src/backend/CameraPolicy.h
     src/backend/Q25PhotoProcessing.h
+    src/backend/QrPayload.h
     src/Level.cpp
     src/Level.h
     src/Recorder.cpp

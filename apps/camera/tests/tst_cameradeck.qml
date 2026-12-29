@@ -206,6 +206,59 @@ TestCase {
         verify(Settings.global.q25NoiseReduction);
     }
 
+    function test_q25QrScannerExplicitActions() {
+        const controller = app.camera.controller;
+        keyClick(Qt.Key_Q);
+        verify(!deck.qrMode, "not enabled on another backend");
+        controller.backendId = "zinwa-q25";
+        const before = photos();
+        keyClick(Qt.Key_Q);
+        verify(deck.qrMode);
+        verify(findChild(app, "qrScanner").visible);
+        keyClick(Qt.Key_Space);
+        compare(photos(), before);
+        controller.qrKind = "website";
+        controller.qrText = "https://example.org";
+        compare(controller.qrOpens, 0, "detection never opens a URL");
+        compare(controller.qrCopies, 0);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        compare(controller.qrOpens, 1);
+        verify(!deck.qrMode);
+        keyClick(Qt.Key_Q);
+        controller.qrKind = "text";
+        controller.qrText = "javascript:alert(1)";
+        compare(deck.qrActions.length, 3, "untrusted scheme is only copyable");
+        keyClick(Qt.Key_Return);
+        compare(controller.qrCopies, 1);
+        compare(controller.qrOpens, 1);
+        compare(photos(), before);
+    }
+
+    function test_q25QrWifiRescanAndBack() {
+        const controller = app.camera.controller;
+        controller.backendId = "zinwa-q25";
+        keyClick(Qt.Key_Q);
+        controller.qrKind = "wifi";
+        controller.qrText = "WIFI:T:WPA;S:Example;P:secret;;";
+        compare(findChild(app, "qrResultText").text, "Example");
+        compare(deck.qrActions[0].name, "Scan again");
+        keyClick(Qt.Key_Return);
+        compare(controller.qrText, "");
+        verify(deck.qrMode);
+        controller.qrKind = "contact";
+        controller.qrText = "BEGIN:VCARD\nFN:Example\nEND:VCARD";
+        verify(app.handleBack());
+        verify(!deck.qrMode);
+        compare(controller.qrText, "");
+        keyClick(Qt.Key_V);
+        tryVerify(() => controller.isRecording);
+        keyClick(Qt.Key_Q);
+        verify(!deck.qrMode);
+        keyClick(Qt.Key_V);
+        tryVerify(() => !controller.isRecording);
+    }
+
     function test_q25PhotoPreviewPrefersPanelSizedStream() {
         const controller = app.camera.controller;
         controller.backendId = "zinwa-q25";
