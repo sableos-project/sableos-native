@@ -147,8 +147,15 @@ put "$here/${dtb##*/}" $dtb 644
 # first, whose files the kernel writes over the first's.
 theme=/usr/share/plymouth/themes/marathon
 get $theme/marathon.script
-sed -i 's/Image\.Text("M A R A T H O N", \(.*\), "Sans 14")/Image.Text("SableOS", \1, "Sans 20")/' "$tmp/marathon.script"
-grep -q '"SableOS".*"Sans 20"' "$tmp/marathon.script" || die "the startup screen is not as expected"
+# 26122801 uses a wordmark PNG instead of the old spaced text. Keep
+# the reviewed upstream boot, charging, progress and password callbacks.
+[ "$(sha256sum <"$tmp/marathon.script" | cut -d' ' -f1)" = 2c332ca9edbe65aeee9fd23a015755cab0d017a2222f330e3f3c082cc01fd3a1 ] ||
+	die "the base image's startup script is not the reviewed 26122801 version"
+[ "$(grep -cFx 'wordmark.image = Image("marathon-wordmark" + suffix + ".png");' "$tmp/marathon.script")" = 1 ] ||
+	die "the startup wordmark is not as expected"
+sed -i 's/^wordmark\.image = Image("marathon-wordmark" + suffix + "\.png");$/wordmark.image = Image.Text("SableOS", 1.0, 1.0, 1.0, 1.0, font(20));/' "$tmp/marathon.script"
+grep -qxF 'wordmark.image = Image.Text("SableOS", 1.0, 1.0, 1.0, 1.0, font(20));' "$tmp/marathon.script" ||
+	die "the startup wordmark was not replaced"
 mkdir -p "$tmp/early$theme"
 cp "$common"/splash/*.png "$tmp/marathon.script" "$tmp/early$theme/"
 for file in "$tmp/early$theme"/*; do
