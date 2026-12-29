@@ -46,7 +46,7 @@
 # builds compile only what changed.
 #
 # Env: SABLE_WORK  build folder (default ~/.cache/sable-q25)
-#      SABLE_REF   branch or commit to build (default: the Q25 branch below)
+#      SABLE_REF   branch or commit to build (default: checked-out HEAD)
 #      SABLE_DPI   the phone's DPI (default: [sable] in devices/zinwa/q25/device.toml)
 set -Eeuo pipefail
 trap 'echo "Stopped by an error at line $LINENO of $(basename "$0"). The step above did not finish." >&2' ERR
@@ -58,7 +58,7 @@ root=$(git -C "$here" rev-parse --show-toplevel)
 work=${SABLE_WORK:-$HOME/.cache/sable-q25}
 # SableOS on the Marathon release the phone runs, so that the shell matches
 # the services installed beside it.
-ref=${SABLE_REF:-origin/q25/26121101-first-slice}
+ref=${SABLE_REF:-HEAD}
 image=sable-q25-shell
 dpi=${SABLE_DPI:-$(python3 "$root/tools/devices/devices.py" screens zinwa-q25 | sed -n 's/.*"dpi": \([0-9]*\).*/\1/p')}
 [[ $dpi =~ ^[1-9][0-9]{2}$ ]] || { echo "SABLE_DPI is a number such as 280" >&2; exit 2; }
@@ -66,9 +66,9 @@ bin=$work/build/shell/marathon-shell-bin
 images=$work/images
 # The Marathon release SableOS is on: its root image, and the checksum in its
 # signed feed.
-base=zinwa-q25_marathon_edge_26121101.ext4.zst
+base=zinwa-q25_marathon_edge_26122801.ext4.zst
 base_url=https://github.com/patrickjquinn/marathon-updates/releases/download/stable/zinwa-q25_marathon_edge/$base
-base_sum=7c148a2e833c17fbd172bd69c000aac0b8c35c7fa6ecffff1b560cfabf1ae846
+base_sum=8f26796aab3e06f6a2a329ea1b9f770064c1ea841b34cb54bb29823e93335617
 
 if command -v podman >/dev/null; then
     engine=podman
@@ -299,6 +299,10 @@ make_image() {
         fi
         mv "$images/$base.part" "$images/$base"
     fi
+    if [ "$(sum_of "$images/$base")" != "$base_sum" ]; then
+        echo "The cached Marathon base does not match the signed release; nothing was built." >&2
+        exit 1
+    fi
     build release
     [ ! -e "$work/android-auto" ] || sh "$common/image/android-auto/add.sh" "$work/system" "$work/downloads"
 
@@ -314,7 +318,7 @@ make_image() {
         sh /image/make-image.sh "/work/images/$base" /work/build/shell/marathon-shell-bin /work/system \
         "$(cat "$work/qt-version")" "$version" "$dpi" "$(git -C "$work/src" rev-parse --short HEAD)" /work/images
     # Only the newest is ever installed.
-    find "$images" -name 'zinwa-q25_*.ext4.zst' ! -name "$base" ! -name "*_$version.*" -delete
+    find "$images" -name 'zinwa-q25_sableos_*.ext4.zst' ! -name "*_$version.*" -delete
     echo "== SableOS Native $(cat "$root/sable/VERSION"), build $version, for the Q25, made in $(($(date +%s) - start)) s:"
     ls -lh "$images"/zinwa-q25_sableos_*_"$version".ext4.zst
 }

@@ -136,8 +136,10 @@ put "$common/sound/64-sable-bluetooth.conf" /usr/share/wireplumber/wireplumber.c
 # file must be the one the change was made to.
 dtb=/boot/dtbs/mediatek/mt8781-zinwa-q25.dtb
 get $dtb
-[ "$(sha256sum <"$tmp/${dtb##*/}" | cut -d' ' -f1)" = b42fbc9a7cbea2e03a90f5c6bad0258eb5661eacb32b1f004c2a52ab399a0ff3 ] ||
-	die "the base image's device tree is not 26121101's; make the screen change again for it"
+[ "$(sha256sum <"$tmp/${dtb##*/}" | cut -d' ' -f1)" = a14ccd1b43adc14ada25ec26321a8910e80ce4a1c846bee1c25e73ee5d40109f ] ||
+	die "the base image's device tree is not 26122801's; make the screen change again for it"
+[ "$(sha256sum <"$here/${dtb##*/}" | cut -d' ' -f1)" = 44713fe8e390c6ad1090fdc58e873cf2aaea83d8d37275a5ee64301ccc7fc943 ] ||
+	die "the SableOS device tree does not match the reviewed 26122801 adaptation"
 put "$here/${dtb##*/}" $dtb 644
 
 # The startup screen: the SableOS shield in place of Marathon's mark. Plymouth
@@ -201,6 +203,7 @@ cat >>"$tmp/os-release" <<-EOF
 	HOME_URL="https://github.com/sableos-project/sableos-native"
 	BUG_REPORT_URL="https://github.com/sableos-project/sableos-native/issues"
 	SABLE_COMMIT=$commit
+SABLE_Q25_BASE=26122801
 EOF
 grep -qx 'IMAGE_ID="\{0,1\}zinwa-q25"\{0,1\}' "$tmp/os-release" || die "os-release is not as expected"
 put "$tmp/os-release" /usr/lib/os-release 644
