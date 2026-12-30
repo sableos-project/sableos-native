@@ -8,12 +8,26 @@ QtObject {
     property var videos: []
     property var deleted: []
     property int scans: 0
+    property int snapshotReads: 0
+    property string snapshotStatus: "ready"
 
     signal scanComplete(int photoCount, int videoCount)
     signal libraryChanged
 
     function scanLibraryAsync() {
         scans++;
+    }
+    function getMediaSnapshot() {
+        snapshotReads++;
+        if (snapshotStatus !== "ready")
+            return {
+                status: snapshotStatus
+            };
+        return {
+            status: "ready",
+            photos: photos,
+            videos: videos
+        };
     }
     function getAllPhotos() {
         return photos;

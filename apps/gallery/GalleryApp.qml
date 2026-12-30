@@ -11,7 +11,7 @@ import "cover"
 ApplicationWindow {
     id: root
 
-    property var albums: MediaLibrary.albums
+    property var albums: []
     property var photos: []
     property var videos: []
     readonly property var memories: Model.memoryClusters(photos, videos, new Date())
@@ -22,17 +22,21 @@ ApplicationWindow {
     property bool scanExpired: false
     property int expectedPhotos: -1
     property int expectedVideos: -1
+    property int snapshotFailures: 0
+    readonly property int maxSnapshotFailures: 5
     readonly property string loadState: Model.initialScanState(scanConfirmed, scanExpired, scanning)
     readonly property bool loading: loadState === "loading"
     readonly property bool loadError: loadState === "unavailable"
 
     function requestScan() {
         scanExpired = false;
+        snapshotFailures = 0;
         scanConfirmed = false;
         expectedPhotos = -1;
         expectedVideos = -1;
         initialScanTimeout.restart();
         MediaLibrary.scanLibraryAsync();
+        scheduleRefresh();
     }
 
     // A missed completion or unavailable service must not look like an empty
@@ -52,9 +56,58 @@ ApplicationWindow {
     // The file "/image" asked for, until the library lists it.
     property string pendingUrl: ""
 
+    // Coalesce invalidations without repeatedly postponing a pending read.
+    // Retry transient failures with a finite budget, never an idle poller.
+    Timer {
+        id: snapshotTimer
+
+        objectName: "snapshotTimer"
+        interval: 300
+        repeat: false
+        onTriggered: root.refresh()
+    }
+
+    function scheduleRefresh() {
+        if (!snapshotTimer.running) {
+            snapshotTimer.interval = 300;
+            snapshotTimer.start();
+        }
+    }
+
     function refresh() {
-        photos = MediaLibrary.getAllPhotos();
-        videos = MediaLibrary.getVideos();
+        const snapshot = MediaLibrary.getMediaSnapshot();
+        if (snapshot.status !== "ready") {
+            if (snapshot.status === "denied") {
+                albums = [];
+                photos = [];
+                videos = [];
+                viewerPhoto = null;
+                scanConfirmed = false;
+                scanExpired = true;
+                snapshotFailures = maxSnapshotFailures;
+                initialScanTimeout.stop();
+                const first = pageStack.find(p => !pageStack.previousPage(p));
+                if (first && pageStack.currentPage !== first)
+                    pageStack.pop(first, PageStackAction.Immediate);
+                return;
+            }
+            // In particular, a refused read is not evidence of deletion.
+            if (photos.length === 0 && videos.length === 0)
+                scanConfirmed = false;
+            snapshotFailures++;
+            if (snapshotFailures < maxSnapshotFailures) {
+                snapshotTimer.interval = 1100;
+                snapshotTimer.start();
+            } else if (!scanConfirmed) {
+                scanExpired = true;
+                initialScanTimeout.stop();
+            }
+            return;
+        }
+        snapshotFailures = 0;
+        albums = MediaLibrary.albums;
+        photos = snapshot.photos;
+        videos = snapshot.videos;
         if (!scanConfirmed && Model.scanMatches(expectedPhotos, expectedVideos, photos.length, videos.length)) {
             scanConfirmed = true;
             initialScanTimeout.stop();
@@ -119,7 +172,6 @@ ApplicationWindow {
     Component.onCompleted: {
         requestScan();
         openRoute(route, routeParams);
-        Qt.callLater(refresh);
     }
 
     GalleryActions {
@@ -146,10 +198,10 @@ ApplicationWindow {
         function onScanComplete(photoCount, videoCount) {
             root.expectedPhotos = photoCount;
             root.expectedVideos = videoCount;
-            root.refresh();
+            root.scheduleRefresh();
         }
         function onLibraryChanged() {
-            root.refresh();
+            root.scheduleRefresh();
         }
     }
 }

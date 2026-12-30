@@ -46,6 +46,8 @@ TestCase {
 
     function makeApp(photos, videos, deferScan) {
         MediaLibrary.isScanning = false;
+        MediaLibrary.snapshotStatus = "ready";
+        MediaLibrary.snapshotReads = 0;
         MediaLibrary.photos = photos;
         MediaLibrary.videos = videos || [];
         MediaLibrary.albums = [
@@ -63,13 +65,15 @@ TestCase {
         MediaLibrary.deleted = [];
         const app = createTemporaryObject(appComponent, testCase);
         tryVerify(function () {
-            return app.photos.length === photos.length;
+            return MediaLibrary.snapshotReads > 0 && app.photos.length === photos.length && app.videos.length === (videos || []).length;
         });
         tryVerify(function () {
             return app.pageStack.currentPage !== null;
         });
-        if (!deferScan)
+        if (!deferScan) {
             MediaLibrary.scanComplete(photos.length, (videos || []).length);
+            tryVerify(() => app.scanConfirmed);
+        }
         return app;
     }
 
@@ -93,8 +97,8 @@ TestCase {
         compare(app.pendingUrl, shot.path);
         MediaLibrary.photos = [photo(1, "Trip"), shot];
         MediaLibrary.libraryChanged();
+        tryCompare(app, "pendingUrl", "");
         tryCompare(app.pageStack, "busy", false);
-        compare(app.pendingUrl, "");
         compare(app.pageStack.currentPage.photo.path, shot.path);
     }
 
@@ -102,10 +106,51 @@ TestCase {
         const app = makeApp(threePhotos());
         MediaLibrary.photos = [photo(7, "Trip")];
         MediaLibrary.libraryChanged();
-        compare(app.photos.length, 1);
+        tryVerify(() => app.photos.length === 1);
         MediaLibrary.photos = threePhotos();
         MediaLibrary.scanComplete(3, 0);
+        tryVerify(() => app.photos.length === 3);
+    }
+
+    function test_burstCoalescesAndFailedReadKeepsBothLists() {
+        const app = makeApp(threePhotos(), [video(2)]);
+        const reads = MediaLibrary.snapshotReads;
+        MediaLibrary.snapshotStatus = "unavailable";
+        MediaLibrary.photos = [];
+        MediaLibrary.videos = [];
+        for (let i = 0; i < 40; i++)
+            MediaLibrary.libraryChanged();
+        tryCompare(MediaLibrary, "snapshotReads", reads + 1);
         compare(app.photos.length, 3);
+        compare(app.videos.length, 1);
+        MediaLibrary.photos = [photo(7, "Trip")];
+        MediaLibrary.videos = [video(3)];
+        MediaLibrary.snapshotStatus = "ready";
+        tryCompare(MediaLibrary, "snapshotReads", reads + 2);
+        tryVerify(() => app.photos.length === 1);
+        compare(app.videos[0].id, 3);
+    }
+
+    function test_failedEmptyReadDoesNotConfirmZeroCounts() {
+        const app = makeApp([], [], true);
+        MediaLibrary.snapshotStatus = "unavailable";
+        MediaLibrary.scanComplete(0, 0);
+        tryVerify(() => app.snapshotFailures > 0);
+        verify(!app.scanConfirmed);
+        verify(!findChild(app.pageStack.currentPage, "placeholder").enabled);
+        MediaLibrary.snapshotStatus = "ready";
+        tryVerify(() => app.scanConfirmed);
+        verify(findChild(app.pageStack.currentPage, "placeholder").enabled);
+    }
+
+    function test_permissionDenialClearsCachedLists() {
+        const app = makeApp(threePhotos(), [video(2)]);
+        MediaLibrary.snapshotStatus = "denied";
+        MediaLibrary.libraryChanged();
+        tryVerify(() => app.loadError);
+        compare(app.photos.length, 0);
+        compare(app.videos.length, 0);
+        MediaLibrary.snapshotStatus = "ready";
     }
 
     function test_mainPageListsPhotosAndAlbums() {
@@ -133,7 +178,7 @@ TestCase {
         verify(findChild(page, "busyLabel").running);
         verify(!findChild(page, "placeholder").enabled);
         MediaLibrary.isScanning = false;
-        verify(!findChild(page, "busyLabel").running);
+        tryVerify(() => !findChild(page, "busyLabel").running);
         verify(findChild(page, "placeholder").enabled);
         compare(findChild(page, "placeholder").text, "No photos or videos yet");
     }
@@ -146,7 +191,7 @@ TestCase {
         verify(app.loading);
         verify(!findChild(page, "placeholder").enabled);
         MediaLibrary.scanComplete(0, 0);
-        verify(!app.loading);
+        tryVerify(() => !app.loading);
         verify(findChild(page, "placeholder").enabled);
     }
 
@@ -168,7 +213,7 @@ TestCase {
         MediaLibrary.photos = [photo(1, "Trip")];
         MediaLibrary.videos = [video(2)];
         MediaLibrary.libraryChanged();
-        verify(app.scanConfirmed);
+        tryVerify(() => app.scanConfirmed);
         verify(!app.loading);
         compare(app.photos.length, 1);
         compare(app.videos.length, 1);
@@ -190,6 +235,7 @@ TestCase {
         verify(app.loading);
         verify(!placeholder.enabled);
         MediaLibrary.scanComplete(0, 0);
+        tryVerify(() => app.scanConfirmed);
         verify(!app.loadError);
         compare(placeholder.text, "No photos or videos yet");
     }
@@ -204,7 +250,7 @@ TestCase {
         verify(!app.loadError);
         MediaLibrary.scanComplete(0, 0);
         MediaLibrary.isScanning = false;
-        verify(!app.loading);
+        tryVerify(() => !app.loading);
         verify(!app.loadError);
     }
 
@@ -215,7 +261,7 @@ TestCase {
         verify(findChild(page, "gridBusyLabel").running);
         verify(!findChild(page, "gridPlaceholder").enabled);
         MediaLibrary.scanComplete(3, 0);
-        verify(findChild(page, "gridPlaceholder").enabled);
+        tryVerify(() => findChild(page, "gridPlaceholder").enabled);
         compare(findChild(page, "gridPlaceholder").text, "No videos");
         compare(app.pageStack.currentPage, page);
         MediaLibrary.videos = [video(9)];
@@ -458,7 +504,7 @@ TestCase {
         findChild(player, "remorse").trigger();
         compare(MediaLibrary.deleted, [9]);
         tryCompare(app.pageStack, "depth", 1);
-        compare(app.videos.length, 0);
+        tryVerify(() => app.videos.length === 0);
     }
 
     function openClip() {
