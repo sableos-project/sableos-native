@@ -124,7 +124,7 @@ CameraController::CameraController(QObject *parent)
 
     m_codeHold.setSingleShot(true);
     m_codeHold.setInterval(kCodeHold);
-    connect(&m_codeHold, &QTimer::timeout, this, [this] { setWifiCode(QString()); });
+    connect(&m_codeHold, &QTimer::timeout, this, [this] { setCode(QString()); });
 
     const QDBusMessage ask = QDBusMessage::createMethodCall(kShell, kFlashlightPath, kFlashlight,
                                                             QStringLiteral("IsAvailable"));
@@ -253,8 +253,8 @@ void CameraController::readCode(const QImage &frame) {
     m_codeClock.start();
     m_readingCode = true;
 
-    const QImage               grey = frame.scaled(kCodeSize, kCodeSize, Qt::KeepAspectRatio)
-                                          .convertToFormat(QImage::Format_Grayscale8);
+    const QImage grey = frame.scaled(kCodeSize, kCodeSize, Qt::KeepAspectRatio)
+                            .convertToFormat(QImage::Format_Grayscale8);
     QPointer<CameraController> self(this);
     QThreadPool::globalInstance()->start([self, grey] {
         ZXing::ReaderOptions options;
@@ -268,23 +268,30 @@ void CameraController::readCode(const QImage &frame) {
             if (!self)
                 return;
             self->m_readingCode = false;
-            if (text.startsWith(QLatin1String("WIFI:"), Qt::CaseInsensitive)) {
-                self->setWifiCode(text);
+            if (!text.isEmpty()) {
+                self->setCode(text);
                 self->m_codeHold.start();
             }
         });
     });
 }
 
-QString CameraController::wifiCode() const {
-    return m_wifiCode;
+QString CameraController::code() const {
+    return m_code;
 }
 
-void CameraController::setWifiCode(const QString &code) {
-    if (m_wifiCode == code)
+QString CameraController::wifiCode() const {
+    return m_code.startsWith(QLatin1String("WIFI:"), Qt::CaseInsensitive) ? m_code : QString();
+}
+
+void CameraController::setCode(const QString &code) {
+    if (m_code == code)
         return;
-    m_wifiCode = code;
-    emit wifiCodeChanged();
+    const QString wifi = wifiCode();
+    m_code             = code;
+    emit codeChanged();
+    if (wifi != wifiCode())
+        emit wifiCodeChanged();
 }
 
 // From the exposure shown, which the frames already have.

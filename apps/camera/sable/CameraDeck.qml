@@ -35,7 +35,7 @@ Item {
     // What up and down go on with while its steps show.
     property var _adjust: null
 
-    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]]
+    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], [qsTr("Enter"), qsTr("The same, or use the QR code")], ["Q", qsTr("Copy the QR code")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]]
 
     function say(text) {
         steps = [];
@@ -244,6 +244,14 @@ Item {
         return open;
     }
 
+    // What the QR code in view is for, else the shutter.
+    function enter() {
+        if (controls.codeOffer !== "")
+            controls.useCode();
+        else
+            view._triggerCapture();
+    }
+
     // A key of the camera; true when it was one.
     function press(event) {
         const key = event.key;
@@ -283,9 +291,9 @@ Item {
         }
         const once = {
             [Qt.Key_Space]: () => view._triggerCapture(),
-            [Qt.Key_Return]: () => view._triggerCapture(),
-            [Qt.Key_Enter]: () => view._triggerCapture(),
-            [Qt.Key_Select]: () => view._triggerCapture(),
+            [Qt.Key_Return]: enter,
+            [Qt.Key_Enter]: enter,
+            [Qt.Key_Select]: enter,
             [Qt.Key_V]: video,
             [Qt.Key_H]: () => legend = true
         };
@@ -300,6 +308,7 @@ Item {
             [Qt.Key_N]: toggleLines,
             [Qt.Key_A]: automatic,
             [Qt.Key_G]: () => view.galleryRequested(),
+            [Qt.Key_Q]: () => controls.copyCode(),
             [Qt.Key_Menu]: openMenu
         };
         const act = once[key] || idle[key];
@@ -433,7 +442,7 @@ Item {
             Text {
                 objectName: "deckMessage"
                 width: Math.min(implicitWidth, note.room)
-                text: deck.message !== "" ? deck.message : deck.photo ? qsTr("Trackpad click takes the photo") : qsTr("Trackpad click starts the video")
+                text: deck.message !== "" ? deck.message : deck.controls.codeOffer !== "" ? qsTr("Trackpad click uses the code, Space takes the photo") : deck.photo ? qsTr("Trackpad click takes the photo") : qsTr("Trackpad click starts the video")
                 elide: Text.ElideRight
                 color: deck.steps.length > 0 ? Look.muted : Look.ink
                 font.family: Theme.fontFamily
@@ -506,7 +515,7 @@ Item {
                     required property var modelData
 
                     width: (deck.width - 32 * deck.u) / 2
-                    height: Math.min(36 * deck.u, (deck.height - 56 * deck.u) / 8)
+                    height: Math.min(36 * deck.u, (deck.height - 56 * deck.u) / Math.ceil(deck.help.length / 2))
 
                     Text {
                         width: 58 * deck.u

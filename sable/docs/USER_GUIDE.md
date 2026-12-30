@@ -222,6 +222,18 @@ The address bar is at the bottom. Type an address or words to search for.
 
 Space or a press on the trackpad takes the photo. **H** shows all the keys.
 
+Point it at a QR code and the camera says what the code is for: join a Wi-Fi
+network, open a link, call or message a number, write a mail, save a contact,
+or show a place. Press what it says, or the trackpad, to do it; nothing opens
+by itself. **Q**, or a long press, copies the code. Space still takes the photo.
+
+### Maps
+
+Type to search for a place. With one chosen, **D** finds the way there, **I**
+shows its details and **C** clears it. On a route, **S** shows its steps and
+**G** starts it. The trackpad moves the map, **Z** and **X** zoom it (**+** and
+**−** always do), and Space goes to where you are.
+
 ### Media
 
 <p>

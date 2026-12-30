@@ -61,7 +61,7 @@ shell is Marathon's.
 | Kind | Where | Examples |
 |---|---|---|
 | SableOS's own | `apps/<app>/` | Compass, Contacts, Games, Print To Go, Reader, Spaces, Tasks, Vault, Weather |
-| Marathon's engine, SableOS's pages | `apps/<app>/sable/`, on unless `sable` is false | Phone, Messages, Mail, Calendar, Camera, Notes, Files, Clock, Calculator, Media, Terminal |
+| Marathon's engine, SableOS's pages | `apps/<app>/sable/`, on unless `sable` is false | Phone, Messages, Mail, Calendar, Camera, Notes, Files, Clock, Calculator, Media, Terminal, Photos, Maps |
 | Marathon's app with SableOS parts | in its `ui/` folder | Browser (Pacific), Store (Reef) |
 
 All use the controls in `sable/apps/ui/`, linked into each app. An app runs in

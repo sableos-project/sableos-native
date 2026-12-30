@@ -76,6 +76,8 @@ class CameraController : public QObject {
     // The text of a Wi-Fi join code (a QR code's WIFI:) in view; "" once
     // none has been seen for a few seconds.
     Q_PROPERTY(QString wifiCode READ wifiCode NOTIFY wifiCodeChanged)
+    // The text of any QR code in view, held as long.
+    Q_PROPERTY(QString code READ code NOTIFY codeChanged)
 
   public:
     explicit CameraController(QObject *parent = nullptr);
@@ -110,6 +112,7 @@ class CameraController : public QObject {
     bool         isRecording() const;
     bool         takingStill() const;
     QString      wifiCode() const;
+    QString      code() const;
 
     // Enumerates the cameras without starting one.
     Q_INVOKABLE void discover();
@@ -177,6 +180,7 @@ class CameraController : public QObject {
     void squarePhotosChanged();
     void hardwareIspChanged();
     void wifiCodeChanged();
+    void codeChanged();
     void errorOccurred(const QString &message);
     void photoExposed();
     void photoSaved(const QString &url);
@@ -190,7 +194,7 @@ class CameraController : public QObject {
     void    onFrameReady();
     void    meter(const QImage &frame);
     void    readCode(const QImage &frame);
-    void    setWifiCode(const QString &code);
+    void    setCode(const QString &code);
     void    sendExposure();
     void    setTorch(bool on);
     void    followTorch();
@@ -257,6 +261,6 @@ class CameraController : public QObject {
     // code's hold after it leaves the view.
     QElapsedTimer m_codeClock;
     bool          m_readingCode = false;
-    QString       m_wifiCode;
+    QString       m_code;
     QTimer        m_codeHold;
 };

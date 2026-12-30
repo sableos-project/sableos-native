@@ -7,6 +7,7 @@ import QtQuick
 import Sailfish.Silica 1.0
 import Marathon.Platform 1.0 as Platform
 import MarathonApp.Camera 1.0
+import "../sable/Codes.js" as Codes
 
 // The camera's controls over the viewfinder. On a tall screen they lie in
 // bands above and below the 4:3 frame: one-tap toggles on top; the lenses
@@ -88,6 +89,57 @@ PinchArea {
     readonly property real _du: captureView.designUnit
     // The exposure asked for with the keys, which a new focus point keeps.
     property real keptExposure: 0
+
+    // The QR code in view, but for Wi-Fi's (sable/Codes.js); what a press of
+    // it does, "" for none in view.
+    readonly property var code: captureView.sable ? Codes.read(camera.controller.code) : null
+    readonly property string codeOffer: {
+        if (_recording)
+            return "";
+        if (wifiCode.ssid !== "")
+            //: %1 is the network's name, read from a QR code
+            return qsTr("Join Wi-Fi network “%1”").arg(wifiCode.ssid);
+        switch (code ? code.kind : "") {
+        case "link":
+            return qsTr("Open %1").arg(code.about);
+        case "number":
+            return qsTr("Call %1").arg(code.about);
+        case "message":
+            return qsTr("Message %1").arg(code.about);
+        case "mail":
+            return qsTr("Mail %1").arg(code.about);
+        case "person":
+            return qsTr("Save contact %1").arg(code.about);
+        case "place":
+            return qsTr("Show on the map");
+        case "text":
+            return qsTr("Copy “%1”").arg(code.about);
+        }
+        return "";
+    }
+
+    function useCode() {
+        if (wifiCode.ssid !== "")
+            Platform.Navigation.launchAppWithRoute("settings", "wifi", JSON.stringify({
+                code: camera.controller.wifiCode
+            }));
+        else if (!code || !code.open)
+            copyCode();
+        else if (code.open.url)
+            openLink(code.open.url);
+        else
+            Platform.Navigation.launchAppWithRoute(code.open.app, code.open.route, JSON.stringify(code.open.params));
+    }
+
+    property var openLink: url => Qt.openUrlExternally(url)
+
+    function copyCode() {
+        const text = camera.controller.code;
+        if (text === "")
+            return;
+        Clipboard.text = text;
+        Notices.show(qsTr("Copied"));
+    }
 
     // The middle of the strip's five places, the shutter the third.
     function railY(place) {
@@ -443,7 +495,8 @@ PinchArea {
             }
         }
 
-        // A Wi-Fi join code in view: Settings offers to join its network.
+        // A QR code in view: a press does what it is for, a long one copies
+        // it. Settings offers to join a Wi-Fi network.
         Rectangle {
             objectName: "wifiCodeChip"
 
@@ -454,7 +507,7 @@ PinchArea {
             height: Math.max(root.unit * 6, wifiLabel.implicitHeight + root.unit * 2)
             radius: height / 2
             color: wifiArea.pressed ? Qt.darker(root._highlight, 1.2) : root._highlight
-            opacity: wifiCode.ssid !== "" && !root._recording ? 1 : 0
+            opacity: root.codeOffer !== "" ? 1 : 0
             visible: opacity > 0
             rotation: root.glyphRotation
             Behavior on opacity {
@@ -472,8 +525,8 @@ PinchArea {
 
                 anchors.centerIn: parent
                 width: parent.width - root.unit * 4
-                //: %1 is the network's name, read from a QR code
-                text: qsTr("Join Wi-Fi network “%1”").arg(wifiCode.ssid)
+                text: root.codeOffer
+                textFormat: Text.PlainText
                 truncationMode: TruncationMode.Fade
                 horizontalAlignment: Text.AlignHCenter
                 color: "black"
@@ -484,9 +537,9 @@ PinchArea {
                 id: wifiArea
 
                 anchors.fill: parent
-                onClicked: Platform.Navigation.launchAppWithRoute("settings", "wifi", JSON.stringify({
-                    code: root.camera.controller.wifiCode
-                }))
+                enabled: root.codeOffer !== ""
+                onClicked: root.useCode()
+                onPressAndHold: root.copyCode()
             }
         }
 

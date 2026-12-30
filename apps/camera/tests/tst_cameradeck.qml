@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import Sailfish.Silica 1.0
+import Marathon.Platform 1.0 as Platform
 import MarathonApp.Camera 1.0
 
 // SableOS's camera on the Q25: the strip of buttons and the keys.
@@ -83,6 +84,128 @@ TestCase {
             tryVerify(() => photos() === before + 1);
             tryVerify(() => !app.cameraPage.captureView.captureBusy);
         }
+    }
+
+    // Enter uses the code in view; Space still takes the photo.
+    function test_qrCodes_data() {
+        const people = ["phone", "/contact/save"];
+        return [
+            {
+                tag: "link",
+                code: "https://bank.example@www.Evil.example:443/a?b",
+                offer: "Open evil.example",
+                link: true
+            },
+            {
+                tag: "number",
+                code: "tel:+1%20(212)%20555-0100",
+                offer: "Call +12125550100",
+                go: ["phone", "/call",
+                    {
+                        number: "+12125550100"
+                    }
+                ]
+            },
+            {
+                tag: "sms",
+                code: "SMSTO:+15550100:See you: at 6",
+                offer: "Message +15550100",
+                go: ["messages", "conversation",
+                    {
+                        number: "+15550100",
+                        body: "See you: at 6"
+                    }
+                ]
+            },
+            {
+                tag: "sms link",
+                code: "sms:5550100?body=Hi%20there",
+                offer: "Message 5550100",
+                go: ["messages", "conversation",
+                    {
+                        number: "5550100",
+                        body: "Hi there"
+                    }
+                ]
+            },
+            {
+                tag: "mail",
+                code: "mailto:ann@example.org?subject=x",
+                offer: "Mail ann@example.org",
+                link: true
+            },
+            {
+                tag: "vcard",
+                code: "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lee;Ann;;;\r\nitem1.TEL;TYPE=CELL:+1 555 0100\r\nEMAIL:ann@example.org\r\nEND:VCARD",
+                offer: "Save contact Ann Lee",
+                go: people.concat([
+                    {
+                        name: "Ann Lee",
+                        number: "+15550100",
+                        email: "ann@example.org"
+                    }
+                ])
+            },
+            {
+                tag: "mecard",
+                code: "MECARD:N:Lee,Ann;TEL:5550100;;",
+                offer: "Save contact Ann Lee",
+                go: people.concat([
+                    {
+                        name: "Ann Lee",
+                        number: "5550100",
+                        email: ""
+                    }
+                ])
+            },
+            {
+                tag: "place",
+                code: "geo:51.5,-0.1",
+                offer: "Show on the map",
+                link: true
+            },
+            {
+                tag: "text",
+                code: "Shelf 12\u202e",
+                offer: "Copy “Shelf 12”"
+            },
+            {
+                tag: "script",
+                code: "javascript:alert(1)",
+                offer: "Copy “javascript:alert(1)”"
+            },
+            {
+                tag: "look-alike letters",
+                code: "https://b\u0430nk.example/",
+                offer: "Copy “https://b\u0430nk.example/”"
+            }
+        ];
+    }
+
+    function test_qrCodes(data) {
+        const links = [];
+        overlay.openLink = url => links.push(url);
+        Platform.Navigation.reset();
+        Clipboard.text = "";
+        app.camera.controller.code = data.code;
+        compare(overlay.codeOffer, data.offer);
+        compare(links.length + Platform.Navigation.launched.length, 0, "nothing opens by itself");
+        const before = photos();
+        keyClick(Qt.Key_Return);
+        compare(links, data.link ? [data.code] : []);
+        compare(Platform.Navigation.launched, data.go ? [data.go.slice(0, 2).concat([JSON.stringify(data.go[2])])] : []);
+        compare(Clipboard.text, data.link || data.go ? "" : data.code);
+        keyClick(Qt.Key_Q);
+        compare(Clipboard.text, data.code);
+        compare(photos(), before);
+        shot("code-" + data.tag);
+        keyClick(Qt.Key_Space);
+        tryVerify(() => photos() === before + 1);
+        tryVerify(() => !app.cameraPage.captureView.captureBusy);
+        app.camera.controller.code = "";
+        compare(overlay.codeOffer, "");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => photos() === before + 2);
     }
 
     function test_vRecordsAndStops() {
