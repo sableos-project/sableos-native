@@ -71,6 +71,7 @@ TestCase {
         MapsApp {
             width: 540
             height: 1140
+            sable: false
             mapSource: Qt.resolvedUrl("MapStub.qml")
             recentStore: QtObject {
                 property var value: "[]"

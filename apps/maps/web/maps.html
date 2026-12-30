@@ -230,6 +230,9 @@
       map.fitBounds([[west, south], [east, north]], { padding: padding || 60, duration: 600 });
     },
 
+    zoomBy(steps) { map.easeTo({ zoom: map.getZoom() + steps, duration: 200 }); },
+    panBy(x, y) { map.panBy([x, y], { duration: 120 }); },
+
     setBearing(deg) { map.setBearing(deg || 0); },
     setPitch(deg)   { map.setPitch(deg || 0); }
   };

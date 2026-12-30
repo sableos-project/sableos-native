@@ -9,6 +9,7 @@ import Nemo.KeepAlive 1.2
 import MarathonOS.Maps 1.0
 import "MapsLogic.js" as Logic
 import "pages"
+import "sable" as Sable
 import "cover"
 
 ApplicationWindow {
@@ -17,6 +18,8 @@ ApplicationWindow {
     // Swapped for a placeholder in tests, where WPE WebKit can't render.
     property url mapSource: Qt.resolvedUrl("MapView.qml")
     property Item map: null
+    // SableOS's pages (sable/); Marathon's own without.
+    property bool sable: true
     property bool mapReady: false
     property string mapError: ""
     readonly property bool mapUnavailable: mapError !== "" && Logic.mapFailureIsPermanent(mapError)
@@ -285,7 +288,10 @@ ApplicationWindow {
         mapCall("setRouteGeoJSON", geojson);
         if (summary)
             mapCall("fitBounds", summary.minLon, summary.minLat, summary.maxLon, summary.maxLat, 80);
-        if (routingMode === "preview" && (!pageStack.currentPage || pageStack.currentPage.objectName !== "routePage"))
+        const onSteps = !!pageStack.currentPage && pageStack.currentPage.objectName === "routePage";
+        if (sable && !onSteps)
+            _toMap();
+        else if (!sable && !onSteps && routingMode === "preview")
             pageStack.push(Qt.resolvedUrl("pages/RoutePage.qml"), {
                 app: root
             });
@@ -367,6 +373,9 @@ ApplicationWindow {
 
     // Unlike the default, back first steps out of the map's own states.
     function handleBack() {
+        const page = pageStack.currentPage;
+        if (page && page.closeOver && page.closeOver())
+            return true;
         if (pageStack.depth > 1)
             pageStack.pop();
         else if (awaitingStartPoint)
@@ -393,9 +402,11 @@ ApplicationWindow {
         activeRouteStore.value = "";
     }
 
-    function openSearch() {
-        pageStack.push(Qt.resolvedUrl("pages/SearchPage.qml"), {
-            app: root
+    // With a first letter, from the map's keys.
+    function openSearch(query) {
+        pageStack.push(Qt.resolvedUrl(sable ? "sable/SearchPage.qml" : "pages/SearchPage.qml"), {
+            app: root,
+            query: query || ""
         });
     }
 
@@ -404,7 +415,7 @@ ApplicationWindow {
         const map = pageStack.find(p => !pageStack.previousPage(p));
         if (pageStack.currentPage !== map)
             pageStack.pop(map, PageStackAction.Immediate);
-        pageStack.push(Qt.resolvedUrl("pages/SearchPage.qml"), {
+        pageStack.push(Qt.resolvedUrl(sable ? "sable/SearchPage.qml" : "pages/SearchPage.qml"), {
             app: root,
             query: query
         }, operation);
@@ -555,7 +566,19 @@ ApplicationWindow {
         }
     }
 
-    initialPage: Component {
+    initialPage: sable ? sableMap : plainMap
+
+    Component {
+        id: sableMap
+
+        Sable.MapPage {
+            app: root
+        }
+    }
+
+    Component {
+        id: plainMap
+
         MapPage {
             app: root
         }
