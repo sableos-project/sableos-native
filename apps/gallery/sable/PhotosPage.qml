@@ -24,6 +24,8 @@ SablePage {
     // The ids chosen; choosing while there is one.
     property var chosen: []
     readonly property bool choosing: chosen.length > 0
+    // The library did not answer, which does not mean that it is empty.
+    readonly property bool unread: store.loadError && items.length === 0
     // Where the keys are, as an index into `items`.
     property int at: 0
 
@@ -88,6 +90,10 @@ SablePage {
                 icon: "check",
                 name: qsTr("Select"),
                 act: () => chosen = [items[at].id]
+            } : null, store.loadError ? {
+                icon: "refresh",
+                name: qsTr("Try again"),
+                act: () => store.requestScan()
             } : null,
             {
                 icon: "camera",
@@ -130,6 +136,10 @@ SablePage {
             if (!choosing)
                 return false;
             chosen = [];
+            return true;
+        }
+        if (unread && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            store.requestScan();
             return true;
         }
         if (!photosTab || items.length === 0)
@@ -332,9 +342,15 @@ SablePage {
 
         EmptyNote {
             u: page.u
-            visible: page.photosTab && page.items.length === 0 && !page.store.scanning
-            title: qsTr("No photos yet")
-            text: qsTr("Take photos with Camera, or copy images into your Pictures folder.")
+            visible: (page.photosTab ? page.items : page.store.albums).length === 0
+            title: page.store.loading ? qsTr("Looking for photos and videos") : page.store.loadError ? qsTr("Couldn't read the photos") : page.photosTab ? qsTr("No photos or videos yet") : qsTr("No albums yet")
+            text: page.store.loading ? "" : page.store.loadError ? qsTr("Press here to try again.") : qsTr("Take photos with Camera, or copy images into your Pictures folder.")
+        }
+        MouseArea {
+            objectName: "retryScan"
+            anchors.fill: parent
+            visible: page.unread
+            onClicked: page.store.requestScan()
         }
     }
 

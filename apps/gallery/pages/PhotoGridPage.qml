@@ -38,9 +38,20 @@ Page {
         });
     }
 
-    // Deleting the last photo of an album or memory leaves nothing to show.
-    onPhotosChanged: if (photos.length === 0 && kind !== "all" && status === PageStatus.Active)
-        pageStack.pop()
+    // A transient empty result must not close a collection during scanning.
+    // Videos is a normal collection and can show a confirmed empty state.
+    readonly property bool closeEmptyCollection: (kind === "album" || kind === "memory") && photos.length === 0 && !store.loading && !store.loadError && status === PageStatus.Active
+
+    // Pop on the following event-loop turn, not while evaluating the
+    // binding: pop itself changes PageStatus and re-enters the binding.
+    // Recheck the condition in case an update has repopulated the album.
+    function closeIfEmpty() {
+        if (closeEmptyCollection && pageStack.currentPage === root)
+            pageStack.pop();
+    }
+
+    onCloseEmptyCollectionChanged: if (closeEmptyCollection)
+        Qt.callLater(root.closeIfEmpty)
 
     SilicaGridView {
         id: grid
@@ -58,6 +69,8 @@ Page {
             PageHeader {
                 title: root.title
                 description: {
+                    if (root.photos.length === 0 && (root.store.loading || root.store.loadError))
+                        return "";
                     const videos = root.photos.filter(Model.isVideo).length;
                     return Model.countText(root.photos.length - videos, videos);
                 }
@@ -76,10 +89,17 @@ Page {
         }
 
         PullDownMenu {
-            visible: root.kind === "all"
+            visible: root.kind === "all" || root.store.loadError
 
             MenuItem {
+                objectName: "retryScan"
+                visible: root.store.loadError
+                text: qsTr("Retry")
+                onClicked: root.store.requestScan()
+            }
+            MenuItem {
                 objectName: "searchAction"
+                visible: root.kind === "all"
                 text: root.searching ? qsTr("Hide search") : qsTr("Search")
                 onClicked: {
                     root.searching = !root.searching;
@@ -100,7 +120,7 @@ Page {
             size: grid.cellWidth
             // Keel's ThumbnailImage fixes its height, which leaves no room for the menu.
             height: implicitHeight
-            source: modelData.thumbnailPath || modelData.path
+            source: Model.isVideo(modelData) ? (modelData.thumbnailPath || "") : (modelData.thumbnailPath || modelData.path)
             activeFocusOnTab: true
             Accessible.role: Accessible.Button
             Accessible.name: (Model.isVideo(modelData) ? qsTr("Video %1") : "%1").arg(Model.fileName(modelData))
@@ -131,7 +151,7 @@ Page {
                     bottom: parent.bottom
                     margins: Theme.paddingSmall
                 }
-                visible: Model.isVideo(thumb.modelData) && !!thumb.modelData.thumbnailPath
+                visible: Model.isVideo(thumb.modelData)
                 source: "image://theme/icon-s-video"
                 color: Theme.lightPrimaryColor
             }
@@ -141,10 +161,17 @@ Page {
             }
         }
 
+        BusyLabel {
+            objectName: "gridBusyLabel"
+            running: root.store.loading && grid.count === 0
+            text: qsTr("Looking for photos and videos")
+        }
+
         ViewPlaceholder {
-            enabled: grid.count === 0
-            text: root.searching && root.photos.length > 0 ? qsTr("No matching photos") : root.kind === "videos" ? qsTr("No videos") : qsTr("No photos")
-            hintText: root.searching && root.photos.length > 0 ? qsTr("Try a different name, album or date") : ""
+            objectName: "gridPlaceholder"
+            enabled: grid.count === 0 && !root.store.loading
+            text: root.store.loadError ? qsTr("Couldn't confirm the media library") : root.searching && root.photos.length > 0 ? qsTr("No matching photos or videos") : root.kind === "videos" ? qsTr("No videos") : qsTr("No photos or videos")
+            hintText: root.store.loadError ? qsTr("Pull down to retry") : root.searching && root.photos.length > 0 ? qsTr("Try a different name, album or date") : ""
         }
 
         VerticalScrollDecorator {}

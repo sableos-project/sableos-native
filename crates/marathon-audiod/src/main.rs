@@ -17,7 +17,7 @@ use std::thread;
 
 use zbus::{fdo, interface};
 
-use graph::{Direction, Op, Port, Snapshot};
+use graph::{Direction, Op, PlaybackActivity, Port, Snapshot};
 use pw::Request;
 
 const BUS_NAME: &str = "org.marathonos.Audio";
@@ -118,6 +118,12 @@ impl Audio {
             .collect()
     }
 
+    /// Actual running playback, separate from the mixer stream inventory.
+    #[zbus(property)]
+    fn playback_active(&self) -> bool {
+        lock(&self.snapshot).playback_active == PlaybackActivity::Running
+    }
+
     #[zbus(property)]
     fn speakerphone(&self) -> bool {
         lock(&self.snapshot).speakerphone
@@ -211,6 +217,9 @@ fn emit(conn: &zbus::Connection, old: &Snapshot, new: &Snapshot) -> zbus::Result
     }
     if old.streams != new.streams {
         zbus::block_on(audio.streams_changed(e))?;
+    }
+    if old.playback_active != new.playback_active {
+        zbus::block_on(audio.playback_active_changed(e))?;
     }
     if old.speakerphone != new.speakerphone {
         zbus::block_on(audio.speakerphone_changed(e))?;

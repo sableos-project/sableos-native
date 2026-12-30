@@ -5,11 +5,13 @@
 
 Rewrites the text a person reads, and nothing else, in a source tree that is
 about to be built: `qsTr()` in the QML and JavaScript of the shell and the
-apps, the English of the shell's Fluent file, and what Pilot and its service
-call it. Done to the build's copy rather than here, a merge from Marathon
+apps, visible literal labels, launcher metadata, the English Fluent
+strings and what Pilot and its service call it. Internal IDs and legal credits
+are retained. Done to the build's copy rather than here, a merge from Marathon
 meets no changed line.
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -23,13 +25,21 @@ KEPT = {"apps/settings/pages/AboutPage.qml", "apps/settings/pages/LicensesPage.q
 
 
 def named(text: str) -> str:
-    text = re.sub(r"\bMarathon(?: OS)?\b", "SableOS", text)
+    text = re.sub(r"(?<![./\w-])Marathon(?: OS)?\b(?![./-]\w)", "SableOS", text)
     # Not in a name such as org.shipwright.Pilot, or in its path.
     return re.sub(r"(?<![./\w-])Pilot\b(?![.]\w)", "Cosgrove", text)
 
 
+# Visible literal labels only; do not rewrite IDs, imports, paths or URLs.
+VISIBLE = re.compile(
+    r'(?m)^([ \t]*(?:text|title|label|description|placeholderText|primaryText|secondaryText|Accessible\.name)\s*:\s*)'
+    r'("(?:[^"\\]|\\.)*")'
+)
+
+
 def screens(text: str) -> str:
-    return TRANSLATED.sub(lambda m: named(m[0]), text)
+    translated = TRANSLATED.sub(lambda m: named(m[0]), text)
+    return VISIBLE.sub(lambda m: m[1] + named(m[2]), translated)
 
 
 def service(text: str) -> str:
@@ -51,7 +61,30 @@ def service(text: str) -> str:
 
 
 def desktop(text: str) -> str:
-    return re.sub(r"^Name=Pilot$", "Name=Cosgrove", text, flags=re.M)
+    return re.sub(
+        r"(?m)^((?:Name|GenericName|Comment)(?:\[[^\]\n]+\])?=)(.*)$",
+        lambda m: m[1] + named(m[2]), text,
+    )
+
+
+def manifest(text: str) -> str:
+    data = json.loads(text)
+    changed = False
+    for key in ("name", "description"):
+        before = data.get(key)
+        if isinstance(before, str):
+            after = named(before)
+            changed |= after != before
+            data[key] = after
+    reasons = data.get("permissionReasons")
+    if isinstance(reasons, dict):
+        for key, before in reasons.items():
+            if isinstance(before, str):
+                after = named(before)
+                changed |= after != before
+                reasons[key] = after
+    # Preserve author, identifiers, routes, permissions and application data.
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n" if changed else text
 
 
 def fluent(text: str) -> str:
@@ -70,8 +103,8 @@ def main(tree: Path) -> int:
     files = [(p, screens) for d in ("shell/qml", "apps", "marathon-silica") for s in ("*.qml", "*.js") for p in (tree / d).rglob(s)]
     files += [(p, fluent) for p in (tree / "crates").glob("*/i18n/en/*.ftl")]
     files += [(p, service) for p in (tree / "crates/pilotd/src").rglob("*.rs")]
-    files.append((tree / "apps/pilot/manifest.json", named))
-    files.append((tree / "apps/pilot/shoal-pilot.desktop", desktop))
+    files += [(p, manifest) for p in (tree / "apps").glob("*/manifest.json")]
+    files += [(p, desktop) for d in ("apps", "shell") for p in (tree / d).rglob("*.desktop")]
     for path, rewrite in files:
         name = path.relative_to(tree).as_posix()
         if name in KEPT or "/tests/" in name or path.is_symlink():
@@ -82,7 +115,7 @@ def main(tree: Path) -> int:
             path.write_text(after, encoding="utf-8")
             changed += 1
     print(f"== SableOS named in {changed} files")
-    return 0 if changed else 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -228,6 +228,7 @@ QtObject {
 
     // Photos and the viewfinder are the square in the middle of the frame.
     property bool square: false
+    property real videoFrameAspect: 0
     property bool hardwareIsp: false
     property int photoStyle: 0
     property bool noiseReduction: false
@@ -327,6 +328,13 @@ QtObject {
                 x = (1 - k) / 2 + k * x;
             else
                 y = (1 - k) / 2 + k * y;
+        } else if (videoFrameAspect > 0 && r.width > 0 && r.height > 0) {
+            const rawAspect = r.height / r.width;
+            const target = turn % 180 !== 0 ? 1 / videoFrameAspect : videoFrameAspect;
+            if (rawAspect > target)
+                y = 0.5 + (y - 0.5) * target / rawAspect;
+            else
+                x = 0.5 + (x - 0.5) * rawAspect / target;
         }
         return Qt.point(x, y);
     }

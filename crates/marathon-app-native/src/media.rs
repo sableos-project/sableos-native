@@ -1,10 +1,13 @@
 //! `MediaLibrary`: the shell's `MediaLibrary1`, the photos and videos.
 
 use std::pin::Pin;
+use std::time::Duration;
+
+use async_io::Timer;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QList, QString, QVariant};
-use futures_lite::StreamExt;
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use futures_lite::{future, StreamExt};
 use zbus::OwnedVariant as OwnedValue;
 
 use crate::shell::{allowed, answers, relay, Service};
@@ -19,6 +22,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+        include!("cxx-qt-lib/qmap.h");
+        type QMap_QString_QVariant = cxx_qt_lib::QMap<cxx_qt_lib::QMapPair_QString_QVariant>;
     }
 
     extern "RustQt" {
@@ -64,6 +69,9 @@ pub mod qobject {
         #[cxx_name = "getVideos"]
         fn get_videos(self: &MediaLibrary) -> QList_QVariant;
         #[qinvokable]
+        #[cxx_name = "getMediaSnapshot"]
+        fn get_media_snapshot(self: &MediaLibrary) -> QMap_QString_QVariant;
+        #[qinvokable]
         #[cxx_name = "generateThumbnail"]
         fn generate_thumbnail(self: &MediaLibrary, file_path: &QString) -> QString;
         #[qinvokable]
@@ -89,11 +97,6 @@ pub struct MediaLibraryRust {
 }
 
 type Qt = cxx_qt::CxxQtThread<MediaLibrary>;
-
-enum Event {
-    Albums,
-    Library,
-}
 
 impl cxx_qt::Initialize for MediaLibrary {
     fn initialize(self: Pin<&mut Self>) {
@@ -124,7 +127,6 @@ impl cxx_qt::Initialize for MediaLibrary {
         );
         io::spawn(async move {
             let mut asked = false;
-            read(&qt, &mut asked).await;
             let (Ok(albums), Ok(library), Ok(grants)) = (
                 MEDIA.signals::<()>("AlbumsChanged").await,
                 MEDIA.signals::<()>("LibraryChanged").await,
@@ -132,16 +134,20 @@ impl cxx_qt::Initialize for MediaLibrary {
             ) else {
                 return;
             };
-            let events = albums
-                .map(|()| Event::Albums)
-                .or(library.map(|()| Event::Library))
-                .or(grants.map(|()| Event::Albums));
+            let events = albums.or(library).or(grants);
             let mut events = std::pin::pin!(events);
-            while let Some(event) = events.next().await {
-                match event {
-                    Event::Albums => read(&qt, &mut asked).await,
-                    Event::Library => counts(&qt).await,
+            read(&qt, &mut asked).await;
+            while events.next().await.is_some() {
+                // A scan publishes several signals in a burst. Wait once,
+                // then drain a bounded batch before fetching metadata again.
+                // The shell's per-caller MediaLibrary admission limit remains.
+                Timer::after(Duration::from_millis(600)).await;
+                for _ in 0..256 {
+                    if !matches!(future::poll_once(events.next()).await, Some(Some(()))) {
+                        break;
+                    }
                 }
+                read(&qt, &mut asked).await;
             }
         });
     }
@@ -200,7 +206,62 @@ async fn counts(qt: &Qt) {
     .ok();
 }
 
+type Snapshot = QMap<QMapPair_QString_QVariant>;
+
+fn snapshot_error(error: &zbus::Error) -> Snapshot {
+    let denied = match error {
+        zbus::Error::FDO(e) => matches!(e.as_ref(), zbus::fdo::Error::AccessDenied(_)),
+        zbus::Error::MethodError(name, _, _) => {
+            name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"
+        }
+        _ => false,
+    };
+    marathon_rt::log::warn("MediaLibrary", format_args!("GetMediaSnapshot: {error}"));
+    let mut result = Snapshot::default();
+    result.insert(
+        QString::from("status"),
+        QVariant::from(&QString::from(if denied {
+            "denied"
+        } else {
+            "unavailable"
+        })),
+    );
+    result
+}
+
 impl MediaLibrary {
+    // Publish both lists only after both permissioned calls succeed. Do not
+    // turn a D-Bus error into a successful empty library.
+    #[allow(
+        clippy::unused_self,
+        reason = "QML invokable requires a MediaLibrary receiver"
+    )]
+    fn get_media_snapshot(&self) -> Snapshot {
+        let result = async_io::block_on(async {
+            let photos = MEDIA.ask::<_, Vec<OwnedValue>>("GetAllPhotos", &()).await?;
+            let videos = MEDIA.ask::<_, Vec<OwnedValue>>("GetVideos", &()).await?;
+            Ok::<_, zbus::Error>((photos, videos))
+        });
+        let (photos, videos) = match result {
+            Ok(lists) => lists,
+            Err(error) => return snapshot_error(&error),
+        };
+        let mut snapshot = Snapshot::default();
+        snapshot.insert(
+            QString::from("status"),
+            QVariant::from(&QString::from("ready")),
+        );
+        snapshot.insert(
+            QString::from("photos"),
+            QVariant::from(&variant::qlist(&photos)),
+        );
+        snapshot.insert(
+            QString::from("videos"),
+            QVariant::from(&variant::qlist(&videos)),
+        );
+        snapshot
+    }
+
     crate::shell::calls! { MEDIA;
         scan_library() => "ScanLibrary";
         scan_library_async() => "ScanLibraryAsync";

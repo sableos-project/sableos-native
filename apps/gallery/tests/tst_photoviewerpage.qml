@@ -114,7 +114,8 @@ TestCase {
         compare(MediaLibrary.deleted, [2]);
         compare(t.page.photos.map(p => p.id), [1, 3]);
         compare(t.page.photo.id, 3);
-        compare(t.app.photos.length, 2);
+        tryVerify(() => t.app.photos.length === 2);
+        compare(t.app.photos.map(p => p.id), [1, 3]);
     }
 
     function test_cancelledDeleteKeepsPhoto() {

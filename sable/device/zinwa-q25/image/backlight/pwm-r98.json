@@ -1,0 +1,11 @@
+{
+  "base_sha256": "8f26796aab3e06f6a2a329ea1b9f770064c1ea841b34cb54bb29823e93335617",
+  "config_sha256": "f595ad58793f0dbcde337c8375a7cf95b1c11143365435c73837c3cf94035269",
+  "kernel_commit": "978b8b672d68e43b08c891132b974255489889aa",
+  "module_sha256": "69cf53d6763631df3b92d3fcd8f4e45c50aad4fb2d5cd4a1bd2bfd5599932a28",
+  "pwm_source_sha256": "75ec835621dfe420f1d5e4093ab1a316fd5f1839879ff0b2069a2bf310cf424e",
+  "reference_sha256": "7240f363fd55f257c106473624869fab33b45e83f15e552169f1545657f15a70",
+  "this_module_size": 1280,
+  "upstream_commit": "96305a5515cf96d1d1b66adb014d8d3689f284bf",
+  "vermagic": "7.0.0-q25 SMP preempt mod_unload aarch64"
+}

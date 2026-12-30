@@ -10,6 +10,7 @@
 #include <QDBusPendingReply>
 #include <QDebug>
 #include <QRect>
+#include <QTransform>
 #include <string>
 #include <QFile>
 #include <QFileInfo>
@@ -600,17 +601,30 @@ bool CameraController::takingStill() const {
     return !m_still.first.isEmpty();
 }
 
-void CameraController::startRecording(const QString &path, const QString &posterPath,
-                                      int rotation) {
+void CameraController::startRecording(const QString &path, const QString &posterPath, int rotation,
+                                      int framing) {
     if (!m_active || m_recording || m_qrScanEnabled) {
         fail("Camera not ready for recording");
         return;
     }
     m_posterPath      = posterPath;
     m_recordingPoster = m_videoSink ? m_videoSink->frame() : QImage();
+    if (m_backend == camera_policy::Backend::Q25 && !m_recordingPoster.isNull()) {
+        const auto format = camera_policy::videoFormat(m_backend, framing);
+        const auto crop   = camera_policy::videoZoomCrop(
+            camera_policy::videoCrop({m_recordingPoster.width(), m_recordingPoster.height()},
+                                     rotation, format),
+            m_zoomLevel);
+        const QRect rect(crop.x, crop.y, crop.width, crop.height);
+        if (rect.isValid() && m_recordingPoster.rect().contains(rect))
+            m_recordingPoster =
+                m_recordingPoster.copy(rect).transformed(QTransform().rotate(rotation));
+    }
     QMetaObject::invokeMethod(
         m_session,
-        [session = m_session, path, rotation] { session->startRecording(path, rotation); },
+        [session = m_session, path, rotation, framing] {
+            session->startRecording(path, rotation, framing);
+        },
         Qt::QueuedConnection);
 }
 
@@ -771,6 +785,8 @@ void CameraController::setZoomLevel(qreal level) {
     if (qFuzzyCompare(m_zoomLevel, level))
         return;
     m_zoomLevel = level;
+    if (m_session && m_backend == camera_policy::Backend::Q25)
+        m_session->setVideoZoom(level);
     if (m_videoSink)
         m_videoSink->setZoom(level);
     emit zoomLevelChanged();

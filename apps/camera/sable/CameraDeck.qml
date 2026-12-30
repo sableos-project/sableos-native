@@ -22,6 +22,7 @@ Item {
     readonly property real u: view.designUnit
     readonly property bool photo: camera.captureMode === Camera.CaptureStillImage
     readonly property bool recording: view.recording
+    readonly property bool hasVideoFormats: !photo && controller.backendId === "zinwa-q25"
     readonly property bool hasFlash: CameraConfigs.supportedFlashModes.length > 1
     readonly property bool hasPhotoProcessing: photo && CameraConfigs.photoProcessingSupported
     readonly property bool hasQrScanner: controller.backendId === "zinwa-q25" && photo
@@ -170,7 +171,7 @@ Item {
     // What up and down go on with while its steps show.
     property var _adjust: null
 
-    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], [qsTr("Enter"), qsTr("The same, or use the QR code")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]].concat(hasPhotoProcessing ? [["P", qsTr("Photo style")], ["K", qsTr("Photo noise reduction")]] : []).concat(hasQrScanner ? [["Q", qsTr("Scan QR code")]] : [["Q", qsTr("Copy the QR code")]])
+    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], [qsTr("Enter"), qsTr("The same, or use the QR code")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", hasVideoFormats ? qsTr("Video format") : qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]].concat(hasPhotoProcessing ? [["P", qsTr("Photo style")], ["K", qsTr("Photo noise reduction")]] : []).concat(hasQrScanner ? [["Q", qsTr("Scan QR code")]] : [["Q", qsTr("Copy the QR code")]])
 
     function say(text) {
         steps = [];
@@ -263,9 +264,27 @@ Item {
         showStep(qsTr("Timer"), [qsTr("Off"), qsTr("3 s"), qsTr("10 s")], next);
     }
 
+    function videoFormatName() {
+        switch (Settings.q25VideoFormat) {
+        case CameraConfigs.VideoFormatLandscape:
+            return qsTr("Landscape (16:9)");
+        case CameraConfigs.VideoFormatPortrait:
+            return qsTr("Portrait (9:16)");
+        default:
+            return qsTr("Auto");
+        }
+    }
+
     function nextShape() {
-        if (!photo)
-            return say(qsTr("Video has the camera's own shape"));
+        if (!photo) {
+            if (!hasVideoFormats)
+                return say(qsTr("Video has the camera's own shape"));
+            if (view.videoFormatLocked)
+                return;
+            Settings.global.q25VideoFormat = (Settings.q25VideoFormat + 1) % 3;
+            say(videoFormatName());
+            return;
+        }
         const square = Settings.aspectRatio === CameraConfigs.AspectRatio_1_1;
         Settings.mode.aspectRatio = square ? CameraConfigs.AspectRatio_4_3 : CameraConfigs.AspectRatio_1_1;
         showStep(qsTr("Shape"), ["1:1", "4:3"], square ? 1 : 0);
@@ -360,6 +379,11 @@ Item {
             } : null, photo ? {
                 icon: "frame",
                 name: qsTr("Shape: %1").arg(Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 ? "1:1" : "4:3"),
+                key: "R",
+                act: nextShape
+            } : hasVideoFormats ? {
+                icon: "frame",
+                name: qsTr("Video format: %1").arg(videoFormatName()),
                 key: "R",
                 act: nextShape
             } : null, hasPhotoProcessing ? {
@@ -599,6 +623,36 @@ Item {
         icon: "menu"
         name: qsTr("More")
         onClicked: deck.openMenu()
+    }
+
+    MouseArea {
+        id: videoFormatButton
+        objectName: "videoFormatSelector"
+        x: Math.max(12 * deck.u, deck.controls.frame.x + 12 * deck.u)
+        y: Math.max(12 * deck.u, deck.controls.frame.y + 12 * deck.u)
+        width: formatText.implicitWidth + 20 * deck.u
+        height: Math.max(32 * deck.u, formatText.implicitHeight + 8 * deck.u)
+        visible: deck.hasVideoFormats && !deck.view.videoFormatLocked && !deck.legend && opacity > 0
+        enabled: visible
+        opacity: deck.controls._idleOpacity
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTr("Video format: %1").arg(deck.videoFormatName())
+        Accessible.onPressAction: deck.nextShape()
+        onClicked: deck.nextShape()
+
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.7)
+            radius: 4 * deck.u
+        }
+        Text {
+            id: formatText
+            anchors.centerIn: parent
+            text: deck.videoFormatName()
+            color: Look.ink
+            font.family: Theme.fontFamily
+            font.pixelSize: 14 * deck.u
+        }
     }
 
     // What just changed, or how to take a picture.

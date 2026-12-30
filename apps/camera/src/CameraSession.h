@@ -101,7 +101,10 @@ class CameraSession : public QObject {
     void discover(bool hardwareIsp);
     void takeStill(const QSize &size);
     // rotation: clockwise degrees that stand the video upright.
-    void startRecording(const QString &path, int rotation);
+    void startRecording(const QString &path, int rotation, int framing);
+    void setVideoZoom(double zoom) {
+        m_videoZoom.store(zoom);
+    }
     void stopRecording();
     // Closes the camera and libcamera; want() opens them again.
     void release();
@@ -209,6 +212,8 @@ class CameraSession : public QObject {
     QMutex                    m_recorderLock;
     std::unique_ptr<Recorder> m_recorder;
     bool                      m_recordingSensorFrames = false;
+    camera_policy::PhotoCrop  m_recordingCrop{};
+    std::atomic<double>       m_videoZoom{1.0};
     QString                   m_recordingPath;
     bool                      m_recorderPrepared = false;
 };

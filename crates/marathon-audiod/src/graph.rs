@@ -151,6 +151,13 @@ pub struct Stream {
     pub muted: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlaybackActivity {
+    #[default]
+    Idle,
+    Running,
+}
+
 /// What the D-Bus interface publishes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -163,6 +170,8 @@ pub struct Snapshot {
     pub sinks: Vec<Port>,
     pub sources: Vec<Port>,
     pub streams: Vec<Stream>,
+    /// At least one real playback stream is running (muted still counts).
+    pub playback_active: PlaybackActivity,
     pub speakerphone: bool,
     /// What the default sink is when it isn't the phone's own: "wired" or "bluetooth".
     pub output: &'static str,
@@ -506,6 +515,10 @@ impl Graph {
                 }
             })
             .collect();
+        let playback_active = self
+            .nodes
+            .keys()
+            .any(|id| self.stream(*id).is_some_and(|n| n.running));
         Snapshot {
             volume,
             muted,
@@ -516,6 +529,11 @@ impl Graph {
             sinks: self.ports(Direction::Output),
             sources: self.ports(Direction::Input),
             streams,
+            playback_active: if playback_active {
+                PlaybackActivity::Running
+            } else {
+                PlaybackActivity::Idle
+            },
             speakerphone: self.speakerphone,
             output: self.output(),
             recording: self.recording(),
@@ -723,6 +741,52 @@ mod tests {
         );
         assert!(g.plan(&Op::StreamMuted(90, true)).is_some());
         assert_eq!(g.plan(&Op::StreamMuted(40, true)), None);
+    }
+
+    #[test]
+    fn playback_activity_is_independent_of_mixer_inventory() {
+        let mut g = Graph::default();
+        g.nodes.insert(
+            90,
+            Node {
+                name: "player".into(),
+                media_class: "Stream/Output/Audio".into(),
+                props: Some(mix(0.0, true)),
+                ..Node::default()
+            },
+        );
+        g.nodes.insert(
+            91,
+            Node {
+                name: "output.loopback.sink.role.multimedia".into(),
+                media_class: "Stream/Output/Audio".into(),
+                running: true,
+                ..Node::default()
+            },
+        );
+        g.nodes.insert(
+            92,
+            Node {
+                name: "microphone".into(),
+                media_class: "Stream/Input/Audio".into(),
+                running: true,
+                ..Node::default()
+            },
+        );
+        let idle = g.snapshot();
+        assert_eq!(idle.streams.len(), 1);
+        assert_eq!(idle.playback_active, PlaybackActivity::Idle);
+
+        g.nodes.get_mut(&90).unwrap().running = true;
+        let playing = g.snapshot();
+        assert_eq!(playing.streams, idle.streams);
+        assert_eq!(playing.playback_active, PlaybackActivity::Running);
+
+        g.nodes.get_mut(&90).unwrap().running = false;
+        assert_eq!(g.snapshot(), idle);
+        g.nodes.remove(&90);
+        assert_eq!(g.snapshot().playback_active, PlaybackActivity::Idle);
+        assert_eq!(g.snapshot().streams, [] as [Stream; 0]);
     }
 
     #[test]

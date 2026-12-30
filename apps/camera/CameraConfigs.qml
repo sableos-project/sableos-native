@@ -16,6 +16,12 @@ QtObject {
         AspectRatio_1_1
     }
 
+    enum VideoFormat {
+        VideoFormatAuto,
+        VideoFormatLandscape,
+        VideoFormatPortrait
+    }
+
     // Set by CaptureView.
     property Camera camera
 

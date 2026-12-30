@@ -58,6 +58,28 @@ TestCase {
         compare(rows[3].from, 2);
     }
 
+    // A library that does not answer is not an empty one.
+    function test_anUnansweredScanIsTriedAgain() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        const note = findChild(page, "empty");
+        verify(!note.visible);
+        MediaLibrary.photos = [];
+        app.requestScan();
+        tryCompare(note, "visible", true);
+        compare(note.title, "Looking for photos and videos");
+        app.scanExpired = true;
+        compare(note.title, "Couldn't read the photos");
+        const scans = MediaLibrary.scans;
+        keyClick(Qt.Key_Return);
+        compare(MediaLibrary.scans, scans + 1);
+        app.scanExpired = true;
+        mouseClick(findChild(page, "retryScan"));
+        compare(MediaLibrary.scans, scans + 2);
+        MediaLibrary.scanComplete(0, 0);
+        tryCompare(note, "title", "No photos or videos yet");
+    }
+
     function test_chooseAndDelete() {
         const page = makeApp().pageStack.currentPage;
         keyClick(Qt.Key_Space);

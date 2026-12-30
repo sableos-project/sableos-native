@@ -48,6 +48,42 @@ int main() {
     CHECK(!standardStillSize(Sensor::IMX111, {4080, 3072}));
     CHECK(!standardStillSize(Sensor::IMX111, {0, 0}));
     CHECK(!standardStillSize(Sensor::Unqualified, {640, 480}));
+    CHECK(videoFormat(Backend::Q25, 1) == VideoFormat::Landscape);
+    CHECK(videoFormat(Backend::Q25, 2) == VideoFormat::Portrait);
+    CHECK(videoFormat(Backend::Q25, -1) == VideoFormat::Auto);
+    for (auto backend : {Backend::Generic, Backend::Titan2, Backend::Pixel7}) {
+        CHECK(videoFormat(backend, 1) == VideoFormat::Auto);
+        CHECK(videoFormat(backend, 2) == VideoFormat::Auto);
+    }
+    for (int turn : {0, 90, 180, 270}) {
+        for (auto mode : {VideoFormat::Landscape, VideoFormat::Portrait, VideoFormat::Auto}) {
+            const auto crop = videoCrop({1280, 720}, turn, mode);
+            CHECK(crop.width > 0 && crop.height > 0);
+            CHECK(crop.width % 2 == 0 && crop.height % 2 == 0);
+            CHECK(crop.x >= 0 && crop.y >= 0 && crop.x + crop.width <= 1280 &&
+                  crop.y + crop.height <= 720);
+            CHECK(2 * crop.x + crop.width == 1280 && 2 * crop.y + crop.height == 720);
+            const int displayedWidth  = turn % 180 == 0 ? crop.width : crop.height;
+            const int displayedHeight = turn % 180 == 0 ? crop.height : crop.width;
+            if (mode == VideoFormat::Landscape)
+                CHECK(displayedWidth * 9 == displayedHeight * 16);
+            else if (mode == VideoFormat::Portrait)
+                CHECK(displayedWidth * 16 == displayedHeight * 9);
+            else
+                CHECK(crop.width == 1280 && crop.height == 720);
+        }
+    }
+    const auto uprightLandscape = videoCrop({1280, 720}, 90, VideoFormat::Landscape);
+    CHECK(uprightLandscape.width == 396 && uprightLandscape.height == 704);
+    const auto zoomedVideo = videoZoomCrop(uprightLandscape, 2);
+    CHECK(zoomedVideo.width == 198 && zoomedVideo.height == 352);
+    CHECK(zoomedVideo.x >= uprightLandscape.x && zoomedVideo.y >= uprightLandscape.y);
+    CHECK(videoZoomCrop(uprightLandscape, std::numeric_limits<double>::infinity()).width ==
+          uprightLandscape.width);
+    CHECK(videoCrop({0, 720}, 90, VideoFormat::Landscape).width == 0);
+    CHECK(videoCrop({1280, 720}, 45, VideoFormat::Landscape).width == 0);
+    const auto frontVideo = videoCrop({1280, 960}, 90, VideoFormat::Landscape);
+    CHECK(frontVideo.width == 540 && frontVideo.height == 960);
     CHECK(photoStyle(-1) == PhotoStyle::Natural);
     CHECK(photoStyle(1) == PhotoStyle::Vivid);
     CHECK(!processPhoto(Sensor::S5KJN1, PhotoStyle::Natural, false));
@@ -150,7 +186,7 @@ int main() {
     }
     CHECK(std::abs(int(filtered[4]) - int(filtered[0])) < 10);
 
-    std::cout
-        << "PASS: backend identity, sensor isolation, still modes, RGBX processing and bounds\n";
+    std::cout << "PASS: backend identity, sensor isolation, still/video modes, RGBX processing and "
+                 "bounds\n";
     return EXIT_SUCCESS;
 }
