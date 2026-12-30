@@ -50,6 +50,9 @@ QtObject {
     readonly property var photoResolutions: [Qt.size(4000, 3000), Qt.size(1920, 1080)]
     property size photoResolution: Qt.size(-1, -1)
     property bool isRecording: false
+    property int lastVideoFormat: -1
+    property int lastVideoRotation: -1
+    property string lastVideoPath: ""
     readonly property bool takingStill: false
     property bool squarePhotos: false
     property bool hardwareIsp: false
@@ -123,11 +126,15 @@ QtObject {
         photoExposed();
         photoSaved("file://" + path);
     }
-    function startRecording(path, posterPath, rotation) {
-        isRecording = true;
+    function startRecording(path, posterPath, rotation, framing) {
+        lastVideoFormat = framing;
+        lastVideoRotation = rotation;
+        lastVideoPath = path;
+        Qt.callLater(() => isRecording = true);
     }
     function stopRecording() {
         isRecording = false;
+        videoSaved("file://" + lastVideoPath);
     }
     function focusOnPoint(x, y) {
     }

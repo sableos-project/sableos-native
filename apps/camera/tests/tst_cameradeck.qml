@@ -31,6 +31,7 @@ TestCase {
         Settings.global.captureMode = "image";
         Settings.global.viewfinderGrid = "none";
         Settings.global.q25PhotoStyle = 0;
+        Settings.global.q25VideoFormat = CameraConfigs.VideoFormatLandscape;
         Settings.global.q25NoiseReduction = false;
         Settings.mode.timer = 0;
         Settings.mode.aspectRatio = -1;
@@ -181,6 +182,47 @@ TestCase {
         keyClick(Qt.Key_Space);
         verify(!deck.legend, "any key closes the list");
         tryVerify(() => photos() === before + 1, 5000, "and still does its own");
+    }
+
+    function test_q25VideoFormatAndDeviceIsolation() {
+        const controller = app.camera.controller;
+        controller.backendId = "zinwa-q25";
+        keyClick(Qt.Key_M);
+        tryCompare(app, "mode", "video");
+        const view = app.cameraPage.captureView;
+        const selector = findChild(app, "videoFormatSelector");
+        tryVerify(() => selector.visible);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatLandscape);
+        const sideways = overlay.pictureRotation % 180 !== 0;
+        fuzzyCompare(view.frameRect.height / view.frameRect.width, sideways ? 16 / 9 : 9 / 16, 0.01);
+        mouseClick(selector);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatPortrait);
+        fuzzyCompare(view.frameRect.height / view.frameRect.width, sideways ? 9 / 16 : 16 / 9, 0.01);
+        app.cameraPage.forceActiveFocus();
+        keyClick(Qt.Key_R);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatAuto);
+        keyClick(Qt.Key_R);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatLandscape);
+        keyClick(Qt.Key_V);
+        tryVerify(() => controller.isRecording);
+        compare(controller.lastVideoFormat, CameraConfigs.VideoFormatLandscape);
+        verify(!selector.visible);
+        keyClick(Qt.Key_R);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatLandscape);
+        keyClick(Qt.Key_V);
+        tryVerify(() => !controller.isRecording);
+        tryVerify(() => selector.visible);
+        controller.backendId = "unihertz-titan2";
+        verify(!selector.visible);
+        compare(view.videoFormat, CameraConfigs.VideoFormatAuto);
+        keyClick(Qt.Key_R);
+        compare(Settings.q25VideoFormat, CameraConfigs.VideoFormatLandscape);
+        keyClick(Qt.Key_M);
+        tryCompare(app, "mode", "photo");
+        controller.backendId = "zinwa-q25";
+        keyClick(Qt.Key_M);
+        tryCompare(app, "mode", "video");
+        compare(view.videoFormat, CameraConfigs.VideoFormatLandscape);
     }
 
     function test_q25PhotoProfilesAndDeviceIsolation() {

@@ -57,7 +57,22 @@ FocusScope {
     property QtObject viewfinder
 
     readonly property bool recording: active && camera.videoRecorder.recorderState == CameraRecorder.RecordingState
-    readonly property bool _recordStarting: startRecordTimer.running
+    readonly property bool _recordStarting: startRecordTimer.running || camera.videoRecorder.starting
+    readonly property bool q25Video: camera.controller.backendId === "zinwa-q25" && camera.captureMode === Camera.CaptureVideo
+    readonly property int videoFormat: q25Video ? Settings.q25VideoFormat : CameraConfigs.VideoFormatAuto
+    readonly property bool videoFormatLocked: _recordStarting || camera.videoRecorder.recording || countingDown
+    // The window stays portrait on a keyboard phone. Convert the requested
+    // world-facing aspect to its screen coordinates before clipping the view.
+    readonly property real _videoFrameAspect: {
+        if (!q25Video)
+            return 0;
+        if ((camera.videoRecorder.starting || camera.videoRecorder.recording) && camera.videoRecorder.lockedFrameAspect > 0)
+            return camera.videoRecorder.lockedFrameAspect;
+        if (videoFormat === CameraConfigs.VideoFormatAuto)
+            return 0;
+        const aspect = videoFormat === CameraConfigs.VideoFormatLandscape ? 9 / 16 : 16 / 9;
+        return captureOverlay && captureOverlay.pictureRotation % 180 !== 0 ? 1 / aspect : aspect;
+    }
 
     property bool _unload
 
@@ -81,6 +96,8 @@ FocusScope {
     readonly property real deckSize: modeRowSize + shutterSize + 3 * unit
     // The picture as shown, height over width: the frame turned upright.
     readonly property real _frameAspect: {
+        if (_videoFrameAspect > 0)
+            return _videoFrameAspect;
         if (camera.square)
             return 1;
         const r = camera.viewfinder.resolution;
@@ -235,6 +252,8 @@ FocusScope {
             startRecordTimer.running = false;
         } else if (camera.videoRecorder.recorderState == CameraRecorder.RecordingState) {
             camera.videoRecorder.stop();
+        } else if (camera.videoRecorder.starting) {
+            return;
         } else if (_canCapture) {
             if (Settings.mode.timer != 0) {
                 captureTimer.restart();
@@ -412,10 +431,8 @@ FocusScope {
         interval: 200
         onTriggered: {
             captureView.captureOverlay.writeMetaData();
+            camera.videoRecorder.lockedFrameAspect = captureView._videoFrameAspect;
             camera.videoRecorder.record();
-            if (camera.videoRecorder.recorderState == CameraRecorder.RecordingState) {
-                camera.videoRecorder.recorderStateChanged.connect(camera._finishRecording);
-            }
         }
     }
 
@@ -470,12 +487,27 @@ FocusScope {
         }
     }
 
+    // Native start is asynchronous. Feedback follows the actual state,
+    // and registration waits for the successfully saved video and poster.
+    Connections {
+        target: camera.videoRecorder
+
+        function onRecordingChanged() {
+            if (!camera.videoRecorder.recording)
+                recordStopEvent.play();
+        }
+    }
+
     // Once its poster is written.
     Connections {
         target: camera.controller
 
         function onVideoSaved(url) {
-            captureView.lastCapture = captureView._thumbnailOf(decodeURIComponent(String(url).replace(/^file:\/\//, "")));
+            const path = decodeURIComponent(String(url).replace(/^file:\/\//, ""));
+            const finalUrl = Settings.completeCapture(path);
+            if (finalUrl !== "")
+                captureView.recordingStopped(finalUrl, camera.videoRecorder.mediaContainer);
+            captureView.lastCapture = captureView._thumbnailOf(path);
         }
     }
 
@@ -483,6 +515,7 @@ FocusScope {
         id: camera
 
         hardwareIsp: Settings.global.hardwareIsp
+        videoFrameAspect: captureView._videoFrameAspect
         photoStyle: Settings.global.q25PhotoStyle
         noiseReduction: Settings.global.q25NoiseReduction
         square: captureMode === Camera.CaptureStillImage && Settings.aspectRatio === CameraConfigs.AspectRatio_1_1 && !(Settings.mode.enableHighres && CameraConfigs.supportedHighresImageResolutions.length > 0)
@@ -535,17 +568,6 @@ FocusScope {
 
             if (focusTimer.running) {
                 focusTimer.restart();
-            }
-        }
-
-        function _finishRecording() {
-            if (videoRecorder.recorderState == CameraRecorder.StoppedState) {
-                videoRecorder.recorderStateChanged.disconnect(_finishRecording);
-                var finalUrl = Settings.completeCapture(videoRecorder.outputLocation);
-                if (finalUrl !== "") {
-                    captureView.recordingStopped(finalUrl, videoRecorder.mediaContainer);
-                }
-                recordStopEvent.play();
             }
         }
 
@@ -709,6 +731,7 @@ FocusScope {
             }
         }
         videoRecorder {
+            framing: captureView.videoFormat
             resolution: captureView._pickResolution(CameraConfigs.supportedVideoResolutions, CameraConfigs.videoAspectRatio)
 
             audioChannels: 2

@@ -24,6 +24,22 @@ namespace camera_policy {
         Vivid
     };
 
+    enum class VideoFormat {
+        Auto,
+        Landscape,
+        Portrait
+    };
+
+    constexpr VideoFormat videoFormat(Backend backend, int requested) {
+        if (backend == Backend::Q25) {
+            if (requested == int(VideoFormat::Landscape))
+                return VideoFormat::Landscape;
+            if (requested == int(VideoFormat::Portrait))
+                return VideoFormat::Portrait;
+        }
+        return VideoFormat::Auto;
+    }
+
     struct Resolution {
         int width;
         int height;
@@ -129,6 +145,35 @@ namespace camera_policy {
         int width;
         int height;
     };
+
+    // Crop in sensor coordinates; the MP4 display rotation is applied afterwards.
+    // Preserve the exact selected aspect and even dimensions for H.264.
+    constexpr PhotoCrop videoCrop(Resolution size, int rotation, VideoFormat format) {
+        if (size.width <= 0 || size.height <= 0 || rotation % 90 != 0)
+            return {};
+        if (format == VideoFormat::Auto) {
+            const int width  = size.width & ~1;
+            const int height = size.height & ~1;
+            return {(size.width - width) / 2, (size.height - height) / 2, width, height};
+        }
+        const bool sideways = rotation % 180 != 0;
+        const bool wide     = (format == VideoFormat::Landscape) != sideways;
+        const int  rw       = wide ? 16 : 9;
+        const int  rh       = wide ? 9 : 16;
+        const int  scale    = std::min(size.width / rw, size.height / rh) & ~1;
+        const int  width    = rw * scale;
+        const int  height   = rh * scale;
+        return {(size.width - width) / 2, (size.height - height) / 2, width, height};
+    }
+
+    inline PhotoCrop videoZoomCrop(PhotoCrop crop, double zoom) {
+        if (crop.width <= 0 || crop.height <= 0 || !std::isfinite(zoom) || zoom <= 1)
+            return crop;
+        const int width  = std::max(1, int(crop.width / zoom));
+        const int height = std::max(1, int(crop.height / zoom));
+        return {crop.x + (crop.width - width) / 2, crop.y + (crop.height - height) / 2, width,
+                height};
+    }
 
     // Same MCU alignment and central framing as D01's encoder. Share it
     // across the early processing crop and the JPEG path.

@@ -5,6 +5,7 @@
 #include "Recorder.h"
 
 #include <QDebug>
+#include <QRect>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
@@ -748,7 +749,25 @@ void CameraSession::requestCompleted(Request *request) {
                 m_recorder->push(mapping.data, m_stride, timestamp);
                 syncForCpu(mapping.fd, false);
             } else if (m_recorder) {
-                m_recorder->push(frame, timestamp);
+                if (m_recordingCrop.width == 0) {
+                    m_recorder->push(frame, timestamp);
+                } else {
+                    const auto crop =
+                        camera_policy::videoZoomCrop(m_recordingCrop, m_videoZoom.load());
+                    const QRect rect(crop.x, crop.y, crop.width, crop.height);
+                    const QSize target(m_recordingCrop.width, m_recordingCrop.height);
+                    if (rect.isValid() && frame.rect().contains(rect)) {
+                        if (rect == frame.rect() && frame.size() == target) {
+                            m_recorder->push(frame, timestamp);
+                        } else {
+                            QImage framed = frame.copy(rect);
+                            if (framed.size() != target)
+                                framed = framed.scaled(target, Qt::IgnoreAspectRatio,
+                                                       Qt::FastTransformation);
+                            m_recorder->push(framed, timestamp);
+                        }
+                    }
+                }
             }
         }
         {
@@ -946,18 +965,30 @@ void CameraSession::finishStill() {
     emit stillFinished();
 }
 
-void CameraSession::startRecording(const QString &path, int rotation) {
+void CameraSession::startRecording(const QString &path, int rotation, int framing) {
     if (!m_streaming || m_stillActive) {
         emit error(QStringLiteral("Camera not ready for recording"));
         return;
     }
     const Size sensor = m_config->at(0).size;
-    const bool whole  = m_nv12 && qint64(sensor.width) * sensor.height <= kMaxRecordedPixels;
-    QString    message;
+    const auto format = camera_policy::videoFormat(m_backend, framing);
+    const bool q25    = m_backend == camera_policy::Backend::Q25;
+    // Leave other devices' direct sensor encoder path untouched.
+    const bool whole = m_nv12 && qint64(sensor.width) * sensor.height <= kMaxRecordedPixels &&
+        (!q25 || format == camera_policy::VideoFormat::Auto);
+    const auto crop = q25 && !whole ?
+        camera_policy::videoCrop({m_frameSize.width(), m_frameSize.height()}, rotation, format) :
+        camera_policy::PhotoCrop{};
+    if (q25 && !whole && (crop.width <= 0 || crop.height <= 0)) {
+        emit error(QStringLiteral("Invalid video framing"));
+        return;
+    }
+    const QSize encoded = crop.width > 0 ? QSize(crop.width, crop.height) : m_frameSize;
+    QString     message;
     std::unique_ptr<Recorder> recorder = whole ?
         Recorder::start(path, QSize(int(sensor.width), int(sensor.height)), "NV12", rotation,
                         &message) :
-        Recorder::start(path, m_frameSize, "RGBx", rotation, &message);
+        Recorder::start(path, encoded, "RGBx", rotation, &message);
     if (!recorder) {
         emit error(message);
         return;
@@ -966,7 +997,12 @@ void CameraSession::startRecording(const QString &path, int rotation) {
         QMutexLocker locked(&m_recorderLock);
         m_recorder              = std::move(recorder);
         m_recordingSensorFrames = whole;
+        m_recordingCrop         = crop;
     }
+    if (q25)
+        qInfo() << "[CameraSession] Q25 video framing" << int(format) << "rotation" << rotation
+                << "source" << m_frameSize << "encoded"
+                << (whole ? QSize(int(sensor.width), int(sensor.height)) : encoded);
     m_recordingPath = path;
     emit recordingChanged(true);
 }
