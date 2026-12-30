@@ -60,13 +60,13 @@ QtObject {
     }
     function setSimRingtone(slot, tone) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
-                    ringtone: tone
-                }) : s);
+                ringtone: tone
+            }) : s);
     }
     function setSimOff(slot, off) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
-                    off: off
-                }) : s);
+                off: off
+            }) : s);
     }
     function setSimLabel(slot, name, color) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {

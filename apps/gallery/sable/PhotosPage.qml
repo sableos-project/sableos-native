@@ -88,11 +88,13 @@ SablePage {
                 icon: "check",
                 name: qsTr("Select"),
                 act: () => chosen = [items[at].id]
-            } : null, {
+            } : null,
+            {
                 icon: "camera",
                 name: qsTr("Camera"),
                 act: () => Navigation.launchApp("camera")
-            }]);
+            }
+        ]);
     }
 
     function move(by) {
