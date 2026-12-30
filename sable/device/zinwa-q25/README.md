@@ -26,8 +26,8 @@ sable/device/zinwa-q25/q25-shell.sh revert <phone address>
 
 The build cross-compiles (`shell/toolchain.cmake`) in a container that has the
 packages Marathon's CI installs and the phone's arm64 libraries
-(`shell/Containerfile`). It builds the branch `q25/26121101-first-slice`:
-SableOS on the Marathon release the phone runs. `q25-shell.sh check` runs CI's
+(`shell/Containerfile`). It builds the checked-out Git commit by default (or the explicit
+`SABLE_REF`): SableOS on the pinned Marathon release. `q25-shell.sh check` runs CI's
 whole build and test locally.
 
 ## The whole system, as an image
@@ -40,19 +40,28 @@ with its own start entry. `/home`, Wi-Fi, Bluetooth and the phone settings carry
 over. After three starts that fail the phone goes back to the system before.
 `q25-shell.sh uninstall <phone address>` goes back to Marathon.
 
-`image/mt8781-zinwa-q25.dtb` is Marathon 26121101's device tree with one
+`image/mt8781-zinwa-q25.dtb` is Marathon 26122801's device tree with the same panel-regulator
 change, without which the screen of our phone stays black: the OCP2131 screen
 power chip (I2C 0x3e) is taken out, and the panel's two supplies are fixed 5.4 V
 regulators on the same pin (GPIO 84). The brightness slider does nothing with
 it: on this phone GPIO 84 is the backlight, always at its brightest, so black
-glows. `make-image.sh` refuses a base image with another device tree.
+glows. `make-image.sh` refuses a base image with another device tree. The new tree retains Marathon's CPU
+voltage supplies, DVFSRC, and GPU/display bandwidth settings; only the panel
+regulator nodes and their two symbols differ from the upstream 26122801 tree.
+The previous SableOS display and PWM design is unchanged. Kernel 7.0.0-r98
+includes the camera sensor geometry fixes. The root image is pinned to the
+SHA-256 in Marathon's signed feed; the cached base is checked at each build.
 
 `backlight/` is the cure: a kernel module that dims GPIO 84 with the display PWM,
 as SableOS 2.0 for Android does. A new phone has it off, because a wrong
 backlight leaves the screen dark; on the phone it was made for it works.
 `q25-shell.sh backlight <phone address> try`
 starts the phone with it once, `keep` makes it stay, and `off` ends it.
-`backlight/build.sh` builds the module that `image/backlight` keeps.
+`backlight/build.sh` builds the original PWM source against the exact r98
+kernel and installed configuration using Docker. It checks a pinned r98
+sensor module's ELF module structure size as well as vermagic, and writes
+a binary and provenance receipt under `image/backlight`. Image packaging
+refuses a mismatching module; a one-shot boot trial remains mandatory.
 
 `q25-shell.sh android-auto on` puts Google's Android Auto stub into the images
 made from then on. Android Auto works only as a privileged app, which one

@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cmath>
+#include <algorithm>
 #include <string_view>
 
 namespace camera_policy {
@@ -21,6 +23,22 @@ namespace camera_policy {
         Natural,
         Vivid
     };
+
+    enum class VideoFormat {
+        Auto,
+        Landscape,
+        Portrait
+    };
+
+    constexpr VideoFormat videoFormat(Backend backend, int requested) {
+        if (backend == Backend::Q25) {
+            if (requested == int(VideoFormat::Landscape))
+                return VideoFormat::Landscape;
+            if (requested == int(VideoFormat::Portrait))
+                return VideoFormat::Portrait;
+        }
+        return VideoFormat::Auto;
+    }
 
     struct Resolution {
         int width;
@@ -98,6 +116,74 @@ namespace camera_policy {
             return false;
         const auto delta = 3 * size.width - 4 * size.height;
         return 20 * (delta < 0 ? -delta : delta) <= 4 * size.height;
+    }
+
+    // Q25 metadata may lag the trigger request, and Idle is not a terminal
+    // focus outcome. A scan followed by a terminal state, or a terminal
+    // after three completions, is accepted; the controller bounds the wait.
+    constexpr bool focusComplete(bool terminal, bool sawScan, int frames) {
+        return terminal && (sawScan || frames >= 3);
+    }
+
+    inline bool stableChannels(double exposure, double previousExposure, bool hasGains, double red,
+                               double blue, double previousRed, double previousBlue,
+                               double tolerance) {
+        const auto near = [tolerance](double a, double b) {
+            return std::isfinite(a) && std::isfinite(b) &&
+                std::abs(a - b) <= tolerance * std::max(std::abs(a), std::abs(b));
+        };
+        const bool ae = std::isfinite(exposure) && exposure > 0;
+        const bool awb =
+            hasGains && std::isfinite(red) && std::isfinite(blue) && red > 0 && blue > 0;
+        return (ae || awb) && (!ae || near(exposure, previousExposure)) &&
+            (!awb || (near(red, previousRed) && near(blue, previousBlue)));
+    }
+
+    struct PhotoCrop {
+        int x;
+        int y;
+        int width;
+        int height;
+    };
+
+    // Crop in sensor coordinates; the MP4 display rotation is applied afterwards.
+    // Preserve the exact selected aspect and even dimensions for H.264.
+    constexpr PhotoCrop videoCrop(Resolution size, int rotation, VideoFormat format) {
+        if (size.width <= 0 || size.height <= 0 || rotation % 90 != 0)
+            return {};
+        if (format == VideoFormat::Auto) {
+            const int width  = size.width & ~1;
+            const int height = size.height & ~1;
+            return {(size.width - width) / 2, (size.height - height) / 2, width, height};
+        }
+        const bool sideways = rotation % 180 != 0;
+        const bool wide     = (format == VideoFormat::Landscape) != sideways;
+        const int  rw       = wide ? 16 : 9;
+        const int  rh       = wide ? 9 : 16;
+        const int  scale    = std::min(size.width / rw, size.height / rh) & ~1;
+        const int  width    = rw * scale;
+        const int  height   = rh * scale;
+        return {(size.width - width) / 2, (size.height - height) / 2, width, height};
+    }
+
+    inline PhotoCrop videoZoomCrop(PhotoCrop crop, double zoom) {
+        if (crop.width <= 0 || crop.height <= 0 || !std::isfinite(zoom) || zoom <= 1)
+            return crop;
+        const int width  = std::max(1, int(crop.width / zoom));
+        const int height = std::max(1, int(crop.height / zoom));
+        return {crop.x + (crop.width - width) / 2, crop.y + (crop.height - height) / 2, width,
+                height};
+    }
+
+    // Same MCU alignment and central framing as D01's encoder. Share it
+    // across the early processing crop and the JPEG path.
+    inline PhotoCrop jpegCrop(Resolution size, bool square, double zoom) {
+        if (size.width <= 0 || size.height <= 0 || !std::isfinite(zoom) || zoom < 1)
+            return {};
+        const int side   = int(std::min(size.width, size.height) / zoom) & ~15;
+        const int width  = square ? side : int(size.width / zoom) & ~15;
+        const int height = square ? side : int(size.height / zoom) & ~15;
+        return {(size.width - width) / 2, (size.height - height) / 2, width, height};
     }
 
     constexpr PhotoStyle photoStyle(int value) {

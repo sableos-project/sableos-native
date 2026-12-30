@@ -101,7 +101,10 @@ class CameraSession : public QObject {
     void discover(bool hardwareIsp);
     void takeStill(const QSize &size);
     // rotation: clockwise degrees that stand the video upright.
-    void startRecording(const QString &path, int rotation);
+    void startRecording(const QString &path, int rotation, int framing);
+    void setVideoZoom(double zoom) {
+        m_videoZoom.store(zoom);
+    }
     void stopRecording();
     // Closes the camera and libcamera; want() opens them again.
     void release();
@@ -145,7 +148,7 @@ class CameraSession : public QObject {
     void                                            addControls(libcamera::Request *request);
 
     const camera_policy::Backend                    m_backend;
-    camera_policy::Sensor                           m_sensor = camera_policy::Sensor::Unqualified;
+    std::atomic<camera_policy::Sensor>              m_sensor{camera_policy::Sensor::Unqualified};
     quint64                                         m_stillSerial = 0;
     std::unique_ptr<libcamera::CameraManager>       m_manager;
     std::shared_ptr<libcamera::Camera>              m_camera;
@@ -203,10 +206,14 @@ class CameraSession : public QObject {
     // The request carrying a focus trigger, until it completes; then the scan's end is awaited.
     libcamera::Request       *m_triggerRequest = nullptr;
     bool                      m_scanning       = false;
+    bool                      m_focusSawScan   = false;
+    int                       m_focusFrames    = 0;
 
     QMutex                    m_recorderLock;
     std::unique_ptr<Recorder> m_recorder;
     bool                      m_recordingSensorFrames = false;
+    camera_policy::PhotoCrop  m_recordingCrop{};
+    std::atomic<double>       m_videoZoom{1.0};
     QString                   m_recordingPath;
     bool                      m_recorderPrepared = false;
 };

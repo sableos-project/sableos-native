@@ -50,6 +50,9 @@ QtObject {
     readonly property var photoResolutions: [Qt.size(4000, 3000), Qt.size(1920, 1080)]
     property size photoResolution: Qt.size(-1, -1)
     property bool isRecording: false
+    property int lastVideoFormat: -1
+    property int lastVideoRotation: -1
+    property string lastVideoPath: ""
     readonly property bool takingStill: false
     property bool squarePhotos: false
     property bool hardwareIsp: false
@@ -63,6 +66,37 @@ QtObject {
     readonly property bool exposureLockSupported: true
     property bool exposureLocked: false
     property string wifiCode: ""
+    property bool qrScanEnabled: false
+    property string qrText: ""
+    property string qrKind: ""
+    property int qrCopies: 0
+    property int qrOpens: 0
+
+    signal qrResultChanged
+
+    onQrTextChanged: qrResultChanged()
+    onQrKindChanged: qrResultChanged()
+    onQrScanEnabledChanged: {
+        if (!qrScanEnabled)
+            resetQrResult();
+    }
+
+    function resetQrResult() {
+        qrText = "";
+        qrKind = "";
+    }
+    function copyQrResult() {
+        if (!qrScanEnabled || qrText === "" || qrKind === "wifi")
+            return false;
+        ++qrCopies;
+        return true;
+    }
+    function openQrWebsite() {
+        if (!qrScanEnabled || qrKind !== "website")
+            return false;
+        ++qrOpens;
+        return true;
+    }
 
     signal readyChanged
     signal viewfinderRestarted
@@ -80,9 +114,11 @@ QtObject {
         active = discovered;
     }
     function stop() {
+        qrScanEnabled = false;
         active = false;
     }
     function release() {
+        qrScanEnabled = false;
         active = false;
     }
     function capturePhoto(path, rotation) {
@@ -90,11 +126,15 @@ QtObject {
         photoExposed();
         photoSaved("file://" + path);
     }
-    function startRecording(path, posterPath, rotation) {
-        isRecording = true;
+    function startRecording(path, posterPath, rotation, framing) {
+        lastVideoFormat = framing;
+        lastVideoRotation = rotation;
+        lastVideoPath = path;
+        Qt.callLater(() => isRecording = true);
     }
     function stopRecording() {
         isRecording = false;
+        videoSaved("file://" + lastVideoPath);
     }
     function focusOnPoint(x, y) {
     }

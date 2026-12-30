@@ -105,3 +105,18 @@ function pickRandom(photos, current, random) {
 function withoutId(photos, id) {
     return photos.filter(p => p.id !== id);
 }
+
+// An asynchronous scan request may return before isScanning becomes true.
+// A timeout without a confirmed result is unknown, not an empty library.
+function initialScanState(confirmed, expired, scanning) {
+    if (scanning || (!confirmed && !expired))
+        return "loading";
+    return confirmed ? "ready" : "unavailable";
+}
+
+// A failed or delayed query can return empty arrays even after a scan listed
+// media. Only a snapshot matching the completion counts confirms readiness.
+function scanMatches(expectedPhotos, expectedVideos, photos, videos) {
+    return expectedPhotos >= 0 && expectedVideos >= 0
+        && expectedPhotos === photos && expectedVideos === videos;
+}

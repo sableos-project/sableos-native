@@ -8,6 +8,8 @@ import MarathonApp.Camera
 // settings are the controller's own (H.264 and AAC in MP4); the ones here
 // are what the Jolla Camera reads back.
 QtObject {
+    id: root
+
     enum RecorderState {
         StoppedState,
         RecordingState,
@@ -32,6 +34,21 @@ QtObject {
     required property CameraController controller
     // Clockwise degrees that stand the video upright.
     property int orientation
+    property int framing: CameraConfigs.VideoFormatAuto
+    property bool starting: false
+    property real lockedFrameAspect: 0
+
+    onRecordingChanged: {
+        if (recording)
+            starting = false;
+    }
+
+    property Connections recordingErrors: Connections {
+        target: root.controller
+        function onErrorOccurred(message) {
+            root.starting = false;
+        }
+    }
 
     readonly property bool recording: controller.isRecording
     readonly property int recorderState: recording ? CameraRecorder.RecordingState : CameraRecorder.StoppedState
@@ -52,7 +69,10 @@ QtObject {
     readonly property int audioBitRate: 0
 
     function record() {
-        controller.startRecording(outputLocation, Settings.captures.posterPath(outputLocation), orientation);
+        if (starting || recording)
+            return;
+        starting = true;
+        controller.startRecording(outputLocation, Settings.captures.posterPath(outputLocation), orientation, framing);
     }
 
     function stop() {

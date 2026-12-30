@@ -16,7 +16,7 @@ blocking = "1.7.0"
 marathon-rt = { path = "../marathon-rt" }
 serde_json = "1.0.154"
 ureq = "3.5.0"
-zbus = { version = "=6.9.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "=6.10.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -5,6 +5,7 @@
 #include "Recorder.h"
 
 #include <QDebug>
+#include <QRect>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
@@ -379,6 +380,7 @@ void CameraSession::reconcile() {
     if (other) {
         m_settleFrames   = 0;
         m_settleExposure = 0;
+        m_settleGains    = {};
     }
     if (reconfigure && !configureViewfinder(wanted.size))
         return;
@@ -410,9 +412,11 @@ bool CameraSession::open(const QString &id) {
         return false;
     }
     camera->requestCompleted.connect(this, &CameraSession::requestCompleted);
-    m_camera       = std::move(camera);
-    m_cameraId     = id;
-    m_sensor       = qualifiedSensor(*m_camera, m_backend);
+    m_camera   = std::move(camera);
+    m_cameraId = id;
+    m_sensor   = qualifiedSensor(*m_camera, m_backend);
+    if (camera_policy::supportsPhotoProcessing(m_sensor.load()))
+        m_exposure = 0;
     m_hasAutofocus = m_camera->controls().count(&controls::AfMode) > 0;
     QMutexLocker locked(&m_controlLock);
     m_controls.clear();
@@ -582,6 +586,12 @@ bool CameraSession::focusOn(const QPointF &point) {
     m_sticky.set(controls::AfMetering, controls::AfMeteringWindows);
     m_sticky.set(controls::AfWindows, std::span<const Rectangle>(&window, 1));
     m_controls.merge(m_sticky, ControlList::MergePolicy::OverwriteExisting);
+    if (camera_policy::supportsPhotoProcessing(m_sensor.load())) {
+        m_triggerRequest = nullptr;
+        m_scanning       = false;
+        m_focusSawScan   = false;
+        m_focusFrames    = 0;
+    }
     m_controls.set(controls::AfTrigger, controls::AfTriggerStart);
     return true;
 }
@@ -620,6 +630,8 @@ void CameraSession::focusContinuously() {
     m_sticky = std::move(kept);
     m_sticky.set(controls::AfMode, controls::AfModeContinuous);
     m_sticky.set(controls::AfMetering, controls::AfMeteringAuto);
+    if (camera_policy::supportsPhotoProcessing(m_sensor.load()))
+        m_controls.clear(); // discard a pending trigger when the user unlocks
     m_controls.merge(m_sticky, ControlList::MergePolicy::OverwriteExisting);
     m_triggerRequest = nullptr;
     m_scanning       = false;
@@ -651,12 +663,26 @@ void CameraSession::requestCompleted(Request *request) {
         if (request == m_triggerRequest) {
             m_triggerRequest = nullptr;
             m_scanning       = true;
+            m_focusSawScan   = false;
+            m_focusFrames    = 0;
         }
         const auto af = metadata.get(controls::AfState);
-        if (m_scanning && af && *af != controls::AfStateScanning) {
-            m_scanning = false;
-            focusEnded = true;
-            focused    = *af == controls::AfStateFocused;
+        if (m_scanning && af) {
+            const bool qualified = camera_policy::supportsPhotoProcessing(m_sensor.load());
+            const bool terminal = *af == controls::AfStateFocused || *af == controls::AfStateFailed;
+            if (m_focusFrames < 3)
+                ++m_focusFrames;
+            m_focusSawScan |= *af == controls::AfStateScanning;
+            // The trigger request can carry metadata from before the lens moved.
+            // Idle is not failure; allow a fast terminal result after the pipeline
+            // has delivered subsequent frames. The controller bounds the wait.
+            if ((!qualified && *af != controls::AfStateScanning) ||
+                (qualified &&
+                 camera_policy::focusComplete(terminal, m_focusSawScan, m_focusFrames))) {
+                m_scanning = false;
+                focusEnded = true;
+                focused    = *af == controls::AfStateFocused;
+            }
         }
     }
     if (focusEnded)
@@ -723,7 +749,25 @@ void CameraSession::requestCompleted(Request *request) {
                 m_recorder->push(mapping.data, m_stride, timestamp);
                 syncForCpu(mapping.fd, false);
             } else if (m_recorder) {
-                m_recorder->push(frame, timestamp);
+                if (m_recordingCrop.width == 0) {
+                    m_recorder->push(frame, timestamp);
+                } else {
+                    const auto crop =
+                        camera_policy::videoZoomCrop(m_recordingCrop, m_videoZoom.load());
+                    const QRect rect(crop.x, crop.y, crop.width, crop.height);
+                    const QSize target(m_recordingCrop.width, m_recordingCrop.height);
+                    if (rect.isValid() && frame.rect().contains(rect)) {
+                        if (rect == frame.rect() && frame.size() == target) {
+                            m_recorder->push(frame, timestamp);
+                        } else {
+                            QImage framed = frame.copy(rect);
+                            if (framed.size() != target)
+                                framed = framed.scaled(target, Qt::IgnoreAspectRatio,
+                                                       Qt::FastTransformation);
+                            m_recorder->push(framed, timestamp);
+                        }
+                    }
+                }
             }
         }
         {
@@ -755,9 +799,16 @@ bool CameraSession::settled(const ControlList &metadata) {
     const auto   near     = [](double a, double b) {
         return std::abs(a - b) <= kSettleChange * std::max(std::abs(a), std::abs(b));
     };
-    const bool steady = (!gains && exposure == 0) ||
+    bool steady = (!gains && exposure == 0) ||
         (gains && exposure > 0 && near(exposure, m_settleExposure) &&
          near((*gains)[0], m_settleGains[0]) && near((*gains)[1], m_settleGains[1]));
+    if (camera_policy::supportsPhotoProcessing(m_sensor.load())) {
+        // Some modes report AE without colour gains or vice versa. Evaluate each
+        // available channel instead of forcing a timeout for missing metadata.
+        steady = camera_policy::stableChannels(exposure, m_settleExposure, bool(gains),
+                                               gains ? (*gains)[0] : 0, gains ? (*gains)[1] : 0,
+                                               m_settleGains[0], m_settleGains[1], kSettleChange);
+    }
     m_settleExposure = exposure;
     if (gains)
         m_settleGains = {(*gains)[0], (*gains)[1]};
@@ -805,8 +856,9 @@ void CameraSession::takeStill(const QSize &size) {
         emit stillFinished();
         return;
     }
-    const bool qualified = camera_policy::supportsPhotoProcessing(m_sensor);
-    if (qualified && !camera_policy::standardStillSize(m_sensor, {size.width(), size.height()})) {
+    const bool qualified = camera_policy::supportsPhotoProcessing(m_sensor.load());
+    if (qualified &&
+        !camera_policy::standardStillSize(m_sensor.load(), {size.width(), size.height()})) {
         emit error(QStringLiteral("Unsupported Q25 still resolution"));
         emit stillFinished();
         return;
@@ -913,18 +965,30 @@ void CameraSession::finishStill() {
     emit stillFinished();
 }
 
-void CameraSession::startRecording(const QString &path, int rotation) {
+void CameraSession::startRecording(const QString &path, int rotation, int framing) {
     if (!m_streaming || m_stillActive) {
         emit error(QStringLiteral("Camera not ready for recording"));
         return;
     }
     const Size sensor = m_config->at(0).size;
-    const bool whole  = m_nv12 && qint64(sensor.width) * sensor.height <= kMaxRecordedPixels;
-    QString    message;
+    const auto format = camera_policy::videoFormat(m_backend, framing);
+    const bool q25    = m_backend == camera_policy::Backend::Q25;
+    // Leave other devices' direct sensor encoder path untouched.
+    const bool whole = m_nv12 && qint64(sensor.width) * sensor.height <= kMaxRecordedPixels &&
+        (!q25 || format == camera_policy::VideoFormat::Auto);
+    const auto crop = q25 && !whole ?
+        camera_policy::videoCrop({m_frameSize.width(), m_frameSize.height()}, rotation, format) :
+        camera_policy::PhotoCrop{};
+    if (q25 && !whole && (crop.width <= 0 || crop.height <= 0)) {
+        emit error(QStringLiteral("Invalid video framing"));
+        return;
+    }
+    const QSize encoded = crop.width > 0 ? QSize(crop.width, crop.height) : m_frameSize;
+    QString     message;
     std::unique_ptr<Recorder> recorder = whole ?
         Recorder::start(path, QSize(int(sensor.width), int(sensor.height)), "NV12", rotation,
                         &message) :
-        Recorder::start(path, m_frameSize, "RGBx", rotation, &message);
+        Recorder::start(path, encoded, "RGBx", rotation, &message);
     if (!recorder) {
         emit error(message);
         return;
@@ -933,7 +997,12 @@ void CameraSession::startRecording(const QString &path, int rotation) {
         QMutexLocker locked(&m_recorderLock);
         m_recorder              = std::move(recorder);
         m_recordingSensorFrames = whole;
+        m_recordingCrop         = crop;
     }
+    if (q25)
+        qInfo() << "[CameraSession] Q25 video framing" << int(format) << "rotation" << rotation
+                << "source" << m_frameSize << "encoded"
+                << (whole ? QSize(int(sensor.width), int(sensor.height)) : encoded);
     m_recordingPath = path;
     emit recordingChanged(true);
 }

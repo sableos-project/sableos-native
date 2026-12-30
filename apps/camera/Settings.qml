@@ -33,6 +33,7 @@ SettingsBase {
     // Q25 defaults to its full 4:3 frame; other devices keep their old default.
     // An explicitly saved ratio, including 1:1, is never overwritten.
     readonly property int photoAspectRatio: !CameraConfigs.fullFramePreferred && S.Screen.width === S.Screen.height ? CameraConfigs.AspectRatio_1_1 : CameraConfigs.AspectRatio_4_3
+    readonly property int q25VideoFormat: global.q25VideoFormat >= CameraConfigs.VideoFormatAuto && global.q25VideoFormat <= CameraConfigs.VideoFormatPortrait ? global.q25VideoFormat : CameraConfigs.VideoFormatLandscape
     property var viewfinderGridValues: ["none", "thirds"]
 
     readonly property var settingsDefaults: ({
@@ -85,6 +86,7 @@ SettingsBase {
         property string frontFacingDeviceId
         property int position: Camera.BackFace
         property string captureMode: "image"
+        property int q25VideoFormat: CameraConfigs.VideoFormatLandscape
 
         // Labels for several back cameras, e.g. normal, macro and wide angle
         // ["1.0", "2.0", "0.6"] (backCameraLabels() above).
