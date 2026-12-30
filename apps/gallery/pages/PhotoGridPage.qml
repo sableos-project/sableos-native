@@ -42,8 +42,16 @@ Page {
     // Videos is a normal collection and can show a confirmed empty state.
     readonly property bool closeEmptyCollection: (kind === "album" || kind === "memory") && photos.length === 0 && !store.loading && !store.loadError && status === PageStatus.Active
 
+    // Pop on the following event-loop turn, not while evaluating the
+    // binding: pop itself changes PageStatus and re-enters the binding.
+    // Recheck the condition in case an update has repopulated the album.
+    function closeIfEmpty() {
+        if (closeEmptyCollection && pageStack.currentPage === root)
+            pageStack.pop();
+    }
+
     onCloseEmptyCollectionChanged: if (closeEmptyCollection)
-        pageStack.pop()
+        Qt.callLater(root.closeIfEmpty)
 
     SilicaGridView {
         id: grid

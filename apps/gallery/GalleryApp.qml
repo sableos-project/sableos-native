@@ -74,6 +74,19 @@ ApplicationWindow {
         }
     }
 
+    // A scan may complete after the original deadline. Its completion
+    // starts a new, bounded confirmation window for the deferred snapshot.
+    function completeScan(photoCount, videoCount) {
+        expectedPhotos = photoCount;
+        expectedVideos = videoCount;
+        if (!scanConfirmed) {
+            scanExpired = false;
+            snapshotFailures = 0;
+            initialScanTimeout.restart();
+        }
+        scheduleRefresh();
+    }
+
     function refresh() {
         const snapshot = MediaLibrary.getMediaSnapshot();
         if (snapshot.status !== "ready") {
@@ -196,9 +209,7 @@ ApplicationWindow {
     Connections {
         target: MediaLibrary
         function onScanComplete(photoCount, videoCount) {
-            root.expectedPhotos = photoCount;
-            root.expectedVideos = videoCount;
-            root.scheduleRefresh();
+            root.completeScan(photoCount, videoCount);
         }
         function onLibraryChanged() {
             root.scheduleRefresh();

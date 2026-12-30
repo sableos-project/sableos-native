@@ -250,7 +250,10 @@ TestCase {
         verify(!app.loadError);
         MediaLibrary.scanComplete(0, 0);
         MediaLibrary.isScanning = false;
-        tryVerify(() => !app.loading);
+        verify(app.loading);
+        verify(!app.loadError);
+        tryVerify(() => app.scanConfirmed);
+        verify(!app.loading);
         verify(!app.loadError);
     }
 
