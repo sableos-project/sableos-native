@@ -158,7 +158,7 @@ SablePage {
             bottomMargin: 3 * page.u
         }
         visible: page.app.mapReady
-        text: "© OpenStreetMap"
+        text: "© OpenStreetMap" // i18n: literal (the credit that the map data asks for)
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 11 * page.u
