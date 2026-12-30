@@ -613,7 +613,7 @@ void CameraController::startRecording(const QString &path, const QString &poster
         const auto format = camera_policy::videoFormat(m_backend, framing);
         const auto crop   = camera_policy::videoZoomCrop(
             camera_policy::videoCrop({m_recordingPoster.width(), m_recordingPoster.height()},
-                                     rotation, format),
+                                       rotation, format),
             m_zoomLevel);
         const QRect rect(crop.x, crop.y, crop.width, crop.height);
         if (rect.isValid() && m_recordingPoster.rect().contains(rect))
