@@ -19,7 +19,7 @@ rusqlite = "0.41.1"
 serde = "1.0.229"
 socket2 = { version = "0.6.5", features = ["all"] }
 tz-rs = "0.7.3"
-zbus = { version = "=6.9.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "=6.10.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
 marathon-rt = { path = "../marathon-rt", features = ["testing"] }

@@ -9,7 +9,7 @@ publish.workspace = true
 async-channel = "2.5.0"
 pipewire = "0.10.1"
 serde_json = "1.0.154"
-zbus = { version = "=6.9.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "=6.10.0", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [lints]
 workspace = true
