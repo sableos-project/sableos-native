@@ -288,8 +288,8 @@ void CameraController::readCode(const QImage &frame) {
     m_codeClock.start();
     m_readingCode = true;
 
-    const QImage grey = frame.scaled(kCodeSize, kCodeSize, Qt::KeepAspectRatio)
-                            .convertToFormat(QImage::Format_Grayscale8);
+    const QImage               grey = frame.scaled(kCodeSize, kCodeSize, Qt::KeepAspectRatio)
+                                          .convertToFormat(QImage::Format_Grayscale8);
     QPointer<CameraController> self(this);
     const quint64              generation = m_qrGeneration;
     QThreadPool::globalInstance()->start([self, grey, generation] {
@@ -613,7 +613,7 @@ void CameraController::startRecording(const QString &path, const QString &poster
         const auto format = camera_policy::videoFormat(m_backend, framing);
         const auto crop   = camera_policy::videoZoomCrop(
             camera_policy::videoCrop({m_recordingPoster.width(), m_recordingPoster.height()},
-                                       rotation, format),
+                                     rotation, format),
             m_zoomLevel);
         const QRect rect(crop.x, crop.y, crop.width, crop.height);
         if (rect.isValid() && m_recordingPoster.rect().contains(rect))
@@ -944,8 +944,8 @@ void CameraController::savePhoto(const QImage &image, const QString &fileName, i
             const QRect  area   = early ? halo : image.rect();
             const QImage source = (area == image.rect() ? image : image.copy(area))
                                       .convertToFormat(QImage::Format_RGBX8888);
-            QImage     output(source.size(), QImage::Format_RGBX8888);
-            const bool processed = !crop.isEmpty() && !source.isNull() && !output.isNull() &&
+            QImage       output(source.size(), QImage::Format_RGBX8888);
+            const bool   processed = !crop.isEmpty() && !source.isNull() && !output.isNull() &&
                 camera_policy::processRgbx(
                     sensor, style, denoise,
                     std::span<const uint8_t>(source.constBits(), size_t(source.sizeInBytes())),
@@ -963,8 +963,8 @@ void CameraController::savePhoto(const QImage &image, const QString &fileName, i
         }
         const qint64     processedIn = clock.elapsed();
         const QByteArray jpeg        = photo.isNull() ?
-                   QByteArray() :
-                   encodePhoto(photo, rotation, cropped ? false : square, cropped ? 1.0 : zoom, &error);
+            QByteArray() :
+            encodePhoto(photo, rotation, cropped ? false : square, cropped ? 1.0 : zoom, &error);
         const qint64     encodedIn   = clock.elapsed() - processedIn;
         // Under another name until whole: the camera roll shows the folder.
         const QString part = fileName + ".part";
