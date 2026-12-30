@@ -54,3 +54,6 @@ font-liberation
 font-andika
 font-lato
 font-opensans
+
+# Camera: barcode and QR code scanning
+zxing-cpp

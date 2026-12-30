@@ -145,3 +145,11 @@ if(Python3_FOUND)
     add_test(NAME Ci_ApkIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ci/test_apk_identity.py)
     add_test(NAME Ci_ClaimGroup COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/ci/test_claim_group.py)
 endif()
+
+# Hardware-independent camera policy and post-processing regression tests.
+add_executable(camera_backend_policy_test
+    "${CMAKE_SOURCE_DIR}/apps/camera/tests/cpp/CameraBackendPolicyTest.cpp")
+set_target_properties(camera_backend_policy_test PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON)
+add_test(NAME Camera_BackendPolicy COMMAND camera_backend_policy_test)

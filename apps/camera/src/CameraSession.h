@@ -16,6 +16,8 @@
 #include <memory>
 #include <vector>
 
+#include "backend/CameraPolicy.h"
+
 // libcamera's Signal has members named after Qt's emit and slots macros.
 #pragma push_macro("emit")
 #pragma push_macro("slots")
@@ -45,7 +47,9 @@ struct CameraInfo {
     int location = -1;
     int rotation = 0;
     // The sensor's pixel array, in pixels.
-    qint64 pixels = 0;
+    qint64                pixels = 0;
+    camera_policy::Sensor sensor = camera_policy::Sensor::Unqualified;
+    QList<QSize>          stillSizes;
 };
 
 // What a viewfinder stream shows, from its start on.
@@ -73,7 +77,7 @@ class CameraSession : public QObject {
         bool  streaming = false;
     };
 
-    CameraSession();
+    explicit CameraSession(camera_policy::Backend backend);
     ~CameraSession() override;
 
     // These from any thread.
@@ -140,6 +144,9 @@ class CameraSession : public QObject {
     bool                                            settled(const libcamera::ControlList &metadata);
     void                                            addControls(libcamera::Request *request);
 
+    const camera_policy::Backend                    m_backend;
+    camera_policy::Sensor                           m_sensor = camera_policy::Sensor::Unqualified;
+    quint64                                         m_stillSerial = 0;
     std::unique_ptr<libcamera::CameraManager>       m_manager;
     std::shared_ptr<libcamera::Camera>              m_camera;
     QString                                         m_cameraId;

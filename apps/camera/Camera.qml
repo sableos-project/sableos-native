@@ -87,7 +87,7 @@ QtObject {
         // Clockwise degrees that stand the photo upright.
         property int orientation
         property size resolution
-        readonly property bool ready: controller.active && !_pending
+        readonly property bool ready: controller.active && !_pending && (!controller.photoProcessingSupported || controller.photoResolutions.length > 0)
         property bool _pending
 
         signal imageExposed(int requestId)
@@ -229,11 +229,15 @@ QtObject {
     // Photos and the viewfinder are the square in the middle of the frame.
     property bool square: false
     property bool hardwareIsp: false
+    property int photoStyle: 0
+    property bool noiseReduction: false
 
     readonly property CameraController controller: CameraController {
         cameraId: root.deviceId
         squarePhotos: root.square
         hardwareIsp: root.hardwareIsp
+        photoStyle: root.photoStyle
+        noiseReduction: root.noiseReduction
         zoomLevel: root.digitalZoom
 
         onActiveChanged: {

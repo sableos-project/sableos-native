@@ -31,6 +31,8 @@ TestCase {
         Settings.global.deviceId = "back";
         Settings.global.captureMode = "image";
         Settings.global.viewfinderGrid = "none";
+        Settings.global.q25PhotoStyle = 0;
+        Settings.global.q25NoiseReduction = false;
         Settings.mode.timer = 0;
         Settings.mode.aspectRatio = -1;
         Settings.deviceId = Qt.binding(() => Settings.global.deviceId);
@@ -302,6 +304,41 @@ TestCase {
         keyClick(Qt.Key_Space);
         verify(!deck.legend, "any key closes the list");
         tryVerify(() => photos() === before + 1, 5000, "and still does its own");
+    }
+
+    function test_q25PhotoProfilesAndDeviceIsolation() {
+        const controller = app.camera.controller;
+        verify(!deck.hasPhotoProcessing);
+        controller.backendId = "zinwa-q25";
+        tryVerify(() => deck.hasPhotoProcessing);
+        Settings.mode.aspectRatio = -1;
+        compare(Settings.aspectRatio, CameraConfigs.AspectRatio_4_3);
+        keyClick(Qt.Key_P);
+        compare(controller.photoStyle, 1);
+        keyClick(Qt.Key_K);
+        verify(controller.noiseReduction);
+        keyClick(Qt.Key_R);
+        compare(Settings.aspectRatio, CameraConfigs.AspectRatio_1_1);
+        // User's crop selection remains intact when switching devices.
+        controller.backendId = "unihertz-titan2";
+        verify(!deck.hasPhotoProcessing);
+        compare(Settings.aspectRatio, CameraConfigs.AspectRatio_1_1);
+        keyClick(Qt.Key_P);
+        compare(Settings.global.q25PhotoStyle, 1);
+        keyClick(Qt.Key_K);
+        verify(Settings.global.q25NoiseReduction);
+    }
+
+    function test_q25PhotoPreviewPrefersPanelSizedStream() {
+        const controller = app.camera.controller;
+        controller.backendId = "zinwa-q25";
+        const view = app.cameraPage.captureView;
+        const sizes = [Qt.size(1440, 1080), Qt.size(960, 720), Qt.size(640, 480)];
+        compare(view._pickQ25Preview(sizes, 4 / 3, 700), Qt.size(960, 720));
+        compare(view._pickQ25Preview(sizes, 4 / 3, 450), Qt.size(640, 480));
+        compare(view._pickQ25Preview(sizes, 4 / 3, 1080), Qt.size(1440, 1080));
+        compare(view._pickQ25Preview(sizes, 4 / 3, 1200), null);
+        compare(view._pickQ25Preview(sizes, 16 / 9, 450), null);
     }
 
     function test_theLastPicture() {

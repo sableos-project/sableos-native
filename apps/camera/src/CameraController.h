@@ -20,6 +20,14 @@ class CameraController : public QObject {
     Q_OBJECT
     QML_ELEMENT
 
+    // Device identity is selected from the running board's compatible list.
+    // The capability belongs to the selected sensor, not merely the board.
+    Q_PROPERTY(QString backendId READ backendId CONSTANT)
+    Q_PROPERTY(bool fullFramePreferred READ fullFramePreferred CONSTANT)
+    Q_PROPERTY(bool photoProcessingSupported READ photoProcessingSupported NOTIFY
+                   currentCameraIndexChanged)
+    Q_PROPERTY(int photoStyle MEMBER m_photoStyle NOTIFY photoStyleChanged)
+    Q_PROPERTY(bool noiseReduction MEMBER m_noiseReduction NOTIFY noiseReductionChanged)
     Q_PROPERTY(QObject *videoSink READ videoSink WRITE setVideoSink NOTIFY videoSinkChanged)
     Q_PROPERTY(bool discovered READ isDiscovered NOTIFY readyChanged)
     Q_PROPERTY(bool active READ isActive NOTIFY activeChanged)
@@ -83,6 +91,9 @@ class CameraController : public QObject {
     explicit CameraController(QObject *parent = nullptr);
     ~CameraController() override;
 
+    QString      backendId() const;
+    bool         fullFramePreferred() const;
+    bool         photoProcessingSupported() const;
     QObject     *videoSink() const;
     void         setVideoSink(QObject *sink);
 
@@ -158,6 +169,8 @@ class CameraController : public QObject {
 
   signals:
     void focusStateChanged();
+    void photoStyleChanged();
+    void noiseReductionChanged();
     void viewfinderChanged();
     // The first frame of a new viewfinder start is up.
     void viewfinderRestarted();
@@ -205,7 +218,8 @@ class CameraController : public QObject {
     void    setFocusState(FocusState state);
     void    fail(const QString &message);
 
-    QThread m_thread;
+    const camera_policy::Backend m_backend;
+    QThread                      m_thread;
     // Lives on m_thread.
     CameraSession                *m_session = nullptr;
     QPointer<SoftwareVideoOutput> m_videoSink;
@@ -244,14 +258,21 @@ class CameraController : public QObject {
     QSize   m_viewfinderResolution;
 
     // A photo being taken: its path and rotation.
-    std::pair<QString, int> m_still;
-    bool                    m_squarePhotos = false;
-    qreal                   m_stillZoom    = 1.0;
-    bool                    m_hardwareIsp  = false;
+    std::pair<QString, int>   m_still;
+    bool                      m_squarePhotos   = false;
+    qreal                     m_stillZoom      = 1.0;
+    bool                      m_stillSquare    = false;
+    camera_policy::Sensor     m_stillSensor    = camera_policy::Sensor::Unqualified;
+    camera_policy::PhotoStyle m_stillStyle     = camera_policy::PhotoStyle::Natural;
+    bool                      m_stillDenoise   = false;
+    int                       m_photoStyle     = 0;
+    bool                      m_noiseReduction = false;
+    bool                      m_hardwareIsp    = false;
     // From the shutter to the photo's frame.
     QElapsedTimer m_photoClock;
 
     FocusState    m_focusState = FocusUnlocked;
+    QTimer        m_focusTimeout;
 
     bool          m_recording = false;
     QImage        m_recordingPoster;
