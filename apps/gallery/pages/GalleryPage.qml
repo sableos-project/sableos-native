@@ -120,17 +120,27 @@ Page {
             text: "00"
         }
 
+        PullDownMenu {
+            visible: root.store.loadError
+
+            MenuItem {
+                objectName: "retryScan"
+                text: qsTr("Retry")
+                onClicked: root.store.requestScan()
+            }
+        }
+
         BusyLabel {
             objectName: "busyLabel"
-            running: root.store.scanning && list.count === 0
-            text: qsTr("Looking for photos")
+            running: root.store.loading && list.count === 0
+            text: qsTr("Looking for photos and videos")
         }
 
         ViewPlaceholder {
             objectName: "placeholder"
-            enabled: list.count === 0 && !root.store.scanning
-            text: qsTr("No photos yet")
-            hintText: qsTr("Take photos with Camera, or copy images into your Pictures folder")
+            enabled: list.count === 0 && !root.store.loading
+            text: root.store.loadError ? qsTr("Couldn't confirm the media library") : qsTr("No photos or videos yet")
+            hintText: root.store.loadError ? qsTr("Pull down to retry") : qsTr("Take photos with Camera, or copy images into your Pictures folder")
         }
 
         VerticalScrollDecorator {}
