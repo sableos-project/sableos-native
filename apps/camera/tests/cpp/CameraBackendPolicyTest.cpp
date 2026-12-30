@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../../src/backend/CameraPolicy.h"
 #include "../../src/backend/Q25PhotoProcessing.h"
+#include "../../src/backend/QrPayload.h"
 
 #include <array>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <string_view>
+#include <vector>
 
 using namespace camera_policy;
 using namespace std::string_view_literals;
@@ -86,6 +88,68 @@ int main() {
     CHECK(!validRgbx(4, 4, {4081, 1}));
     CHECK(!validRgbx(4, 4, {0, 1}));
     CHECK(!validRgbx(32, std::numeric_limits<std::size_t>::max(), {3, 2}));
+    CHECK(!focusComplete(false, true, 3));
+    CHECK(!focusComplete(true, false, 2));
+    CHECK(focusComplete(true, false, 3));
+    CHECK(focusComplete(true, true, 1));
+    CHECK(stableChannels(100, 101, false, 0, 0, 0, 0, 0.04));
+    CHECK(stableChannels(0, 0, true, 1, 2, 1.01, 2.02, 0.04));
+    CHECK(!stableChannels(100, 50, false, 0, 0, 0, 0, 0.04));
+    CHECK(!stableChannels(0, 0, true, 1, 2, 1, 1, 0.04));
+    CHECK(!stableChannels(0, 0, false, 0, 0, 0, 0, 0.04));
+    CHECK(!stableChannels(std::numeric_limits<double>::quiet_NaN(), 100, false, 0, 0, 0, 0, 0.04));
+    const auto rearCrop = jpegCrop({4076, 3072}, false, 1);
+    CHECK(rearCrop.width == 4064 && rearCrop.height == 3072 && rearCrop.x == 6);
+    const auto squareCrop = jpegCrop({4076, 3072}, true, 1);
+    CHECK(squareCrop.width == 3072 && squareCrop.height == 3072 && squareCrop.x == 502);
+    const auto frontCrop = jpegCrop({3276, 2464}, false, 1);
+    CHECK(frontCrop.width == 3264 && frontCrop.height == 2464);
+    const auto zoomCrop = jpegCrop({4076, 3072}, true, 2);
+    CHECK(zoomCrop.width == 1536 && zoomCrop.height == 1536);
+    CHECK(jpegCrop({0, 100}, false, 1).width == 0);
+    CHECK(jpegCrop({100, 100}, false, std::numeric_limits<double>::infinity()).width == 0);
+    CHECK(jpegCrop({100, 100}, false, 0).width == 0);
+    CHECK(wifiQr("WIFI:T:WPA;S:Test;P:example;;"));
+    CHECK(wifiQr("wifi:S:Test;;"));
+    CHECK(contactQr("BEGIN:VCARD\nFN:Test\nEND:VCARD"));
+    CHECK(!contactQr("XBEGIN:VCARD"));
+    CHECK(webQrCandidate("HTTPS://example.org/path"));
+    CHECK(webQrCandidate("http://example.org"));
+    CHECK(!webQrCandidate("file:///etc/passwd"));
+    CHECK(!webQrCandidate("javascript:alert(1)"));
+    CHECK(!webQrCandidate("https://example.org\nother"));
+    CHECK(!webQrCandidate("https://example.org\\other"));
+    CHECK(!boundedQr("test\0other"sv));
+    CHECK(!boundedQr(""));
+    CHECK(!boundedQr(std::string(4097, 'x')));
+    CHECK(boundedQr(std::string(4096, 'x')));
+
+    // Repeated rows cross both the rolling cache boundary and edge rejection.
+    const Resolution     tiny{7, 5};
+    const std::size_t    stride = 32;
+    std::vector<uint8_t> dark(stride * tiny.height, 123);
+    std::vector<uint8_t> filtered(dark.size(), 99);
+    for (int y = 0; y < tiny.height; ++y) {
+        for (int x = 0; x < tiny.width; ++x) {
+            auto *pixel = dark.data() + y * stride + x * 4;
+            pixel[0]    = 32 + (x % 2) * 10;
+            pixel[1]    = 35;
+            pixel[2]    = 35;
+            pixel[3]    = uint8_t(y + 1);
+        }
+    }
+    CHECK(processRgbx(Sensor::S5KJN1, PhotoStyle::Natural, true, dark, stride, filtered, stride,
+                      tiny));
+    for (int y = 0; y < tiny.height; ++y) {
+        for (int x = 0; x < tiny.width; ++x) {
+            const auto i = y * stride + x * 4;
+            CHECK(std::abs(luma(dark.data() + i) - luma(filtered.data() + i)) <= 2);
+            CHECK(filtered[i + 3] == dark[i + 3]);
+        }
+        CHECK(filtered[y * stride + 31] == 99);
+    }
+    CHECK(std::abs(int(filtered[4]) - int(filtered[0])) < 10);
+
     std::cout
         << "PASS: backend identity, sensor isolation, still modes, RGBX processing and bounds\n";
     return EXIT_SUCCESS;

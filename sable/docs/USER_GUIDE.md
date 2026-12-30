@@ -225,7 +225,9 @@ Space or a press on the trackpad takes the photo. **H** shows all the keys.
 Point it at a QR code and the camera says what the code is for: join a Wi-Fi
 network, open a link, call or message a number, write a mail, save a contact,
 or show a place. Press what it says, or the trackpad, to do it; nothing opens
-by itself. **Q**, or a long press, copies the code. Space still takes the photo.
+by itself. A long press copies the code, but never a Wi-Fi password. Space still
+takes the photo. On the Q25, **Q** opens a scanner that shows the whole code and
+what can be done with it; on other phones **Q** copies it.
 
 ### Maps
 

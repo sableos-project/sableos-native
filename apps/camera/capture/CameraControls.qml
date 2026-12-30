@@ -94,11 +94,15 @@ PinchArea {
     // it does, "" for none in view.
     readonly property var code: captureView.sable ? Codes.read(camera.controller.code) : null
     readonly property string codeOffer: {
-        if (_recording)
+        if (_recording || camera.controller.qrScanEnabled)
             return "";
         if (wifiCode.ssid !== "")
             //: %1 is the network's name, read from a QR code
             return qsTr("Join Wi-Fi network “%1”").arg(wifiCode.ssid);
+        return offerFor(code);
+    }
+
+    function offerFor(code) {
         switch (code ? code.kind : "") {
         case "link":
             return qsTr("Open %1").arg(code.about);
@@ -125,7 +129,12 @@ PinchArea {
             }));
         else if (!code || !code.open)
             copyCode();
-        else if (code.open.url)
+        else
+            useIt(code);
+    }
+
+    function useIt(code) {
+        if (code.open.url)
             openLink(code.open.url);
         else
             Platform.Navigation.launchAppWithRoute(code.open.app, code.open.route, JSON.stringify(code.open.params));
@@ -135,7 +144,8 @@ PinchArea {
 
     function copyCode() {
         const text = camera.controller.code;
-        if (text === "")
+        // Never a network's password.
+        if (text === "" || /^WIFI:/i.test(text))
             return;
         Clipboard.text = text;
         Notices.show(qsTr("Copied"));

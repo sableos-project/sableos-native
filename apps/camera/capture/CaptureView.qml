@@ -224,6 +224,8 @@ FocusScope {
     }
 
     function _triggerCapture() {
+        if (camera.controller.qrScanEnabled)
+            return;
         // avoid duplicate capture if volume key and some other key trigger (e.g. shutter)
         captureOnVolumeRelease = false;
 

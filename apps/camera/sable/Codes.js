@@ -34,13 +34,11 @@ function decoded(text) {
     }
 }
 
-// The site a link really goes to: after a name before an @, and a
-// backslash ends it as a slash does.
+// The site of a link; none for one with a name before the site or a
+// backslash, which can make it look like another.
 function host(url) {
-    const found = /^https?:\/\/([^\/\\?#]+)/i.exec(url);
-    if (!found)
-        return "";
-    return found[1].slice(found[1].lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
+    const found = /^https?:\/\/([^\/\\?#@]+)(?:[\/?#]|$)/i.exec(url);
+    return found && !url.includes("\\") ? found[1].replace(/:\d*$/, "").toLowerCase() : "";
 }
 
 function link(text) {

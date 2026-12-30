@@ -3,8 +3,10 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Sailfish.Silica 1.0
 import MarathonApp.Camera 1.0
+import Marathon.Platform 1.0 as Platform
 import "ui"
 import "ui/Look.js" as Look
+import "Codes.js" as Codes
 
 // The camera on the square screen: the picture on the left is the viewfinder,
 // a strip on the right has the buttons, and the keyboard has everything.
@@ -22,6 +24,138 @@ Item {
     readonly property bool recording: view.recording
     readonly property bool hasFlash: CameraConfigs.supportedFlashModes.length > 1
     readonly property bool hasPhotoProcessing: photo && CameraConfigs.photoProcessingSupported
+    readonly property bool hasQrScanner: controller.backendId === "zinwa-q25" && photo
+    readonly property bool qrMode: controller.qrScanEnabled
+    property int qrAction: 0
+
+    // A single explicit action per result. Default selection is always safe.
+    readonly property var qrActions: controller.qrText === "" ? [
+        {
+            name: qsTr("Close"),
+            act: closeQr
+        }
+    ] : (controller.qrKind === "wifi" ? [
+            {
+                name: qsTr("Scan again"),
+                act: rescanQr
+            },
+            scannedWifi.ssid !== "" ? {
+                name: qsTr("Wi-Fi settings"),
+                act: joinQr
+            } : null].filter(a => a !== null) : [
+            {
+                name: qsTr("Copy"),
+                act: copyQr
+            },
+            controller.qrKind === "website" ? {
+                name: qsTr("Open website"),
+                act: openQr
+            } : null, scannedUse !== null ? {
+                name: controls.offerFor(scannedUse),
+                act: useQr
+            } : null,
+            {
+                name: qsTr("Scan again"),
+                act: rescanQr
+            }
+        ].filter(a => a !== null)).concat([
+        {
+            name: qsTr("Close"),
+            act: closeQr
+        }
+    ])
+
+    onQrModeChanged: qrAction = 0
+    onHasQrScannerChanged: {
+        if (!hasQrScanner && qrMode)
+            closeQr();
+    }
+
+    function toggleQr() {
+        if (qrMode)
+            return closeQr();
+        if (!hasQrScanner || !view._canCapture || view.countingDown || recording || view.captureBusy || bracket.length > 0 || _videoAsked)
+            return;
+        legend = false;
+        if (menu.open)
+            menu.close();
+        _held = 0;
+        hold.stop();
+        controller.qrScanEnabled = true;
+    }
+
+    function closeQr() {
+        controller.qrScanEnabled = false;
+    }
+
+    function rescanQr() {
+        controller.resetQrResult();
+        qrAction = 0;
+    }
+
+    function copyQr() {
+        const copied = controller.copyQrResult();
+        closeQr();
+        say(copied ? qsTr("QR content copied") : qsTr("Could not copy QR content"));
+    }
+
+    function openQr() {
+        if (controller.qrKind !== "website")
+            return;
+        const opened = controller.openQrWebsite();
+        closeQr();
+        if (!opened)
+            say(qsTr("Could not open website"));
+    }
+
+    // A number, a contact or a place: what the same code offers unasked.
+    readonly property var scannedUse: {
+        const code = ["text", "contact"].includes(controller.qrKind) ? Codes.read(controller.qrText) : null;
+        return code && code.open && !(code.kind === "link") ? code : null;
+    }
+
+    function useQr() {
+        const code = scannedUse;
+        closeQr();
+        if (code)
+            controls.useIt(code);
+    }
+
+    function joinQr() {
+        if (controller.qrKind !== "wifi" || scannedWifi.ssid === "")
+            return;
+        const code = controller.qrText;
+        closeQr();
+        Platform.Navigation.launchAppWithRoute("settings", "wifi", JSON.stringify({
+            code: code
+        }));
+    }
+
+    function pressQr(event) {
+        if (event.isAutoRepeat)
+            return true;
+        switch (event.key) {
+        case Qt.Key_Q:
+        case Qt.Key_Escape:
+        case Qt.Key_Back:
+            closeQr();
+            break;
+        case Qt.Key_Up:
+        case Qt.Key_Left:
+            qrAction = (qrAction + qrActions.length - 1) % qrActions.length;
+            break;
+        case Qt.Key_Down:
+        case Qt.Key_Right:
+            qrAction = (qrAction + 1) % qrActions.length;
+            break;
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+        case Qt.Key_Select:
+            qrActions[Math.min(qrAction, qrActions.length - 1)].act();
+            break;
+        }
+        return true;
+    }
 
     // What just changed, for a moment: a word, or a value among its steps.
     property string message
@@ -36,7 +170,7 @@ Item {
     // What up and down go on with while its steps show.
     property var _adjust: null
 
-    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], [qsTr("Enter"), qsTr("The same, or use the QR code")], ["Q", qsTr("Copy the QR code")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]].concat(hasPhotoProcessing ? [["P", qsTr("Photo style")], ["K", qsTr("Photo noise reduction")]] : [])
+    readonly property var help: [[qsTr("Space"), photo ? qsTr("Take the photo") : qsTr("Start or stop")], [qsTr("Enter"), qsTr("The same, or use the QR code")], ["V", qsTr("Video")], ["F", qsTr("Focus")], [qsTr("Hold F"), qsTr("Hold focus")], ["E  D", qsTr("Brighter, darker")], [qsTr("Hold E"), qsTr("Hold exposure")], ["Z  X", qsTr("Zoom in, out")], ["A", qsTr("All automatic")], ["C", qsTr("Other camera")], ["L", qsTr("Flash")], ["T", qsTr("Timer")], ["B", qsTr("Three exposures")], ["R", qsTr("Shape")], ["N", qsTr("Lines")], ["G", qsTr("Last picture")], ["H", qsTr("These keys")]].concat(hasPhotoProcessing ? [["P", qsTr("Photo style")], ["K", qsTr("Photo noise reduction")]] : []).concat(hasQrScanner ? [["Q", qsTr("Scan QR code")]] : [["Q", qsTr("Copy the QR code")]])
 
     function say(text) {
         steps = [];
@@ -238,6 +372,11 @@ Item {
                 name: Settings.global.q25NoiseReduction ? qsTr("Photo denoise: on") : qsTr("Photo denoise: off"),
                 key: "K",
                 act: toggleNoiseReduction
+            } : null, hasQrScanner ? {
+                icon: "photo",
+                name: qsTr("Scan QR code"),
+                key: "Q",
+                act: toggleQr
             } : null,
             {
                 icon: "grid",
@@ -262,6 +401,10 @@ Item {
 
     // Closes what lies over the picture; true if something did.
     function back() {
+        if (qrMode) {
+            closeQr();
+            return true;
+        }
         const open = legend || menu.open;
         legend = false;
         if (menu.open)
@@ -279,6 +422,8 @@ Item {
 
     // A key of the camera; true when it was one.
     function press(event) {
+        if (qrMode)
+            return pressQr(event);
         const key = event.key;
         if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))
             return false;
@@ -336,6 +481,8 @@ Item {
             [Qt.Key_Q]: () => controls.copyCode(),
             [Qt.Key_Menu]: openMenu
         };
+        if (hasQrScanner)
+            idle[Qt.Key_Q] = toggleQr;
         if (hasPhotoProcessing) {
             idle[Qt.Key_P] = nextPhotoStyle;
             idle[Qt.Key_K] = toggleNoiseReduction;
@@ -350,6 +497,11 @@ Item {
 
     // F and E do one thing pressed and another held.
     function release(event) {
+        if (qrMode) {
+            _held = 0;
+            hold.stop();
+            return true;
+        }
         if (event.isAutoRepeat || event.key !== _held)
             return false;
         _held = 0;
@@ -564,6 +716,133 @@ Item {
                         color: Look.ink
                         font.family: Theme.fontFamily
                         font.pixelSize: 15 * deck.u
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: scanPanel
+        objectName: "qrScanner"
+        anchors.fill: parent
+        z: 10
+        visible: deck.qrMode
+        color: Qt.rgba(0, 0, 0, deck.controller.qrText === "" ? 0.16 : 0.88)
+
+        // Block focus, shutter, mode switches and gallery gestures beneath the scanner.
+        MouseArea {
+            anchors.fill: parent
+            preventStealing: true
+        }
+
+        Connections {
+            target: deck.controller
+            function onQrResultChanged() {
+                deck.qrAction = 0;
+                resultScroll.contentY = 0;
+            }
+        }
+
+        Platform.WifiCode {
+            id: scannedWifi
+            text: deck.controller.qrKind === "wifi" ? deck.controller.qrText : ""
+        }
+
+        Text {
+            id: scanTitle
+            anchors.top: parent.top
+            anchors.topMargin: 12 * deck.u
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: deck.controller.qrText === "" ? qsTr("Scan QR code") : deck.controller.qrKind === "wifi" ? qsTr("Wi-Fi network") : deck.controller.qrKind === "website" ? qsTr("Website") : deck.controller.qrKind === "contact" ? qsTr("Contact card") : qsTr("Text")
+            color: Look.ink
+            font.family: Theme.fontFamily
+            font.pixelSize: 24 * deck.u
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width, parent.height) * 0.56
+            height: width
+            visible: deck.controller.qrText === ""
+            color: "transparent"
+            border.color: Look.accent
+            border.width: 2 * deck.u
+        }
+
+        Flickable {
+            id: resultScroll
+            objectName: "qrResultScroll"
+            anchors.top: scanTitle.bottom
+            anchors.topMargin: 12 * deck.u
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 20 * deck.u
+            anchors.rightMargin: 20 * deck.u
+            height: Math.min(parent.height * 0.4, contentHeight + 8 * deck.u)
+            visible: deck.controller.qrText !== ""
+            contentWidth: width
+            contentHeight: resultText.implicitHeight
+            clip: true
+
+            Text {
+                id: resultText
+                objectName: "qrResultText"
+                width: resultScroll.width
+                text: deck.controller.qrKind === "wifi" ? (scannedWifi.ssid === "" ? qsTr("Wi-Fi code") : scannedWifi.ssid) : deck.controller.qrText
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                color: Look.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: 18 * deck.u
+            }
+        }
+
+        Column {
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12 * deck.u
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width - 40 * deck.u
+            spacing: 4 * deck.u
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: deck.controller.qrText === "" ? qsTr("Centre a QR code in the frame") : qsTr("Use arrows and Enter to choose")
+                color: Look.ink
+                font.family: Theme.fontFamily
+                font.pixelSize: 15 * deck.u
+            }
+
+            Repeater {
+                model: deck.qrActions
+                delegate: Rectangle {
+                    id: qrButton
+                    required property int index
+                    required property var modelData
+                    objectName: "qrAction" + index
+                    width: parent.width
+                    height: 36 * deck.u
+                    radius: 4 * deck.u
+                    color: index === deck.qrAction ? Look.accent : Qt.rgba(0, 0, 0, 0.85)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name
+                    Accessible.onPressAction: qrButton.modelData.act()
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: qrButton.modelData.name
+                        color: qrButton.index === deck.qrAction ? "black" : Look.ink
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 17 * deck.u
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            deck.qrAction = qrButton.index;
+                            qrButton.modelData.act();
+                        }
                     }
                 }
             }
