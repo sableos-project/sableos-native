@@ -44,6 +44,7 @@
 // Modified by Shipwright for Qt 6: its own module imported without a version, so compiled lookups validate
 
 import QtQuick 2.0
+import QtQml as Qml
 import Sailfish.Silica // Modified by Shipwright for Qt 6: versionless
 import "private/RemorsePopup.js" as RemorseJs
 import "private/Util.js" as Util
@@ -122,13 +123,19 @@ RemorseBase {
     }
     rightMargin: leftMargin
 
+    // A shell overlay, such as ClipboardManager, need not have a Silica Page.
+    // Hide the navigation indicator only on a real page, through both transitions.
+    Qml.Binding {
+        target: remorsePopup._page
+        property: "showNavigationIndicator"
+        value: false
+        when: !!remorsePopup._page && remorsePopup.state !== ""
+        restoreMode: Qml.Binding.RestoreBindingOrValue
+    }
+
     states: [
         State {
             name: "active"
-            PropertyChanges {
-                target: _page
-                showNavigationIndicator: false
-            }
             PropertyChanges {
                 target: remorsePopup
                 visible: true
@@ -139,10 +146,6 @@ RemorseBase {
         },
         State {
             name: "inactive"
-            PropertyChanges {
-                target: _page
-                showNavigationIndicator: false
-            }
             PropertyChanges {
                 target: remorsePopup
                 visible: true
@@ -155,7 +158,6 @@ RemorseBase {
         Transition {
             to: "active"
             SequentialAnimation {
-                PropertyAction { properties: "showNavigationIndicator" }
                 PropertyAction { properties: "visible" }
                 ParallelAnimation {
                     PropertyAnimation {

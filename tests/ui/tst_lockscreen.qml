@@ -45,6 +45,12 @@ TestCase {
     }
 
     function init() {
+        const list = findChild(lockScreen, "lockNotifications");
+        list.cancelFlick();
+        list.forceLayout();
+        SettingsManagerCpp.showNotificationsOnLockScreen = false;
+        tryCompare(list, "count", 0);
+        list.forceLayout();
         acceptedSpy.clear();
         HapticManager.played = [];
         Security.fingerprintTouching = false;
@@ -63,8 +69,12 @@ TestCase {
         NotificationService.clear();
         NotificationService.dismissed = [];
         lockScreen.openStack("");
-        // The cards a test left go before the next one touches the screen.
-        findChild(lockScreen, "lockNotifications").forceLayout();
+        // Clear shared rows with the view detached, then restore the real
+        // notification model for the next case. No pending delegate should
+        // retain an index into the old test's rows.
+        SettingsManagerCpp.showNotificationsOnLockScreen = true;
+        tryCompare(list, "count", 0);
+        list.forceLayout();
     }
 
     function post(id, appId, minutesAgo) {
@@ -518,7 +528,15 @@ TestCase {
     }
 
     function test_scrollingTheNotificationsHoldsTheScreen() {
-        heldBy(() => findChild(lockScreen, "lockNotifications").movementStarted());
+        // Exercise the movement handler with an actual populated, scrollable
+        // notification list, not a signal on an empty model.
+        for (let i = 1; i <= 12; i++)
+            post(i, "scroll-app" + i, 12 - i);
+        const list = findChild(lockScreen, "lockNotifications");
+        tryCompare(list, "count", 12);
+        list.forceLayout();
+        tryVerify(() => list.itemAtIndex(0) !== null && list.contentHeight > list.height);
+        heldBy(() => list.movementStarted());
     }
 
     function test_thePlayerHoldsTheScreen() {

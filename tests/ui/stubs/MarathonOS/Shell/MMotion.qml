@@ -7,6 +7,7 @@ QtObject {
     readonly property int fast: 0
     readonly property int moderate: 0
     readonly property int normal: 0
+    readonly property int slow: 0
     readonly property var easingDecelerateCurve: [0, 0, 0.2, 1, 1, 1]
     property bool reduceMotion: false
     property bool instant: false
