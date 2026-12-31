@@ -1,0 +1,54 @@
+#!/usr/bin/python3 -I
+"""Keeps the newest messages in memory that a sudden restart leaves alone.
+
+What the kernel and the services say goes to /dev/pmsg0 as it is said. After
+a restart systemd-pstore puts it at /var/lib/systemd/pstore, for root only.
+The journal lacks the last seconds then, as they were not on the disk yet, and
+the kernel's own record has only what is fit for the screen.
+"""
+
+import os
+import subprocess
+import threading
+
+# The sensor's driver tells of every step it takes, thousands a minute.
+LOUD = (b"focaltech:", b"trustlet")
+LONGEST = 400
+
+
+def keep(out, line):
+    if not any(word in line for word in LOUD):
+        try:
+            os.write(out, line.rstrip(b"\n")[:LONGEST] + b"\n")
+        except OSError:
+            pass
+
+
+def kernel(out):
+    """Straight from the kernel, with no service in between."""
+    source = os.open("/dev/kmsg", os.O_RDONLY)
+    while True:
+        try:
+            # A message each: "level,number,microseconds,flags;text".
+            facts, _, text = os.read(source, 8192).partition(b";")
+        except BrokenPipeError:
+            # Some were lost. The next one is there.
+            continue
+        micros = int(facts.split(b",")[2])
+        keep(out, b"[%5d.%06d] %s" % (*divmod(micros, 10**6), text.split(b"\n")[0]))
+
+
+def main():
+    out = os.open("/dev/pmsg0", os.O_WRONLY)
+    threading.Thread(target=kernel, args=(out,), daemon=True).start()
+    with subprocess.Popen(
+        ["journalctl", "--follow", "--lines=0", "--no-pager", "--output=short-precise", "_TRANSPORT=stdout", "+",
+         "_TRANSPORT=syslog", "+", "_TRANSPORT=journal"],
+        stdout=subprocess.PIPE,
+    ) as journal:
+        for line in journal.stdout:
+            keep(out, line)
+
+
+if __name__ == "__main__":
+    main()

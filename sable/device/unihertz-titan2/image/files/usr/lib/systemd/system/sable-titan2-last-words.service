@@ -1,0 +1,13 @@
+[Unit]
+Description=Titan 2: the newest messages where a sudden restart leaves them
+ConditionPathExists=/dev/pmsg0
+After=systemd-pstore.service
+
+[Service]
+ExecStart=/usr/libexec/sable/titan2-last-words
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

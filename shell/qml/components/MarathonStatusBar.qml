@@ -478,7 +478,7 @@ Item {
                 Accessible.name: modelData.label
                 color: modelData.locked ? Silica.Theme.highlightColor : modeTone.glyph
                 size: statusBar.iconSize
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
             }
         }
     }

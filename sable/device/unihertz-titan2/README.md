@@ -108,3 +108,10 @@ chip's kernel driver. It can go when Marathon's image has Mesa 26.3.
   before the system starts is never taken out.
 - An image or start menu made for a phone holds that phone's calibration and
   addresses. It is never shared, uploaded or committed.
+
+## When it restarts by itself
+
+`titan2-last-words` keeps the newest messages in the memory that a restart
+leaves alone, and systemd puts them at `/var/lib/systemd/pstore` afterwards.
+From the PC, `ssh … sh -s <sable/device/common/phone/restarts.sh` lists the
+starts that ended suddenly, with their last messages, without long numbers.
