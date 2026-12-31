@@ -876,7 +876,7 @@ fn replaced_sound(key: &str, sound: &str) -> Option<Replacement> {
 }
 
 /// The sounds installed under `sounds/<dir>`, as file URLs.
-fn sounds(dirs: &[&str]) -> QStringList {
+pub fn sounds(dirs: &[&str]) -> QStringList {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -911,7 +911,7 @@ const SCREEN_TIMEOUTS: [(&str, i32); 5] = [
 ];
 
 /// `file:///usr/share/sounds/ring_old_phone.ogg` is "Old Phone".
-fn sound_name(path: &str) -> String {
+pub fn sound_name(path: &str) -> String {
     let path = path.strip_prefix("file://").unwrap_or(path);
     let file = path.rsplit('/').next().unwrap_or(path);
     let base = file

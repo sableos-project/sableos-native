@@ -17,6 +17,37 @@ QtObject {
     signal ussdReply(string text, bool waiting)
     signal ussdFailed(string reason)
     property var cards: []
+    property var ringRules: []
+
+    function rings() {
+        return JSON.stringify({
+            rules: ringRules,
+            sims: sims.map(s => Object.assign({
+                    name: "",
+                    tone: ""
+                }, s)),
+            tones: ["Meridian", "Tempo"].map(n => ({
+                        id: "file:///" + n,
+                        name: n
+                    })),
+            vibrations: ["long", "single", "double", "none"]
+        });
+    }
+    function setRing(group, numbers, slot, tone, vibration) {
+        ringRules = ringRules.filter(r => r.group !== group || r.slot !== slot || (group === "person" && r.numbers[0] !== numbers[0])).concat(tone + vibration === "" ? [] : [
+            {
+                group: group,
+                numbers: numbers,
+                slot: slot,
+                tone: tone,
+                vibration: vibration
+            }
+        ]);
+        return rings();
+    }
+    function previewRing(tone, vibration) {
+        record("preview:" + tone + ":" + vibration);
+    }
 
     function reset() {
         callState = "idle";
@@ -28,6 +59,7 @@ QtObject {
         callsSim = 1;
         callSim = 0;
         cards = [];
+        ringRules = [];
     }
     function record(entry) {
         log = log.concat([entry]);

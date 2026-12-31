@@ -81,6 +81,11 @@ SablePage {
                 act: () => desk.page("RulesPage.qml")
             },
             {
+                icon: "bell",
+                name: qsTr("Ringtones"),
+                act: () => desk.page("RingsPage.qml")
+            },
+            {
                 icon: "call",
                 name: qsTr("Phone"),
                 act: () => Navigation.launchAppWithRoute("phone", "history", "{}")

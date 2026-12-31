@@ -32,19 +32,31 @@ SablePage {
             type: "",
             value: contact.note
         }
+    ] : [], numbers.length > 0 ? [
+        {
+            kind: "ring",
+            type: "",
+            value: qsTr("Ringtone")
+        }
     ] : [])
 
     objectName: "personPage"
+    onStatusChanged: if (status === PageStatus.Active)
+        desk.rings.refresh()
 
     function open(row) {
         if (row.kind === "number")
             desk.host.call(row.value);
+        else if (row.kind === "ring")
+            desk.ringOf(contact);
         else
             rowMenu(row);
     }
 
     function rowMenu(row) {
-        if (row.kind === "number")
+        if (row.kind === "ring")
+            open(row);
+        else if (row.kind === "number")
             menu.show(Phone.format(row.value), desk.callLines(row.value).concat(desk.numberActions(row.value, contact.name)));
         else
             menu.show(row.value, [
@@ -109,6 +121,10 @@ SablePage {
         case Qt.Key_B:
             act("block");
             return true;
+        case Qt.Key_R:
+            if (numbers.length > 0)
+                desk.ringOf(contact);
+            return true;
         case Qt.Key_D:
             act("delete");
             return true;
@@ -152,14 +168,14 @@ SablePage {
             lead: 56
             tail: number ? 60 : 16
             title: number ? Phone.format(modelData.value) : modelData.value
-            detail: modelData.kind === "note" ? qsTr("Note") : Phone.kindName(modelData.type)
+            detail: modelData.kind === "ring" ? page.desk.rings.summary("person", page.numbers.map(n => n.value)) || qsTr("As other calls") : modelData.kind === "note" ? qsTr("Note") : Phone.kindName(modelData.type)
             onClicked: page.open(modelData)
             onMenuRequested: page.rowMenu(modelData)
 
             SableIcon {
                 x: 18 * row.u
                 y: (row.contentHeight - height) / 2
-                name: row.number ? "call" : row.modelData.kind === "email" ? "mail" : "edit"
+                name: row.number ? "call" : row.modelData.kind === "email" ? "mail" : row.modelData.kind === "ring" ? "bell" : "edit"
                 size: 24 * row.u
                 color: row.number ? Look.callText : Look.ink
             }

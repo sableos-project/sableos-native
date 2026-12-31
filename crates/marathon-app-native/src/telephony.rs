@@ -4,7 +4,7 @@
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QVariant};
+use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
 use futures_lite::StreamExt;
 
 use crate::shell::{allowed, answers, maps, relay, Service, State};
@@ -18,6 +18,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qlist.h");
         type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
@@ -51,6 +53,27 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "cardsChanged"]
         fn cards_changed(self: Pin<&mut Self>);
+        /// What callers ring with, and what there is to choose, as JSON. For
+        /// Phone and Contacts.
+        #[qinvokable]
+        fn rings(self: &Telephony) -> QString;
+        /// Keeps a ringtone and vibration for "person", with their numbers,
+        /// "favourites", "unknown" or "all", for the SIM in a slot, 0 for
+        /// either; answers as `rings`.
+        #[qinvokable]
+        #[cxx_name = "setRing"]
+        fn set_ring(
+            self: &Telephony,
+            group: &QString,
+            numbers: &QStringList,
+            slot: i32,
+            tone: &QString,
+            vibration: &QString,
+        ) -> QString;
+        /// Plays a ringtone or a vibration; "" and "" end it.
+        #[qinvokable]
+        #[cxx_name = "previewRing"]
+        fn preview_ring(self: &Telephony, tone: &QString, vibration: &QString);
         #[qinvokable]
         #[cxx_name = "loadCards"]
         fn load_cards(self: &Telephony);
@@ -333,6 +356,7 @@ impl Telephony {
         set_call_muted(muted: bool) => "SetCallMuted";
         dial(number: &QString) => "Dial";
         dial_from(number: &QString, slot: i32) => "DialFrom";
+        preview_ring(tone: &QString, vibration: &QString) => "PreviewRing";
         choose_sim(slot: i32) => "ChooseSim";
         send_dtmf(digit: &QString) => "SendDTMF";
         simulate_incoming_call(number: &QString) => "SimulateIncomingCall";
@@ -341,6 +365,8 @@ impl Telephony {
     crate::shell::asks! { TELEPHONY;
         is_speakerphone_on() -> bool => "IsSpeakerphoneOn";
         is_call_muted() -> bool => "IsCallMuted";
+        rings() -> QString => "Rings";
+        set_ring(group: &QString, numbers: &QStringList, slot: i32, tone: &QString, vibration: &QString) -> QString => "SetRing";
     }
 
     fn dial_emergency(&self, number: &QString) {

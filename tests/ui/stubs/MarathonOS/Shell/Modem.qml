@@ -47,6 +47,12 @@ QtObject {
 
     function setCallRules(json) {
     }
+    function ringTone(number) {
+        return "";
+    }
+    function ringVibration(number) {
+        return [1000, 500];
+    }
     function isQuietCaller(number) {
         return false;
     }

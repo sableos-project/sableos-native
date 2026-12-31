@@ -372,7 +372,7 @@ fn output(role: Option<Role>, level: f64) -> Vec<String> {
 }
 
 /// A file URL or path as a path.
-fn local(sound: &str) -> String {
+pub fn local(sound: &str) -> String {
     let url = cxx_qt_lib::QUrl::from(&QString::from(sound));
     if url.is_local_file() {
         url.to_local_file_or_default().to_string()
@@ -452,6 +452,15 @@ fn stop(role: Role) {
         if let Some(pid) = entry.1.take() {
             stop_process(pid);
         }
+    }
+}
+
+/// Plays a sound once, for a choice among them; "" ends it.
+pub fn preview(sound: &str) {
+    if sound.is_empty() {
+        stop(Role::Preview);
+    } else {
+        play(Role::Preview, sound, 0.7, false);
     }
 }
 

@@ -146,6 +146,20 @@ pub(crate) fn vibrate(pattern: &[OwnedValue]) {
     }
 }
 
+/// Plays `pattern`: vibrate, pause, … in ms. Nothing ends what plays.
+pub fn vibrate_ms(pattern: &'static [i32]) {
+    if let Some(qt) = HAPTICS.get() {
+        qt.queue(move |obj| {
+            if pattern.is_empty() {
+                obj.cancel_vibration();
+            } else {
+                obj.play(pattern_steps(pattern.iter().copied()));
+            }
+        })
+        .ok();
+    }
+}
+
 impl Haptics {
     fn play(&self, steps: Vec<Step>) {
         if let (true, Some(motor)) = (self.enabled, &self.motor) {

@@ -66,6 +66,7 @@ TestCase {
 
     function init() {
         Contacts.reset();
+        Telephony.reset();
         Navigation.reset();
         Permissions.reset();
         Contacts.contacts = names.map((n, i) => ({
@@ -104,6 +105,49 @@ TestCase {
         compare(sections[sections.length - 1], "#");
         compare(page.rows.find(r => r.section === "E").contact.name, "Émile Roux");
         shot(app, "contacts");
+    }
+
+    function test_aPersonsOwnRingtone() {
+        const app = makeApp();
+        const ada = Contacts.contacts[1];
+        app.desk.openPerson(ada);
+        const person = onPage(app, "personPage");
+        keyClick("r");
+        const page = onPage(app, "ringPage");
+        const list = findChild(page, "rows");
+        // One SIM: a ringtone and a vibration, and no more.
+        compare(list.rows.map(r => r.id), ["tone0", "vibration0"]);
+        compare(list.rows[0].value, "As other calls");
+        tryVerify(() => list.activeFocus);
+        keyClick(Qt.Key_Return);
+        tryCompare(list, "opened", "tone0");
+        shot(app, "contacts-ringtone");
+        tryCompare(list, "currentIndex", 1);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
+        tryCompare(list, "opened", "");
+        compare(Telephony.ringRules, [
+            {
+                group: "person",
+                numbers: [ada.phone],
+                slot: 0,
+                tone: "file:///Tempo",
+                vibration: ""
+            }
+        ]);
+        verify(Telephony.log.includes("preview:file:///Tempo:"));
+        list.rows[1].choices.find(c => c.name === "Double").act();
+        compare(list.rows[1].value, "Double");
+        app.pageStack.pop();
+        tryVerify(() => app.pageStack.currentPage === person && !app.pageStack.busy);
+        compare(Telephony.log[Telephony.log.length - 1], "preview::");
+        compare(app.desk.rings.summary("person", [ada.phone]), "Tempo, vibration: Double");
+        shot(app, "contacts-person-ringtone");
+        app.desk.page("RingsPage.qml");
+        const all = onPage(app, "ringsPage");
+        compare(all.people.map(p => p.contact.name), ["Ada Lovelace"]);
+        shot(app, "contacts-ringtones");
     }
 
     function test_stripGoesToALetter() {

@@ -371,6 +371,43 @@ TestCase {
         compare(page.menu.items.map(i => i.name), ["Delete from calls"]);
     }
 
+    function test_ringtonesForEachSim() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "Fi",
+                name: "Personal",
+                color: 1,
+                tone: ""
+            },
+            {
+                slot: 2,
+                operator: "T-Mobile",
+                name: "Work",
+                color: 2,
+                tone: "file:///Meridian"
+            }
+        ];
+        const app = makeApp();
+        app.desk.page("RingPage.qml", {
+            group: "all"
+        });
+        tryVerify(() => app.pageStack.currentPage.objectName === "ringPage" && !app.pageStack.busy);
+        const list = findChild(app.pageStack.currentPage, "rows");
+        const row = id => list.rows.find(r => r.id === id);
+        compare(list.rows.map(r => r.section), ["Either SIM", "Either SIM", "Personal", "Personal", "Work", "Work"]);
+        // The phone's own ringtone is not chosen here, a SIM's is.
+        verify(!row("tone0").choices);
+        compare(row("vibration0").value, "Long");
+        compare(row("tone1").value, "As with either SIM");
+        compare(row("tone2").value, "Meridian");
+        row("vibration2").choices.find(c => c.name === "None").act();
+        compare(Telephony.ringRules[0].vibration, "none");
+        compare(Telephony.ringRules[0].slot, 2);
+        compare(app.desk.rings.summary("all", []), "Work: Meridian, vibration: None");
+        shot(app, "phone-ring-sims");
+    }
+
     function test_blockedCallersPage() {
         const app = makeApp();
         app.desk.rules.block("+13475550155");

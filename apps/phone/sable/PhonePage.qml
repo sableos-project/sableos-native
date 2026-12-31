@@ -146,6 +146,11 @@ SablePage {
                 name: qsTr("Blocked callers"),
                 act: () => desk.page("RulesPage.qml")
             },
+            {
+                icon: "bell",
+                name: qsTr("Ringtones"),
+                act: () => desk.page("RingsPage.qml")
+            },
             calls && twoSims ? {
                 icon: "calls",
                 name: qsTr("Show calls of"),

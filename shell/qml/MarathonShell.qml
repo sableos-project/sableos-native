@@ -4302,6 +4302,7 @@ Item {
         id: calls
 
         property string ringing: ""
+        property string tone: ""
         property bool active: false
 
         function contactName(number) {
@@ -4312,13 +4313,22 @@ Item {
             return contactName(number) || number;
         }
 
+        // With what the caller, or the SIM called, has of their own.
+        function ring(number) {
+            tone = Modem.ringTone(number);
+            AudioManagerCpp.playRingtoneFor(tone);
+            const buzz = AudioManagerCpp.buzzes(true) ? Modem.ringVibration(number) : [];
+            if (buzz.length > 0)
+                HapticManager.vibratePattern(buzz);
+            else
+                HapticManager.cancelVibration();
+        }
+
         function onIncomingCall(number) {
             ringing = number;
             if (!Modem.isQuietCaller(number)) {
                 Display.turnScreenOn("incoming call");
-                AudioManagerCpp.playRingtoneFor(Modem.sims.find(s => s.slot === Modem.callSim)?.ringtone ?? "");
-                if (AudioManagerCpp.buzzes(true))
-                    HapticManager.vibratePattern([1000, 500]);
+                ring(number);
             }
             if (shell.incomingCallOverlay)
                 shell.incomingCallOverlay.show(number, contactName(number));
@@ -4330,8 +4340,12 @@ Item {
         function onActiveNumberChanged(number) {
             if (!active || number === "")
                 return;
-            if (Modem.callState === "incoming")
+            if (Modem.callState === "incoming") {
+                const early = ringing === "" && !Modem.isQuietCaller("");
                 ringing = number;
+                if (early && !Modem.isQuietCaller(number) && Modem.ringTone(number) !== tone)
+                    ring(number);
+            }
             if (shell.incomingCallOverlay) {
                 shell.incomingCallOverlay.callerNumber = number;
                 shell.incomingCallOverlay.callerName = contactName(number);

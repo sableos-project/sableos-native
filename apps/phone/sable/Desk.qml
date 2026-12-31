@@ -18,6 +18,7 @@ QtObject {
     readonly property var names: People.index(contacts)
 
     property CallRules rules: CallRules {}
+    property Rings rings: Rings {}
 
     // { letter: { number, name } }
     property var speedStore: ConfigurationValue {
@@ -61,6 +62,12 @@ QtObject {
 
     function openPerson(contact) {
         page("PersonPage.qml", {
+            contactId: contact.id
+        });
+    }
+
+    function ringOf(contact) {
+        page("RingPage.qml", {
             contactId: contact.id
         });
     }
@@ -191,8 +198,12 @@ QtObject {
                 icon: "favourite",
                 name: contact.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
                 act: () => star(contact)
-            }
-        ], first ? numberActions(first.value, contact.name) : []);
+            },
+            first ? {
+                icon: "bell",
+                name: qsTr("Ringtone"),
+                act: () => ringOf(contact)
+            } : null], first ? numberActions(first.value, contact.name) : []);
     }
 
     function star(contact) {

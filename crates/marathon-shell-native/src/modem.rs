@@ -41,7 +41,7 @@ use crate::ipc::{self, value, State};
 use crate::network::{
     new_uuid, DeviceProxy, NmProxy, NmSettingsProxy, SavedConnectionProxy, Settings,
 };
-use crate::{io, log};
+use crate::{io, log, ring_rules};
 use marathon_rt::sims::{self, Choice};
 
 #[cxx_qt::bridge]
@@ -219,6 +219,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "isQuietCaller"]
         fn is_quiet_caller(self: &Modem, number: &QString) -> bool;
+        /// The ringtone a call from this number to `callSim` has, "" for the
+        /// phone's, and how it vibrates while it rings: vibrate, pause, … in ms.
+        #[qinvokable]
+        #[cxx_name = "ringTone"]
+        fn ring_tone(self: &Modem, number: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "ringVibration"]
+        fn ring_vibration(self: &Modem, number: &QString) -> QList_QVariant;
         /// Whether texts from this number are to come without a notification.
         #[qinvokable]
         #[cxx_name = "isBlockedSender"]
@@ -928,6 +936,96 @@ impl Modem {
     #[allow(clippy::unused_self, reason = "the QObject's method")]
     fn is_quiet_caller(&self, number: &QString) -> bool {
         call_rules::verdict(&number.to_string(), now_ms()) == Verdict::Quiet
+    }
+
+    /// The SIM of the call there is.
+    fn call_line(&self) -> Option<&Line> {
+        self.lines.iter().find(|l| l.slot == self.call_sim)
+    }
+
+    fn ring_tone(&self, number: &QString) -> QString {
+        let line = self.call_line();
+        let tone = ring_rules::pick(&number.to_string(), line.map_or("", |l| &l.iccid), |tone| {
+            std::path::Path::new(&crate::audio::local(tone)).exists()
+        })
+        .0;
+        QString::from(if tone.is_empty() {
+            line.map_or("", |l| &l.ringtone)
+        } else {
+            &tone
+        })
+    }
+
+    fn ring_vibration(&self, number: &QString) -> QList<QVariant> {
+        let sim = self.call_line().map_or("", |l| &l.iccid);
+        let name = ring_rules::pick(&number.to_string(), sim, |_| true).1;
+        ring_rules::ringing(ring_rules::vibration(&name))
+            .iter()
+            .map(QVariant::from)
+            .collect()
+    }
+
+    /// What Phone and Contacts show of the ringing: the rules, those of a
+    /// SIM that is not in the phone left out, and what there is to choose.
+    fn rings(&self) -> String {
+        let slot = |iccid: &str| {
+            if iccid.is_empty() {
+                Some(0)
+            } else {
+                self.lines.iter().find(|l| l.iccid == iccid).map(|l| l.slot)
+            }
+        };
+        let rule = |rule: &ring_rules::Rule| {
+            Some(serde_json::json!({
+                "group": rule.group,
+                "numbers": rule.numbers,
+                "slot": slot(&rule.sim)?,
+                "tone": rule.tone,
+                "vibration": rule.vibration,
+            }))
+        };
+        let sim = |l: &Line| {
+            serde_json::json!({
+                "slot": l.slot,
+                "name": l.name,
+                "color": l.color,
+                "operator": l.operator,
+                "tone": l.ringtone,
+            })
+        };
+        let tones: Vec<_> = QList::<QString>::from(&crate::settings::sounds(&["ringtones"]))
+            .iter()
+            .map(|path| {
+                let path = path.to_string();
+                serde_json::json!({ "name": crate::settings::sound_name(&path), "id": path })
+            })
+            .collect();
+        serde_json::json!({
+            "rules": ring_rules::rules().iter().filter_map(rule).collect::<Vec<_>>(),
+            "sims": self.lines.iter().map(sim).collect::<Vec<_>>(),
+            "tones": tones,
+            "vibrations": ring_rules::VIBRATIONS.map(|(name, _)| name),
+        })
+        .to_string()
+    }
+
+    /// Keeps what callers ring with; `slot` 0 for either SIM. A SIM's own
+    /// ringtone is with what else is kept of it.
+    fn set_ring(self: Pin<&mut Self>, mut rule: ring_rules::Rule, slot: i32) {
+        if slot != 0 {
+            let line = self.lines.iter().find(|l| l.slot == slot);
+            let Some(iccid) = line.map(|l| l.iccid.clone()).filter(|i| !i.is_empty()) else {
+                return;
+            };
+            rule.sim = iccid;
+        }
+        let own = (rule.group == ring_rules::Group::All).then(|| std::mem::take(&mut rule.tone));
+        if let Err(e) = ring_rules::keep(rule) {
+            log::warn("modem", format_args!("what rings is not kept: {e}"));
+        }
+        if let (Some(tone), true) = (own, slot != 0) {
+            self.set_sim_ringtone(slot, &tone);
+        }
     }
 
     #[allow(clippy::unused_self, reason = "the QObject's method")]
@@ -1648,6 +1746,16 @@ async fn phone(h: &Header<'_>) -> fdo::Result<()> {
         .map(drop)
 }
 
+/// Phone and Contacts, which say what a caller rings with.
+async fn people(h: &Header<'_>) -> fdo::Result<()> {
+    let app = ipc::admit(h, "Telephony", &["telephony", "phone", "contacts"]).await?;
+    if matches!(app.as_str(), "phone" | "contacts" | "") {
+        Ok(())
+    } else {
+        Err(fdo::Error::AccessDenied("Only Phone and Contacts".into()))
+    }
+}
+
 /// The simulated calls: an app with only `telephony` could fake a caller.
 async fn test_hook(h: &Header<'_>) -> fdo::Result<()> {
     ipc::admit(h, "Telephony", &["system"]).await.map(drop)
@@ -1696,6 +1804,58 @@ impl Telephony1 {
             return Err(fdo::Error::AccessDenied("Only the Phone app".into()));
         }
         cards().await
+    }
+
+    /// What callers ring with, and what there is to choose, as JSON.
+    async fn rings(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<String> {
+        people(&h).await?;
+        ipc::on_gui(&self.qt, |obj| obj.rings()).await
+    }
+
+    /// Keeps the ringtone and vibration, "" for neither, of a group of
+    /// callers, or of the person with these numbers, for calls to the SIM in
+    /// `slot`, 0 for either; answers as `Rings`.
+    async fn set_ring(
+        &self,
+        group: String,
+        numbers: Vec<String>,
+        slot: i32,
+        tone: String,
+        vibration: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<String> {
+        people(&h).await?;
+        let group = ring_rules::Group::named(&group)
+            .ok_or_else(|| fdo::Error::InvalidArgs("no such group".into()))?;
+        let rule = ring_rules::Rule {
+            group,
+            numbers,
+            sim: String::new(),
+            tone,
+            vibration,
+        };
+        ipc::on_gui(&self.qt, move |mut obj| {
+            obj.as_mut().set_ring(rule, slot);
+            obj.rings()
+        })
+        .await
+    }
+
+    /// Plays a ringtone, or a vibration once; "" and "" end it.
+    async fn preview_ring(
+        &self,
+        tone: String,
+        vibration: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        people(&h).await?;
+        crate::audio::preview(&tone);
+        crate::haptics::vibrate_ms(if vibration.is_empty() {
+            &[]
+        } else {
+            ring_rules::vibration(&vibration)
+        });
+        Ok(())
     }
 
     async fn sims(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<Sims> {

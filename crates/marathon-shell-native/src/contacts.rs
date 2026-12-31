@@ -55,6 +55,7 @@ struct Known {
     name: String,
     phones: Vec<String>,
     emails: Vec<String>,
+    favorite: bool,
 }
 
 /// `SableOS`: the address book as Command searches it.
@@ -127,6 +128,10 @@ async fn read(bus: &zbus::Connection) -> zbus::Result<Vec<Known>> {
             name: field(&row, "name"),
             phones: values(&row, "phones", "phone"),
             emails: values(&row, "emails", "email"),
+            favorite: row
+                .get("favorite")
+                .and_then(|v| bool::try_from(v).ok())
+                .unwrap_or_default(),
         })
         .collect())
 }
@@ -157,6 +162,11 @@ impl cxx_qt::Initialize for Contacts {
                         Ok(known) => {
                             let numbers = known.iter().flat_map(|c| c.phones.clone());
                             crate::call_rules::set_contacts(numbers.collect());
+                            let callers = known.iter().map(|c| crate::ring_rules::Person {
+                                numbers: c.phones.clone(),
+                                favourite: c.favorite,
+                            });
+                            crate::ring_rules::set_people(callers.collect());
                             let given = |v: &[String]| {
                                 v.iter().filter(|s| !s.is_empty()).cloned().collect()
                             };
@@ -247,6 +257,7 @@ mod tests {
             name: name.to_owned(),
             phones: vec![phone.to_owned()],
             emails: vec![email.to_owned()],
+            favorite: false,
         };
         let known = [
             contact(1, "Alex Kim", "+1 415 555 0142", "alex@example.com"),
