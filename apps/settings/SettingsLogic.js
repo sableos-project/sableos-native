@@ -19,6 +19,7 @@ const pages = {
     notifications: "NotificationsPage.qml",
     storage: "StoragePage.qml",
     battery: "BatteryPage.qml",
+    backscreen: "DisplayPage.qml",
     security: "SecurityPage.qml",
     about: "AboutPage.qml",
     licenses: "LicensesPage.qml",

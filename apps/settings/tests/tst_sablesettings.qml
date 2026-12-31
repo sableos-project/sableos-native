@@ -602,7 +602,7 @@ TestCase {
         press(page, "schedule-2");
         verify(ids(page).includes("nightFrom"));
         // The rows of a phone with a second screen, and of one on e-paper.
-        verify(!ids(page).includes("backOn"));
+        verify(!ids(page).includes("back"));
         verify(!ids(page).includes("resting"));
     }
 
@@ -610,7 +610,11 @@ TestCase {
         Settings.values = {
             "backScreen/there": "true"
         };
-        const page = topPage(open("display"), "displayPage");
+        const display = open("display");
+        press(topPage(display, "displayPage"), "back");
+        verify(topPage(display, "backScreenPage"));
+        verify(rowsOf(start()).shown.some(r => r.id === "backscreen"));
+        const page = topPage(open("backscreen"), "backScreenPage");
         press(page, "backCharging");
         compare(Settings.values["backScreen/charging"], "true");
         verify(row(page, "backCharging").on);
@@ -721,7 +725,7 @@ TestCase {
         Security.hasQuickPIN = true;
         Security.dataEncryption = "pin";
         twoSims();
-        for (const name of ["", "security", "permissions", "android", "cellular", "wifi", "bluetooth", "display", "sound", "battery"]) {
+        for (const name of ["", "security", "permissions", "android", "cellular", "wifi", "bluetooth", "display", "backscreen", "sound", "battery"]) {
             const app = start({
                 width: data.width,
                 height: data.height,

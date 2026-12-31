@@ -20,36 +20,6 @@ RowsPage {
             description: qsTr("Black and white, crisp and quick")
         }
     ]
-    readonly property var backNotifications: [
-        {
-            id: "all",
-            title: qsTr("With their text")
-        },
-        {
-            id: "title",
-            title: qsTr("Who or what from")
-        },
-        {
-            id: "none",
-            title: qsTr("Not shown")
-        }
-    ]
-    // Set here; Settings.get tells of no change.
-    property var backSet: ({})
-
-    // The small screen some phones have on the back
-    // (shell/qml/components/BackScreenKeeper.qml). Text in the settings'
-    // file, as the shell reads them.
-    function back(key, otherwise) {
-        return key in backSet ? backSet[key] : String(Settings.get("backScreen/" + key, otherwise));
-    }
-    function setBack(key, value) {
-        backSet = Object.assign({}, backSet, {
-            [key]: String(value)
-        });
-        Settings.set("backScreen/" + key, String(value));
-    }
-
     function time(minutes) {
         return Format.formatDate(Logic.timeOfDay(minutes), Formatter.TimeValue);
     }
@@ -71,20 +41,6 @@ RowsPage {
             value: time(minutes),
             act: () => page.pickTime(minutes, chosen)
         };
-    }
-
-    // A row with one of `options` ({ id, title, description }) chosen.
-    function pickRow(row, options, now, act) {
-        const chosen = options.find(o => o.id === now) || options[0];
-        return Object.assign({
-            value: chosen.title,
-            choices: options.map(o => ({
-                        name: o.title,
-                        detail: o.description || "",
-                        on: o === chosen,
-                        act: () => act(o.id)
-                    }))
-        }, row);
     }
 
     function screenRows() {
@@ -213,66 +169,15 @@ RowsPage {
             }, Logic.nightLightSchedules, Display.nightLightSchedule, id => Display.nightLightSchedule = id), custom ? timeRow("nightFrom", section, qsTr("Turns on"), Display.nightLightFrom, m => Display.setNightLightTimes(m, Display.nightLightTo)) : null, custom ? timeRow("nightTo", section, qsTr("Turns off"), Display.nightLightTo, m => Display.setNightLightTimes(Display.nightLightFrom, m)) : null];
     }
 
-    function backRows() {
-        const section = qsTr("Back screen");
-        if (back("there", "false") !== "true")
-            return [];
-        const on = back("on", "true") === "true";
-        const level = Number(back("brightness", "50"));
-        const all = [
-            {
-                id: "backOn",
-                section: section,
-                icon: "phone",
-                title: qsTr("Use the back screen"),
-                detail: qsTr("The time, notifications, calls and music"),
-                on: on,
-                act: () => page.setBack("on", !on)
-            }
-        ];
-        return !on ? all : all.concat([
-            {
-                id: "backLeaving",
-                section: section,
-                icon: "power",
-                title: qsTr("When the main screen goes off"),
-                on: back("leaving", "true") === "true",
-                act: on => page.setBack("leaving", on)
-            },
-            {
-                id: "backCharging",
-                section: section,
-                icon: "battery",
-                title: qsTr("Always while charging"),
-                on: back("charging", "false") === "true",
-                act: on => page.setBack("charging", on)
-            },
-            pickRow({
-                id: "backNotifications",
-                section: section,
-                icon: "bell",
-                title: qsTr("Notifications")
-            }, backNotifications, back("notifications", "title"), id => page.setBack("notifications", id)), pickRow({
-                id: "backSeconds",
-                section: section,
-                icon: "timer",
-                title: qsTr("Stays lit")
-            }, [5, 10, 30, 60].map(n => ({
-                        id: n,
-                        title: qsTr("%n seconds", "", n)
-                    })), Number(back("seconds", "10")), n => page.setBack("seconds", n)),
-            {
-                id: "backBrightness",
-                section: section,
-                icon: "sun",
-                title: qsTr("Brightness"),
-                from: 5,
-                level: level,
-                late: true,
-                value: qsTr("%1%").arg(level),
-                set: level => page.setBack("brightness", level)
-            }
-        ]);
+    function backRow() {
+        return String(Settings.get("backScreen/there", "false")) !== "true" ? null : {
+            id: "back",
+            section: qsTr("Back screen"),
+            icon: "phone",
+            title: qsTr("Back screen"),
+            detail: qsTr("The time, notifications, calls and music"),
+            act: () => pageStack.push(Qt.resolvedUrl("BackScreenPage.qml"))
+        };
     }
 
     function shadeRows() {
@@ -309,7 +214,7 @@ RowsPage {
 
     objectName: "displayPage"
     title: qsTr("Display")
-    rows: [].concat(screenRows(), paperRows(), nightRows(), backRows(), shadeRows()).filter(r => r)
+    rows: [].concat(screenRows(), paperRows(), nightRows(), backRow(), shadeRows()).filter(r => r)
 
     Component {
         id: timePicker

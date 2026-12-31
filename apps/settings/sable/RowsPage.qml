@@ -23,6 +23,20 @@ SablePage {
     property string focusRow
     readonly property bool inFront: status === PageStatus.Active && !menu.open && !sheet.open
 
+    // A row with one of `options` ({ id, title, description }) chosen.
+    function pickRow(row, options, now, act) {
+        const chosen = options.find(o => o.id === now) || options[0];
+        return Object.assign({
+            value: chosen.title,
+            choices: options.map(o => ({
+                        name: o.title,
+                        detail: o.description || "",
+                        on: o === chosen,
+                        act: () => act(o.id)
+                    }))
+        }, row);
+    }
+
     // What can be done with the row in focus, then with the page.
     function showMore() {
         const own = (list.current.menu || []).filter(i => i);

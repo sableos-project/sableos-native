@@ -27,6 +27,11 @@ ApplicationWindow {
             "BatteryPage.qml": "BatteryPage.qml"
         })
 
+    // A page of its own there.
+    readonly property var sableRoutes: ({
+            "backscreen": "BackScreenPage.qml"
+        })
+
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""
     property string routeParams: typeof MARATHON_APP_ROUTE_PARAMS !== "undefined" ? MARATHON_APP_ROUTE_PARAMS : ""
 
@@ -41,7 +46,8 @@ ApplicationWindow {
         const file = Logic.pageFile(name);
         if (file === "")
             return false;
-        const url = Qt.resolvedUrl(sable && sablePages[file] ? "sable/" + sablePages[file] : "pages/" + file);
+        const own = sable ? sableRoutes[name.replace(/^\//, "").toLowerCase()] || sablePages[file] : "";
+        const url = Qt.resolvedUrl(own ? "sable/" + own : "pages/" + file);
         const arg = Logic.routeArgument(name);
         const row = Logic.pageRow(name);
         const props = arg !== "" ? {

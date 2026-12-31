@@ -13,9 +13,10 @@ Item {
     // No mobile network entry on devices without a modem, no erasing
     // where the image can't erase itself, no online updates on SableOS, which
     // are not made yet, no Android apps without Android,
-    // no developer tools without SSH and no assistant key without the key.
+    // no developer tools without SSH, no back screen
+    // without one and no assistant key without the key.
     function present(entries) {
-        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey && !Power.hasFnKey) && (e.page !== "keys" || Power.hasFnKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad || Power.hasTouchKeys)).map(e => e.page === "trackpad" && Power.hasTouchKeys ? Object.assign({}, e, {
+        return entries.filter(e => (e.page !== "cellular" || Modem.available) && (e.page !== "backscreen" || String(Settings.get("backScreen/there", "false")) === "true") && (e.page !== "erase" || Security.canEraseAllContent) && (e.page !== "updates" || !SettingsController.osVersion.startsWith("SableOS")) && (e.page !== "android" || AndroidApps.available) && (e.page !== "developer" || Security.remoteConnection !== "unavailable") && (e.page !== "assistkey" || Power.hasAssistKey && !Power.hasFnKey) && (e.page !== "keys" || Power.hasFnKey) && (e.page !== "privacyswitch" || Power.hasPrivacySwitch) && (e.page !== "nfc" || Power.hasNfc) && (e.page !== "trackpad" || Power.hasTrackpad || Power.hasTouchKeys)).map(e => e.page === "trackpad" && Power.hasTouchKeys ? Object.assign({}, e, {
                 title: qsTr("Swipes on the keys")
             }) : e);
     }

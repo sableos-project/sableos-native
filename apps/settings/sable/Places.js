@@ -5,7 +5,7 @@
 // icons for it. What a new Marathon brings and is not named here goes to the
 // end, under More, so that nothing is ever missing.
 const groups = [
-    { title: qsTr("Used most"), pages: ["wifi", "cellular", "bluetooth", "display", "sound", "battery"] },
+    { title: qsTr("Used most"), pages: ["wifi", "cellular", "bluetooth", "display", "backscreen", "sound", "battery"] },
     { title: qsTr("Phone"), pages: ["security", "notifications", "keyboard", "trackpad", "assistkey", "keys", "quicksettings", "ambience", "datetime", "storage", "nfc"] },
     { title: qsTr("Accounts and apps"), pages: ["accounts", "appmanager", "android", "store", "pilot", "appsort", "hiddenapps", "themedapps"] },
     { title: qsTr("System"), pages: ["about", "updates", "developer", "terminal", "erase"] }
@@ -15,7 +15,7 @@ const groups = [
 const inside = ["permissions", "adblock", "privacyswitch"];
 
 const icons = {
-    wifi: "wifi", cellular: "signal", bluetooth: "bluetooth", display: "sun", sound: "speaker", battery: "battery",
+    wifi: "wifi", cellular: "signal", bluetooth: "bluetooth", display: "sun", backscreen: "phone", sound: "speaker", battery: "battery",
     security: "shield", notifications: "bell", keyboard: "keyboard", trackpad: "gestures", assistkey: "keypad", keys: "keypad",
     quicksettings: "equalizer", ambience: "picture", datetime: "clock", storage: "storage", nfc: "tap",
     accounts: "inbox", appmanager: "apps", android: "android", store: "store", pilot: "assistant",
@@ -35,6 +35,7 @@ const names = {
 
 // Said where there is no state to show.
 const about = {
+    backscreen: qsTr("The time, notifications, calls and music"),
     security: qsTr("Lock, app access, Vault, Spaces"),
     notifications: qsTr("Which apps, and the lock screen"),
     keyboard: qsTr("Typing, shortcuts, keys"),
@@ -83,8 +84,13 @@ function grouped(entries) {
     return out.filter(g => g.entries.length > 0);
 }
 
+// What Marathon has on another page.
+const own = [
+    { page: "backscreen", title: qsTr("Back screen"), keywords: "back rear second small screen display clock notifications music calls" }
+];
+
 function everything() {
-    return [].concat(...Logic.sections.map(s => s.entries));
+    return own.concat(...Logic.sections.map(s => s.entries));
 }
 
 // Marathon's search, then what only the words above find.
