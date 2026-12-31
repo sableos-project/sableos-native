@@ -1,0 +1,160 @@
+Subject: [PATCH] mtk-ccci: SIMs that answer in airplane mode, and to Wi-Fi calling
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied after 0007.
+
+AT+CFUN=4 takes the SIMs away with the radio, so nothing could sign in over
+Wi-Fi in airplane mode. The radio goes off with NW_SET_RADIO_STATE_REQ now, as
+Android does it, and that is taken back beside AT+EFUN as it comes on.
+
+Command() of the D-Bus interface, which build.sh switches on, takes AT+CSIM and
+AT+CRSM and no other command: they are what Wi-Fi calling asks of a SIM.
+---
+diff --git a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules
+index 0597a5a..c703f12 100644
+--- a/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules
++++ b/src/plugins/mtk-ccci/77-mm-mtk-ccci.rules
+@@ -61,6 +61,8 @@ SUBSYSTEM=="wwan", KERNEL=="wwan*at0", ENV{ID_MM_PORT_TYPE_AT_PRIMARY}="1"
+ #   ID_MM_MTK_CCCI_SPEECHD_SOCKET t2-speechd control socket for the voice audio path
+ #                                 (default /run/t2-speechd.sock; "" disables the trigger)
+ SUBSYSTEM=="wwan", KERNEL=="wwan*at0", ENV{ID_MM_MTK_CCCI_RADIO_MASK}="3"
++# As Android does, so that the SIMs can sign in over Wi-Fi in airplane mode.
++SUBSYSTEM=="wwan", ENV{ID_MM_MTK_CCCI_RADIO_OFF}="mipc"
+ SUBSYSTEM=="wwan", KERNEL=="wwan*at0", ENV{ID_MM_MTK_CCCI_SIM_SLOT}="1"
+ SUBSYSTEM=="wwan", KERNEL=="wwan*at0", ENV{ID_MM_MTK_CCCI_SPEECHD_SOCKET}="/run/t2-speechd.sock"
+ 
+diff --git a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+index e85a281..a0e711e 100644
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+@@ -3841,11 +3841,41 @@ modem_load_signal_quality (MMIfaceModem *self, GAsyncReadyCallback callback, gpo
+     iface_modem_parent->load_signal_quality (self, (GAsyncReadyCallback) parent_load_signal_quality_ready, task);
+ }
+ 
++/* Wi-Fi calling reads the SIM and has it sign in through Command() of the
++ * D-Bus interface: those two commands, and no others. */
++static void
++modem_command (MMIfaceModem        *self,
++               const gchar         *cmd,
++               guint                timeout,
++               GAsyncReadyCallback  callback,
++               gpointer             user_data)
++{
++    if (!g_regex_match_simple ("^AT\\+(CSIM|CRSM)=[0-9A-Fa-f,\"]+$", cmd, G_REGEX_DOLLAR_ENDONLY, 0)) {
++        g_task_report_new_error (self, callback, user_data, modem_command, MM_CORE_ERROR, MM_CORE_ERROR_UNAUTHORIZED,
++                                 "Only AT+CSIM and AT+CRSM");
++        return;
++    }
++    iface_modem_parent->command (self, cmd, timeout, callback, user_data);
++}
++
++static const gchar *
++modem_command_finish (MMIfaceModem  *self,
++                      GAsyncResult  *res,
++                      GError       **error)
++{
++    if (g_async_result_is_tagged (res, modem_command))
++        return g_task_propagate_pointer (G_TASK (res), error);
++    return iface_modem_parent->command_finish (self, res, error);
++}
++
+ static void
+ iface_modem_init (MMIfaceModemInterface *iface)
+ {
+     iface_modem_parent = g_type_interface_peek_parent (iface);
+ 
++    iface->command = modem_command;
++    iface->command_finish = modem_command_finish;
++
+     iface->modem_power_up = modem_power_up;
+     iface->modem_power_up_finish = modem_power_up_finish;
+     iface->modem_power_down = modem_power_down;
+diff --git a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+index 52dec86..5f48e6c 100644
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+@@ -44,6 +44,7 @@ struct _MMMtkCcciShared {
+     /* radio */
+     guint           configured;
+     guint8          low_power;
++    guint8          off_mipc;
+     guint8          on;
+     guint8          known;
+     MMPortSerialAt *radio_port;   /* weak */
+@@ -389,6 +390,25 @@ radio_command_finish (MMMtkCcciShared *self, GAsyncResult *res, GError **error)
+ static void lte_trace (MMMtkCcciShared *self, guint8 slot, const gchar *fmt, ...) G_GNUC_PRINTF (3, 4);
+ static void radio_off_mipc_step (GTask *task);
+ 
++/* What NW_SET_RADIO_STATE_REQ 0 took off, 1 brings back, beside AT+EFUN */
++static void
++radio_on_mipc (MMMtkCcciShared *self, guint8 slots)
++{
++    guint8 slot;
++
++    slots &= self->off_mipc;
++    self->off_mipc &= ~slots;
++    for (slot = MM_MIPC_SLOT_SIM1; slot <= MM_MIPC_SLOT_SIM2; slot <<= 1) {
++        g_autoptr(GByteArray) tlvs = NULL;
++
++        if (!(slots & slot) || !self->mipc || !mm_port_mipc_get_session_ready (self->mipc))
++            continue;
++        tlvs = mm_mipc_build_radio_state (TRUE);
++        mm_port_mipc_request (self->mipc, MM_MIPC_NW_SET_RADIO_STATE_REQ, slot, tlvs, RADIO_COMMAND_TIMEOUT, NULL,
++                              NULL, NULL);
++    }
++}
++
+ static void
+ radio_off_mipc_ready (MMPortMipc *port, GAsyncResult *res, GTask *task)
+ {
+@@ -424,6 +444,7 @@ radio_off_mipc_step (GTask *task)
+         return;
+     }
+     tlvs = mm_mipc_build_radio_state (FALSE);
++    self->off_mipc |= slot;
+     lte_trace (self, slot, "radio off: request NW_SET_RADIO_STATE_REQ 0x0403 slot 0x%02x; TLVs 0100/1=00 "
+                "(instead of AT+CFUN=4)", slot);
+     mm_port_mipc_request (self->mipc, MM_MIPC_NW_SET_RADIO_STATE_REQ, slot, tlvs, RADIO_COMMAND_TIMEOUT, NULL,
+@@ -495,7 +516,7 @@ ims_radio_hook (MMMtkCcciIms *ims, guint8 slot, GTask *task, gpointer data)
+             return;
+         }
+     }
+-    radio_off_command (self, (GAsyncReadyCallback) ims_radio_off_ready, task);
++    radio_command (self, "+CFUN=4", (GAsyncReadyCallback) ims_radio_off_ready, task);
+ }
+ 
+ /*****************************************************************************/
+@@ -1219,6 +1240,8 @@ radio_set_ready (MMMtkCcciShared *self, GAsyncResult *res, GTask *task)
+         mm_obj_msg (self, "radio: stacks on 0x%02x (SIM1 %s, SIM2 %s)", ctx->target,
+                     ctx->target & 1 ? "on" : "off", ctx->target & 2 ? "on" : "off");
+         now_on = ctx->on ? (ctx->target & ~was_on & 3) : 0;
++        if (ctx->on)
++            radio_on_mipc (self, ctx->target);
+         /* a radio-on of the data SIM's stack: data allow (step 8) */
+         if (self->lte_configured && (now_on & self->lte.data_slot))
+             lte_data_allow (self, "radio on");
+diff --git a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+index 093b0f1..7fa3c28 100644
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+@@ -1435,9 +1435,18 @@ test_lte_round5 (void)
+     }
+     g_assert_cmpuint (mm_mtk_ccci_shared_radio_get_on (shared), ==, 0);
+ 
+-    /* AT+CFUN=4 again with the switch off */
++    /* power up takes that back, beside AT+EFUN */
++    mark = peer.history->len;
+     radio_set_sync (shared, 3, TRUE);
+     run_ms (3500);
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_true (g_str_has_prefix (h, "1:AT+EFUN=3|"));
++        g_assert_nonnull (strstr (h, "1:radio-state(0100/1=01)"));
++        g_assert_nonnull (strstr (h, "2:radio-state(0100/1=01)"));
++    }
++
++    /* AT+CFUN=4 again with the switch off */
+     config.radio_off_mipc = FALSE;
+     config.nw_diag = FALSE;
+     mm_mtk_ccci_shared_set_lte_config (shared, &config);

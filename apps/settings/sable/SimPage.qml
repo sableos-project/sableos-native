@@ -91,6 +91,13 @@ RowsPage {
                         on: mode === sim.allowed,
                         act: () => Modem.setSimModes(page.slot, mode)
                     }))
+        } : null, card.iccid ? {
+            id: "home",
+            icon: "home",
+            title: qsTr("Home network only"),
+            detail: qsTr("Never roams, not even for calls and texts. Emergency calls still work."),
+            on: !!sim.homeOnly,
+            act: () => Modem.setSimHome(page.slot, !page.sim.homeOnly)
         } : null, forData ? {
             id: "apn",
             icon: "world",

@@ -14,7 +14,7 @@ meson setup /src/output /src --cross-file /modem/arm64.cross \
     --wrap-mode=nodownload -Dsystemdsystemunitdir=/usr/lib/systemd/system \
     -Dudevdir=/usr/lib/udev -Ddbus_policy_dir=/usr/share/dbus-1/system.d \
     -Dpolkit=permissive -Dsystemd_journal=false -Dsystemd_suspend_resume=true \
-    -Dgtk_doc=false -Dintrospection=false -Dvapi=false -Dbash_completion=false -Dman=false -Dtests=false -Dexamples=false \
+    -Dat_command_via_dbus=true -Dgtk_doc=false -Dintrospection=false -Dvapi=false -Dbash_completion=false -Dman=false -Dtests=false -Dexamples=false \
     -Dauto_features=disabled -Dplugin_generic=enabled -Dplugin_mtk_ccci=enabled
 meson compile -C /src/output ${JOBS:+-j "$JOBS"}
 DESTDIR=/src/output/root meson install --no-rebuild -C /src/output >/dev/null

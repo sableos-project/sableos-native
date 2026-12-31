@@ -413,6 +413,10 @@ TestCase {
         press(sim, "mode");
         press(sim, "mode-1");
         compare(Modem.sims[0].allowed, 6);
+        verify(!row(sim, "home").on);
+        press(sim, "home");
+        verify(Modem.sims[0].homeOnly);
+        verify(row(sim, "home").on);
         press(sim, "tone");
         const tones = topPage(app, "tonesPage");
         press(tones, "/sounds/ring_bright.wav");

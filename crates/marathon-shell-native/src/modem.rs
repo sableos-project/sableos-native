@@ -153,6 +153,10 @@ pub mod qobject {
         #[cxx_name = "setSimLabel"]
         fn name_sim(self: Pin<&mut Modem>, slot: i32, name: &QString, color: i32);
         /// Switches the SIM in `slot` off or on.
+        /// Keeps the SIM in a slot to its home network, or lets it roam.
+        #[qinvokable]
+        #[cxx_name = "setSimHome"]
+        fn set_sim_home(self: Pin<&mut Modem>, slot: i32, home: bool);
         #[qinvokable]
         #[cxx_name = "setSimOff"]
         fn set_sim_off(self: Pin<&mut Modem>, slot: i32, off: bool);
@@ -440,6 +444,8 @@ enum Command {
     DataSim,
     /// The SIM in a slot switched off (false) or on.
     SimPower(i32, bool),
+    /// The SIM in a slot kept to its home network (true) or let to roam.
+    Home(i32, bool),
     /// Powers the radio on for an emergency call to the number, then dials it.
     Wake(String),
     /// The emergency hold may have run out.
@@ -627,6 +633,11 @@ impl Modem {
         }
         self.as_mut().relabel();
         self.command(Command::SimPower(slot, !off));
+    }
+
+    /// What its home network is, the actor knows.
+    fn set_sim_home(self: Pin<&mut Self>, slot: i32, home: bool) {
+        self.send(Command::Home(slot, home));
     }
 
     /// Keeps the ringtone of the SIM in `slot`.
@@ -1514,7 +1525,9 @@ fn label(lines: &mut [Line]) {
     let choice = Choice::load();
     let off = choice.off;
     let mut tones = crate::cards::tones();
+    let homes = crate::cards::homes();
     for line in lines {
+        line.home_only = homes.contains_key(&line.iccid);
         line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
         line.failover = choice.failover == 1;
@@ -1626,6 +1639,17 @@ impl Modem1 {
     ) -> fdo::Result<()> {
         ipc::admit(&h, "Modem", &["system"]).await?;
         ipc::on_gui(&self.qt, move |obj| obj.set_sim_off(slot, off)).await
+    }
+
+    /// Keeps the SIM in `slot` to its home network, or lets it roam.
+    async fn set_sim_home(
+        &self,
+        slot: i32,
+        home: bool,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_home(slot, home)).await
     }
 
     /// The ringtone of the SIM in `slot`, "" for the phone's.
@@ -2013,6 +2037,8 @@ struct Line {
     off: bool,
     /// Whether data may move between the SIMs; of the phone, told with each.
     failover: bool,
+    /// Kept to its home network by the person.
+    home_only: bool,
     /// Its own ringtone, "" for the phone's.
     ringtone: String,
     operator: String,
@@ -2044,6 +2070,7 @@ impl Line {
             ("color", QVariant::from(&self.color)),
             ("off", QVariant::from(&self.off)),
             ("failover", QVariant::from(&self.failover)),
+            ("homeOnly", QVariant::from(&self.home_only)),
             (
                 "ringtone",
                 QVariant::from(&QString::from(self.ringtone.as_str())),
@@ -2068,6 +2095,7 @@ impl Line {
             ("color".to_owned(), value(self.color)),
             ("off".to_owned(), value(self.off)),
             ("failover".to_owned(), value(self.failover)),
+            ("homeOnly".to_owned(), value(self.home_only)),
             ("ringtone".to_owned(), value(self.ringtone.clone())),
         ])
     }
@@ -2098,6 +2126,11 @@ struct Snapshot {
     iccid: String,
     /// The carrier's name on that SIM, likewise.
     sim_name: String,
+    /// The numbers of its carrier's network and of the one it is in.
+    sim_network: String,
+    network: String,
+    /// The home network it was last told to keep to, and when.
+    home_asked: Option<(String, Instant)>,
     supported: Vec<(u32, u32)>,
     current: u32,
     nm_device: Option<OwnedObjectPath>,
@@ -2121,6 +2154,8 @@ const LTE: u32 = 0x4000;
 const NR: u32 = 0x8000;
 /// How long the status bar still says 5G once it is LTE alone.
 const NR_HOLD: Duration = Duration::from_secs(15);
+/// How long before a SIM that roams is told again to keep to its network.
+const HOME_AGAIN: Duration = Duration::from_secs(60);
 const MODEM_FAILED: i32 = -1;
 const MODEM_DISABLED: i32 = 3;
 // MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
@@ -2168,6 +2203,11 @@ impl Snapshot {
                     .and_then(|v| String::try_from(v).ok())
                     .unwrap_or_default();
             }
+            "OperatorCode" => {
+                self.network = owned()
+                    .and_then(|v| String::try_from(v).ok())
+                    .unwrap_or_default();
+            }
             "RegistrationState" => {
                 self.registration = value.downcast_ref().unwrap_or(self.registration);
             }
@@ -2205,6 +2245,39 @@ impl Snapshot {
         } else {
             ours.then_some(POWER_ON)
         }
+    }
+
+    /// The network to keep it to: the one it has at home, else its SIM's.
+    /// The two differ for a carrier with several numbers.
+    fn home(&self) -> Option<&str> {
+        let here = (self.registration == 1).then_some(self.network.as_str());
+        here.into_iter()
+            .chain([self.sim_network.as_str()])
+            .find(|number| crate::cards::is_network(number))
+    }
+
+    /// The network to ask for so that the SIM keeps to `home`, "" for any;
+    /// None with nothing to ask. Asked once each time the modem is enabled,
+    /// and again if it roams all the same.
+    fn home_wanted(&mut self, home: Option<&str>, now: Instant) -> Option<String> {
+        // ModemManager's states: 6 enabled and up.
+        if self.state < 6 {
+            if home.is_some() {
+                self.home_asked = None;
+            }
+            return None;
+        }
+        let Some(home) = home else {
+            return self.home_asked.take().map(|_| String::new());
+        };
+        let asked = self.home_asked.as_ref().is_some_and(|(network, at)| {
+            network == home && (self.registration != 5 || now.duration_since(*at) < HOME_AGAIN)
+        });
+        if asked {
+            return None;
+        }
+        self.home_asked = Some((home.to_owned(), now));
+        Some(home.to_owned())
     }
 
     fn nm_changed(&mut self, device: &OwnedObjectPath, state: u32) {
@@ -2305,6 +2378,7 @@ impl Snapshot {
             off: false,
             ringtone: String::new(),
             failover: false,
+            home_only: false,
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
@@ -2529,6 +2603,14 @@ trait ManagedModem {
     fn set_power_state(&self, state: u32) -> zbus::Result<()>;
 }
 
+#[zbus::proxy(
+    interface = "org.freedesktop.ModemManager1.Modem.Modem3gpp",
+    default_service = "org.freedesktop.ModemManager1"
+)]
+trait Modem3gpp {
+    fn register(&self, operator_id: &str) -> zbus::Result<()>;
+}
+
 type Qt = cxx_qt::CxxQtThread<Modem>;
 
 enum Event {
@@ -2597,6 +2679,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     let mut shared = std::pin::pin!(shared);
     let mut state = Modems::default();
     let mut choice = Choice::load();
+    let mut homes = crate::cards::homes();
     let mut call_inhibit: Option<zbus::OwnedFd> = None;
     let mut wwan = match NmProxy::new(&bus).await {
         Ok(nm) => nm.wwan_enabled().await.unwrap_or(true),
@@ -2624,6 +2707,14 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
     loop {
         follow_off(&bus, &mut state.main, choice.off);
         follow_off(&bus, &mut state.other, choice.off);
+        if wwan && !in_call && emergency.is_none() {
+            for modem in [&mut state.main, &mut state.other] {
+                let home = homes.get(&modem.iccid).map(String::as_str);
+                if let Some(network) = modem.home_wanted(home, Instant::now()) {
+                    register(&bus, modem.path.clone(), network);
+                }
+            }
+        }
         let may = choice.failover == 1 && wwan && state.other.path.is_some();
         let (served, spare) = state.service(choice.data);
         let moved = failover(Instant::now(), may, served, spare, &mut away, &mut lost);
@@ -2653,10 +2744,11 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             follow_sim(&bus, main, !wwan, emergency.is_some(), &mut sim_low);
         }
         if state.main.sim.is_some() {
-            let now = (state.main.sim.clone(), state.other.sim.clone());
+            let home = homes.get(&state.main.iccid).cloned();
+            let now = (state.main.sim.clone(), state.other.sim.clone(), home);
             if sims.as_ref() != Some(&now) {
                 let sim = state.data_sim(&bus).await;
-                if let Err(e) = data_sim(&bus, sim.as_deref()).await {
+                if let Err(e) = data_sim(&bus, sim.as_deref(), now.2.as_deref()).await {
                     log::warn("modem", format_args!("the SIM of mobile data: {e}"));
                 }
                 sims = Some(now);
@@ -2759,6 +2851,22 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                     enable_modem(&bus, modem.path.clone(), true);
                 }
             }
+            Some(Event::Command(Command::Home(slot, keep))) => {
+                let modem = state.at(slot);
+                let home = if keep { modem.home() } else { Some("") };
+                if modem.slot != slot || modem.iccid.is_empty() {
+                    continue;
+                }
+                let Some(home) = home else {
+                    log::warn("modem", format_args!("SIM {slot} names no home network"));
+                    continue;
+                };
+                if let Err(e) = crate::cards::give_home(&modem.iccid, home) {
+                    log::warn("modem", format_args!("the SIM's network is not kept: {e}"));
+                }
+                homes = crate::cards::homes();
+                qt.queue(Modem::relabel).ok();
+            }
             Some(Event::Command(Command::DataSim)) => {
                 choice = Choice::load();
                 (away, lost) = (None, None);
@@ -2825,7 +2933,9 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
                 if modem.sim != sim {
                     modem.emergency_numbers = emergency_numbers(&bus, modem.sim.as_ref()).await;
-                    (modem.iccid, modem.sim_name) = card(&bus, modem.sim.as_ref()).await;
+                    (modem.iccid, modem.sim_name, modem.sim_network) =
+                        card(&bus, modem.sim.as_ref()).await;
+                    modem.home_asked = None;
                     if state.choose(away.unwrap_or(choice.data)) {
                         leave_data(&bus, &state.other).await;
                         was_registered = false;
@@ -2968,7 +3078,7 @@ async fn discover(
             }
         }
         modem.emergency_numbers = emergency_numbers(bus, modem.sim.as_ref()).await;
-        (modem.iccid, modem.sim_name) = card(bus, modem.sim.as_ref()).await;
+        (modem.iccid, modem.sim_name, modem.sim_network) = card(bus, modem.sim.as_ref()).await;
         follow_nm(bus, &mut modem).await;
         if modems.is_empty() {
             saved_data(bus, qt).await;
@@ -3036,29 +3146,35 @@ async fn leave_data(bus: &zbus::Connection, modem: &Snapshot) {
 }
 
 /// With two SIMs `NetworkManager` may bring mobile data up on either: the
-/// profile is for the one with this identifier, or for any.
-async fn data_sim(bus: &zbus::Connection, sim: Option<&str>) -> zbus::Result<()> {
+/// profile is for the one with this identifier, or for any. It names the
+/// `home` network too, or `ModemManager` would let the modem choose again.
+async fn data_sim(
+    bus: &zbus::Connection,
+    sim: Option<&str>,
+    home: Option<&str>,
+) -> zbus::Result<()> {
     let Some((path, mut settings)) = gsm_profile(bus).await else {
         return Ok(());
     };
-    if !set_sim(&mut settings, sim) {
+    let changed = set_gsm(&mut settings, "sim-id", sim);
+    if !set_gsm(&mut settings, "network-id", home) && !changed {
         return Ok(());
     }
     save_profile(bus, &path, &settings).await
 }
 
 /// Whether that changed the profile.
-fn set_sim(settings: &mut SavedSettings, sim: Option<&str>) -> bool {
+fn set_gsm(settings: &mut SavedSettings, key: &str, to: Option<&str>) -> bool {
     let gsm = settings.entry("gsm".to_owned()).or_default();
-    if gsm.get("sim-id").and_then(text).as_deref() == sim {
+    if gsm.get(key).and_then(text).as_deref() == to {
         return false;
     }
-    match sim {
-        Some(sim) => gsm.insert(
-            "sim-id".to_owned(),
-            OwnedValue::from(zbus::Str::from(sim.to_owned())),
+    match to {
+        Some(to) => gsm.insert(
+            key.to_owned(),
+            OwnedValue::from(zbus::Str::from(to.to_owned())),
         ),
-        None => gsm.remove("sim-id"),
+        None => gsm.remove(key),
     };
     true
 }
@@ -3109,6 +3225,28 @@ fn follow_off(bus: &zbus::Connection, state: &mut Snapshot, off: i32) {
         state.disable_asked = true;
         enable_modem(bus, state.path.clone(), false);
     }
+}
+
+/// Has a modem register in this network alone, or in any with "".
+fn register(bus: &zbus::Connection, path: Option<OwnedObjectPath>, network: String) {
+    let Some(path) = path else {
+        return;
+    };
+    let bus = bus.clone();
+    io::spawn(async move {
+        let set = async {
+            Modem3gppProxy::builder(&bus)
+                .path(path)
+                .build()
+                .await?
+                .register(&network)
+                .await
+        };
+        if let Err(e) = set.await {
+            let to = if network.is_empty() { "any" } else { "home" };
+            log::warn("modem", format_args!("registration, {to} network: {e}"));
+        }
+    });
 }
 
 /// Enables or disables a modem off the actor, as it takes seconds to answer.
@@ -3412,14 +3550,18 @@ async fn properties(
     props.await.unwrap_or_default()
 }
 
-/// A SIM's own number and its carrier's name.
-async fn card(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> (String, String) {
+/// A SIM's own number, its carrier's name and the number of its network.
+async fn card(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> (String, String, String) {
     let Some(sim) = sim else {
         return Default::default();
     };
     let properties = properties(bus, sim, SIM).await;
     let of = |name: &str| properties.get(name).and_then(text).unwrap_or_default();
-    (of("SimIdentifier"), of("OperatorName"))
+    (
+        of("SimIdentifier"),
+        of("OperatorName"),
+        of("OperatorIdentifier"),
+    )
 }
 
 /// The network's name to show. Some networks tell the modem only their number,
@@ -3584,6 +3726,7 @@ async fn act(
         Command::Data(..)
         | Command::DataSim
         | Command::SimPower(..)
+        | Command::Home(..)
         | Command::DataRetry(_)
         | Command::Inhibit(_)
         | Command::Wake(_)
@@ -3982,7 +4125,7 @@ trait Call {
 mod tests {
     use super::{
         add_check_route, call_change, call_json, changes_places, firmware_missing, gsm_settings,
-        is_check_route, is_emergency, mm_enum, network_type, set_data, set_sim, state_name, Event,
+        is_check_route, is_emergency, mm_enum, network_type, set_data, set_gsm, state_name, Event,
         LoggedCall, Modems, SavedSettings, Snapshot, POWER_LOW, POWER_ON,
     };
 
@@ -4004,6 +4147,40 @@ mod tests {
             main: first,
             other: second,
         }
+    }
+
+    #[test]
+    fn a_sim_is_kept_to_its_home_network() {
+        let mut modem = Snapshot {
+            state: 8,
+            registration: 1,
+            network: "310260".to_owned(),
+            sim_network: "310240".to_owned(),
+            ..Snapshot::default()
+        };
+        assert_eq!(modem.home(), Some("310260"));
+        let start = std::time::Instant::now();
+        let later = |s| start + std::time::Duration::from_secs(s);
+        assert_eq!(modem.home_wanted(None, start), None);
+        let home = Some("310260");
+        let ask = home.map(str::to_owned);
+        assert_eq!(modem.home_wanted(home, start), ask);
+        assert_eq!(modem.home_wanted(home, later(500)), None);
+        // It roams all the same: once a minute.
+        modem.registration = 5;
+        assert_eq!(modem.home_wanted(home, later(59)), None);
+        assert_eq!(modem.home_wanted(home, later(60)), ask);
+        assert_eq!(modem.home_wanted(home, later(61)), None);
+        assert_eq!(modem.home(), Some("310240"));
+        // Enabled again after airplane mode, it is asked again.
+        modem.state = 3;
+        assert_eq!(modem.home_wanted(home, later(62)), None);
+        modem.state = 6;
+        assert_eq!(modem.home_wanted(home, later(63)), ask);
+        assert_eq!(modem.home_wanted(None, later(64)).as_deref(), Some(""));
+        assert_eq!(modem.home_wanted(None, later(65)), None);
+        modem.sim_network.clear();
+        assert_eq!(modem.home(), None);
     }
 
     #[test]
@@ -4140,11 +4317,11 @@ mod tests {
     #[test]
     fn the_data_profile_is_for_one_sim_only_with_two() {
         let mut settings = SavedSettings::new();
-        assert!(!set_sim(&mut settings, None));
-        assert!(set_sim(&mut settings, Some("8901")));
-        assert!(!set_sim(&mut settings, Some("8901")));
-        assert!(set_sim(&mut settings, Some("8902")));
-        assert!(set_sim(&mut settings, None));
+        assert!(!set_gsm(&mut settings, "sim-id", None));
+        assert!(set_gsm(&mut settings, "sim-id", Some("8901")));
+        assert!(!set_gsm(&mut settings, "sim-id", Some("8901")));
+        assert!(set_gsm(&mut settings, "sim-id", Some("8902")));
+        assert!(set_gsm(&mut settings, "sim-id", None));
         assert!(!settings["gsm"].contains_key("sim-id"));
     }
 

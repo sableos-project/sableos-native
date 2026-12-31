@@ -106,6 +106,42 @@ pub fn give_tone(iccid: &str, tone: &str) -> std::io::Result<()> {
     sims::keep(&tones_file(), &lines)
 }
 
+/// The network each SIM is kept to, for those that must not roam: a line of
+/// ICCID and the network's number each.
+fn homes_file() -> PathBuf {
+    marathon_rt::dirs::data().join("marathon/sim-homes")
+}
+
+/// A network's number as `ModemManager` takes it: 5 or 6 digits.
+pub fn is_network(number: &str) -> bool {
+    matches!(number.len(), 5 | 6) && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn homes_in(text: &str) -> BTreeMap<String, String> {
+    let mut homes = tones_in(text);
+    homes.retain(|_, home| is_network(home));
+    homes
+}
+
+pub fn homes() -> BTreeMap<String, String> {
+    homes_in(&std::fs::read_to_string(homes_file()).unwrap_or_default())
+}
+
+/// Keeps the SIM with this ICCID to a network, "" to let it roam.
+pub fn give_home(iccid: &str, home: &str) -> std::io::Result<()> {
+    let mut homes = homes();
+    if home.is_empty() {
+        homes.remove(iccid);
+    } else {
+        homes.insert(iccid.to_owned(), home.to_owned());
+    }
+    let mut lines = String::new();
+    for (sim, home) in &homes {
+        lines.extend([sim.as_str(), " ", home, "\n"]);
+    }
+    sims::keep(&homes_file(), &lines)
+}
+
 /// The longest name a SIM is given.
 const NAME_LENGTH: usize = 24;
 /// The colors there are to choose from; 0 stands for none chosen.
@@ -257,7 +293,13 @@ pub async fn give_number(bus: &zbus::Connection, slot: i32, number: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{given, labelled, labels_in, normalise, with};
+    use super::{given, homes_in, labelled, labels_in, normalise, with};
+
+    #[test]
+    fn a_home_network_is_five_or_six_digits() {
+        let homes = homes_in("8901 310260\n8902 home\n8903 26201\n8904 2620\n");
+        assert_eq!(homes.keys().collect::<Vec<_>>(), ["8901", "8903"]);
+    }
 
     #[test]
     fn a_sim_keeps_its_name_and_color() {

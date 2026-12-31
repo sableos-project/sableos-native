@@ -151,6 +151,7 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/modem.rs` | The status bar says 5G until it has been gone from beside LTE for 15 s | A network adds and drops it several times a second | Yes | 2026-12-30 |
 | `shell/qml/MarathonShell.qml`, `marathon-shell-native` and `marathon-app-native` (`settings.rs`) | The back screen's key works with the main screen off, and is the second side key held | As the Titan 2's own system has it | Yes | 2026-12-30 |
 | `marathon-shell-native` (`ring_rules.rs`, `modem.rs`, `contacts.rs`, `audio.rs`, `haptics.rs`, `settings.rs`, `lib.rs`), `marathon-app-native` (`telephony.rs`), `shell/qml/MarathonShell.qml`, `components/IncomingCallOverlay.qml`, `tests/ui/stubs/MarathonOS/Shell/Modem.qml`, `apps/phone/tests/`, `apps/contacts/tests/` | A ringtone and vibration for a person, the favourites, unknown callers and each SIM; the phone vibrates as long as it rings; the call overlay no longer rings by itself, which it did for callers set to no sound too | Ringtones per SIM and contact | Yes | 2026-12-30 |
+| `crates/marathon-shell-native/src/modem.rs`, `cards.rs`, `crates/marathon-app-native/src/modem.rs` | `setSimHome` keeps a SIM to its home network: ModemManager registers it in that network alone, again after airplane mode or if it roams, and the profile of mobile data names it | "Home network only" of a SIM | Yes | 2026-12-31 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
