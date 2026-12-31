@@ -18,5 +18,9 @@ ReadWritePaths=/data /run/t2-fpd /sys
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes
+# When the sensor does not answer, its driver says so some thousand times a
+# second, and the rest of the log goes for it.
+LogRateLimitIntervalSec=30
+LogRateLimitBurst=300
 Restart=on-failure
 RestartSec=3
