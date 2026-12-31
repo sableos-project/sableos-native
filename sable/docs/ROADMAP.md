@@ -46,3 +46,8 @@ it starts from is still to be chosen.
 - Android apps as SableOS's defaults. They can still be installed.
 - Games left out of Sable Games by choice: Gravel & Gears, Tartarus Breach,
   Mahjong, Reversi, 2048, Sokoban Tilt and Tilt Maze.
+
+## Sable Health 1.0.0
+
+SH-N5 standalone qualification is complete; SH-N6 is the native integration
+candidate. [Integration and acceptance gates](SABLE_HEALTH.md).

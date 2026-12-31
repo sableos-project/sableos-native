@@ -3,6 +3,10 @@
 # run also runs SableOS tests and its test-reachability lint can see them.
 
 if(BUILD_TESTING)
+    # Existing health tests are part of the root host CTest run.
+    set(SABLEHEALTH_TESTS_IN_OS ON)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/apps/sablehealth" health)
+    unset(SABLEHEALTH_TESTS_IN_OS)
     set(_sable_cargo_flags --locked)
     if(MARATHON_CARGO_OFFLINE)
         list(APPEND _sable_cargo_flags --offline)

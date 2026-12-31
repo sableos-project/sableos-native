@@ -7,6 +7,14 @@ project(
   VERSION 1.0.0
   LANGUAGES CXX)
 
+# The native desktop app can be qualified using the same subdirectory as the
+# complete apps build without building unrelated QML modules.
+option(SABLEHEALTH_ONLY "Build only the native Sable Health executable" OFF)
+if(SABLEHEALTH_ONLY)
+  add_subdirectory(sablehealth)
+  return()
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -260,6 +268,7 @@ add_subdirectory(test)
 add_subdirectory(email)
 add_subdirectory(files)
 add_subdirectory(games)
+add_subdirectory(sablehealth)
 
 message(STATUS "==========================================")
 message(STATUS "Marathon Apps Build Configuration")

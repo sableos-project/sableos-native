@@ -61,6 +61,11 @@ llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
 # The apps, their services and the added packages, file by file.
+[ -x "$system/usr/bin/sablehealth" ] &&
+    [ -s "$system/usr/share/applications/sablehealth.desktop" ] &&
+    [ -s "$system/usr/share/icons/hicolor/scalable/apps/sablehealth.svg" ] &&
+    [ -s "$system/usr/share/licenses/sablehealth/LICENSE" ] ||
+    die "Sable Health executable, desktop entry, icon or license was not staged"
 [ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
 [ -s "$system/usr/bin/marathon-medialibd" ] && [ -f "$system/usr/share/marathon-apps/gallery/manifest.json" ] ||
     die "updated Gallery and media service were not built"

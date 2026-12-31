@@ -1,0 +1,35 @@
+# SH-N6 — Sable Health 1.0.0
+
+Import of standalone PR #5 merge `fe3b230c1891cc262ef0172b768abdb1a0c28b1c`
+(qualified tree `83230b5f87e9aeab64e1134bf62f155fab62af27`) into
+`sableos-project/sableos-native/apps/sablehealth`. SH-N5-R2 product behavior is
+retained: Graph/Text, sleep-stage chronology when reported, shared foreground
+refresh, compact dashboard, 7/30/90-day trends, source attribution and explicit
+missing readings. No Today/Yesterday sync buttons, new data scope, health
+persistence or wearable pairing. The read-only Google Health source remains the
+only provider.
+
+## Build and acceptance
+
+- Native apps CMake builds the executable and installs the desktop entry and
+  icon. Both the Alpine shell APK and Q25/Titan 2 system-image path include it.
+- Root native CTest registers the existing C++, Qt, Python and Rust tests.
+  The health-specific workflow retains pinned Qt and coverage/security checks.
+- Install paths: `/usr/bin/sablehealth`, `/usr/share/applications/sablehealth.desktop`,
+  `/usr/share/icons/hicolor/scalable/apps/sablehealth.svg`, and the Apache license
+  under `/usr/share/licenses/sablehealth/LICENSE`. No test binaries,
+  credentials or companion services in production.
+- First qualify the exact integrated ARM64 build and private synthetic QA on
+  Titan 2; then independently qualify the staged real-account preview. An
+  owner-approved full native image/package build and launcher-driven device
+  acceptance are separate gates. No automatic flashing.
+- Prior standalone N5-R2 synthetic evidence: 149 PNG frames, 91 required routes,
+  40 Wayland receipts, 3 activated cases; 169 ms engine, 665 ms for 50 navigation
+  operations, 118 ms synthetic refresh, 244724 KiB peak. Hosted PR #5 checks
+  succeeded. None of those qualify these new installed bytes.
+- Preserve the standalone repository as historical qualification. A new native
+  Sonar binding must be reviewed separately; do not reuse the old project key
+  or token or claim native Sonar analysis from PR #5.
+
+Status: **integration candidate; exact integrated build, physical acceptance,
+native CI and owner merge pending**. Earlier reboot cause is unresolved.

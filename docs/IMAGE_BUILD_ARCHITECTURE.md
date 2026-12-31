@@ -107,3 +107,9 @@ rules, firmware and kernel dependencies. See
 - [Librem 5 on the postmarketOS wiki](https://wiki.postmarketos.org/wiki/Purism_Librem_5_(purism-librem5))
 - [PinePhone on the postmarketOS wiki](https://wiki.postmarketos.org/wiki/PINE64_PinePhone_(pine64-pinephone))
 - [Librem 5 U-Boot docs](https://docs.u-boot.org/en/latest/board/purism/librem5.html)
+
+## Sable Health
+
+The native apps build installs Sable Health as a desktop executable rather than
+an AppRunner plugin; the shell APK and Q25/Titan 2 system stages include its
+binary, desktop entry and icon. See [Sable Health integration](../sable/docs/SABLE_HEALTH.md).
