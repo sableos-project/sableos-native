@@ -37,6 +37,8 @@ def value(kind, data):
     if len(data) in (1, 2, 4):
         number = int.from_bytes(data, "little")
         return f"{number}" if number < 1 << 24 else f"{int.from_bytes(data, 'little', signed=True)}" if number >> 24 == 0xFF else "<4 bytes>"
+    if len(data) in (6, 8) or 16 <= len(data) <= 24:  # the sizes of a network address, or a number
+        return "all zero" if not any(data) else f"<{len(data)} bytes, starting {data[0]:02x}>"
     return data[:64].hex() + ("..." if len(data) > 64 else "")
 
 
