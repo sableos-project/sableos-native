@@ -122,12 +122,14 @@ TestCase {
     function test_aPictureIsPreviewed() {
         sheet.open({
             title: "",
-            image: "file:///nonexistent/beach.png",
+            image: Qt.resolvedUrl("../../shell/resources/wallpapers/dither-bayer.png").toString(),
             count: 1,
             targets: []
         });
-        wait(50);
-        verify(findChild(sheet, "sharePreviewImage").visible);
+        const preview = findChild(sheet, "sharePreviewImage");
+        verify(preview);
+        tryCompare(preview, "status", Image.Ready);
+        tryCompare(preview, "visible", true);
     }
 
     function test_androidAppsArriveAfter() {

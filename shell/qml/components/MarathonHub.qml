@@ -364,7 +364,12 @@ Rectangle {
         // A touch scroll puts the trackpad's selection away.
         onMovementStarted: hub.selected = -1
         onOriginYChanged: if (atTop)
-            Qt.callLater(() => list.contentY = list.originY)
+            Qt.callLater(() => {
+                // The Hub may be destroyed or the user may have begun
+                // scrolling before the deferred correction runs.
+                if (list && list.atTop)
+                    list.contentY = list.originY;
+            })
 
         add: Transition {
             NumberAnimation {

@@ -53,6 +53,9 @@ TestCase {
                 surfaceId: -1
             });
         tryCompare(grid, "count", 2);
+        // ListModel count changes synchronously, but the reusable delegates
+        // may still represent the previous model before the next layout.
+        grid.forceLayout();
     }
 
     function cleanup() {
@@ -60,20 +63,41 @@ TestCase {
         AppInstances.unregister("settings");
     }
 
+    function previewFor(index, appId) {
+        tryVerify(() => {
+            const card = grid.itemAtIndex(index);
+            if (!card || card.appId !== appId)
+                return false;
+            const preview = findChild(card, "liveAppPreview");
+            return !!preview && preview.trackedAppId === appId;
+        }, 5000, "waiting for live preview of " + appId);
+        return findChild(grid.itemAtIndex(index), "liveAppPreview");
+    }
+
     function test_livePreviewTracksRegistration() {
-        tryVerify(() => grid.itemAtIndex(0) !== null);
-        const card = grid.itemAtIndex(0);
-        tryVerify(() => !!findChild(card, "liveAppPreview"));
-        const preview = findChild(card, "liveAppPreview");
-        const live = createTemporaryQmlObject('import QtQuick; Item { width: 540; height: 960 }', tc);
-        verify(live);
-        compare(preview.liveApp, null);
-        AppInstances.register("settings", live);
-        compare(preview.liveApp, null);
-        AppInstances.register("feeder", live);
-        tryCompare(preview, "liveApp", live);
+        const feederPreview = previewFor(0, "feeder");
+        const settingsPreview = previewFor(1, "settings");
+        const feederLive = createTemporaryQmlObject('import QtQuick; Item { width: 540; height: 960 }', tc);
+        const settingsLive = createTemporaryQmlObject('import QtQuick; Item { width: 540; height: 960 }', tc);
+        verify(feederLive);
+        verify(settingsLive);
+        verify(feederLive !== settingsLive);
+        compare(feederPreview.liveApp, null);
+        compare(settingsPreview.liveApp, null);
+
+        AppInstances.register("settings", settingsLive);
+        tryCompare(settingsPreview, "liveApp", settingsLive);
+        compare(feederPreview.trackedAppId, "feeder");
+        compare(feederPreview.liveApp, null);
+
+        AppInstances.register("feeder", feederLive);
+        tryCompare(feederPreview, "liveApp", feederLive);
+        compare(settingsPreview.liveApp, settingsLive);
         AppInstances.unregister("feeder");
-        tryCompare(preview, "liveApp", null);
+        tryCompare(feederPreview, "liveApp", null);
+        compare(settingsPreview.liveApp, settingsLive);
+        AppInstances.unregister("settings");
+        tryCompare(settingsPreview, "liveApp", null);
     }
 
     // Its close takes the task, and the card goes with it: the card's
