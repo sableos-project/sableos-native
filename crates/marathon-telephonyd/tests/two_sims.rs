@@ -281,6 +281,15 @@ fn number(row: &Props, key: &str) -> i32 {
     i32::try_from(row[key].try_clone().unwrap()).unwrap()
 }
 
+/// A home folder where the SIMs were chosen.
+fn home_with(sims: &str) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".local/state/marathon");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("sims"), sims).unwrap();
+    home
+}
+
 /// SIM 1 has mobile data. A picture sent to SIM 2 comes by SIM 2 and is
 /// answered by it.
 #[test]
@@ -288,10 +297,7 @@ fn a_picture_comes_and_goes_by_the_sim_of_its_chat() {
     let (Some(mut bus), Some(system)) = (PrivateBus::start(), PrivateBus::start()) else {
         return;
     };
-    let home = tempfile::tempdir().unwrap();
-    let state = home.path().join(".local/state/marathon");
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(state.join("sims"), "data=1\ncalls=1\ntexts=1\n").unwrap();
+    let home = home_with("data=1\ncalls=1\ntexts=1\n");
     let heard = Arc::new(Mutex::new(Vec::new()));
     let port = centre(Arc::clone(&heard));
     let apns = home.path().join("apns.xml");
@@ -405,10 +411,7 @@ fn a_picture_goes_by_the_only_sim_and_its_mobile_data() {
     let (Some(mut bus), Some(system)) = (PrivateBus::start(), PrivateBus::start()) else {
         return;
     };
-    let home = tempfile::tempdir().unwrap();
-    let state = home.path().join(".local/state/marathon");
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(state.join("sims"), "data=2\ncalls=2\ntexts=2\n").unwrap();
+    let home = home_with("data=2\ncalls=2\ntexts=2\n");
     let heard = Arc::new(Mutex::new(Vec::new()));
     let port = centre(Arc::clone(&heard));
     let apns = home.path().join("apns.xml");
