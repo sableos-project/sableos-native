@@ -50,25 +50,72 @@ def ask(port, command, seconds=5):
     return answer.decode(errors="replace")
 
 
-def authenticate(port, name, application):
-    """Whether the SIM answers a sign-in, on a channel of its own."""
-    opened = ask(port, f'AT+CCHO="{application}"')
-    if not (found := re.search(r"\+CCHO: (\d+)|^\s*(\d+)\s*$", opened, re.M)):
-        print(f"  {name}: no channel ({' '.join(opened.split()[-4:]) or 'no answer'})")
-        return
+def said(answer):
+    return " ".join(answer.split()[-4:]) or "no answer"
+
+
+def challenge(channel):
+    """AUTHENTICATE with a challenge that is nobody's."""
+    kind = channel if channel < 4 else 0x40 | channel - 4
+    return f"{kind:02X}88008122" + ("10" + os.urandom(16).hex() + "10" + os.urandom(16).hex()).upper() + "00"
+
+
+def verdict(status):
+    # 9862: the challenge is not the carrier's. That is the right answer.
+    return "OK, it answers sign-ins" if status == "9862" else f"answered {status}"
+
+
+def applications(port):
+    """The applications on the SIM, by its own list (EF_DIR)."""
+    found = re.findall(r"4F([0-9A-F]{2})((?:[0-9A-F]{2})+)", ask(port, "AT+CUAD", 10).upper())
+    if not found:
+        for record in range(1, 7):
+            answer = ask(port, f"AT+CRSM=178,12030,{record},4,0", 10).upper()
+            if not (data := re.search(r"\+CRSM: 144,\d+,\"?([0-9A-F]+)", answer)):
+                if record == 1:
+                    print(f"  its list of applications: {said(answer)}")
+                break
+            found += re.findall(r"^61..4F([0-9A-F]{2})((?:[0-9A-F]{2})+)", data[1])
+    return [rest[: 2 * int(length, 16)] for length, rest in found]
+
+
+def by_channel(port, application):
+    """By the commands for a channel of one's own (AT+CCHO, AT+CGLA)."""
+    for name in (f'"{application}"', application):
+        opened = ask(port, f"AT+CCHO={name}", 10)
+        if found := re.search(r"\+CCHO: (\d+)|^\s*(\d+)\s*$", opened, re.M):
+            break
+    else:
+        return f"no channel: {said(opened)}"
     channel = int(found[1] or found[2])
     try:
-        kind = channel if channel < 4 else 0x40 | channel - 4
-        challenge = "10" + os.urandom(16).hex() + "10" + os.urandom(16).hex()
-        command = f"{kind:02X}88008122{challenge}00".upper()
+        command = challenge(channel)
         reply = ask(port, f'AT+CGLA={channel},{len(command)},"{command}"', 10)
-        # The last two bytes say how it went.
         status = re.search(r'\+CGLA: \d+,"?[0-9A-Fa-f]*?([0-9A-Fa-f]{4})"?\s', reply)
-        told = status[1].upper() if status else " ".join(reply.split()[-4:]) or "no answer"
-        # 9862: the challenge is not the carrier's. That is the right answer.
-        print(f"  {name}: {'OK, it answers sign-ins' if told == '9862' else 'answered ' + told}")
+        return verdict(status[1].upper()) if status else said(reply)
     finally:
         ask(port, f"AT+CCHC={channel}")
+
+
+def plain(port, command):
+    """The SIM's answer to a command of its own (AT+CSIM), and its status."""
+    reply = ask(port, f'AT+CSIM={len(command)},"{command}"', 10)
+    found = re.search(r'\+CSIM: \d+,"?([0-9A-Fa-f]*?)([0-9A-Fa-f]{4})"?\s', reply)
+    return (found[1].upper(), found[2].upper()) if found else ("", said(reply))
+
+
+def by_command(port, application):
+    """By plain commands to the SIM, on a channel they open."""
+    data, status = plain(port, "0070000001")
+    if status != "9000" or not data:
+        return f"no channel: {status}"
+    channel = int(data, 16)
+    kind = channel if channel < 4 else 0x40 | channel - 4
+    try:
+        _, status = plain(port, f"{kind:02X}A4040C{len(application) // 2:02X}{application}")
+        return verdict(plain(port, challenge(channel))[1]) if status == "9000" else f"not chosen: {status}"
+    finally:
+        plain(port, f"007080{channel:02X}")
 
 
 def home(port):
@@ -95,8 +142,15 @@ def sim():
             except termios.error:
                 pass
             ask(port, "ATE0")
-            authenticate(port, "SIM", USIM)
-            authenticate(port, "SIM for calls over the internet", ISIM)
+            for command in ("+CCHO", "+CGLA", "+CSIM", "+CUAD", "+ESIMAUTH", "+EAUTH"):
+                print(f"  AT{command}=?: {said(ask(port, f'AT{command}=?'))}")
+            there = applications(port)
+            for name, start in (("SIM", USIM), ("SIM for calls over the internet", ISIM)):
+                application = next((a for a in there if a.startswith(start)), None)
+                print(f"  {name}: {'on its list' if application else 'not on its list'}")
+                print(f"    by a channel: {by_channel(port, application or start)}")
+                print(f"    by commands: {by_command(port, application or start)}")
+            print(f"  without a channel: {verdict(plain(port, challenge(0))[1])}")
             return home(port)
         finally:
             os.close(port)
