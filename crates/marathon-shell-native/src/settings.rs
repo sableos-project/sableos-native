@@ -1217,7 +1217,13 @@ impl Settings {
     fn timedated(mut self: Pin<&mut Self>, change: Timedated) {
         match change {
             Timedated::Ntp(on) => set!(self, automatic_time, automatic_time_changed, on),
-            Timedated::Zone(zone) => set!(self, time_zone, time_zone_changed, QString::from(&zone)),
+            Timedated::Zone(zone) => {
+                // Changed outside Settings too, and before the clocks look.
+                if !zone.is_empty() {
+                    follow_zone(&zone);
+                }
+                set!(self, time_zone, time_zone_changed, QString::from(&zone));
+            }
         }
     }
 
