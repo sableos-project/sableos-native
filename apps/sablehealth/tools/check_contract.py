@@ -15,15 +15,22 @@ def need(condition, label):
 
 
 def main():
-    manifest = json.loads((ROOT / "manifest.json").read_text())
+    need(not (ROOT / "manifest.json").exists(), "no Marathon runner manifest")
+    manifest = json.loads((ROOT / "development-manifest.json").read_text())
     cargo = tomllib.loads((ROOT / "core/Cargo.toml").read_text())
     lock = tomllib.loads((ROOT / "core/Cargo.lock").read_text())
     need(manifest["id"] == "sablehealth", "app identity")
+    need(manifest["launchMode"] == "native-desktop", "native desktop launch")
+    need(manifest["categories"] == ["Utility"], "desktop category")
     need(manifest["version"] == cargo["package"]["version"] == "1.0.0", "version")
     need(not manifest["permissions"] and not manifest["permissionReasons"], "no permissions")
     need(not manifest["handlesUriSchemes"] and not manifest["deepLinks"], "no URI handlers")
     need(not manifest["testedOn"]["widths"] and not manifest["testedOn"]["inputModes"], "unqualified device status")
-    need((ROOT / "qml" / manifest["entryPoint"]).is_file(), "entry point")
+    need(manifest["entryPoint"] == "qml/Main.qml", "entry point")
+    need((ROOT / manifest["entryPoint"]).is_file(), "entry point")
+    desktop = set((ROOT / "sablehealth.desktop").read_text().splitlines())
+    need({"Type=Application", "Exec=/usr/bin/sablehealth", "TryExec=/usr/bin/sablehealth",
+          "Icon=sablehealth", "Categories=Utility;"} <= desktop, "desktop entry")
     need(ET.parse(ROOT / manifest["icon"]).getroot().tag.endswith("svg"), "icon XML")
     need(len(lock["package"]) == 1 and lock["package"][0]["name"] == cargo["package"]["name"], "no Rust dependencies")
     need("dependencies" not in cargo, "no Rust dependency section")

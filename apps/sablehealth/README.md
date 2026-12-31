@@ -35,6 +35,14 @@ History shows observed-day mean, minimum, maximum and exclusion counts for compa
 Run bash tools/preflight.sh with the dependencies in ../../.github/workflows/sable-health.yml. Credential-store tests run against a synthetic Secret Service on a private D-Bus session, including real wire serialization and locked/error paths. Host tests and images are synthetic-only and are not physical acceptance. Secret Service calls run on a serialized worker, with bounded D-Bus deadlines; generation cancellation prevents old completions from reactivating a disconnected account.
 
 ## Where builds happen
+
+Sable Health is a native desktop executable, not a Marathon in-process QML
+runner module. Its source development metadata is named
+`development-manifest.json` and declares `native-desktop` launch mode.
+Development archives retain `manifest.json` as a compatibility filename;
+this is not an installed Marathon runner manifest. The desktop entry remains
+the launcher contract. Empty `testedOn` declarations do not assert Marathon
+runner qualification; native device evidence is tracked independently.
 GitHub Actions on Ubuntu 24.04 builds and tests the independent Linux x86_64 executable. The workflow stages a development bundle; it is not an ARM64 phone package. Local Linux can run the same CMake/preflight commands. A macOS Qt/Rust developer build is possible from this source but is not qualified by the Linux CI results.
 
 On ai-g732, the SH-N6 ZIP runner resolves the existing local `sable-q25-shell:latest` tag once, checks immutable image and Qt 6.12.1 identities, and builds the native apps CMake Health target into a fresh ARM64 Alpine/musl development stage. The SDK is never pulled, rebuilt or retagged by the narrow QA runner. Earlier standalone Docker helper instructions remain historical, not the native image build.

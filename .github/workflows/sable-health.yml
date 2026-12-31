@@ -115,7 +115,8 @@ jobs:
           python3 -B tools/quality_gate.py run cmake --build build-release --parallel 2
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build-release/sablehealth --smoke-test
           cmake --install build-release --prefix "$PWD/build/stage"
-          cp README.md LICENSE manifest.json build/stage/
+          cp README.md LICENSE build/stage/
+          cp development-manifest.json build/stage/manifest.json
           printf '%s\n' "$SOURCE_COMMIT" > build/stage/SOURCE_COMMIT
           tar -czf build/sablehealth-linux-x86_64-dev.tar.gz -C build/stage .
           (cd build && sha256sum sablehealth-linux-x86_64-dev.tar.gz > sablehealth-linux-x86_64-dev.tar.gz.sha256)

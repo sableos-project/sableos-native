@@ -71,3 +71,18 @@ The two published SH-N6 subjects are mapped to conventional release-note
 entries by the existing git-cliff preprocessing mechanism. Native C++ and QML
 formatting must pass the repository's unchanged format check. The final tree,
 local native tests and hosted checks must be qualified before release.
+
+### Native desktop metadata
+
+Sable Health is a native desktop executable, not a Marathon in-process QML
+runner module. Its source development metadata is named
+`development-manifest.json` and declares `native-desktop` launch mode.
+Development archives retain `manifest.json` as a compatibility filename;
+this is not an installed Marathon runner manifest. The desktop entry remains
+the launcher contract. Empty `testedOn` declarations do not assert Marathon
+runner qualification; native device evidence is tracked independently.
+
+The R4 dedicated Health quality jobs passed. Root native CI identified the
+runner-manifest mismatch and an independent Pilot notification-test timeout;
+all native hosted checks must still pass before merge. This metadata correction
+does not change runtime or production install files.

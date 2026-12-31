@@ -25,7 +25,15 @@ Q25/Titan 2 system stage; `SABLEHEALTH_ONLY=ON` is only for narrow qualification
 The installed executable is `/usr/bin/sablehealth`, discovered by
 `/usr/share/applications/sablehealth.desktop` and its hicolor icon. The Apache
 license is installed under `/usr/share/licenses/sablehealth/`. The
-development manifest and synthetic QA executables are not installed. Native
+development manifest and synthetic QA executables are not installed.
+Sable Health is a native desktop executable, not a Marathon in-process QML
+runner module. Its source development metadata is named
+`development-manifest.json` and declares `native-desktop` launch mode.
+Development archives retain `manifest.json` as a compatibility filename;
+this is not an installed Marathon runner manifest. The desktop entry remains
+the launcher contract. Empty `testedOn` declarations do not assert Marathon
+runner qualification; native device evidence is tracked independently.
+Native
 root CTest and the dedicated health workflow retain the standalone tests.
 Existing OS CI is not weakened. Native Sonar binding requires a separate
 repository-specific configuration decision; the standalone Sonar result is

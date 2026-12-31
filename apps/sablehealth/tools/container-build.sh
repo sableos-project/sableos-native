@@ -43,7 +43,8 @@ for target in ui_test model_test google_health_test history_test native_account_
     readelf -h "/work/stage/qa/$target" | grep -Eq 'Machine:.*AArch64'
     readelf -l "/work/stage/qa/$target" | grep -q '/lib/ld-musl-aarch64.so.1'
 done
-cp /src/LICENSE /src/README.md /src/manifest.json /work/stage/
+cp /src/LICENSE /src/README.md /work/stage/
+cp /src/development-manifest.json /work/stage/manifest.json
 cp /work/source-commit /work/stage/SOURCE_COMMIT
 cp /work/qt-version.txt /work/stage/QT_VERSION
 tar -czf /work/sablehealth-aarch64-alpine-dev.tar.gz -C /work/stage .
