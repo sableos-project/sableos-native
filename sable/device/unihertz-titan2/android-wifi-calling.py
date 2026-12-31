@@ -12,7 +12,8 @@ import sys
 MESSAGE = re.compile(r"(SEND|RECV) MSGID=([0-9a-f]+) \[(\w+)\], TXID=([0-9a-f]+).*?DUMP=\s*([0-9A-Fa-f]*)")
 # Data, the interfaces, IMS and Wi-Fi calling whole, and of the rest the names.
 GROUPS = {0x02, 0x03, 0x0A, 0x0B}
-OTHER = re.compile(r"(?i)EWIFI|EWFC|EIWL|EEPDG|EXFRM|EIMSCFG|netdagent|NetdAgent|onWfc|WfcHandler|WfcService|epdg")
+ALSO = {"SYS_AT_IND", "SYS_AT_REQ", "SYS_AT_CNF"}
+OTHER = re.compile(r"(?i)EWIFI|EWFC|EIWL|EEPDG|EXFRM|EIMSCFG|netdagent|NetdAgent|onWfc|WfcHandler|WfcService|epdg|ipsec_mon|charon|strongswan|xfrm|ccmni\d+.*(up|down|mtu|addr)")
 HARMLESS = re.compile(r"^(wlan\d|ims|sos|[a-z]+(_[a-z0-9]+)+)$")
 
 
@@ -31,6 +32,8 @@ def value(kind, data):
         return "empty"
     text = data.rstrip(b"\0")
     if text.isascii() and text.decode("ascii", "replace").isprintable() and len(text) > 2 and set(text) != {0x2A}:
+        if re.match(r"[\r\n]*(AT)?\+E", text.decode()):  # a command or its answer
+            return f'"{private(text.decode())}"'
         return f'"{text.decode()}"' if HARMLESS.match(text.decode()) else f"<text of {len(text)}>"
     if kind & 0x8000 or set(data) == {0x2A}:
         return f"<{len(data)} hidden>"
@@ -66,7 +69,7 @@ def main():
         if found := MESSAGE.search(line):
             way, number, name, turn, dump = found.groups()
             number = int(number, 16)
-            if (number >> 8) & 0x3F not in GROUPS:
+            if (number >> 8) & 0x3F not in GROUPS and name not in ALSO:
                 names[name] = names.get(name, 0) + 1
                 continue
             raw = bytes.fromhex(dump[: len(dump) // 2 * 2])
@@ -80,10 +83,10 @@ def main():
         if text == last:
             continue
         last, lines = text, lines + 1
-        if lines <= 700:
+        if lines <= 900:
             print(stamp, text)
-    if lines > 700:
-        print(f"... and {lines - 700} more")
+    if lines > 900:
+        print(f"... and {lines - 900} more")
     print("== Other messages, how often")
     print(", ".join(f"{name} {count}" for name, count in sorted(names.items())))
     print("== The network, what changed")
