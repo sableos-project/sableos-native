@@ -170,6 +170,17 @@ fingerprint-full = The sensor can't hold more fingerprints
 fingerprint-disconnected = The fingerprint sensor stopped responding
 fingerprint-delete-failed = Couldn't remove the fingerprint
 
+## Face unlock
+
+face-needs-pin = Set a quick PIN first: it unlocks the phone when your face can't
+face-camera-off = The camera is switched off in Security and privacy
+face-download-failed = Couldn't download what face unlock needs. Check your connection and try again.
+face-late = That took too long. Try again with light on your face.
+face-camera-failed = The front camera didn't start. Close other apps that use it and try again.
+face-not-recognised = Face not recognized
+face-too-many = Too many attempts. Enter your PIN.
+face-dark = Too dark to see your face
+
 ## Software updates
 
 # The notification's app name.

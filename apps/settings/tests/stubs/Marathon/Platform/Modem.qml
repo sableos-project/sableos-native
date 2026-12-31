@@ -63,10 +63,22 @@ QtObject {
                 ringtone: tone
             }) : s);
     }
+    function setSimTextTone(slot, tone) {
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                textTone: tone
+            }) : s);
+    }
     function setSimWay(slot, way, on) {
         const kind = way === "wifi" ? "wifiCalling" : "otherCalling";
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
                 [kind]: on
+            }) : s);
+    }
+    function setSimHours(slot, days, from, to) {
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                days: days,
+                from: from,
+                to: to
             }) : s);
     }
     function setSimHome(slot, home) {

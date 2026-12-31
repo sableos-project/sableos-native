@@ -55,7 +55,7 @@ pub fn state(schedule: Schedule, now: i64, zone: TimeZoneRef<'_>) -> Option<(boo
 
 /// `minutes` after midnight on the local date of day `day` (days since the
 /// epoch, taken at noon so the zone's offset can't move the date).
-fn local(day: i64, minutes: i32, zone: TimeZoneRef<'_>) -> Option<i64> {
+pub fn local(day: i64, minutes: i32, zone: TimeZoneRef<'_>) -> Option<i64> {
     let date = DateTime::from_timespec(day * 86_400 + 43_200, 0, zone).ok()?;
     let (h, m) = (minutes.div_euclid(60), minutes.rem_euclid(60));
     let found = DateTime::find(

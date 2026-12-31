@@ -35,6 +35,7 @@ pub mod qobject {
             text: &QString,
             timestamp: i64,
             thread: &QString,
+            sim: i32,
         );
 
         #[qinvokable]
@@ -93,12 +94,17 @@ impl cxx_qt::Initialize for Telephonyd {
                     let thread = ask::<String>(&bus, "GenerateConversationId", &(&sender,))
                         .await
                         .unwrap_or_default();
+                    // A thread goes by the SIM of its last text, which this is.
+                    let sim = ask::<i32>(&bus, "SimFor", &(&sender,))
+                        .await
+                        .unwrap_or_default();
                     qt.queue(move |obj| {
                         obj.message_received(
                             &QString::from(&sender),
                             &QString::from(&text),
                             at,
                             &QString::from(&thread),
+                            sim,
                         );
                     })
                     .ok();

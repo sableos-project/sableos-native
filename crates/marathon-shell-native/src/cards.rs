@@ -74,10 +74,20 @@ fn labels_file() -> PathBuf {
     marathon_rt::dirs::data().join("marathon/sim-labels")
 }
 
-/// The ringtone of each SIM that has one of its own: a line of ICCID and the
+/// The sounds a SIM may have of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Ringtone,
+    Text,
+}
+
+/// The sound of each SIM that has one of its own: a line of ICCID and the
 /// sound's address each.
-fn tones_file() -> PathBuf {
-    marathon_rt::dirs::data().join("marathon/sim-tones")
+fn tones_file(of: Tone) -> PathBuf {
+    marathon_rt::dirs::data().join(match of {
+        Tone::Ringtone => "marathon/sim-tones",
+        Tone::Text => "marathon/sim-text-tones",
+    })
 }
 
 fn tones_in(text: &str) -> BTreeMap<String, String> {
@@ -87,13 +97,26 @@ fn tones_in(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-pub fn tones() -> BTreeMap<String, String> {
-    tones_in(&std::fs::read_to_string(tones_file()).unwrap_or_default())
+/// What apps know a SIM by, the same in either slot; its own number is
+/// nobody else's business.
+pub fn known_as(iccid: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if iccid.is_empty() {
+        return String::new();
+    }
+    Sha256::digest(iccid.as_bytes())
+        .iter()
+        .take(6)
+        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"))
 }
 
-/// Keeps the ringtone of the SIM with this ICCID, "" for the phone's.
-pub fn give_tone(iccid: &str, tone: &str) -> std::io::Result<()> {
-    let mut tones = tones();
+pub fn tones(of: Tone) -> BTreeMap<String, String> {
+    tones_in(&std::fs::read_to_string(tones_file(of)).unwrap_or_default())
+}
+
+/// Keeps a sound of the SIM with this ICCID, "" for the phone's.
+pub fn give_tone(iccid: &str, of: Tone, tone: &str) -> std::io::Result<()> {
+    let mut tones = tones(of);
     if tone.is_empty() || tone.contains('\n') {
         tones.remove(iccid);
     } else {
@@ -103,7 +126,7 @@ pub fn give_tone(iccid: &str, tone: &str) -> std::io::Result<()> {
     for (sim, tone) in &tones {
         lines.extend([sim.as_str(), " ", tone, "\n"]);
     }
-    sims::keep(&tones_file(), &lines)
+    sims::keep(&tones_file(of), &lines)
 }
 
 /// The network each SIM is kept to, for those that must not roam: a line of
@@ -337,7 +360,14 @@ pub async fn give_number(bus: &zbus::Connection, slot: i32, number: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{given, homes_in, labelled, labels_in, normalise, ways_in, with};
+    use super::{given, homes_in, known_as, labelled, labels_in, normalise, ways_in, with};
+
+    #[test]
+    fn a_sim_is_known_by_neither_its_slot_nor_its_number() {
+        assert_eq!(known_as(""), "");
+        assert_eq!(known_as("8901").len(), 12);
+        assert_ne!(known_as("8901"), known_as("8902"));
+    }
 
     #[test]
     fn a_sims_other_ways_are_read() {

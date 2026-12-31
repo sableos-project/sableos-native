@@ -13,6 +13,14 @@ QtObject {
     property bool enrolling: false
     property string fingerprintBlocked: ""
     property bool fingerprintTouching: false
+    property bool faceReady: false
+    property bool faceLooking: false
+    function lookForFace() {
+        faceLooking = true;
+    }
+    function stopLooking() {
+        faceLooking = false;
+    }
     property bool hasTrackpadCombo: false
     property bool recordingCombo: false
     property string recordedCombo: ""
@@ -56,9 +64,12 @@ QtObject {
     function authenticatePassword(password) {
         attempts = attempts.concat([password]);
     }
+    property int fingerWaits: 0
     function authenticateBiometric(type) {
+        fingerWaits++;
     }
     function cancelAuthentication() {
+        fingerWaits = 0;
     }
     function setQuickPINFirstRun(pin) {
         if (hasQuickPIN)

@@ -81,11 +81,20 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimOff"]
         fn set_sim_off(self: &Modem, slot: i32, off: bool);
+        /// The days it is on, a bit each from Sunday's 1, and minutes after
+        /// midnight; no days for always.
+        #[qinvokable]
+        #[cxx_name = "setSimHours"]
+        fn set_sim_hours(self: &Modem, slot: i32, days: i32, from: i32, to: i32);
         /// Lets the SIM in a slot take calls over Wi-Fi ("wifi") or over the
         /// other SIM's mobile data ("sim") while it has no network.
         #[qinvokable]
         #[cxx_name = "setSimWay"]
         fn set_sim_way(self: &Modem, slot: i32, way: &QString, on: bool);
+        /// The sound of texts to the SIM in a slot, "" for the phone's.
+        #[qinvokable]
+        #[cxx_name = "setSimTextTone"]
+        fn set_sim_text_tone(self: &Modem, slot: i32, tone: &QString);
         #[qinvokable]
         #[cxx_name = "setSimRingtone"]
         fn set_sim_ringtone(self: &Modem, slot: i32, tone: &QString);
@@ -204,7 +213,9 @@ impl Modem {
         set_sim_label(slot: i32, name: &QString, color: i32) => "SetSimLabel";
         set_sim_home(slot: i32, home: bool) => "SetSimHome";
         set_sim_off(slot: i32, off: bool) => "SetSimOff";
+        set_sim_hours(slot: i32, days: i32, from: i32, to: i32) => "SetSimHours";
         set_sim_way(slot: i32, way: &QString, on: bool) => "SetSimWay";
+        set_sim_text_tone(slot: i32, tone: &QString) => "SetSimTextTone";
         set_sim_ringtone(slot: i32, tone: &QString) => "SetSimRingtone";
     }
 

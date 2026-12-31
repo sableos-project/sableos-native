@@ -89,6 +89,38 @@ pub fn size(url: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// A file on the web that never changes.
+pub struct Known<'a> {
+    pub url: &'a str,
+    pub size: u64,
+    /// Its SHA-256.
+    pub sum: &'a str,
+}
+
+impl Known<'_> {
+    pub fn is_at(&self, path: &Path) -> bool {
+        fs::read(path).is_ok_and(|bytes| sum(&bytes) == self.sum)
+    }
+
+    /// `download`, and `to` only once it is known to be what it should.
+    pub fn fetch(&self, to: &Path, gone: impl FnMut(u64) -> bool) -> Result<(), Fault> {
+        let new = to.with_extension("new");
+        download(self.url, &new, self.size, gone)?;
+        if !self.is_at(&new) {
+            fs::remove_file(&new)?;
+            return Err("the download is damaged".into());
+        }
+        Ok(fs::rename(&new, to)?)
+    }
+}
+
+fn sum(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"))
+}
+
 /// Puts the file at `url` at `to`, once all of it is there. `gone` is asked
 /// as it comes in whether to stop.
 pub fn download(
@@ -242,8 +274,25 @@ pub fn said(node: Node<'_, '_>, name: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_told_by_its_sum() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty");
+        let known = Known {
+            url: "",
+            size: 0,
+            sum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        };
+        assert!(!known.is_at(&path));
+        fs::write(&path, "").unwrap();
+        assert!(known.is_at(&path));
+        fs::write(&path, "x").unwrap();
+        assert!(!known.is_at(&path));
+    }
 
     #[test]
     fn names_fit_any_card() {

@@ -243,8 +243,15 @@ Rectangle {
         return null;
     }
 
+    // SableOS: the SableAppLock over this window, which has the keys while it is shut.
+    property var guard: null
+
     // Keyboard focus must end on the app's surface, or its window stays inactive and no field can focus.
     function focusApp() {
+        if (guard && guard.shut) {
+            guard.take();
+            return;
+        }
         forceActiveFocus();
         Qt.callLater(() => {
             var instance = appWindow.appContainer ? appWindow.appContainer["appInstance"] : null;

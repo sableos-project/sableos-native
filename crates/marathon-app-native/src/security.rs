@@ -35,6 +35,10 @@ pub mod qobject {
         #[qproperty(QString, fingerprint_blocked, cxx_name = "fingerprintBlocked", READ, NOTIFY = state_changed)]
         /// A finger is on the sensor while it enrols.
         #[qproperty(bool, fingerprint_touching, cxx_name = "fingerprintTouching", READ, NOTIFY = state_changed)]
+        #[qproperty(bool, has_face_camera, cxx_name = "hasFaceCamera", READ, NOTIFY = state_changed)]
+        #[qproperty(bool, face_enrolled, cxx_name = "faceEnrolled", READ, NOTIFY = state_changed)]
+        /// "", "restart" or "attempts": why a face can't unlock now.
+        #[qproperty(QString, face_blocked, cxx_name = "faceBlocked", READ, NOTIFY = state_changed)]
         #[qproperty(bool, is_locked_out, cxx_name = "isLockedOut", READ, NOTIFY = state_changed)]
         #[qproperty(i32, lockout_seconds_remaining, cxx_name = "lockoutSecondsRemaining", READ, NOTIFY = state_changed)]
         #[qproperty(i32, failed_attempts, cxx_name = "failedAttempts", READ, NOTIFY = state_changed)]
@@ -96,6 +100,20 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "fingerprintFailed"]
         fn fingerprint_failed(self: Pin<&mut Self>, reason: &QString);
+        /// What learning a face wants next ("closer", "aside"), "step" and how
+        /// many of how many, or "fetch" and a percent.
+        #[qsignal]
+        #[cxx_name = "faceStatus"]
+        fn face_status(self: Pin<&mut Self>, word: &QString, done: i32, of: i32);
+        #[qsignal]
+        #[cxx_name = "faceLearnt"]
+        fn face_learnt(self: Pin<&mut Self>);
+        #[qsignal]
+        #[cxx_name = "faceDeleted"]
+        fn face_deleted(self: Pin<&mut Self>);
+        #[qsignal]
+        #[cxx_name = "faceFailed"]
+        fn face_failed(self: Pin<&mut Self>, reason: &QString);
 
         #[qinvokable]
         #[cxx_name = "setQuickPIN"]
@@ -163,6 +181,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "deleteFingerprint"]
         fn delete_fingerprint(self: &Security, finger: &QString, pin: &QString);
+        /// Answers with `faceStatus`, then `faceLearnt` or `faceFailed`.
+        #[qinvokable]
+        #[cxx_name = "enrollFace"]
+        fn enroll_face(self: &Security, pin: &QString);
+        #[qinvokable]
+        #[cxx_name = "cancelFaceEnroll"]
+        fn cancel_face_enroll(self: &Security);
+        /// `faceDeleted` or `faceFailed`.
+        #[qinvokable]
+        #[cxx_name = "deleteFace"]
+        fn delete_face(self: &Security, pin: &QString);
     }
 
     impl cxx_qt::Threading for Security {}
@@ -185,6 +214,9 @@ pub struct SecurityRust {
     fingerprint_scan_type: QString,
     fingerprint_blocked: QString,
     fingerprint_touching: bool,
+    has_face_camera: bool,
+    face_enrolled: bool,
+    face_blocked: QString,
     is_locked_out: bool,
     lockout_seconds_remaining: i32,
     failed_attempts: i32,
@@ -251,6 +283,7 @@ impl cxx_qt::Initialize for Security {
             |obj, (r,): (String,)| obj.bug_report_failed(&QString::from(&r)),
         );
         relay_fingerprint(&qt);
+        relay_face(&qt);
         mirror(qt, SECURITY, "system", |mut obj, update| {
             let Update::State(s) = update else { return };
             let mut x = obj.as_mut().rust_mut();
@@ -266,6 +299,9 @@ impl cxx_qt::Initialize for Security {
             x.fingerprint_scan_type = get(&s, "fingerprintScanType");
             x.fingerprint_blocked = get(&s, "fingerprintBlocked");
             x.fingerprint_touching = get(&s, "fingerprintTouching");
+            x.has_face_camera = get(&s, "hasFaceCamera");
+            x.face_enrolled = get(&s, "faceEnrolled");
+            x.face_blocked = get(&s, "faceBlocked");
             x.is_locked_out = get(&s, "isLockedOut");
             x.lockout_seconds_remaining = get(&s, "lockoutSecondsRemaining");
             x.failed_attempts = get(&s, "failedAttempts");
@@ -312,6 +348,30 @@ fn relay_fingerprint(qt: &cxx_qt::CxxQtThread<Security>) {
     );
 }
 
+/// Relays what learning a face says.
+fn relay_face(qt: &cxx_qt::CxxQtThread<Security>) {
+    relay(
+        qt.clone(),
+        SECURITY,
+        "FaceStatus",
+        |obj, (word, done, of): (String, i32, i32)| {
+            obj.face_status(&QString::from(&word), done, of);
+        },
+    );
+    relay(qt.clone(), SECURITY, "FaceEnrolled", |obj, ()| {
+        obj.face_learnt();
+    });
+    relay(qt.clone(), SECURITY, "FaceDeleted", |obj, ()| {
+        obj.face_deleted();
+    });
+    relay(
+        qt.clone(),
+        SECURITY,
+        "FaceFailed",
+        |obj, (r,): (String,)| obj.face_failed(&QString::from(&r)),
+    );
+}
+
 impl Security {
     crate::shell::calls! { SECURITY;
         set_quick_pin(pin: &QString, system_password: &QString) => "SetQuickPIN";
@@ -323,6 +383,7 @@ impl Security {
         authenticate_biometric(kind: i32) => "AuthenticateBiometric";
         cancel_authentication() => "CancelAuthentication";
         cancel_fingerprint_enroll() => "CancelFingerprintEnroll";
+        cancel_face_enroll() => "CancelFaceEnroll";
         reset_lockout() => "ResetLockout";
     }
     crate::shell::asks! { SECURITY;
@@ -370,6 +431,25 @@ impl Security {
             if let Err(e) = SECURITY.reply(method, &args).await {
                 let reason = QString::from(&crate::shell::message(&e));
                 qt.queue(move |obj| obj.fingerprint_failed(&reason)).ok();
+            }
+        });
+    }
+
+    fn enroll_face(&self, pin: &QString) {
+        self.face_call("EnrollFace", pin);
+    }
+
+    fn delete_face(&self, pin: &QString) {
+        self.face_call("DeleteFace", pin);
+    }
+
+    // A refused call answers as the work's own failure would.
+    fn face_call(&self, method: &'static str, pin: &QString) {
+        let (qt, pin) = (self.qt_thread(), pin.to_string());
+        io::spawn(async move {
+            if let Err(e) = SECURITY.reply(method, &(pin,)).await {
+                let reason = QString::from(&crate::shell::message(&e));
+                qt.queue(move |obj| obj.face_failed(&reason)).ok();
             }
         });
     }

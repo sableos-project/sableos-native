@@ -824,6 +824,24 @@ function knownType(sim) {
     return sim.networkType !== "" && sim.networkType !== "Unknown";
 }
 
+// Days a SIM is on, a bit each from Sunday's 1.
+const WEEKDAYS = 62;
+const EVERY_DAY = 127;
+
+// "Weekdays", "Every day" or "Mon, Tue"; "" for none.
+function dayNames(days) {
+    if (days === WEEKDAYS)
+        return qsTr("Weekdays");
+    if (days === EVERY_DAY)
+        return qsTr("Every day");
+    return [1, 2, 3, 4, 5, 6, 0].filter(d => days & (1 << d)).map(d => Qt.locale().dayName(d, 1)).join(", ");
+}
+
+// "Weekdays, 08:00 to 18:00", "" for a SIM that is always on.
+function simHours(sim, clock) {
+    return sim.days ? qsTr("%1, %2 to %3").arg(dayNames(sim.days)).arg(clock(sim.from)).arg(clock(sim.to)) : "";
+}
+
 // How a SIM without its network gets its calls, which come over the internet.
 function wayOf(sim) {
     if (sim.wayState === "failed")

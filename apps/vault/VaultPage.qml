@@ -20,8 +20,8 @@ SablePage {
 
     function _rows(apps, text) {
         const words = text.toLowerCase();
-        const rank = a => a.private ? 0 : a.frozen ? 1 : a.asleep ? 2 : a.offline ? 3 : 4;
-        const names = [qsTr("Private"), qsTr("Put away"), qsTr("Asleep"), qsTr("Offline"), qsTr("Other apps")];
+        const rank = a => a.private ? 0 : a.frozen ? 1 : a.asleep ? 2 : a.offline ? 3 : a.guarded ? 4 : 5;
+        const names = [qsTr("Private"), qsTr("Put away"), qsTr("Asleep"), qsTr("Offline"), qsTr("Asking for the PIN"), qsTr("Other apps")];
         return apps.filter(a => a.name.toLowerCase().split(" ").some(w => w.startsWith(words)) || a.name.toLowerCase().startsWith(words)).map(a => Object.assign({
                 group: names[rank(a)],
                 rank: rank(a)
@@ -43,15 +43,22 @@ SablePage {
     }
 
     function detail(a) {
-        return [a.private ? qsTr("Private") : "", a.frozen ? qsTr("Put away") : "", a.paused ? qsTr("Paused") : "", a.asleep ? qsTr("Asleep") : "", a.offline ? qsTr("Offline") : ""].filter(t => t).join(", ");
+        return [a.guarded ? qsTr("Asks for the PIN") : "", a.private ? qsTr("Private") : "", a.frozen ? qsTr("Put away") : "", a.paused ? qsTr("Paused") : "", a.asleep ? qsTr("Asleep") : "", a.offline ? qsTr("Offline") : ""].filter(t => t).join(", ");
     }
 
     function choices(a) {
+        const guard = {
+            icon: a.guarded ? "unlock" : "lock",
+            name: a.guarded ? qsTr("Stop asking for the PIN") : qsTr("Ask for the PIN"),
+            act: () => app.set(a, "guarded", !a.guarded)
+        };
+        if (a.needed)
+            return [guard, modesItem, lockItem];
         return [a.private && !a.frozen && !a.paused ? {
                 icon: "open-book",
                 name: qsTr("Open"),
                 act: () => app.start(a)
-            } : null,
+            } : null, guard,
             {
                 icon: a.private ? "show" : "hidden",
                 name: a.private ? qsTr("No longer private") : qsTr("Make private"),

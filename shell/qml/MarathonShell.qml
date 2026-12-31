@@ -636,6 +636,9 @@ Item {
     }
 
     function askPilot(listening) {
+        // It would read the app that still asks for the PIN.
+        if (appLock.shut)
+            return;
         pilotGlow.light();
         // The Wayland client is the app itself, not its sandbox or Keel host.
         const s = UIStore.appWindowOpen && appWindow.waylandSurface ? (appWindow.waylandSurface.surface || appWindow.waylandSurface) : null;
@@ -1580,6 +1583,8 @@ Item {
         caller: shell.incomingCallOverlay ? shell.incomingCallOverlay.title : ""
         line: shell.incomingCallOverlay ? shell.incomingCallOverlay.line : ""
         onSilenceAsked: shell.silenceRinging()
+        onAnswerAsked: shell.incomingCallOverlay.answer()
+        onDeclineAsked: shell.incomingCallOverlay.decline()
     }
 
     Connections {
@@ -1730,6 +1735,11 @@ Item {
                 Logger.info("Shell", "Power + Volume Up combo - Taking Screenshot");
                 screenshotFlash.trigger();
                 ScreenshotService.captureScreen(shell);
+            } else if (powerTwice.pressed()) {
+                powerButtonTimer.stop();
+                if (!Display.screenOn)
+                    Display.turnScreenOn("camera");
+                lockScreen.cameraLaunched();
             } else if (Display.screenOn && !Display.nightshade && !Display.sleepScreen) {
                 powerButtonTimer.start();
             }
@@ -1737,6 +1747,9 @@ Item {
 
         function onPowerKeyReleased(device) {
             shell.powerButtonPressed = false;
+            // The press that opened the camera.
+            if (powerTwice.released(powerButtonTimer.running || !Display.screenOn))
+                return;
             if (powerButtonTimer.running) {
                 powerButtonTimer.stop();
                 if (!fingerprintKey.shortPressLocks())
@@ -2659,6 +2672,8 @@ Item {
                 width: appWindowContainer.width
                 height: appWindowContainer.height - Constants.safeAreaTop - Constants.safeAreaBottom - shell.appKeyboardInset
                 visible: true
+                enabled: !appLock.shut
+                guard: appLock
                 onMinimized: {
                     Logger.info("AppWindow", "Minimized: " + appWindow.appName);
                     UIStore.minimizeApp();
@@ -2674,6 +2689,17 @@ Item {
                     if (caller)
                         Tasks.launchApp(caller);
                 }
+            }
+
+            // SableOS: an app that asks for the PIN first.
+            SableAppLock {
+                id: appLock
+
+                anchors.fill: appWindow
+                z: 1
+                appId: UIStore.appWindowOpen && !SessionStore.isLocked ? appWindow.appId : ""
+                awake: Display.screenOn && !Display.proximityBlanked
+                onOpened: appWindow.focusApp()
             }
 
             // Rounds the landing window to its card: the app's backdrop and
@@ -2774,7 +2800,7 @@ Item {
         anchors.topMargin: Constants.safeAreaTop
         anchors.bottomMargin: Constants.safeAreaBottom + shell.keyboardReserved
         z: Constants.zIndexKeelDialog
-        visible: !SessionStore.isLocked
+        visible: !SessionStore.isLocked && !appLock.shut
         backdropSource: UIStore.appWindowOpen ? appWindowContainer : null
         compositor: shell.compositor
         onShown: pilotGlow.overlayShown()
@@ -4099,6 +4125,27 @@ Item {
         onStop: Security.cancelAuthentication()
     }
 
+    SablePowerTwice {
+        id: powerTwice
+
+        // A call's own keys, and setup, are left alone.
+        busy: Power.hasActiveCalls || AlarmManagerCpp.hasActiveAlarm || !SettingsManagerCpp.firstRunComplete
+    }
+
+    SableFaceWatch {
+        id: faceWatch
+
+        locked: SessionStore.isLocked
+        screenOn: Display.screenOn && !Display.proximityBlanked && !Display.sleepScreen && !Display.nightshade
+        ready: Security.faceReady
+        unlocking: fingerprintKey.unlocking
+        busy: Power.hasActiveCalls || AlarmManagerCpp.hasActiveAlarm
+        wokenByNote: lockScreen.wokenByNote
+        padUp: shell.showPinScreen
+        onLook: Security.lookForFace()
+        onStop: Security.stopLooking()
+    }
+
     Timer {
         id: powerButtonTimer
 
@@ -4445,9 +4492,11 @@ Item {
     }
 
     Connections {
-        function onMessageReceived(sender, text, timestamp, thread) {
+        function onMessageReceived(sender, text, timestamp, thread, sim) {
             if (Modem.isBlockedSender(sender))
                 return;
+            // The SIM's own sound for texts, "" for the phone's.
+            const tone = Modem.textTone(sim);
             // Silent shows no banner: the screen would wake to nothing.
             if (!NotificationService.isDndEnabled)
                 lockScreen.wakeFor("text message");
@@ -4468,11 +4517,12 @@ Item {
                 "replyTarget": sender,
                 "conversation": thread,
                 "tag": "sms:" + thread,
-                "x-marathon-stacks": true
+                "x-marathon-stacks": true,
+                "suppress-sound": tone !== ""
             });
             if (AudioManagerCpp.buzzes(false))
                 HapticManager.medium();
-            AudioManagerCpp.playNotificationSound();
+            AudioManagerCpp.playAlertSound(tone);
         }
 
         target: Telephonyd

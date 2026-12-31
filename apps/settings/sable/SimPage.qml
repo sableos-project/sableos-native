@@ -64,6 +64,14 @@ RowsPage {
             on: !sim.off,
             busy: Modem.dataSim === slot,
             act: () => Modem.setSimOff(page.slot, !page.sim.off)
+        } : null, twoSims && card.iccid && (Modem.dataSim !== slot || sim.days) ? {
+            id: "hours",
+            icon: "clock",
+            title: qsTr("Only at some hours"),
+            detail: Logic.simHours(sim, m => Format.formatDate(Logic.timeOfDay(m), Formatter.TimeValue)) || qsTr("Such as a work SIM on weekdays"),
+            act: () => pageStack.push(Qt.resolvedUrl("SimHoursPage.qml"), {
+                    slot: page.slot
+                })
         } : null, twoSims ? {
             id: "tone",
             icon: "bell",
@@ -72,6 +80,16 @@ RowsPage {
             act: () => pageStack.push(Qt.resolvedUrl("TonesPage.qml"), {
                     simSlot: page.slot,
                     simTone: page.sim.ringtone || ""
+                })
+        } : null, twoSims ? {
+            id: "textTone",
+            icon: "message",
+            title: qsTr("Sound for texts"),
+            detail: sim.textTone ? Settings.formatSoundName(sim.textTone) : qsTr("The phone's sound"),
+            act: () => pageStack.push(Qt.resolvedUrl("TonesPage.qml"), {
+                    soundType: "notification",
+                    simSlot: page.slot,
+                    simTone: page.sim.textTone || ""
                 })
         } : null,
         {

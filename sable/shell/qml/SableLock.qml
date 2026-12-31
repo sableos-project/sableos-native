@@ -558,7 +558,7 @@ Item {
             anchors.centerIn: parent
             // The fingerprint has its own mark there.
             visible: root.lock.comboLength === 0 && !root.lock.fingerprintReady && !root.peeking
-            text: root.lock.fingerprintNote || (root.square ? qsTr("Type your PIN to unlock") : qsTr("Swipe up to unlock"))
+            text: root.lock.fingerprintNote || (Security.faceLooking ? qsTr("Look at the phone to unlock") : root.square ? qsTr("Type your PIN to unlock") : qsTr("Swipe up to unlock"))
             color: SableLook.muted
             font.pixelSize: SableLook.dp(14)
         }

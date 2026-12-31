@@ -165,7 +165,11 @@ ApplicationWindow {
         }
         const emergency = emergencyOnly || Phone.isEmergency(number);
         const menu = pageStack.currentPage ? pageStack.currentPage.menu : null;
-        if (!sim && !emergency && !Phone.isServiceCode(number) && Telephony.callsSim === 0 && Telephony.sims.length > 1 && menu) {
+        // SableOS: the rules for this number (sable/SimRules.qml).
+        const usual = emergency ? Telephony.callsSim : desk.simFor(number);
+        if (!sim && usual !== Telephony.callsSim)
+            sim = usual;
+        if (!sim && !emergency && !Phone.isServiceCode(number) && usual === 0 && Telephony.sims.length > 1 && menu) {
             menu.show(qsTr("Call with"), Sims.lines(Telephony.sims, "call", slot => call(number, slot)));
             return;
         }

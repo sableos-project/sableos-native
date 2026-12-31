@@ -6,12 +6,14 @@ import "ui/Look.js" as Look
 import "ui/Printed.js" as Printed
 
 // Asks for one number: the voicemail's, one to block, or how a range of them
-// starts. Enter saves it, Back leaves it.
+// starts, to block or to call with one SIM. Enter saves it, Back leaves it.
 SablePage {
     id: page
 
     property var desk
-    property string purpose // "voicemail", "block" or "range"
+    property string purpose // "voicemail", "block", "range" or "start"
+    // For "start": takes what was typed.
+    property var took: null
     readonly property bool ready: field.text.trim() === "" ? purpose === "voicemail" : /\d/.test(field.text)
 
     function save() {
@@ -28,6 +30,10 @@ SablePage {
         case "range":
             desk.rules.blockRange(text);
             break;
+        case "start":
+            pageStack.pop();
+            took(text);
+            return;
         }
         pageStack.pop();
     }
@@ -41,7 +47,7 @@ SablePage {
 
         width: parent.width
         u: page.u
-        title: page.purpose === "voicemail" ? qsTr("Voicemail number") : page.purpose === "block" ? qsTr("Block a number") : qsTr("Block a range")
+        title: page.purpose === "start" ? qsTr("Numbers that start with") : page.purpose === "voicemail" ? qsTr("Voicemail number") : page.purpose === "block" ? qsTr("Block a number") : qsTr("Block a range")
     }
     Text {
         id: words
@@ -51,7 +57,7 @@ SablePage {
         x: 16 * page.u
         width: parent.width - 2 * x
         wrapMode: Text.Wrap
-        text: page.purpose === "voicemail" ? qsTr("Your carrier says which number it is. Hold 1 on the dial pad to call it.") : page.purpose === "block" ? qsTr("Its calls do not ring, and its texts come without a notification.") : qsTr("Every number that starts with these digits, such as +1 800, but none of your contacts.")
+        text: page.purpose === "start" ? qsTr("Such as +44, or 0800. The longest start that fits a number counts.") : page.purpose === "voicemail" ? qsTr("Your carrier says which number it is. Hold 1 on the dial pad to call it.") : page.purpose === "block" ? qsTr("Its calls do not ring, and its texts come without a notification.") : qsTr("Every number that starts with these digits, such as +1 800, but none of your contacts.")
         color: Look.muted
         font.family: Theme.fontFamily
         font.pixelSize: 15 * page.u
@@ -99,8 +105,8 @@ SablePage {
         actions: [
             {
                 id: "save",
-                icon: page.purpose === "voicemail" ? "voicemail" : "block",
-                name: page.purpose === "voicemail" ? qsTr("Save") : qsTr("Block"),
+                icon: page.purpose === "start" ? "check" : page.purpose === "voicemail" ? "voicemail" : "block",
+                name: page.purpose === "start" ? qsTr("Next") : page.purpose === "voicemail" ? qsTr("Save") : qsTr("Block"),
                 off: !page.ready
             }
         ]

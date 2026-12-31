@@ -7,6 +7,10 @@ ListModel {
     readonly property int taskCount: count
     property bool androidStarting: false
     property var secureApps: []
+    property var shutApps: []
+    function showApp(appId) {
+        shutApps = shutApps.filter(a => a !== appId);
+    }
     property string foregroundAppId: ""
     property int coverStrip: 0
     signal appUnregistered(string appId)

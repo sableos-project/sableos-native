@@ -89,6 +89,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "playNotificationSound"]
         fn play_notification_sound(self: &Audio);
+        /// The same with a sound of its own, "" for the phone's.
+        #[qinvokable]
+        #[cxx_name = "playAlertSound"]
+        fn play_alert_sound(self: &Audio, sound: &QString);
         /// Rings whatever the profile, as on Android.
         #[qinvokable]
         #[cxx_name = "playAlarmSound"]
@@ -544,13 +548,22 @@ impl Audio {
 
     /// At the notification level, scaled by the system volume.
     pub(crate) fn play_notification_sound(&self) {
+        self.play_alert_sound(&QString::default());
+    }
+
+    fn play_alert_sound(&self, sound: &QString) {
+        let own = sound.to_string();
         let volume = if self.muted { 0.0 } else { self.volume };
         settings::with(move |s| {
             let plan = plan(&s.audio_profile().to_string());
             if plan.alerts_sound && !*s.dnd_enabled() {
                 play(
                     Role::Notification,
-                    &s.notification_sound().to_string(),
+                    &if own.is_empty() {
+                        s.notification_sound().to_string()
+                    } else {
+                        own
+                    },
                     *s.notification_volume() * volume,
                     false,
                 );

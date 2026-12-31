@@ -61,6 +61,8 @@ pub mod qobject {
         #[qproperty(i32, task_count, cxx_name = "taskCount", READ, NOTIFY)]
         /// Apps whose windows stay off cards and screenshots.
         #[qproperty(QStringList, secure_apps, cxx_name = "secureApps", READ, NOTIFY)]
+        /// Apps that ask for the PIN before they show anything (Vault).
+        #[qproperty(QStringList, shut_apps, cxx_name = "shutApps", READ, NOTIFY)]
         /// An Android launch is waiting for Android to boot.
         #[qproperty(bool, android_starting, cxx_name = "androidStarting", READ, NOTIFY)]
         #[qproperty(QString, foreground_app_id, cxx_name = "foregroundAppId", READ, NOTIFY)]
@@ -167,6 +169,9 @@ pub mod qobject {
         fn expect_window(self: Pin<&mut Tasks>, app_id: &QString) -> bool;
         #[cxx_name = "setAppSecure"]
         fn set_app_secure(self: Pin<&mut Tasks>, app_id: &QString, secure: bool);
+        /// The owner showed who they are: the app stays open until the phone locks.
+        #[cxx_name = "showApp"]
+        fn show_app(self: Pin<&mut Tasks>, app_id: &QString);
 
         #[qsignal]
         #[cxx_name = "coverActionStripChanged"]
@@ -550,6 +555,7 @@ struct Device {
 pub struct TasksRust {
     task_count: i32,
     secure_apps: QStringList,
+    shut_apps: QStringList,
     android_starting: bool,
     foreground_app_id: QString,
     tasks: Vec<Task>,
@@ -798,11 +804,29 @@ impl Tasks {
 
     fn publish_secure(mut self: Pin<&mut Self>) {
         let mut list = QList::<QString>::default();
-        for app in self.secure.keys() {
+        let shut = crate::app_rules::shut();
+        let shut = shut.iter().filter(|app| !self.secure.contains_key(*app));
+        for app in self.secure.keys().chain(shut) {
             list.append(QString::from(app));
         }
         self.as_mut().rust_mut().secure_apps = QStringList::from(&list);
         self.secure_apps_changed();
+    }
+
+    /// The apps that ask for the PIN; their windows stay off cards too.
+    pub fn publish_shut(mut self: Pin<&mut Self>) {
+        let mut list = QList::<QString>::default();
+        for app in crate::app_rules::shut() {
+            list.append(QString::from(&app));
+        }
+        self.as_mut().rust_mut().shut_apps = QStringList::from(&list);
+        self.as_mut().shut_apps_changed();
+        self.publish_secure();
+    }
+
+    fn show_app(self: Pin<&mut Self>, app_id: &QString) {
+        crate::app_rules::show(&app_id.to_string());
+        self.publish_shut();
     }
 
     fn set_app_secure(mut self: Pin<&mut Self>, app_id: &QString, secure: bool) {

@@ -32,6 +32,8 @@ use crate::ipc::{self, value, State};
 use crate::systemd::SystemdManagerProxy;
 use crate::{gate, io, log, pam};
 
+mod face;
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -51,6 +53,10 @@ pub mod qobject {
         #[qproperty(QString, fingerprint_blocked, cxx_name = "fingerprintBlocked", READ = fingerprint_blocked, NOTIFY = fingerprint_changed)]
         /// fprintd says a finger is on the sensor, while it verifies or enrols.
         #[qproperty(bool, fingerprint_touching, cxx_name = "fingerprintTouching", READ, NOTIFY = fingerprint_touching_changed)]
+        /// The owner's face may unlock now (`security/face.rs`).
+        #[qproperty(bool, face_ready, cxx_name = "faceReady", READ = face_ready, NOTIFY = face_changed)]
+        /// The front camera looks for it.
+        #[qproperty(bool, face_looking, cxx_name = "faceLooking", READ = face_looking, NOTIFY = face_changed)]
         #[qproperty(bool, is_locked_out, cxx_name = "isLockedOut", READ = is_locked_out, NOTIFY = lockout_state_changed)]
         #[qproperty(i32, lockout_seconds_remaining, cxx_name = "lockoutSecondsRemaining", READ = lockout_seconds_remaining, NOTIFY = lockout_state_changed)]
         #[qproperty(i32, failed_attempts, cxx_name = "failedAttempts", READ, NOTIFY = failed_attempts_changed)]
@@ -75,6 +81,10 @@ pub mod qobject {
         fn has_fingerprint_reader(self: &Security) -> bool;
         #[cxx_name = "fingerprintBlocked"]
         fn fingerprint_blocked(self: &Security) -> QString;
+        #[cxx_name = "faceReady"]
+        fn face_ready(self: &Security) -> bool;
+        #[cxx_name = "faceLooking"]
+        fn face_looking(self: &Security) -> bool;
         #[cxx_name = "isLockedOut"]
         fn is_locked_out(self: &Security) -> bool;
         #[cxx_name = "lockoutSecondsRemaining"]
@@ -95,6 +105,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "fingerprintChanged"]
         fn fingerprint_changed(self: Pin<&mut Self>);
+        #[qsignal]
+        #[cxx_name = "faceChanged"]
+        fn face_changed(self: Pin<&mut Self>);
         #[qsignal]
         #[cxx_name = "fingerprintTouchingChanged"]
         fn fingerprint_touching_changed(self: Pin<&mut Self>);
@@ -159,6 +172,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "cancelAuthentication"]
         fn cancel_authentication(self: Pin<&mut Security>);
+        /// One attempt of a few seconds; `authenticationSuccess` if it is
+        /// the owner. Does nothing while a face can't unlock.
+        #[qinvokable]
+        #[cxx_name = "lookForFace"]
+        fn look_for_face(self: Pin<&mut Security>);
+        #[qinvokable]
+        #[cxx_name = "stopLooking"]
+        fn stop_looking(self: Pin<&mut Security>);
         /// Enrols `finger`, one of fprintd's names, once `pin` is the
         /// owner's quick PIN; false for an unknown finger or while an
         /// enrolment runs.
@@ -271,6 +292,11 @@ pub struct SecurityRust {
     fingerprint_misses: i32,
     fingerprint_touching: bool,
     stop_enroll: Option<Sender<()>>,
+    face_enrolled: bool,
+    /// Strangers seen since the PIN was used.
+    face_misses: i32,
+    stop_face: Option<Sender<()>>,
+    stop_learning: Option<Sender<()>>,
     failed_attempts: i32,
     locked_until: Option<Instant>,
     data_encryption: QString,
@@ -294,6 +320,7 @@ enum Secret {
     Pin,
     Password,
     Fingerprint,
+    Face,
     Combo,
 }
 
@@ -308,6 +335,7 @@ impl cxx_qt::Initialize for Security {
             rust.has_quick_pin = !stored_pin().is_empty();
             rust.has_trackpad_combo = !stored(&combo_path()).is_empty();
             rust.data_encryption = QString::from(encryption);
+            rust.face_enrolled = face::enrolled();
             rust.user.clone_from(&user);
             rust.remote_connection = "unavailable";
         }
@@ -317,6 +345,7 @@ impl cxx_qt::Initialize for Security {
         self.as_mut()
             .on_fingerprint_touching_changed(push)
             .release();
+        self.as_mut().on_face_changed(push).release();
         self.as_mut().on_lockout_state_changed(push).release();
         self.as_mut().on_failed_attempts_changed(push).release();
         self.as_mut().on_data_encryption_changed(push).release();
@@ -382,6 +411,10 @@ impl Security {
         } else {
             ""
         })
+    }
+
+    fn face_looking(&self) -> bool {
+        self.stop_face.is_some()
     }
 
     fn is_locked_out(&self) -> bool {
@@ -539,12 +572,15 @@ impl Security {
             Secret::Pin => ("quick_pin", "PIN", "QuickPIN"),
             Secret::Password => ("password", "password", "PAM"),
             Secret::Fingerprint => ("fingerprint", "fingerprint", "fprintd"),
+            Secret::Face => ("face", "face", "camera"),
             Secret::Combo => ("trackpad_combo", "trackpad combination", "QuickPIN"),
         };
         if ok {
             self.as_mut().reset_lockout();
             if matches!(secret, Secret::Fingerprint) {
                 self.as_mut().rust_mut().fingerprint_misses = 0;
+            } else if matches!(secret, Secret::Face) {
+                self.as_mut().rust_mut().face_misses = 0;
             } else {
                 self.as_mut().pin_checked();
             }
@@ -579,14 +615,16 @@ impl Security {
         })
     }
 
-    /// The PIN or password checked out: a finger can unlock again.
+    /// The PIN or password checked out: a finger or a face can unlock again.
     fn pin_checked(mut self: Pin<&mut Self>) {
-        if self.pin_entered && self.fingerprint_misses == 0 {
+        if self.pin_entered && self.fingerprint_misses == 0 && self.face_misses == 0 {
             return;
         }
         let mut rust = self.as_mut().rust_mut();
         rust.pin_entered = true;
         rust.fingerprint_misses = 0;
+        rust.face_misses = 0;
+        self.as_mut().face_changed();
         self.fingerprint_changed();
     }
 
@@ -749,9 +787,10 @@ impl Security {
             if let Err(e) = fs::remove_file(pin_path()) {
                 log::warn("security", format_args!("removing the PIN: {e}"));
             }
-            // A combination stands in for the PIN, and a finger needs the PIN
-            // behind it: they go with it.
+            // A combination stands in for the PIN, and a finger or a face needs
+            // the PIN behind it: they go with it.
             fs::remove_file(combo_path()).ok();
+            face::forget().ok();
             if fingers {
                 run("pkexec".to_owned(), fingerprint_helper("delete", ""), "").await;
                 refresh_fingerprints(qt.clone(), user).await;
@@ -761,6 +800,7 @@ impl Security {
                 obj.as_mut().trackpad_combo_changed();
                 obj.as_mut().rust_mut().has_quick_pin = false;
                 obj.as_mut().quick_pin_changed();
+                obj.as_mut().refresh_face();
                 obj.auth_mode_changed();
             })
             .ok();
@@ -944,6 +984,9 @@ fn state(security: &Security) -> State {
             "fingerprintTouching".to_owned(),
             value(security.fingerprint_touching),
         ),
+        ("hasFaceCamera".to_owned(), value(face::has_camera())),
+        ("faceEnrolled".to_owned(), value(security.face_enrolled)),
+        ("faceBlocked".to_owned(), value(security.face_blocked())),
         ("isLockedOut".to_owned(), value(security.is_locked_out())),
         (
             "lockoutSecondsRemaining".to_owned(),
@@ -1164,6 +1207,30 @@ impl Security1 {
                 Err(reason) => ipc::signal("Security", "FingerprintFailed", (reason,)),
             }
         });
+        Ok(())
+    }
+
+    /// Learns the owner's face once `pin` is their quick PIN. Answers with
+    /// `FaceStatus` (a word, and how far of how much), then `FaceEnrolled`,
+    /// or `FaceFailed` saying why not.
+    async fn enroll_face(&self, pin: String, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        ipc::admit(&h, "Security", &["system"]).await?;
+        if ipc::on_gui(&self.qt, move |obj| obj.start_learning(pin)).await? {
+            Ok(())
+        } else {
+            Err(fdo::Error::LimitsExceeded("An enrolment is running".into()))
+        }
+    }
+
+    async fn cancel_face_enroll(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        ipc::admit(&h, "Security", &["system"]).await?;
+        ipc::on_gui(&self.qt, Security::cancel_learning).await
+    }
+
+    /// Answers `FaceDeleted` or `FaceFailed`.
+    async fn delete_face(&self, pin: String, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
+        ipc::admit(&h, "Security", &["system"]).await?;
+        io::spawn(face::delete(self.qt.clone(), pin));
         Ok(())
     }
 
@@ -2072,6 +2139,7 @@ mod tests {
         assert!(notes_unlock(Secret::Pin));
         assert!(notes_unlock(Secret::Password));
         assert!(!notes_unlock(Secret::Fingerprint));
+        assert!(!notes_unlock(Secret::Face));
         assert!(!notes_unlock(Secret::Combo));
         let dir = tempfile::tempdir().unwrap();
         note_pin_unlock(dir.path(), "user").unwrap();

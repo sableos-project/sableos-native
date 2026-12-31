@@ -79,6 +79,7 @@ pub mod security;
 pub mod session;
 pub mod settings;
 pub mod share;
+mod sim_hours;
 mod sound_profiles;
 mod status_led;
 pub mod storage;

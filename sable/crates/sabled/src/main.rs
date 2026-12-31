@@ -12,6 +12,7 @@
 //!   the owner signs in.
 //! - `android`: run as root when Vault's rules change or Android starts.
 //! - `android-app`: run as root when `apps` asks about an Android app.
+//! - `face`: started by the shell for the lock screen and Settings.
 //! - `car`: wireless Android Auto, for as long as the owner is signed in.
 //! - `car-android`: run as root for `car`, to reach the app in Android.
 
@@ -23,6 +24,7 @@ mod car_wifi;
 mod chosen;
 mod contacts;
 mod copies;
+mod face;
 mod inspect;
 mod listen;
 mod news;
@@ -50,6 +52,10 @@ async fn run(job: &str) -> Result<(), Fault> {
         "car" => car::serve().await,
         "car-android" => car::serve_android().await,
         "contacts" => contacts::serve().await,
+        "face" => {
+            let what = std::env::args().nth(2).unwrap_or_default();
+            blocking::unblock(move || face::run(&what)).await
+        }
         "tasks" => tasks::serve().await,
         "podcasts" => podcasts::serve().await,
         "news" => news::serve().await,

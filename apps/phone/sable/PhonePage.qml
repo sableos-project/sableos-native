@@ -163,7 +163,13 @@ SablePage {
             } : null, Telephony.sims.length > 1 ? {
                 icon: "call",
                 name: qsTr("SIM for calls"),
-                act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)))
+                act: () => menu.show(qsTr("SIM for calls"), Sims.defaults(Telephony.sims, "call", Telephony.callsSim, slot => Telephony.chooseSim(slot)).concat([
+                        {
+                            icon: "settings",
+                            name: qsTr("Rules for some numbers"),
+                            act: () => desk.page("SimRulesPage.qml")
+                        }
+                    ]))
             } : null,
             {
                 icon: "voicemail",

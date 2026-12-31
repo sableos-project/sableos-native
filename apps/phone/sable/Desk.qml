@@ -19,6 +19,7 @@ QtObject {
 
     property CallRules rules: CallRules {}
     property Rings rings: Rings {}
+    property SimRules simRules: SimRules {}
 
     // { letter: { number, name } }
     property var speedStore: ConfigurationValue {
@@ -52,6 +53,29 @@ QtObject {
     function nameOf(number) {
         const contact = contactOf(number);
         return contact ? contact.name : "";
+    }
+
+    // The slot to call a number with, 0 to be asked.
+    function simFor(number) {
+        return simRules.pick(number, contactOf(number), host.callHistory);
+    }
+
+    // The menu's lines that say which SIM a number is always called with.
+    function simLines(number, name) {
+        const who = {
+            person: People.numberKey(number)
+        };
+        const now = simRules.slotOf(who);
+        return Sims.lines(Telephony.sims, "call", slot => simRules.set(who, slot, name || Phone.format(number))).map((l, i) => Object.assign(l, {
+                key: Telephony.sims[i].slot === now ? qsTr("Now") : ""
+            })).concat([
+            {
+                icon: "menu",
+                name: qsTr("As other calls"),
+                key: now === 0 ? qsTr("Now") : "",
+                act: () => simRules.set(who, 0)
+            }
+        ]);
     }
 
     function page(file, properties) {
@@ -140,6 +164,11 @@ QtObject {
                         name: name || ""
                     })
             },
+            Telephony.sims.length > 1 ? {
+                icon: "call",
+                name: qsTr("SIM for calls"),
+                act: () => host.pageStack.currentPage.menu.show(qsTr("SIM for calls"), simLines(number, name))
+            } : null,
             {
                 icon: "copy",
                 name: qsTr("Copy number"),
@@ -167,7 +196,7 @@ QtObject {
     // Call, and with two SIMs the one that calls do not go by.
     function callLines(number) {
         const sims = Telephony.sims;
-        const usual = Telephony.callsSim;
+        const usual = simFor(number);
         if (sims.length < 2 || usual === 0 || Phone.isEmergency(number))
             return [callLine(number)];
         return [callLine(number)].concat(Sims.lines(sims, "call", slot => host.call(number, slot)).filter((l, i) => sims[i].slot !== usual).map(l => Object.assign(l, {

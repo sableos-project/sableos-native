@@ -45,6 +45,9 @@ QtObject {
         activeBroadcasts = activeBroadcasts.filter(b => b.path !== path);
     }
 
+    function textTone(slot) {
+        return "";
+    }
     function setCallRules(json) {
     }
     function ringTone(number) {

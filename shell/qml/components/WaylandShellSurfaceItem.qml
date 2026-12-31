@@ -193,7 +193,7 @@ NativeSurfaceItem {
     // may not commit again, so the ack is looked for each frame, for a second.
     function takeFocusForKeyboard() {
         focusRetry.stop();
-        if (!focusable || isPreview || isMinimized || !hasSentInitialSize || !visible)
+        if (!focusable || !enabled || isPreview || isMinimized || !hasSentInitialSize || !visible)
             return;
         if (launchCompositor && !launchCompositor.configureSettled(surfaceId) && focusRetry.tries < 60) {
             focusRetry.tries++;

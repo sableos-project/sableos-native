@@ -192,10 +192,27 @@ TestCase {
         keyClick(Qt.Key_Return);
         verify(page.menu.open);
         shot(app, "vault-menu");
-        compare(page.menu.items.map(i => i.name), ["Make private", "Keep offline", "Put to sleep", "Put away", "Focus and Student mode", "Lock Vault"]);
+        compare(page.menu.items.map(i => i.name), ["Ask for the PIN", "Make private", "Keep offline", "Put to sleep", "Put away", "Focus and Student mode", "Lock Vault"]);
+        keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Down);
         keyClick(Qt.Key_Return);
         verify(app.service.all.find(a => a.id === "maps").offline);
+    }
+
+    function test_theOnesThePhoneNeedsOnlyAskForThePin() {
+        const app = makeApp();
+        const page = app.pageStack.currentPage;
+        unlock(app);
+        const maps = app.service.all.find(a => a.id === "maps");
+        maps.needed = true;
+        app.refresh();
+        compare(page.choices(maps).map(c => c.name), ["Ask for the PIN", "Focus and Student mode", "Lock Vault"]);
+        page.choices(maps)[0].act();
+        verify(maps.guarded);
+        const row = page.rows.find(r => r.id === "maps");
+        compare(row.group, "Asking for the PIN");
+        compare(page.detail(row), "Asks for the PIN");
+        compare(page.choices(row)[0].name, "Stop asking for the PIN");
     }
 
     function open(app, name) {

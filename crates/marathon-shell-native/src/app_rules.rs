@@ -38,6 +38,8 @@ use crate::{app_ids, apps, clock, ipc, log, security};
 const VAULT: &str = "vault";
 const SPACES: &str = "spaces";
 const WORK: &str = "work-";
+/// Of `CORE`, those that can ask for the PIN all the same.
+const GUARDABLE: [&str; 2] = ["messages", "contacts"];
 /// How late Student mode may begin or end.
 const EVERY: Duration = Duration::from_secs(30);
 
@@ -52,6 +54,8 @@ enum Rule {
     Offline,
     Frozen,
     Asleep,
+    /// Opens with the phone's PIN each time the phone was locked.
+    Guarded,
 }
 
 impl Rule {
@@ -61,6 +65,7 @@ impl Rule {
             "offline" => Some(Self::Offline),
             "frozen" => Some(Self::Frozen),
             "asleep" => Some(Self::Asleep),
+            "guarded" => Some(Self::Guarded),
             _ => None,
         }
     }
@@ -133,6 +138,7 @@ struct Rules {
     offline: BTreeSet<String>,
     frozen: BTreeSet<String>,
     asleep: BTreeSet<String>,
+    guarded: BTreeSet<String>,
     focus: Focus,
     student: Student,
     /// The apps Focus and Student mode pause now, for `sabled android`.
@@ -146,6 +152,7 @@ impl Rules {
             Rule::Offline => &mut self.offline,
             Rule::Frozen => &mut self.frozen,
             Rule::Asleep => &mut self.asleep,
+            Rule::Guarded => &mut self.guarded,
         }
     }
 
@@ -197,7 +204,13 @@ impl Refusal {
 
 static RULES: LazyLock<Mutex<Rules>> = LazyLock::new(|| Mutex::new(load()));
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// The guarded apps the owner opened since the phone was last locked.
+static SHOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static QT: OnceLock<Qt> = OnceLock::new();
+
+fn shown() -> MutexGuard<'static, BTreeSet<String>> {
+    SHOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn rules() -> MutexGuard<'static, Rules> {
     RULES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -226,9 +239,27 @@ pub fn hidden(id: &str) -> bool {
     rules().hidden(id)
 }
 
-/// A private app whose notifications may not say what they are about.
+/// A private or guarded app, whose notifications may not say what they are
+/// about.
 pub fn private(id: &str) -> bool {
-    rules().private.contains(id)
+    let rules = rules();
+    rules.private.contains(id) || rules.guarded.contains(id)
+}
+
+/// The guarded apps that still ask for the PIN.
+pub fn shut() -> BTreeSet<String> {
+    &rules().guarded - &shown()
+}
+
+/// The owner showed who they are: `id` stays open until the phone locks.
+pub fn show(id: &str) {
+    shown().insert(id.to_owned());
+}
+
+fn tell_shut() {
+    if let Some(qt) = QT.get() {
+        qt.queue(Tasks::publish_shut).ok();
+    }
 }
 
 /// Paused by Focus or Student mode: its notifications wait in the Hub.
@@ -260,9 +291,12 @@ fn work_is_on() -> bool {
     work_dir().join("apps").is_dir()
 }
 
-/// The phone locked: Vault closes, and with it the private apps.
+/// The phone locked: Vault closes, and with it the private apps; the guarded
+/// ones ask again.
 pub fn locked() {
     ipc::signal("Vault", "PhoneLocked", ());
+    shown().clear();
+    tell_shut();
     if OPEN.load(Ordering::Relaxed) {
         close();
     }
@@ -330,6 +364,7 @@ fn keep_time(qt: Qt) {
 pub fn export(qt: Qt) {
     QT.set(qt.clone()).ok();
     keep_time(qt.clone());
+    tell_shut();
     ipc::export("Vault", Vault1 { qt });
 }
 
@@ -346,6 +381,9 @@ struct Shown {
     frozen: bool,
     offline: bool,
     asleep: bool,
+    guarded: bool,
+    /// The phone needs it: it can ask for the PIN, and no more.
+    needed: bool,
     /// Whether it could run in the background, and be put to sleep.
     sleeps: bool,
     paused: bool,
@@ -380,8 +418,10 @@ fn state() -> State {
         modes = (rules.focus.clone(), rules.student.clone());
         listed = apps::every()
             .into_iter()
-            .filter(|a| !CORE.contains(&a.id.as_str()))
+            .filter(|a| !CORE.contains(&a.id.as_str()) || GUARDABLE.contains(&a.id.as_str()))
             .map(|a| Shown {
+                guarded: rules.guarded.contains(&a.id),
+                needed: CORE.contains(&a.id.as_str()),
                 private: rules.private.contains(&a.id),
                 frozen: rules.frozen.contains(&a.id),
                 offline: rules.offline.contains(&a.id),
@@ -455,7 +495,8 @@ impl Vault1 {
         Ok(())
     }
 
-    /// Makes `app_id` "private", "offline", "frozen" or "asleep", or no longer.
+    /// Makes `app_id` "private", "offline", "frozen", "asleep" or
+    /// "guarded", or no longer.
     async fn set(
         &self,
         app_id: String,
@@ -466,7 +507,8 @@ impl Vault1 {
         opened(&h).await?;
         let rule = Rule::named(&rule)
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("No rule {rule:?}")))?;
-        if CORE.contains(&app_id.as_str()) || apps::get(&app_id).is_none() {
+        let guardable = rule == Rule::Guarded && GUARDABLE.contains(&app_id.as_str());
+        if (CORE.contains(&app_id.as_str()) && !guardable) || apps::get(&app_id).is_none() {
             return Err(fdo::Error::InvalidArgs(format!("Not {app_id:?}")));
         }
         {
@@ -479,6 +521,11 @@ impl Vault1 {
             save(&rules).map_err(|e| fdo::Error::Failed(e.to_string()))?;
         }
         apps::with(apps::qobject::Apps::rules_changed);
+        if rule == Rule::Guarded {
+            shown().remove(&app_id);
+            tell_shut();
+            return Ok(());
+        }
         // What runs now started under the old rule.
         if on || rule == Rule::Offline {
             ipc::on_gui(&self.qt, move |obj| {
@@ -574,6 +621,16 @@ mod tests {
         assert!(!student.at(6, 23 * 60) && !student.at(1, 5 * 60));
         student.days.insert(7);
         assert!(!student.is_sound());
+    }
+
+    #[test]
+    fn guarded_apps_stay_in_sight() {
+        assert_eq!(Rule::named("guarded"), Some(Rule::Guarded));
+        let mut rules = Rules::default();
+        rules.list(Rule::Guarded).insert("photos".into());
+        assert!(!rules.hidden("photos"));
+        assert_eq!(rules.refusal("photos", false, true), None);
+        assert!(GUARDABLE.iter().all(|id| CORE.contains(id)));
     }
 
     #[test]

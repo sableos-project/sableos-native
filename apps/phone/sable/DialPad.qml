@@ -22,11 +22,11 @@ FocusScope {
     readonly property bool wide: width > height
     readonly property bool canCall: number !== "" && (Telephony.hasModem || Phone.isEmergency(number))
     readonly property string last: Phone.lastOutgoing(phone.callHistory)
-    // With two SIMs, the one to call with: the one for calls until the button
-    // beside Call picks the other, for this number; 0 to be asked.
+    // With two SIMs, the one to call with: the one the rules give this number
+    // until the button beside Call picks the other; 0 to be asked.
     readonly property bool twoSims: Telephony.sims.length > 1 && !Phone.isEmergency(number)
     property int otherSim: 0
-    readonly property int sim: otherSim || Telephony.callsSim
+    readonly property int sim: otherSim || desk.simFor(number)
     readonly property var found: People.dialMatches(desk.contacts, number, wide ? 2 : 3)
 
     onNumberChanged: if (number === "")

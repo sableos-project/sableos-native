@@ -33,6 +33,8 @@ Item {
     property bool fingerprintReading: false
     // A finger matched: the print fills, then the lock screen dissolves.
     property bool fingerprintMatched: false
+    // A message lit the screen, and nobody has used it since.
+    property bool wokenByNote: false
     // Finger travel that takes swipeProgress from 0 to 1.
     readonly property real swipeTravel: height * 0.15
     // Short/square screens (HackberryPi, Q25) place by height, not design px.
@@ -80,8 +82,10 @@ Item {
     }
 
     function wakeFor(reason) {
-        if (!Display.screenOn)
+        if (!Display.screenOn) {
+            wokenByNote = true;
             Display.turnScreenOn(reason);
+        }
         idleTimer.rearm();
     }
 
@@ -89,6 +93,7 @@ Item {
     // (the unlock swipe, the PIN pad, a notification, the player) keeps
     // the screen on.
     function engaged() {
+        wokenByNote = false;
         idleTimer.rearm();
     }
 
@@ -225,6 +230,8 @@ Item {
         function onScreenOnChanged() {
             if (Display.screenOn)
                 SessionStore.showLock();
+            else
+                lockScreen.wokenByNote = false;
         }
 
         target: Display

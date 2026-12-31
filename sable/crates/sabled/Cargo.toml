@@ -21,6 +21,8 @@ marathon-rt = { path = "../../../crates/marathon-rt" }
 mdns-sd = { version = "0.23.1", default-features = false }
 rars = { version = "0.13.6", default-features = false }
 ring = "0.17.14"
+rten = { version = "0.28", features = ["onnx_format", "random"] }
+rten-tensor = "0.28"
 roxmltree = "0.21.3"
 rustix = { version = "1.1.7", features = ["thread"] }
 serde = { version = "1.0.229", features = ["derive"] }

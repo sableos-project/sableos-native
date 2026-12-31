@@ -20,6 +20,9 @@ QtObject {
     property string fingerprintScanType: "press"
     property string fingerprintBlocked: ""
     property bool fingerprintTouching: false
+    property bool hasFaceCamera: false
+    property bool faceEnrolled: false
+    property string faceBlocked: ""
     property bool isLockedOut: false
     property int lockoutSecondsRemaining: 0
     property int failedAttempts: 0
@@ -39,6 +42,10 @@ QtObject {
     signal fingerprintEnrolled(string finger)
     signal fingerprintDeleted(string finger)
     signal fingerprintFailed(string reason)
+    signal faceStatus(string word, int done, int of)
+    signal faceLearnt
+    signal faceDeleted
+    signal faceFailed(string reason)
 
     function reset() {
         authMode = 0;
@@ -50,6 +57,9 @@ QtObject {
         fingerprintScanType = "press";
         fingerprintBlocked = "";
         fingerprintTouching = false;
+        hasFaceCamera = false;
+        faceEnrolled = false;
+        faceBlocked = "";
         isLockedOut = false;
         failedAttempts = 0;
         canEraseAllContent = false;
@@ -84,6 +94,15 @@ QtObject {
     }
     function deleteFingerprint(finger, pin) {
         calls = calls.concat([["deleteFinger", finger, pin]]);
+    }
+    function enrollFace(pin) {
+        calls = calls.concat([["enrollFace", pin]]);
+    }
+    function cancelFaceEnroll() {
+        calls = calls.concat([["cancelFace"]]);
+    }
+    function deleteFace(pin) {
+        calls = calls.concat([["deleteFace", pin]]);
     }
     function currentUsername() {
         return "user";

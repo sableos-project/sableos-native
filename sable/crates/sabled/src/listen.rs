@@ -484,29 +484,16 @@ impl Voice {
 }
 
 fn fetch(model: &Model, to: &Path, told: &async_channel::Sender<u64>) -> Result<(), Fault> {
-    // Under another name until it is known to be what it should.
-    let new = to.with_extension("new");
-    web::download(
-        &format!("{MODELS}{}", model.name),
-        &new,
-        model.size,
-        |done| {
-            told.try_send((done * 100 / model.size).min(99)).ok();
-            false
-        },
-    )?;
-    if sum(&fs::read(&new)?) != model.sum {
-        fs::remove_file(&new)?;
-        return Err("the download is damaged".into());
-    }
-    Ok(fs::rename(&new, to)?)
-}
-
-fn sum(bytes: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, bytes)
-        .as_ref()
-        .iter()
-        .fold(String::new(), |hex, b| hex + &format!("{b:02x}"))
+    let url = format!("{MODELS}{}", model.name);
+    let known = web::Known {
+        url: &url,
+        size: model.size,
+        sum: model.sum,
+    };
+    known.fetch(to, |done| {
+        told.try_send((done * 100 / model.size).min(99)).ok();
+        false
+    })
 }
 
 pub async fn serve() -> Result<(), Fault> {
@@ -618,7 +605,6 @@ mod tests {
         assert_eq!(window(RATE * 60), 1500);
         assert_eq!(model_for("en").name, ENGLISH.name);
         assert_eq!(model_for("hi").name, MANY.name);
-        assert!(sum(b"").starts_with("e3b0c44298fc1c14"));
         assert!((2..=4).contains(&fast_cores()));
     }
 

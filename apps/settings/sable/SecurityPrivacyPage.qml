@@ -18,7 +18,7 @@ RowsPage {
         if (!Security.hasQuickPIN)
             return qsTr("Your password. No PIN");
         const delay = Logic.lockDelayOptions().find(o => o.seconds === Settings.autoLockTimeout);
-        const how = Security.fingerprintAvailable ? qsTr("PIN and fingerprint") : qsTr("PIN");
+        const how = Security.fingerprintAvailable && Security.faceEnrolled ? qsTr("PIN, fingerprint and face") : Security.fingerprintAvailable ? qsTr("PIN and fingerprint") : Security.faceEnrolled ? qsTr("PIN and face") : qsTr("PIN");
         return !delay ? how : delay.seconds === 0 ? qsTr("%1, at once").arg(how) : qsTr("%1, after %2").arg(how).arg(delay.label);
     }
 

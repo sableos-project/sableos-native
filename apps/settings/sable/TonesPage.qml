@@ -9,7 +9,7 @@ RowsPage {
 
     // "ringtone", "notification", "alarm" or "timer".
     property string soundType: "ringtone"
-    // A ringtone for one SIM: its slot and the sound it has, "" for the phone's.
+    // A sound for one SIM: its slot and the sound it has, "" for the phone's.
     property int simSlot: 0
     property string simTone
     readonly property string key: ({
@@ -29,7 +29,10 @@ RowsPage {
     function choose(path) {
         if (simSlot > 0) {
             simTone = path;
-            Modem.setSimRingtone(simSlot, path);
+            if (soundType === "notification")
+                Modem.setSimTextTone(simSlot, path);
+            else
+                Modem.setSimRingtone(simSlot, path);
         } else {
             Settings[key] = path;
         }
@@ -49,7 +52,7 @@ RowsPage {
                 id: path || "phone",
                 icon: path === page.current ? "check" : "music",
                 lit: path === page.current,
-                title: path === "" ? qsTr("The phone's ringtone") : Settings.formatSoundName(path),
+                title: path === "" ? page.soundType === "notification" ? qsTr("The phone's sound") : qsTr("The phone's ringtone") : Settings.formatSoundName(path),
                 leaf: true,
                 act: () => page.choose(path)
             }))

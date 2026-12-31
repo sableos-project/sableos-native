@@ -244,6 +244,82 @@ TestCase {
         compare(Settings.showNotificationsOnLockScreen, !was);
     }
 
+    function test_simHours() {
+        twoSims();
+        Modem.cards = [1, 2].map(slot => ({
+                    slot: slot,
+                    iccid: "890" + slot
+                }));
+        Modem.dataSim = 1;
+        const app = start();
+        app.pageStack.push(Qt.resolvedUrl("../sable/SimPage.qml"), {
+            slot: 2
+        }, PageStackAction.Immediate);
+        const sim = topPage(app, "simPage");
+        press(sim, "hours");
+        const page = topPage(app, "simHoursPage");
+        compare(page.list.shown.length, 2);
+        press(page, "on");
+        const now = () => Modem.sims.find(s => s.slot === 2);
+        compare([now().days, now().from, now().to], [62, 480, 1080]);
+        compare(row(page, "days").value, "Weekdays");
+        press(page, "days");
+        // Saturday too, then not.
+        press(page, "days-5");
+        compare(now().days, 126);
+        press(page, "days-5");
+        compare(now().days, 62);
+        verify(row(sim, "hours").detail.startsWith("Weekdays, "));
+        press(page, "on");
+        compare(now().days, 0);
+    }
+
+    function test_face() {
+        const app = open("security");
+        press(app.pageStack.currentPage, "lock");
+        const lock = topPage(app, "lockPage");
+        verify(!lock.list.shown.some(r => r.id === "face"));
+        Security.hasFaceCamera = true;
+        verify(row(lock, "face").busy);
+        Security.hasQuickPIN = true;
+        press(lock, "face");
+        const page = topPage(app, "facePage");
+        press(page, "learn");
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage !== page);
+        app.pageStack.currentPage.pin = "1234";
+        app.pageStack.currentPage.accept();
+        const learning = topPage(app, "faceLearnPage");
+        compare(Security.calls, [["enrollFace", "1234"]]);
+        const headline = findChild(learning, "faceHeadline");
+        Security.faceStatus("fetch", 40, 100);
+        compare(headline.text, "Downloading");
+        verify(findChild(learning, "faceWords").text.includes("40%"));
+        Security.faceStatus("look", 0, 0);
+        compare(learning.filled, 0);
+        Security.faceStatus("aside", 0, 0);
+        verify(headline.text.includes("one side"));
+        Security.faceStatus("step", 7, 7);
+        compare(learning.filled, 1);
+        Security.faceEnrolled = true;
+        Security.faceLearnt();
+        compare(headline.text, "Done");
+        app.pageStack.pop(undefined, PageStackAction.Immediate);
+        // Left when it was done: nothing to stop.
+        compare(Security.calls.length, 1);
+        compare(row(topPage(app, "facePage"), "learn").title, "Look again");
+        compare(page.more[0].name, "Remove my face");
+    }
+
+    function test_faceStopsWhenLeft() {
+        const app = open("security");
+        app.pageStack.push(Qt.resolvedUrl("../sable/FaceLearnPage.qml"), {
+            pin: "1234"
+        }, PageStackAction.Immediate);
+        topPage(app, "faceLearnPage");
+        app.pageStack.pop(undefined, PageStackAction.Immediate);
+        tryVerify(() => Security.calls.some(c => c[0] === "cancelFace"));
+    }
+
     // A wrong password brings the dialog back with the PIN in it.
     function test_pin() {
         const app = open("security");
@@ -419,23 +495,30 @@ TestCase {
         verify(row(sim, "home").on);
         verify(!ids(sim).includes("wifiCalling")); // not on every phone
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
-                    hasWays: true
-                }));
+                hasWays: true
+            }));
         press(sim, "wifiCalling");
         verify(Modem.sims[0].wifiCalling && row(sim, "wifiCalling").on);
         press(sim, "otherCalling");
         verify(Modem.sims[0].otherCalling && row(sim, "otherCalling").on);
         verify(!ids(sim).includes("way"));
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
-                    way: "sim",
-                    wayState: "failed"
-                }));
+                way: "sim",
+                wayState: "failed"
+            }));
         compare(row(sim, "way").value, "Couldn't connect. Trying again.");
         press(sim, "tone");
         const tones = topPage(app, "tonesPage");
         press(tones, "/sounds/ring_bright.wav");
         compare(Modem.sims[0].ringtone, "/sounds/ring_bright.wav");
         press(tones, "phone");
+        compare(Modem.sims[0].ringtone, "");
+        app.pageStack.pop(undefined, PageStackAction.Immediate);
+        press(topPage(app, "simPage"), "textTone");
+        const texts = topPage(app, "tonesPage");
+        compare(row(texts, "phone").title, "The phone's sound");
+        texts.choose("/sounds/note.wav");
+        compare(Modem.sims[0].textTone, "/sounds/note.wav");
         compare(Modem.sims[0].ringtone, "");
     }
 
@@ -634,6 +717,11 @@ TestCase {
         verify(rowsOf(start()).shown.some(r => r.id === "backscreen"));
         const app = open("backscreen");
         const page = topPage(app, "backScreenPage");
+        press(page, "backFace");
+        press(page, "backFace-1");
+        compare(Settings.values["backScreen/face"], "stacked");
+        press(page, "backWeather");
+        compare(Settings.values["backScreen/weather"], "false");
         press(page, "backTouch");
         compare(Settings.values["backScreen/touch"], "false");
         press(page, "backCharging");

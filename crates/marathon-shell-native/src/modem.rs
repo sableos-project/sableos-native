@@ -36,11 +36,13 @@ use zbus::{fdo, MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::call_rules::{self, Verdict};
+use crate::cards::Tone;
 use crate::data_backoff::{self, activation_failed, Backoff};
 use crate::ipc::{self, value, State};
 use crate::network::{
     new_uuid, DeviceProxy, NmProxy, NmSettingsProxy, SavedConnectionProxy, Settings,
 };
+use crate::sim_hours::{self, Hours};
 use crate::{io, log, ring_rules};
 use marathon_rt::sims::{self, Choice};
 use marathon_rt::wifi_calling;
@@ -234,6 +236,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "ringTone"]
         fn ring_tone(self: &Modem, number: &QString) -> QString;
+        /// The sound of a text to the SIM in `slot`, "" for the phone's.
+        #[qinvokable]
+        #[cxx_name = "textTone"]
+        fn text_tone(self: &Modem, slot: i32) -> QString;
         #[qinvokable]
         #[cxx_name = "ringVibration"]
         fn ring_vibration(self: &Modem, number: &QString) -> QList_QVariant;
@@ -489,6 +495,7 @@ pub(crate) fn dial(number: &str) {
 impl cxx_qt::Initialize for Modem {
     fn initialize(mut self: Pin<&mut Self>) {
         QT.set(self.qt_thread()).ok();
+        sim_hours::start(self.qt_thread());
         let (tx, rx) = async_channel::bounded(16);
         let qt = self.qt_thread();
         io::each_system_bus(move |_| run(qt.clone(), rx.clone()));
@@ -675,8 +682,8 @@ impl Modem {
         self.relabel();
     }
 
-    /// Keeps the ringtone of the SIM in `slot`.
-    fn set_sim_ringtone(self: Pin<&mut Self>, slot: i32, tone: &str) {
+    /// Keeps the hours the SIM in `slot` is on; without them it stays on.
+    fn set_sim_hours(self: Pin<&mut Self>, slot: i32, hours: Hours) {
         let Some(line) = self
             .lines
             .iter()
@@ -684,8 +691,55 @@ impl Modem {
         else {
             return;
         };
-        if let Err(e) = crate::cards::give_tone(&line.iccid, tone) {
-            log::warn("modem", format_args!("the SIM's ringtone is not kept: {e}"));
+        if !hours.is_sound() {
+            return;
+        }
+        let forgotten = hours.days == 0 && line.hours.days != 0 && line.off;
+        if let Err(e) = sim_hours::give(&line.iccid, hours) {
+            log::warn("modem", format_args!("the SIM's hours are not kept: {e}"));
+            return;
+        }
+        if forgotten {
+            self.set_sim_off(slot, false);
+        } else {
+            self.relabel();
+        }
+    }
+
+    /// Turns a SIM on or off as its hours say; false if it can't yet.
+    pub(crate) fn by_hours(self: Pin<&mut Self>, iccid: &str, on: bool) -> bool {
+        let Some(line) = self.lines.iter().find(|l| l.iccid == iccid) else {
+            return false;
+        };
+        if line.off != on {
+            return true;
+        }
+        let slot = line.slot;
+        if !on {
+            // The phone keeps one SIM on, and the one for data.
+            let last = self.lines.iter().all(|l| l.off || l.slot == slot);
+            if last || self.data_sim == slot {
+                return true;
+            }
+            if self.call_state.to_string() != "idle" {
+                return false;
+            }
+        }
+        self.set_sim_off(slot, !on);
+        true
+    }
+
+    /// Keeps a sound of the SIM in `slot`.
+    fn set_sim_tone(self: Pin<&mut Self>, slot: i32, of: Tone, tone: &str) {
+        let Some(line) = self
+            .lines
+            .iter()
+            .find(|l| l.slot == slot && !l.iccid.is_empty())
+        else {
+            return;
+        };
+        if let Err(e) = crate::cards::give_tone(&line.iccid, of, tone) {
+            log::warn("modem", format_args!("the SIM's sound is not kept: {e}"));
         }
         self.relabel();
     }
@@ -1002,6 +1056,16 @@ impl Modem {
         })
     }
 
+    fn text_tone(&self, slot: i32) -> QString {
+        let tone = self
+            .lines
+            .iter()
+            .find(|l| l.slot == slot)
+            .map_or("", |l| &l.text_tone);
+        let there = std::path::Path::new(&crate::audio::local(tone)).exists();
+        QString::from(if there { tone } else { "" })
+    }
+
     fn ring_vibration(&self, number: &QString) -> QList<QVariant> {
         let sim = self.call_line().map_or("", |l| &l.iccid);
         let name = ring_rules::pick(&number.to_string(), sim, |_| true).1;
@@ -1070,7 +1134,7 @@ impl Modem {
             log::warn("modem", format_args!("what rings is not kept: {e}"));
         }
         if let (Some(tone), true) = (own, slot != 0) {
-            self.set_sim_ringtone(slot, &tone);
+            self.set_sim_tone(slot, Tone::Ringtone, &tone);
         }
     }
 
@@ -1559,12 +1623,16 @@ fn label(lines: &mut [Line]) {
     let labels = crate::cards::labels();
     let choice = Choice::load();
     let off = choice.off;
-    let mut tones = crate::cards::tones();
+    let mut tones = crate::cards::tones(Tone::Ringtone);
+    let mut text_tones = crate::cards::tones(Tone::Text);
     let homes = crate::cards::homes();
     let ways = crate::cards::ways();
+    let hours = sim_hours::all();
     for line in lines {
+        line.hours = hours.get(&line.iccid).copied().unwrap_or_default();
         line.ways = ways.get(&line.iccid).copied().unwrap_or_default();
         line.home_only = homes.contains_key(&line.iccid);
+        line.text_tone = text_tones.remove(&line.iccid).unwrap_or_default();
         line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
         line.failover = choice.failover == 1;
@@ -1576,14 +1644,13 @@ fn label(lines: &mut [Line]) {
 /// the one of the call there is.
 /// The SIMs for the apps: slots and operators, the SIM for calls, texts and
 /// data, and the one of the call there is.
-type Sims = (Vec<(i32, String, String, i32)>, i32, i32, i32, i32);
+type Sims = (Vec<(i32, String, String, i32, String)>, i32, i32, i32, i32);
 
 fn lines(modem: &Modem) -> Sims {
-    let sims = modem
-        .lines
-        .iter()
-        .filter(|l| !l.off)
-        .map(|l| (l.slot, l.operator.clone(), l.name.clone(), l.color));
+    let sims = modem.lines.iter().filter(|l| !l.off).map(|l| {
+        let card = crate::cards::known_as(&l.iccid);
+        (l.slot, l.operator.clone(), l.name.clone(), l.color, card)
+    });
     (
         sims.collect(),
         modem.calls_sim,
@@ -1689,6 +1756,21 @@ impl Modem1 {
         ipc::on_gui(&self.qt, move |obj| obj.set_sim_home(slot, home)).await
     }
 
+    /// The hours the SIM in `slot` is on: its days, a bit each from Sunday's
+    /// 1, and minutes after midnight. No days: always.
+    async fn set_sim_hours(
+        &self,
+        slot: i32,
+        days: i32,
+        from: i32,
+        to: i32,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        let hours = Hours { days, from, to };
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_hours(slot, hours)).await
+    }
+
     async fn set_sim_way(
         &self,
         slot: i32,
@@ -1711,7 +1793,24 @@ impl Modem1 {
         #[zbus(header)] h: Header<'_>,
     ) -> fdo::Result<()> {
         ipc::admit(&h, "Modem", &["system"]).await?;
-        ipc::on_gui(&self.qt, move |obj| obj.set_sim_ringtone(slot, &tone)).await
+        ipc::on_gui(&self.qt, move |obj| {
+            obj.set_sim_tone(slot, Tone::Ringtone, &tone);
+        })
+        .await
+    }
+
+    /// The sound of a text to the SIM in `slot`, "" for the phone's.
+    async fn set_sim_text_tone(
+        &self,
+        slot: i32,
+        tone: String,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| {
+            obj.set_sim_tone(slot, Tone::Text, &tone);
+        })
+        .await
     }
 
     /// The name and color the person gives the SIM in `slot`, "" and 0 for
@@ -2090,6 +2189,8 @@ struct Line {
     failover: bool,
     /// Kept to its home network by the person.
     home_only: bool,
+    /// When it is on, if not always.
+    hours: Hours,
     /// May take calls and texts over Wi-Fi, and over the other SIM's data.
     ways: crate::cards::Ways,
     /// Whether this phone has the service for that; of the phone, too.
@@ -2100,6 +2201,8 @@ struct Line {
     way_state: String,
     /// Its own ringtone, "" for the phone's.
     ringtone: String,
+    /// The sound of a text to it, "" for the phone's.
+    text_tone: String,
     operator: String,
     registered: bool,
     strength: i32,
@@ -2130,6 +2233,9 @@ impl Line {
             ("off", QVariant::from(&self.off)),
             ("failover", QVariant::from(&self.failover)),
             ("homeOnly", QVariant::from(&self.home_only)),
+            ("days", QVariant::from(&self.hours.days)),
+            ("from", QVariant::from(&self.hours.from)),
+            ("to", QVariant::from(&self.hours.to)),
             ("hasWays", QVariant::from(&self.has_ways)),
             ("wifiCalling", QVariant::from(&self.ways.wifi)),
             ("otherCalling", QVariant::from(&self.ways.other)),
@@ -2141,6 +2247,10 @@ impl Line {
             (
                 "ringtone",
                 QVariant::from(&QString::from(self.ringtone.as_str())),
+            ),
+            (
+                "textTone",
+                QVariant::from(&QString::from(self.text_tone.as_str())),
             ),
         ] {
             map.insert(QString::from(key), value);
@@ -2163,12 +2273,16 @@ impl Line {
             ("off".to_owned(), value(self.off)),
             ("failover".to_owned(), value(self.failover)),
             ("homeOnly".to_owned(), value(self.home_only)),
+            ("days".to_owned(), value(self.hours.days)),
+            ("from".to_owned(), value(self.hours.from)),
+            ("to".to_owned(), value(self.hours.to)),
             ("hasWays".to_owned(), value(self.has_ways)),
             ("wifiCalling".to_owned(), value(self.ways.wifi)),
             ("otherCalling".to_owned(), value(self.ways.other)),
             ("way".to_owned(), value(self.way.clone())),
             ("wayState".to_owned(), value(self.way_state.clone())),
             ("ringtone".to_owned(), value(self.ringtone.clone())),
+            ("textTone".to_owned(), value(self.text_tone.clone())),
         ])
     }
 }
@@ -2449,8 +2563,10 @@ impl Snapshot {
             color: 0,
             off: false,
             ringtone: String::new(),
+            text_tone: String::new(),
             failover: false,
             home_only: false,
+            hours: Hours::default(),
             ways: crate::cards::Ways::default(),
             has_ways: false,
             way: String::new(),

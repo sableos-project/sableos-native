@@ -12,6 +12,7 @@ RowsPage {
     // "set", "remove" or "combo" while the security service checks the secret.
     property string pending: ""
     property string pendingPin: ""
+    property bool powerTwice: String(Settings.get("keys/powerTwice", "true")) === "true"
 
     function setPin(pin, password) {
         pending = "set";
@@ -82,6 +83,17 @@ RowsPage {
             on: Settings.showNotificationsOnLockScreen,
             act: on => Settings.showNotificationsOnLockScreen = on
         },
+        {
+            id: "camera",
+            icon: "camera",
+            title: qsTr("Camera with the power key"),
+            detail: qsTr("Press it twice"),
+            on: page.powerTwice,
+            act: on => {
+                page.powerTwice = on;
+                Settings.set("keys/powerTwice", String(on));
+            }
+        },
         Security.hasFingerprintReader ? {
             id: "fingerprint",
             icon: "fingerprint",
@@ -89,6 +101,13 @@ RowsPage {
             detail: Logic.fingerprintSummary(Security.hasQuickPIN, Security.enrolledFingers),
             busy: !Security.hasQuickPIN,
             act: () => pageStack.push(Qt.resolvedUrl("../pages/FingerprintPage.qml"))
+        } : null, Security.hasFaceCamera ? {
+            id: "face",
+            icon: "person",
+            title: qsTr("Face unlock"),
+            detail: !Security.hasQuickPIN ? qsTr("Add a PIN first") : Security.faceEnrolled ? qsTr("Look at the phone to open it") : qsTr("Not set up"),
+            busy: !Security.hasQuickPIN,
+            act: () => pageStack.push(Qt.resolvedUrl("FacePage.qml"))
         } : null, Power.hasTrackpad ? {
             id: "combo",
             icon: "gestures",

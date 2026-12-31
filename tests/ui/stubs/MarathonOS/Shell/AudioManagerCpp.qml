@@ -16,6 +16,9 @@ QtObject {
     function playAlarmSound() {
     }
     property int alertsPlayed: 0
+    function playAlertSound(sound) {
+        playNotificationSound();
+    }
     function playNotificationSound() {
         alertsPlayed++;
     }

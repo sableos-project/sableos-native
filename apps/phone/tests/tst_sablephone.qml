@@ -263,6 +263,115 @@ TestCase {
         verify(!other.visible);
     }
 
+    // Which SIM a number goes by: its own rule, how it starts, the last call.
+    Component {
+        id: storeComponent
+
+        QtObject {
+            property string value
+        }
+    }
+
+    function test_simRules() {
+        const sims = ["aa", "bb"].map((card, i) => ({
+                    slot: i + 1,
+                    operator: "",
+                    name: "",
+                    color: 0,
+                    card: card
+                }));
+        Telephony.sims = sims;
+        const app = makeApp();
+        const rules = app.desk.simRules;
+        // dconf answers late to one write after another.
+        rules.store = createTemporaryObject(storeComponent, this);
+        const usual = Telephony.callsSim;
+        compare(app.desk.simFor("+44 20 7946 0000"), usual);
+        rules.set({
+            start: "+44"
+        }, 1);
+        rules.set({
+            start: "+4420"
+        }, 2);
+        compare(app.desk.simFor("+44 20 7946 0000"), 2);
+        compare(app.desk.simFor("0044 161 496 0000"), 1);
+        app.desk.simLines("+44 20 7946 0000", "Ann")[0].act();
+        compare(app.desk.simFor("+44 20 7946 0000"), 1);
+        app.call("+44 20 7946 0001");
+        compare(Telephony.log, ["dial2:+44 20 7946 0001"]);
+        // The cards change places: the rule goes with its own.
+        Telephony.sims = [Object.assign({}, sims[0], {
+                card: "bb"
+            }), Object.assign({}, sims[1], {
+                card: "aa"
+            })];
+        compare(app.desk.simFor("+44 20 7946 0001"), 1);
+        // One that is gone rules nothing.
+        Telephony.sims = [Object.assign({}, sims[0], {
+                card: "cc"
+            }), sims[1]];
+        compare(app.desk.simFor("0044 161 496 0000"), usual);
+        Telephony.sims = sims;
+        compare(rules.pick("555 0199", null, [
+            {
+                number: "5550199",
+                sim: 2
+            }
+        ]), usual);
+        rules.setAgain(true);
+        compare(rules.pick("555 0199", null, [
+            {
+                number: "5550199",
+                sim: 2
+            }
+        ]), 2);
+        rules.set({
+            group: "favourites"
+        }, 1);
+        compare(rules.pick("555 0199", {
+            favorite: true
+        }, []), 1);
+    }
+
+    function test_simRulesPage() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                operator: "",
+                name: "Personal",
+                color: 0,
+                card: "aa"
+            },
+            {
+                slot: 2,
+                operator: "",
+                name: "Work",
+                color: 0,
+                card: "bb"
+            }
+        ];
+        const app = makeApp();
+        const rules = app.desk.simRules;
+        // dconf answers late to one write after another.
+        rules.store = createTemporaryObject(storeComponent, this);
+        const page = app.desk.page("SimRulesPage.qml");
+        tryVerify(() => !app.pageStack.busy);
+        page.addStart();
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage.objectName === "numberDialog");
+        const dialog = app.pageStack.currentPage;
+        findChild(dialog, "numberField").text = "+49 30";
+        dialog.save();
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage === page);
+        const list = findChild(page, "rows");
+        const at = id => list.shown.findIndex(r => r.id === id);
+        verify(at("start+4930") > 0);
+        list.press(list.shown[at("start+4930-1")], at("start+4930-1"));
+        compare(rules.pick("+49 30 1234567", null, []), 2);
+        list.opened = "start+4930";
+        list.press(list.shown[at("start+4930-2")], at("start+4930-2"));
+        compare(rules.list.length, 0);
+    }
+
     function test_aSimGoesByItsName() {
         Telephony.sims = [
             {
@@ -282,7 +391,7 @@ TestCase {
         const page = app.pageStack.currentPage;
         page.mainMenu();
         menuPick(page, "SIM for calls");
-        compare(page.menu.items.map(i => i.name + i.key), ["PersonalNow", "Work", "Ask every time"]);
+        compare(page.menu.items.map(i => i.name + i.key), ["PersonalNow", "Work", "Ask every time", "Rules for some numbersundefined"]);
     }
 
     function test_oneSimsCalls() {
@@ -337,7 +446,7 @@ TestCase {
 
         page.mainMenu();
         menuPick(page, "SIM for calls");
-        compare(page.menu.items.map(i => i.name + i.key), ["SIM 1 · Google FiNow", "SIM 2", "Ask every time"]);
+        compare(page.menu.items.map(i => i.name + i.key), ["SIM 1 · Google FiNow", "SIM 2", "Ask every time", "Rules for some numbersundefined"]);
         menuPick(page, "Ask every time");
         compare(Telephony.callsSim, 0);
         page.rowMenu(row);
