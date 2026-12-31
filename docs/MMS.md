@@ -25,11 +25,12 @@ one-to-one MMS works.
 - Pictures are scaled down by the daemon to fit mmsd-tng's
   `TotalMaxAttachmentSize` (300 KB when mmsd-tng reports none).
 
-## Two SIMs
+## Each SIM by itself
 
-mmsd-tng sees to one modem, and each SIM has its own. With two SIMs in the
-phone telephonyd therefore does MMS itself, for both (`picture.rs`), and
-mmsd-tng is told a modem number that none has, so that it leaves them alone:
+mmsd-tng sees to one modem, and each SIM has its own. Once there is a SIM in
+the phone, telephonyd therefore does MMS itself, with one SIM or two
+(`picture.rs`), and mmsd-tng is told a modem number that none has, so that it
+leaves them alone. It still keeps the settings that a person made:
 
 - a picture goes by the SIM of its chat, or the one picked beside the text
   (`SendMmsFrom`), and one that arrives is fetched by the SIM it was sent to,
@@ -41,12 +42,14 @@ mmsd-tng is told a modem number that none has, so that it leaves them alone:
   again after 1, 2, 5, 15 and 60 minutes, then every four hours. One the
   carrier no longer has shows as incomplete.
 
-Back to one SIM for five minutes, mmsd-tng takes over again.
+Where the network refuses a connection on the listed APN, the message goes by
+the SIM's mobile data. A SIM that was chosen and is not in the phone any more
+gives way to the one that is.
 
 A modem that has data on one SIM at a time, as the Titan 2's, lends it to the
 other for the message: its bearer is asked for with `apn-type` MMS.
 
-## The MMS bearer
+## The MMS bearer with mmsd-tng
 
 mmsd-tng sends and fetches only over a connected bearer on `MMS_APN`, bound
 to that bearer's interface. Where the MMS APN isn't the internet one (eir's

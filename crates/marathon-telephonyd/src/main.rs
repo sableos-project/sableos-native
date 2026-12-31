@@ -146,19 +146,25 @@ impl Core {
 struct SmsService(Core);
 
 impl SmsService {
-    /// The SIM a picture message goes by: the one asked for, else the chat's.
-    /// mmsd-tng, with one SIM in the phone, has only that.
+    /// The SIM a picture message goes by: the one asked for, else the chat's,
+    /// else the one for mobile data; the other where that is not in the phone.
+    /// Before there is any, mmsd-tng has only the one for data.
     async fn sim_for_mms(&self, slot: i32, to: &str) -> i32 {
         let data = Choice::load().data;
         if !mms::by_sim(&self.0) {
             return data;
         }
-        if matches!(slot, 1 | 2) {
-            return slot;
-        }
-        match modem::sim_for(&self.0, to.to_owned()).await {
-            0 => data,
-            slot => slot,
+        let slot = if matches!(slot, 1 | 2) {
+            slot
+        } else {
+            match modem::sim_for(&self.0, to.to_owned()).await {
+                0 => data,
+                slot => slot,
+            }
+        };
+        match io::system_bus().await {
+            Ok(system) => modem::slot_of(&system, slot).await,
+            Err(_) => slot,
         }
     }
 }

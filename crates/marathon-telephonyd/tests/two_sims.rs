@@ -1,4 +1,4 @@
-//! Picture messages with two SIMs in the phone, on a private bus: with a
+//! Picture messages with two SIMs in the phone or one, on a private bus: with a
 //! `ModemManager`, a systemd and a carrier's MMS centre of the test's own.
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
@@ -25,7 +25,8 @@ fn value(of: impl Into<Value<'static>>) -> OwnedValue {
 }
 
 /// Two modems, as the Titan 2's are; the second's device is the "-sim2" one.
-struct Modems;
+/// How many have a SIM.
+struct Modems(i32);
 
 #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
 impl Modems {
@@ -39,7 +40,7 @@ impl Modems {
                 };
                 let modem = HashMap::from([
                     ("Device".to_owned(), value(device)),
-                    ("Sim".to_owned(), value(path(&format!("SIM/{slot}")))),
+                    ("Sim".to_owned(), value(sim_in(slot, self.0))),
                 ]);
                 let interfaces = HashMap::from([
                     ("org.freedesktop.ModemManager1.Modem".to_owned(), modem),
@@ -51,6 +52,14 @@ impl Modems {
                 (path(&format!("Modem/{slot}")), interfaces)
             })
             .into()
+    }
+}
+
+fn sim_in(slot: i32, sims: i32) -> OwnedObjectPath {
+    if slot <= sims {
+        path(&format!("SIM/{slot}"))
+    } else {
+        OwnedObjectPath::try_from("/").unwrap()
     }
 }
 
@@ -79,8 +88,8 @@ impl Sim {
     }
 }
 
-/// A SIM's connection, which here is the machine's own.
-struct Bearer(i32);
+/// A SIM's connection on an APN, which here is the machine's own.
+struct Bearer(String);
 
 #[zbus::interface(name = "org.freedesktop.ModemManager1.Bearer")]
 impl Bearer {
@@ -96,7 +105,7 @@ impl Bearer {
 
     #[zbus(property)]
     fn properties(&self) -> Props {
-        HashMap::from([("apn".to_owned(), value(format!("apn{}", self.0)))])
+        HashMap::from([("apn".to_owned(), value(self.0.clone()))])
     }
 
     #[zbus(property, name = "Ip4Config")]
@@ -164,13 +173,13 @@ impl Systemd {
     }
 }
 
-struct Unit;
+struct Unit(&'static str);
 
 #[zbus::interface(name = "org.freedesktop.systemd1.Unit")]
 impl Unit {
     #[zbus(property)]
     fn active_state(&self) -> String {
-        "active".to_owned()
+        self.0.to_owned()
     }
 }
 
@@ -306,16 +315,19 @@ fn a_picture_comes_and_goes_by_the_sim_of_its_chat() {
         let mut mm = zbus::connection::Builder::address(system.address.as_str())
             .name("org.freedesktop.ModemManager1")
             .name("org.freedesktop.systemd1")
-            .serve_at(MM, Modems)
+            .serve_at(MM, Modems(2))
             .serve_at("/org/freedesktop/systemd1", Systemd(Arc::clone(&units)))
-            .serve_at(path("unit"), Unit)
+            .serve_at(path("unit"), Unit("active"))
             .serve_at(path("SMS/7"), Push(push));
         for (slot, texts) in (1..).zip(&on_modem) {
             mm = mm
                 .serve_at(path(&format!("Modem/{slot}")), Modem(slot))
                 .serve_at(path(&format!("Modem/{slot}")), Messaging(Arc::clone(texts)))
                 .serve_at(path(&format!("SIM/{slot}")), Sim(slot))
-                .serve_at(path(&format!("Bearer/{slot}")), Bearer(slot));
+                .serve_at(
+                    path(&format!("Bearer/{slot}")),
+                    Bearer(format!("apn{slot}")),
+                );
         }
         let _mm = mm.build().await.unwrap();
         let env = [("MARATHON_APNS_CONF", apns.to_str().unwrap())];
@@ -381,6 +393,70 @@ fn a_picture_comes_and_goes_by_the_sim_of_its_chat() {
                 up(first),
                 down(first)
             ]
+        );
+    });
+}
+
+/// The SIM chosen for all is not in the phone any more, and the network has no
+/// connection on the APN of the list for the one that is: the picture goes by
+/// its mobile data, whose APN the network named.
+#[test]
+fn a_picture_goes_by_the_only_sim_and_its_mobile_data() {
+    let (Some(mut bus), Some(system)) = (PrivateBus::start(), PrivateBus::start()) else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".local/state/marathon");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("sims"), "data=2\ncalls=2\ntexts=2\n").unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let port = centre(Arc::clone(&heard));
+    let apns = home.path().join("apns.xml");
+    let row = format!(
+        r#"<apn mcc="001" mnc="01" apn="left.long.ago" type="mms" mmsc="http://127.0.0.1:{port}/sim1"/>"#
+    );
+    std::fs::write(&apns, format!("<apns>{row}</apns>")).unwrap();
+
+    async_io::block_on(async {
+        let _shell = bus.shell(&[]).await.unwrap();
+        let units = Arc::new(Mutex::new(Vec::new()));
+        let texts = || Messaging(Arc::new(Mutex::new(Vec::new())));
+        let _mm = zbus::connection::Builder::address(system.address.as_str())
+            .name("org.freedesktop.ModemManager1")
+            .name("org.freedesktop.systemd1")
+            .serve_at(MM, Modems(1))
+            .serve_at("/org/freedesktop/systemd1", Systemd(Arc::clone(&units)))
+            .serve_at(path("unit"), Unit("failed"))
+            .serve_at(path("Modem/1"), Modem(1))
+            .serve_at(path("Modem/1"), texts())
+            .serve_at(path("Modem/2"), texts())
+            .serve_at(path("SIM/1"), Sim(1))
+            .serve_at(path("Bearer/1"), Bearer(String::new()))
+            .build()
+            .await
+            .unwrap();
+        let env = [("MARATHON_APNS_CONF", apns.to_str().unwrap())];
+        let exe = env!("CARGO_BIN_EXE_marathon-telephonyd");
+        bus.run_with_system_bus(exe, home.path(), BUS, &system.address, &env)
+            .await
+            .unwrap();
+        let app = bus.connect().await.unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !sms::<bool>(&app, "IsMmsAvailable", &()).await {
+            assert!(Instant::now() < until);
+            async_io::Timer::after(Duration::from_millis(50)).await;
+        }
+
+        let nothing: Vec<(String, String, zbus::OwnedFd)> = Vec::new();
+        let to = vec!["+14155550142".to_owned()];
+        let _: i32 = sms(&app, "SendMms", &(&to, "Hello", &nothing)).await;
+        let sent = |list: &[Props]| list.iter().any(|m| text(m, "status") == "sent");
+        let list = chat(&app, sent).await;
+        assert_eq!(number(&list[0], "sim"), 1);
+        assert_eq!(heard.lock().unwrap()[0].0, "POST /sim1 HTTP/1.1");
+        assert_eq!(
+            units.lock().unwrap()[0],
+            "+marathon-mms-bearer@left.long.ago.service"
         );
     });
 }

@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
 use image::codecs::jpeg::JpegEncoder;
@@ -47,12 +46,10 @@ const DEFAULT_LIMIT: i64 = 300 * 1024;
 pub struct Service {
     path: Option<OwnedObjectPath>,
     max_size: i64,
-    /// Two SIMs: each message goes by its own, without mmsd-tng.
+    /// There has been a SIM: messages go by theirs, without mmsd-tng.
     by_sim: bool,
     /// mmsd-tng knows that.
     told: bool,
-    /// Since when there is one SIM only.
-    alone: Option<Instant>,
 }
 
 impl Service {
@@ -264,14 +261,11 @@ async fn provision(core: &Core, card: Card, apn: String) {
     process_queue(core).await;
 }
 
-/// Where it is kept that messages go by SIM, for the next start: the second
-/// SIM may come up late.
+/// Where it is kept that messages go by SIM, for the next start: the modem
+/// may come up late.
 fn by_sim_file() -> PathBuf {
     marathon_rt::dirs::state().join("marathon/mms-by-sim")
 }
-
-/// How long there must be one SIM only until mmsd-tng sees to it again.
-const ONE_SIM_WAIT: Duration = Duration::from_mins(5);
 
 /// Whether `picture` sees to messages, each by its own SIM, and not mmsd-tng.
 pub fn by_sim(core: &Core) -> bool {
@@ -281,48 +275,32 @@ pub fn by_sim(core: &Core) -> bool {
         .by_sim
 }
 
-/// mmsd-tng sees to one SIM, the first it finds unless it is told a number.
-/// With two, it is told one that no SIM has, and `picture` takes its place.
+/// Once there is a SIM, `picture` sees to messages. mmsd-tng, which has one
+/// modem only and none if its SIM changed, is told a number that no SIM has.
 async fn follow_sims(core: &Core, system: &zbus::Connection) {
-    let sims = modem::sims(system).await;
-    let by_sim = {
-        let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
-        let alone = if sims == 1 {
-            state.alone.get_or_insert_with(Instant::now).elapsed() >= ONE_SIM_WAIT
-        } else {
-            state.alone = None;
-            false
-        };
-        match sims {
-            2.. => true,
-            _ if alone => false,
-            _ => state.by_sim,
-        }
-    };
-    let (changed, told) = {
+    if modem::sims(system).await == 0 {
+        return;
+    }
+    let (first, was, told) = {
         let mut state = core.mms.lock().unwrap_or_else(|_| std::process::abort());
         let was = available_in(&state);
-        let changed = state.by_sim != by_sim;
-        state.by_sim = by_sim;
-        if changed {
-            state.told = false;
-        }
-        ((changed, was != available_in(&state)), state.told)
+        let first = !std::mem::replace(&mut state.by_sim, true);
+        (first, was, state.told)
     };
-    if changed.0 {
-        let kept = blocking::unblock(move || {
-            marathon_rt::sims::keep(&by_sim_file(), if by_sim { "1\n" } else { "0\n" })
-        });
+    if first {
+        let kept = blocking::unblock(|| marathon_rt::sims::keep(&by_sim_file(), "1\n"));
         if let Err(e) = kept.await {
             log::warn("Mms", format_args!("cannot keep how messages go: {e}"));
         }
+        // What mmsd-tng still held is not sent any more.
+        picture::settle(core).await;
     }
-    if changed.1 {
-        SmsService::mms_available_changed(&core.sms(), available(core))
+    if !was {
+        SmsService::mms_available_changed(&core.sms(), true)
             .await
             .ok();
     }
-    if !told && sims > 0 && tell_mmsd(core, by_sim).await {
+    if !told && tell_mmsd(core).await {
         core.mms
             .lock()
             .unwrap_or_else(|_| std::process::abort())
@@ -330,9 +308,8 @@ async fn follow_sims(core: &Core, system: &zbus::Connection) {
     }
 }
 
-/// Has mmsd-tng see to the SIM there is, or to none; whether it knows.
-async fn tell_mmsd(core: &Core, none: bool) -> bool {
-    let number = if none { NO_SIM } else { "NULL" };
+/// Has mmsd-tng see to no SIM; whether it knows.
+async fn tell_mmsd(core: &Core) -> bool {
     let settings: Props = match call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &()).await {
         Ok(settings) => settings,
         Err(e) => {
@@ -340,23 +317,22 @@ async fn tell_mmsd(core: &Core, none: bool) -> bool {
             return false;
         }
     };
-    let now = field::<String>(&settings, "DefaultModemNumber").unwrap_or_default();
-    if now == number || (!none && now != NO_SIM) {
+    if field::<String>(&settings, "DefaultModemNumber").as_deref() == Some(NO_SIM) {
         return true;
     }
-    let body = ("DefaultModemNumber", Value::from(number));
+    let body = ("DefaultModemNumber", Value::from(NO_SIM));
     if let Err(e) = call::<()>(core, MANAGER, MODEM_MANAGER, "ChangeSettings", &body).await {
         log::warn("Mms", format_args!("cannot choose the SIM for MMS: {e}"));
         return false;
     }
-    // It takes that up as it starts: `watch` sees it come back with its service.
+    // It takes that up when it starts next, which the next call has it do.
     let Ok(dbus) = zbus::fdo::DBusProxy::new(&core.bus).await else {
         return true;
     };
     let Ok(name) = zbus::names::BusName::try_from(BUS) else {
         return true;
     };
-    if let Ok(pid) = dbus.get_connection_unix_process_id(name.clone()).await {
+    if let Ok(pid) = dbus.get_connection_unix_process_id(name).await {
         let ended = blocking::unblock(move || {
             std::process::Command::new("kill")
                 .arg(pid.to_string())
@@ -364,20 +340,7 @@ async fn tell_mmsd(core: &Core, none: bool) -> bool {
         });
         if !ended.await.is_ok_and(|status| status.success()) {
             log::warn("Mms", "mmsd-tng goes on with its SIM until it starts next");
-            return true;
         }
-        for _ in 0..50 {
-            if !matches!(dbus.name_has_owner(name.clone()).await, Ok(true)) {
-                break;
-            }
-            async_io::Timer::after(Duration::from_millis(100)).await;
-        }
-    }
-    let Ok(name) = zbus::names::WellKnownName::try_from(BUS) else {
-        return true;
-    };
-    if let Err(e) = dbus.start_service_by_name(name, 0).await {
-        log::warn("Mms", format_args!("mmsd-tng did not start again: {e}"));
     }
     true
 }
@@ -398,7 +361,7 @@ pub async fn carrier(core: &Core, slot: i32) -> Option<Carrier> {
     let system = io::system_bus().await.ok()?;
     let card = modem::card(&system, slot).await?;
     let apn = modem::apn(&system, slot).await.unwrap_or_default();
-    let set = if Choice::load().data == slot {
+    let set = if modem::slot_of(&system, Choice::load().data).await == slot {
         call::<Props>(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
             .await
             .ok()
@@ -452,6 +415,10 @@ pub async fn process_queue(core: &Core) {
 /// mmsd-tng has no bearer on the MMS APN: one of our own fixes that,
 /// anything else is the person's to know about.
 async fn bearer_error(core: &Core, reason: u32) {
+    // What it cannot do is `picture`'s then.
+    if by_sim(core) {
+        return;
+    }
     if bearer::fixable(reason) {
         let settings: Props = call(core, MANAGER, MODEM_MANAGER, "ViewSettings", &())
             .await

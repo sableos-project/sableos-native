@@ -1,7 +1,7 @@
-//! Picture messages with two SIMs in the phone. mmsd-tng sees to one SIM
-//! only, so each message here goes by the SIM of its chat and comes by the
-//! one it was sent to, over that SIM's own connection, whichever has mobile
-//! data. With one SIM, mmsd-tng does all of it.
+//! Picture messages, with one SIM in the phone or two. mmsd-tng sees to one
+//! modem only, so each message here goes by the SIM of its chat and comes by
+//! the one it was sent to, over that SIM's own connection, whichever has
+//! mobile data.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};

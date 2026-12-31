@@ -142,6 +142,13 @@ async fn modem_of(bus: &zbus::Connection, slot: i32) -> Option<MessagingProxy<'s
     Some(take(modems(bus).await.ok()?, slot)?.modem)
 }
 
+/// The slot that `slot` stands for: its own with a SIM in it, else that of
+/// the SIM there is.
+pub async fn slot_of(bus: &zbus::Connection, slot: i32) -> i32 {
+    let lines = modems(bus).await.unwrap_or_default();
+    take(lines, slot).map_or(slot, |line| line.slot)
+}
+
 /// How many SIMs there are in the phone.
 pub async fn sims(bus: &zbus::Connection) -> usize {
     modems(bus)
@@ -330,13 +337,18 @@ pub async fn apn(bus: &zbus::Connection, slot: i32) -> Option<String> {
     Some(apn)
 }
 
-/// The connection of the SIM in `slot` on `apn`.
-pub async fn link(bus: &zbus::Connection, slot: i32, apn: &str) -> Option<Link> {
-    let (_, bearer) = bearers(bus, slot)
+/// The connection of the SIM in `slot` on `apn`, or without one the first
+/// that there is.
+pub async fn link(bus: &zbus::Connection, slot: i32, apn: Option<&str>) -> Option<Link> {
+    bearers(bus, slot)
         .await?
         .into_iter()
-        .find(|(on, _)| on.eq_ignore_ascii_case(apn))?;
-    let config = |key: &str| field::<HashMap<String, OwnedValue>>(&bearer, key).unwrap_or_default();
+        .filter(|(on, _)| apn.is_none_or(|apn| on.eq_ignore_ascii_case(apn)))
+        .find_map(|(_, bearer)| link_of(&bearer))
+}
+
+fn link_of(bearer: &HashMap<String, OwnedValue>) -> Option<Link> {
+    let config = |key: &str| field::<HashMap<String, OwnedValue>>(bearer, key).unwrap_or_default();
     let (v4, v6) = (config("Ip4Config"), config("Ip6Config"));
     let dns = [&v4, &v6]
         .iter()
@@ -344,7 +356,7 @@ pub async fn link(bus: &zbus::Connection, slot: i32, apn: &str) -> Option<Link> 
         .filter_map(|server| server?.parse().ok())
         .collect();
     Some(Link {
-        interface: field(&bearer, "Interface").filter(|i: &String| !i.is_empty())?,
+        interface: field(bearer, "Interface").filter(|i: &String| !i.is_empty())?,
         dns,
         v4: field::<String>(&v4, "address").is_some(),
         v6: field::<String>(&v6, "address").is_some(),
@@ -466,8 +478,8 @@ async fn keep(
 /// Moves each received text into the store. A text still arriving is left
 /// until `parts_wait` after it was first seen in `arriving`, then its parts
 /// so far are kept as incomplete; a part that comes later arrives as a text
-/// of its own. One without text (an MMS notification) is left for mmsd-tng, or
-/// with two SIMs fetched by `picture`, which deletes it when done.
+/// of its own. One without text (an MMS notification) is fetched by
+/// `picture`, which deletes it when done.
 /// Returns when the next text still arriving is due.
 async fn drain(
     core: &Core,

@@ -228,7 +228,8 @@ static HELD: async_lock::Mutex<()> = async_lock::Mutex::new(());
 /// A SIM's connection for messages, up until it is released.
 pub struct Held {
     link: Link,
-    unit: String,
+    /// None on the SIM's mobile data.
+    unit: Option<String>,
     system: Connection,
     _only: async_lock::MutexGuard<'static, ()>,
 }
@@ -239,20 +240,29 @@ impl Held {
     }
 
     pub async fn release(self) {
-        unit_call(&self.system, "StopUnit", &self.unit).await.ok();
+        if let Some(unit) = &self.unit {
+            unit_call(&self.system, "StopUnit", unit).await.ok();
+        }
     }
 }
 
 /// The connection of the SIM in `slot` on `apn`, the one there is or one of
-/// our own.
+/// our own. Where the network refuses that, the SIM's mobile data: lists have
+/// access points that a carrier on another's network has long left, and with
+/// most the centre is reached from its only one.
 pub async fn hold(slot: i32, apn: &str) -> Result<Held, String> {
     let only = HELD.lock().await;
     let unit = unit_for(slot, apn).ok_or_else(|| format!("no bearer for MMS APN {apn:?}"))?;
     let system = io::system_bus().await.map_err(|e| e.to_string())?;
-    start(&system, &unit).await?;
-    let Some(link) = modem::link(&system, slot, apn).await else {
-        unit_call(&system, "StopUnit", &unit).await.ok();
-        return Err(format!("{unit} has no connection"));
+    let (link, unit) = match own(&system, &unit, slot, apn).await {
+        Ok(link) => (link, Some(unit)),
+        Err(e) => match modem::link(&system, slot, None).await {
+            Some(link) => {
+                log::warn("Mms", format_args!("{e}: trying mobile data"));
+                (link, None)
+            }
+            None => return Err(e),
+        },
     };
     Ok(Held {
         link,
@@ -260,6 +270,15 @@ pub async fn hold(slot: i32, apn: &str) -> Result<Held, String> {
         system,
         _only: only,
     })
+}
+
+async fn own(system: &Connection, unit: &str, slot: i32, apn: &str) -> Result<Link, String> {
+    start(system, unit).await?;
+    if let Some(link) = modem::link(system, slot, Some(apn)).await {
+        return Ok(link);
+    }
+    unit_call(system, "StopUnit", unit).await.ok();
+    Err(format!("{unit} has no connection"))
 }
 
 /// Brings the MMS bearer up for mmsd-tng, then has it retry its queue.
