@@ -425,6 +425,16 @@ and says so.
 
 The same page changes what he is called.
 
+### Sable Health
+
+Open Sable Health from the app grid or search. In Sources, connect or restore
+your saved Google Health account, then use Sync now. Pull down on data screens
+to refresh; there is no separate Today/Yesterday sync action. Dashboard has
+compact Graph/Text selection. Sleep shows reported chronology and stage totals
+without inventing times; Move, Vitals and Trends show available records. Trends
+offers 7, 30 and 90 days. Use Sources to disconnect. Missing readings are not
+zero; today may be incomplete. [Setup, privacy and status](SABLE_HEALTH.md).
+
 ### Store and Terminal
 
 <p>

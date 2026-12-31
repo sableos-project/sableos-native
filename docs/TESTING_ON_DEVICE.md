@@ -292,3 +292,9 @@ Marathon Shell is working correctly if:
 
 **Status**: Ready for testing on OnePlus 6 (enchilada) with postmarketOS.
 
+## Sable Health
+
+Use the SH-N6 exact-source ARM64 build and foreground synthetic test runner,
+then the separate owner-controlled staged live preview. An installed system
+image still requires launcher, resume, account, refresh and same-boot checks.
+See [Sable Health](../sable/docs/SABLE_HEALTH.md).

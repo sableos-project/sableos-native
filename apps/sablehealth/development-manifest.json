@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "sablehealth",
+  "name": "Sable Health",
+  "description": "Read-only wellness viewer (SableOS Native integration)",
+  "version": "1.0.0",
+  "launchMode": "native-desktop",
+  "entryPoint": "qml/Main.qml",
+  "icon": "assets/icon.svg",
+  "author": "SableOS",
+  "permissions": [],
+  "permissionReasons": {},
+  "minShellVersion": "1.0.0",
+  "protected": false,
+  "categories": ["Utility"],
+  "handlesUriSchemes": [],
+  "defaultFor": [],
+  "searchKeywords": ["health", "sleep", "steps", "vitals"],
+  "deepLinks": {},
+  "testedOn": {"widths": [], "inputModes": []},
+  "dataLifecycle": {"appData": "remove", "cache": "remove"}
+}

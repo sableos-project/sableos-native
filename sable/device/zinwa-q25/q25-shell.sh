@@ -171,9 +171,9 @@ build() {
                 apps="music settings phone contacts messages email camera gallery calendar notes clock calculator files terminal
                     compass weather tasks reader printtogo vault spaces games"
                 cmake --build /work/build-apps --target $(for app in $apps; do echo "$app" "${app}plugin"; done) \
-                    shoal-pilot shoal-pilotplugin
+                    shoal-pilot shoal-pilotplugin sablehealth
                 rm -rf /work/system
-                for app in $apps pilot; do
+                for app in $apps pilot sablehealth; do
                     DESTDIR=/work/system cmake --install "/work/build-apps/$app" >/dev/null
                 done
                 # The apps'"'"' controls: they pass the trackpad'"'"'s steps on.

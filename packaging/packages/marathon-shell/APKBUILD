@@ -2,7 +2,7 @@
 # Maintainer: Patrick Quinn <patrick@jquinn.com>
 pkgname=marathon-shell
 pkgver=1.0.0
-pkgrel=600
+pkgrel=601
 pkgdesc="Marathon Shell - Modern Wayland compositor with Qt6/QML"
 url="https://github.com/patrickjquinn/Marathon-Shell"
 arch="aarch64"
@@ -212,6 +212,10 @@ package() {
 	# Main shell + apps
 	DESTDIR="$pkgdir" cmake --install build
 	DESTDIR="$pkgdir" cmake --install build-apps
+	test -x "$pkgdir/usr/bin/sablehealth"
+	test -s "$pkgdir/usr/share/applications/sablehealth.desktop"
+	test -s "$pkgdir/usr/share/icons/hicolor/scalable/apps/sablehealth.svg"
+	test -s "$pkgdir/usr/share/licenses/sablehealth/LICENSE"
 	# Each app's version gains this build's time (UTC), so a later build
 	# sorts after an earlier one: the newer of the image's copy and Reef's
 	# runs (docs/reef/marathon-catalogue.md).
