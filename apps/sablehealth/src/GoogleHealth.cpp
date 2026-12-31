@@ -13,6 +13,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QTimer>
+#include <QTimeZone>
 #include <QSet>
 #include <QUrlQuery>
 #include <limits>
@@ -57,7 +58,7 @@ QDateTime civilSessionTime(const QJsonObject &object) {
     const QTime parsedTime(time.value("hours").toInt(), time.value("minutes").toInt(), time.value("seconds").toInt());
     if (!parsedDate.isValid() || !parsedTime.isValid())
         return {};
-    return {parsedDate, parsedTime, Qt::UTC};
+    return {parsedDate, parsedTime, QTimeZone::utc()};
 }
 
 // Convert instants with the provider's offset, never the phone's timezone.
@@ -78,7 +79,7 @@ QDateTime sessionTime(const QJsonObject &interval, const QString &edge) {
     if (!instant.isValid())
         return {};
     const auto wall = instant.toUTC().addSecs(seconds);
-    return {wall.date(), wall.time(), Qt::UTC};
+    return {wall.date(), wall.time(), QTimeZone::utc()};
 }
 
 bool midnight(const QJsonValue &value, QDate date) {

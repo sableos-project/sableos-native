@@ -506,6 +506,19 @@ private slots:
             QCOMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
             QVERIFY(snapshot(QString::fromLatin1(appearance).toLower() + "-settings"));
         }
+        for (int slot = 1; slot < 4; ++slot) {
+            const auto pickerName = QStringLiteral("dashboardPicker%1").arg(slot).toLatin1();
+            auto other = item(pickerName.constData());
+            QVERIFY(other);
+            auto popup = other->property("popup").value<QObject *>();
+            QVERIFY(popup);
+            other->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(m_window, Qt::Key_Space);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            QTest::keyClick(m_window, Qt::Key_Back);
+            QTRY_VERIFY(!popup->property("visible").toBool());
+            QCOMPARE(m_health->property("page").toString(), QStringLiteral("Settings"));
+        }
         QVERIFY(page("Dashboard"));
         QVERIFY(!item("quickSync"));
         QVERIFY(!item("historySync"));

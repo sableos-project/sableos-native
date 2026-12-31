@@ -34,7 +34,8 @@ public:
     void authorize(const QUrl &url) {
         browserCalled = false;
         NativeAccount::authorize(url);
-        QTest::qWaitFor([this] { return browserCalled || !pending(); }, 3000);
+        QVERIFY2(QTest::qWaitFor([this] { return browserCalled || !pending(); }, 3000),
+                 "Authorization did not launch or finish within the bounded wait");
     }
 };
 QByteArray tokenBody() {

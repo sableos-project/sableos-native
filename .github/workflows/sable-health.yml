@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  LC_ALL: C.UTF-8
+  LANG: C.UTF-8
 concurrency:
   group: quality-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -63,8 +66,8 @@ jobs:
           /usr/bin/python3 -B -m coverage xml -o coverage/python.xml
           test -s coverage/python.xml
           cargo llvm-cov --manifest-path core/Cargo.toml --locked --offline --lcov --output-path "$PWD/coverage/rust.lcov" --fail-under-lines 80
-          cmake -S . -B build -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
-          cmake --build build --parallel 2
+          python3 -B tools/quality_gate.py run cmake -S . -B build -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
+          python3 -B tools/quality_gate.py run cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
           # Keep the unfiltered compiler branch report and line gate. Sonar receives
           # source branches, excluding only compiler-generated exception arcs.
@@ -103,8 +106,8 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          cmake -S . -B build-release -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-          cmake --build build-release --parallel 2
+          python3 -B tools/quality_gate.py run cmake -S . -B build-release -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          python3 -B tools/quality_gate.py run cmake --build build-release --parallel 2
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build-release/sablehealth --smoke-test
           cmake --install build-release --prefix "$PWD/build/stage"
           cp README.md LICENSE manifest.json build/stage/
@@ -160,9 +163,9 @@ jobs:
           sha256sum -c "$RUNNER_TEMP/gitleaks-lock.sha256"
       - name: Scan full history
         run: |
-          "$RUNNER_TEMP/gitleaks" git --redact --exit-code 1 .
+          python3 -B apps/sablehealth/tools/quality_gate.py secrets "$RUNNER_TEMP/gitleaks"
       - name: Audit and policy
         working-directory: apps/sablehealth/core
         run: |
-          cargo audit --file Cargo.lock
-          cargo deny check
+          python3 -B ../tools/quality_gate.py run cargo audit --file Cargo.lock
+          python3 -B ../tools/quality_gate.py run cargo deny check

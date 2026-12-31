@@ -48,3 +48,26 @@ missing-day gap. New-head build, synthetic evidence and CI remain required.
 Status: **original integrated stage and live preview accepted; final-head
 qualification, hosted CI, full image and installed-device acceptance pending**.
 Earlier reboot cause is unresolved. Owner alone merges and deploys.
+
+### Mainline warning and license policy
+
+The locked Rust core is Apache-2.0; unused license allowances are errors and new
+dependency licenses require review. Qt date interpretation preserves the provider's
+wall-clock day and offset, using the supported UTC time-zone constructor. The app's
+compiler and QML build/lint checks reject warnings; the host and CI use UTF-8. The
+secret scan requires a complete Git object history and rejects scanner errors even
+if the scanner reports zero findings. These gates are not a substitute for hosted
+CI or installed-device qualification.
+
+### PR 41 historical scan and formatting review
+
+The complete Git history scan found two pre-existing false positives: a synthetic
+log-redaction test value in the Wi-Fi calling tests and a QSettings key name
+for pending credential removals in the DAV sync engine. The root Gitleaks
+ignore file lists only their reviewed commit/file/rule/line fingerprints.
+Neither is a live credential. Full-history scans, missing-object checks and
+new findings remain mandatory. No history rewrite or global rule exemption.
+The two published SH-N6 subjects are mapped to conventional release-note
+entries by the existing git-cliff preprocessing mechanism. Native C++ and QML
+formatting must pass the repository's unchanged format check. The final tree,
+local native tests and hosted checks must be qualified before release.

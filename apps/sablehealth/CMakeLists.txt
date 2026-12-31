@@ -6,6 +6,10 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Test Network Concurrent DBus)
 find_package(Threads REQUIRED)
+# Keep obsolete Qt usage and ignored mandatory results out of app/test builds.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Werror=deprecated-declarations -Werror=unused-result)
+endif()
 # Native OS cross-toolchain provides the same Cargo wrapper used by Games.
 if(MARATHON_CARGO)
   set(CARGO "${MARATHON_CARGO}")

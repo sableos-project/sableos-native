@@ -248,7 +248,15 @@ private slots:
                 QJsonObject{{"year", 2026}, {"month", 12}, {"day", 25}, {"extra", 1}}})
             QVERIFY(!providerRecordDate(invalid).isValid());
         auto wall = civil(Day); wall.remove("time");
-        QCOMPARE(providerSessionTime({{"civilStartTime", wall}}, "start").time(), QTime(0, 0));
+        const auto civilMidnight = providerSessionTime({{"civilStartTime", wall}}, "start");
+        QCOMPARE(civilMidnight.date(), Day);
+        QCOMPARE(civilMidnight.time(), QTime(0, 0));
+        QCOMPARE(civilMidnight.offsetFromUtc(), 0);
+        const auto shifted = providerSessionTime({{"startTime", "2026-12-25T03:10:00Z"},
+                                                  {"startUtcOffset", "-18000s"}}, "start");
+        QCOMPARE(shifted.date(), QDate(2026, 12, 24));
+        QCOMPARE(shifted.time(), QTime(22, 10));
+        QCOMPARE(shifted.offsetFromUtc(), 0);
         wall["time"] = QJsonObject{{"hours", "1"}};
         QVERIFY(!providerSessionTime({{"civilStartTime", wall}}, "start").isValid());
     }

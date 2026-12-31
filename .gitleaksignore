@@ -1,3 +1,7 @@
 # Checked false positives, by gitleaks fingerprint (commit:file:rule:line).
 # Marathon's keel-silica: an example value in a documentation comment.
 dc6b485e732468224ebd17c3954437db68bafdbb:platform/sailfish-accounts/lib/signinparameters.cpp:generic-api-key:316
+# Historical test fixture: synthetic hexadecimal value used only to verify log redaction.
+5aaa79242d755ddaf882e101649e3e4678c05aad:sable/wificalling/main_test.go:generic-api-key:28
+# Historical DAV sync code: QSettings key name for pending credential removals, not a credential.
+6c944f370b509ac23da2be877bc02cfa3d526477:marathon-services/src/davsyncengine.cpp:generic-api-key:23

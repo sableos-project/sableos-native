@@ -7,6 +7,9 @@ import Sable.Health
 Item {
     id: root
     objectName: "healthApp"
+    component WidgetPickerRow: Column {
+        required property ComboBox selector
+    }
     property string appearance: HealthModel.appearance
     property string page: "Dashboard"
     property string returnPage: "Dashboard"
@@ -133,7 +136,7 @@ Item {
         if (historyView.closeDropdown() || sleepView.closeDropdown()) return true
         if (stepGoalPicker.popup.visible) { stepGoalPicker.popup.close(); return true }
         for (let i = 0; i < widgetPickers.count; ++i) {
-            const row = widgetPickers.itemAt(i)
+            const row = widgetPickers.itemAt(i) as WidgetPickerRow
             const picker = row ? row.selector : null
             if (picker && picker.popup.visible) {
                 picker.popup.close()
@@ -811,10 +814,10 @@ Item {
                     Repeater {
                         id: widgetPickers
                         model: 4
-                        delegate: Column {
+                        delegate: WidgetPickerRow {
                             id: slot
                             required property int index
-                            property alias selector: picker
+                            selector: picker
                             width: settings.width
                             spacing: 5
                             Row {

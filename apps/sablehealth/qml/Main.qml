@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import QtQuick
 import QtQuick.Controls
 import Sable.Health
 
@@ -20,9 +21,17 @@ ApplicationWindow {
     palette.mid: content.secondaryColor
     palette.dark: content.secondaryColor
     palette.placeholderText: content.secondaryColor
-    onActiveFocusControlChanged: {
-        if (content && activeFocusControl)
-            Qt.callLater(content.revealFocusedControl, activeFocusControl)
+    onActiveFocusControlChanged: focusReveal.restart()
+
+    // Defer scrolling until the focus and layout changes have settled.
+    Timer {
+        id: focusReveal
+        interval: 0
+        repeat: false
+        onTriggered: {
+            if (window.activeFocusControl)
+                content.revealFocusedControl(window.activeFocusControl)
+        }
     }
 
     HealthApp {
