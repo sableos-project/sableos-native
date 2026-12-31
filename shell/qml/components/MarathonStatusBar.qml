@@ -471,7 +471,7 @@ Item {
                 Accessible.name: modelData.label
                 color: modelData.locked ? Silica.Theme.highlightColor : modeTone.glyph
                 size: statusBar.iconSize
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: modeIconGroup.verticalCenter
             }
         }
     }
@@ -503,7 +503,7 @@ Item {
                 name: statusBar.signalIcon(statusBar.signals[index] ?? 0)
                 color: rightTone.glyph
                 size: statusBar.iconSize
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: rightIconGroup.verticalCenter
             }
         }
 

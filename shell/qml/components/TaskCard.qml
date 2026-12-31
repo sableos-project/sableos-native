@@ -439,6 +439,7 @@ Item {
                             Item {
                                 id: previewContainer
 
+                                objectName: "liveAppPreview"
                                 property var liveApp: null
                                 property string trackedAppId: ""
                                 property string watchedAppId: taskCard.appId
@@ -478,15 +479,14 @@ Item {
                                 }
 
                                 Connections {
-                                    function onAppRegistered(appId, instance) {
+                                    function onAppRegistered(appId) {
                                         if (taskCard.hasWaylandSurface)
                                             return;
 
                                         if (appId !== taskCard.appId)
                                             return;
 
-                                        previewContainer.liveApp = instance;
-                                        snapshotUpdateDebounce.restart();
+                                        previewContainer.updateLiveApp();
                                     }
 
                                     function onAppUnregistered(appId) {

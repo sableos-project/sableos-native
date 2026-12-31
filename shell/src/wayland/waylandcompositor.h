@@ -186,7 +186,7 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_INVOKABLE void         closeSableSymbols();
     // What the trackpad's swipes are for: the shell's own screen, an
     // Android window, or another app's.
-    enum TrackpadFocus : std::uint8_t {
+    enum TrackpadFocus : int {
         TrackpadShell,
         TrackpadAndroid,
         TrackpadApp

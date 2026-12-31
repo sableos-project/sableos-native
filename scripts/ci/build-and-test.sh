@@ -6,7 +6,7 @@
 set -eu
 
 apk add --no-cache \
-	bash build-base cmake samurai pkgconf git python3 py3-jsonschema cargo rust-clippy rustfmt \
+	bash build-base cmake samurai pkgconf git python3 py3-jsonschema cargo rust-clippy rustfmt lld \
 	qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtwayland-dev \
 	qt6-qtmultimedia-dev qt6-qtsensors-dev qt6-qtsvg-dev qt6-qttools-dev \
 	qt6-qtlocation-dev qt6-qtpositioning-dev qt6-qtspeech-dev qt6-qtwebsockets-dev \
@@ -15,6 +15,10 @@ apk add --no-cache \
 	rpm findutils coreutils cryptsetup pipewire wireplumber pipewire-tools zstd e2fsprogs \
 	e2fsprogs-extra erofs-utils tar gnupg dosfstools mtools sfdisk blkid android-tools sccache \
 	qt6-qtbase-private-dev qt6-qtdeclarative-private-dev mlite-dev dconf-dev font-noto
+
+# CXX-Qt detects this preferred linker. Do not hide the warning or change
+# the device toolchain; require it in this native test container.
+command -v ld.lld >/dev/null
 
 # ci.yml mounts a cache kept between runs at /cache, and Keel's qml dir for
 # this keel-silica/ and Qt at /keel/qml; without them the build starts cold.
@@ -86,8 +90,10 @@ skip=
 ctest --test-dir build --output-on-failure --timeout 900 -j"$(nproc)" $skip
 # ctest shows no output for a suite that passes, so print the totals of each.
 awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} /^Totals:/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
+# Keep the diagnostics from the affected suites visible even when CTest passes.
+awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} (t==\"Qml_tests_ui\" || t==\"Keyboard_QML\") && /QWARN|theme icon not found/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
 # ctest ran tests/ui under C; dates and times read differently under en_US.
-LANG=en_US.UTF-8 sh tests/ui/run.sh
+LANG=en_US.UTF-8 KEEL_THEME_ICON_DIRS="$PWD/build/marathon-icon-theme/themes/z1.0/icons-monochrome" sh tests/ui/run.sh
 sh scripts/ci/count-skips.sh build/Testing/Temporary/LastTest.log tests/expected-skips.txt
 [ "$RUST_CHECKS" = false ] ||
 	cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings

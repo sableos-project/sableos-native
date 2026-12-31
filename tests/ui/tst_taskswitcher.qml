@@ -25,6 +25,10 @@ TestCase {
         }
     }
 
+    function init() {
+        failOnWarning(/HAVE_WAYLAND is not defined|Cannot read property '(glyph|name)' of undefined|onAppRegistered/);
+    }
+
     function open(width, tasks) {
         Tasks.clear();
         for (let i = 0; i < tasks; ++i)
@@ -50,6 +54,7 @@ TestCase {
 
     function test_aPhoneShowsTwoColumns() {
         open(540, 6);
+        compare(switcher.haveWayland, false);
         compare(grid.columns, 2);
         compare(grid.cellWidth, Math.floor(grid.width / 2));
     }

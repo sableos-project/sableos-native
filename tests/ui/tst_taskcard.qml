@@ -39,6 +39,9 @@ TestCase {
     }
 
     function init() {
+        failOnWarning(/onAppRegistered|Cannot assign.*undefined/);
+        AppInstances.unregister("feeder");
+        AppInstances.unregister("settings");
         tasks.clear();
         for (const name of ["Feeder", "Settings"])
             tasks.append({
@@ -50,6 +53,27 @@ TestCase {
                 surfaceId: -1
             });
         tryCompare(grid, "count", 2);
+    }
+
+    function cleanup() {
+        AppInstances.unregister("feeder");
+        AppInstances.unregister("settings");
+    }
+
+    function test_livePreviewTracksRegistration() {
+        tryVerify(() => grid.itemAtIndex(0) !== null);
+        const card = grid.itemAtIndex(0);
+        tryVerify(() => !!findChild(card, "liveAppPreview"));
+        const preview = findChild(card, "liveAppPreview");
+        const live = createTemporaryQmlObject('import QtQuick; Item { width: 540; height: 960 }', tc);
+        verify(live);
+        compare(preview.liveApp, null);
+        AppInstances.register("settings", live);
+        compare(preview.liveApp, null);
+        AppInstances.register("feeder", live);
+        tryCompare(preview, "liveApp", live);
+        AppInstances.unregister("feeder");
+        tryCompare(preview, "liveApp", null);
     }
 
     // Its close takes the task, and the card goes with it: the card's
