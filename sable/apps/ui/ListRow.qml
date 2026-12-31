@@ -20,6 +20,8 @@ M.ListItem {
     // One before them.
     property string icon
     property color iconColor: Look.ink
+    // Or a SIM card with this number on it.
+    property string badge
     // The second line is as long as it needs; `fits` is the height for it.
     property bool wraps: false
     readonly property real fits: Math.max(56 * u, lines.height + 18 * u)
@@ -27,7 +29,7 @@ M.ListItem {
     property real titleSize: 17
     property color titleColor: Look.ink
     // Where the lines start and end.
-    property real lead: icon !== "" ? 56 : 16
+    property real lead: icon !== "" || badge !== "" ? 56 : 16
     property real tail: 16
     readonly property bool lit: activeFocus || highlighted
 
@@ -65,6 +67,27 @@ M.ListItem {
         name: row.icon
         size: 24 * row.u
         color: row.iconColor
+    }
+    Rectangle {
+        objectName: "badge"
+        x: 18 * row.u
+        y: (row.contentHeight - height) / 2
+        width: 20 * row.u
+        height: 24 * row.u
+        radius: 3 * row.u
+        visible: row.badge !== ""
+        color: "transparent"
+        border.width: Math.max(1, 1.5 * row.u)
+        border.color: row.iconColor
+
+        Text {
+            anchors.centerIn: parent
+            text: row.badge
+            color: row.iconColor
+            font.family: Theme.fontFamily
+            font.pixelSize: 13 * row.u
+            font.weight: Font.DemiBold
+        }
     }
     Column {
         id: lines
@@ -110,7 +133,11 @@ M.ListItem {
             rightMargin: row.tail * row.u
         }
         y: (row.contentHeight - height) / 2
+        // The title keeps more than half the row.
+        width: Math.min(implicitWidth, row.width * 0.45)
         text: row.trailing
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
         color: row.trailingColor
         font.family: Theme.fontFamily
         font.pixelSize: 13 * row.u

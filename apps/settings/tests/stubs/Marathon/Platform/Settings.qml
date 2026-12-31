@@ -11,6 +11,7 @@ QtObject {
             [key]: value
         });
     }
+    property string audioProfile: "normal"
     property string timeZone: "Europe/London"
     property string wallpaperPath: "file:///wallpapers/slate-aurora.svg"
     property string timeFormat: "24h"
@@ -78,6 +79,7 @@ QtObject {
     }
 
     function reset() {
+        audioProfile = "normal";
         showNavigationBar = true;
         pilotEnabled = true;
         timeZone = "Europe/London";

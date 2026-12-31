@@ -129,7 +129,10 @@ is waiting. The lamp and the camera are in the corners.
 The sound profiles are Normal, Loud, Vibrate only, Phone calls only, All alerts
 off and Bedside. Each has its own volume and tones in Settings > Sound.
 
-For Bluetooth headphones, Settings > Bluetooth > the headphones > **Codec** shows
+In Settings, left and right move a brightness or a volume, and **More** shows what
+else can be done with the row in focus, such as forgetting a Wi-Fi network.
+
+For Bluetooth headphones, Settings > Bluetooth > the headphones > More > **Codec** shows
 what is in use and what else they take. LDAC, aptX HD and aptX sound best;
 SBC-XQ is for headphones that have none of them.
 

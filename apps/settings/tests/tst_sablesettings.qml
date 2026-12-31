@@ -38,6 +38,49 @@ TestCase {
         Security.reset();
         AndroidApps.reset();
         PortalPermissions.reset();
+        Network.reset();
+        Bluetooth.reset();
+        Display.reset();
+        Audio.reset();
+        Power.reset();
+        SettingsController.reset();
+    }
+
+    function twoSims() {
+        Modem.sims = [
+            {
+                slot: 1,
+                name: "Personal",
+                operator: "Harbour",
+                registered: true,
+                strength: 80,
+                networkType: "LTE"
+            },
+            {
+                slot: 2,
+                operator: "Northline",
+                registered: true,
+                strength: 60,
+                networkType: "5G"
+            }
+        ];
+        Modem.cards = [
+            {
+                slot: 1,
+                carrier: "Harbour",
+                number: "+12025550142",
+                iccid: "8901",
+                imei: "3501"
+            },
+            {
+                slot: 2,
+                carrier: "Northline"
+            }
+        ];
+    }
+
+    function ids(page) {
+        return page.list.shown.map(r => r.id);
     }
 
     function start(size) {
@@ -317,6 +360,335 @@ TestCase {
         compare(AndroidApps.calls[AndroidApps.calls.length - 1], ["setGoogleServices", "push", false]);
     }
 
+    function test_mobileOneSim() {
+        const page = topPage(open("cellular"), "mobilePage");
+        compare(ids(page), ["sim1", "dataOn", "roaming"]);
+        compare(row(page, "sim1").on, undefined);
+        press(page, "dataOn");
+        verify(Modem.dataEnabled);
+        press(page, "roaming");
+        verify(Modem.dataRoamingAllowed);
+        Modem.simPresent = false;
+        compare(ids(page), []);
+        compare(page.emptyTitle, "No SIM card");
+        tryCompare(page.list, "count", 0);
+    }
+
+    function test_mobileTwoSims() {
+        twoSims();
+        const app = open("cellular");
+        const page = topPage(app, "mobilePage");
+        compare(ids(page), ["sim1", "sim2", "calls", "texts", "data", "dataOn", "roaming", "failover"]);
+        compare(row(page, "sim1").title, "Personal");
+        compare(row(page, "sim1").detail, "Harbour, +1 202 555 0142, LTE");
+        compare(row(page, "sim2").title, "Northline");
+        // Mobile data keeps its SIM on.
+        press(page, "sim1");
+        verify(!Modem.sims[0].off);
+        press(page, "sim2");
+        verify(Modem.sims[1].off);
+        compare(row(page, "sim2").detail, "Off");
+        press(page, "calls");
+        press(page, "calls-2");
+        compare(Modem.callsSim, 0);
+        compare(row(page, "calls").value, "Ask every time");
+        press(page, "data");
+        verify(!page.list.shown.some(r => r.id === "data-2"));
+        press(page, "data-1");
+        compare(Modem.dataSim, 2);
+        press(page, "failover");
+        verify(row(page, "failover").on);
+        // Enter opens the SIM; Space turns it.
+        wait(50);
+        page.list.focusRow(0);
+        tryVerify(() => page.list.currentItem && page.list.currentItem.activeFocus);
+        keyClick(Qt.Key_Space);
+        verify(Modem.sims[0].off);
+        keyClick(Qt.Key_Return);
+        const sim = topPage(app, "simPage");
+        compare(sim.title, "Personal");
+        verify(!row(sim, "use").on);
+        verify(row(sim, "elsewhere"));
+        verify(!ids(sim).includes("apn"));
+        press(sim, "mode");
+        press(sim, "mode-1");
+        compare(Modem.sims[0].allowed, 6);
+        press(sim, "tone");
+        const tones = topPage(app, "tonesPage");
+        press(tones, "/sounds/ring_bright.wav");
+        compare(Modem.sims[0].ringtone, "/sounds/ring_bright.wav");
+        press(tones, "phone");
+        compare(Modem.sims[0].ringtone, "");
+    }
+
+    function test_wifi() {
+        Network.wifiConnected = true;
+        Network.wifiSsid = "Home";
+        Network.availableNetworks = [
+            {
+                ssid: "Home",
+                strength: 90,
+                known: true,
+                secured: true
+            },
+            {
+                ssid: "Cafe",
+                strength: 20
+            }
+        ];
+        const app = open("wifi");
+        const page = topPage(app, "wifiPage");
+        compare(ids(page), ["wifi", "current", "network-Cafe"]);
+        page.list.focusRow(2);
+        tryVerify(() => page.list.currentItem.activeFocus);
+        // One that comes goes under those there are; one that goes leaves the focus on its row.
+        Network.availableNetworks = [
+            {
+                ssid: "Attic",
+                strength: 50,
+                known: true
+            },
+            {
+                ssid: "Cafe",
+                strength: 30
+            }
+        ];
+        compare(ids(page), ["wifi", "current", "network-Cafe", "network-Attic"]);
+        page.list.focusRow(3);
+        Network.availableNetworks = [
+            {
+                ssid: "Attic",
+                strength: 50,
+                known: true
+            }
+        ];
+        compare(ids(page), ["wifi", "current", "network-Attic"]);
+        tryCompare(page.list, "currentIndex", 2);
+        tryVerify(() => page.list.currentItem.activeFocus);
+        // More has what can be done with the row in focus.
+        page.showMore();
+        compare(page.menu.items.map(i => i.name), ["Details", "Forget network", "Search again", "Add network", "Saved networks"]);
+        page.menu.pick(1);
+        verify(page.sheet.open);
+        page.sheet.answer(true);
+        verify(Network.calls.some(c => c[0] === "forget" && c[1] === "Attic"));
+        press(page, "wifi");
+        verify(!row(page, "wifi").on);
+        compare(row(page, "wifi").detail, "Turning off…");
+        tryCompare(Network, "wifiEnabled", false);
+        compare(ids(page), ["wifi"]);
+        compare(page.pending, undefined);
+    }
+
+    function test_wifiPassword() {
+        Network.availableNetworks = [
+            {
+                ssid: "Cafe",
+                strength: 20,
+                secured: true,
+                security: "WPA2"
+            }
+        ];
+        const app = open("wifi");
+        const page = topPage(app, "wifiPage");
+        press(page, "network-Cafe");
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage !== page);
+        compare(SettingsController.wifiDialogSsid, "Cafe");
+    }
+
+    function test_savedNetworks() {
+        Network.saved = [
+            {
+                ssid: "Old"
+            }
+        ];
+        const app = open("wifi");
+        app.pageStack.currentPage.more.find(m => m && m.key === "S").act();
+        const page = topPage(app, "savedNetworksPage");
+        compare(ids(page), ["saved-Old"]);
+        page.forget("Old");
+        page.sheet.answer(true);
+        compare(ids(page), []);
+        compare(Network.calls[Network.calls.length - 1], ["forget", "Old"]);
+    }
+
+    function test_bluetooth() {
+        const app = open("bluetooth");
+        const page = topPage(app, "bluetoothPage");
+        compare(ids(page), ["bluetooth"]);
+        press(page, "bluetooth");
+        tryVerify(() => Bluetooth.enabled && Bluetooth.scanning);
+        Bluetooth.pairedDevices = [
+            {
+                address: "AA",
+                name: "Buds",
+                icon: "headset",
+                connected: false
+            }
+        ];
+        Bluetooth.devices = [
+            {
+                address: "BB",
+                name: "Speaker",
+                rssi: -50
+            },
+            {
+                address: "11:22:33:44:55:66",
+                name: "",
+                rssi: -40
+            }
+        ];
+        compare(ids(page), ["bluetooth", "paired-AA", "device-BB", "unnamed"]);
+        press(page, "unnamed");
+        compare(ids(page).length, 5);
+        press(page, "paired-AA");
+        compare(row(page, "paired-AA").detail, "Connecting…");
+        Bluetooth.pairedDevices = [Object.assign({}, Bluetooth.pairedDevices[0], {
+                connected: true
+            })];
+        compare(row(page, "paired-AA").detail, "Connected");
+        row(page, "paired-AA").menu.filter(m => m).pop().act();
+        page.sheet.answer(true);
+        compare(Bluetooth.calls[Bluetooth.calls.length - 1], ["unpair", "AA"]);
+        press(page, "device-BB");
+        tryVerify(() => !app.pageStack.busy && app.pageStack.currentPage !== page);
+        compare(SettingsController.bluetoothDialogAddress, "BB");
+        verify(!Bluetooth.scanning);
+    }
+
+    // Left and Right move a level, and so does a finger.
+    function test_displayLevels() {
+        const page = topPage(open("display"), "displayPage");
+        tryVerify(() => page.list.currentItem && page.list.currentItem.activeFocus);
+        keyClick(Qt.Key_Right);
+        fuzzyCompare(Display.brightness, 0.55, 0.001);
+        keyClick(Qt.Key_Left);
+        keyClick(Qt.Key_Left);
+        fuzzyCompare(Display.brightness, 0.45, 0.001);
+        const line = findChild(page.list.currentItem, "line");
+        mousePress(line, line.width / 2, line.height / 2);
+        mouseMove(line, line.width, line.height / 2);
+        mouseRelease(line, line.width, line.height / 2);
+        fuzzyCompare(Display.brightness, 1, 0.001);
+        press(page, "brightness");
+        verify(row(page, "warmth").busy);
+        press(page, "nightLight");
+        verify(!row(page, "warmth").busy);
+        const was = Display.nightLightTemperature;
+        row(page, "warmth").set(row(page, "warmth").level + row(page, "warmth").step);
+        verify(Display.nightLightTemperature < was);
+    }
+
+    function test_display() {
+        const app = start();
+        verify(app.openPage("screentimeout", PageStackAction.Immediate));
+        const page = topPage(app, "displayPage");
+        tryVerify(() => page.list.current.id === "timeout" && page.list.currentItem.activeFocus);
+        press(page, "timeout");
+        press(page, "timeout-4");
+        compare(Settings.screenTimeout, 0);
+        compare(row(page, "timeout").value, "Never");
+        press(page, "scale");
+        press(page, "scale-4");
+        compare(Settings.userScaleFactor, 1.25);
+        press(page, "rotation");
+        verify(Display.rotationLocked);
+        verify(!ids(page).includes("shadeFrom"));
+        press(page, "nightshade");
+        press(page, "shade-weather");
+        compare(Settings.nightshadeItems, ["clock", "battery", "notifications"]);
+        verify(!ids(page).includes("nightFrom"));
+        press(page, "schedule");
+        press(page, "schedule-2");
+        verify(ids(page).includes("nightFrom"));
+        // The rows of a phone with a second screen, and of one on e-paper.
+        verify(!ids(page).includes("backOn"));
+        verify(!ids(page).includes("resting"));
+    }
+
+    function test_backScreen() {
+        Settings.values = {
+            "backScreen/there": "true"
+        };
+        const page = topPage(open("display"), "displayPage");
+        press(page, "backCharging");
+        compare(Settings.values["backScreen/charging"], "true");
+        verify(row(page, "backCharging").on);
+        press(page, "backSeconds");
+        press(page, "backSeconds-2");
+        compare(Settings.values["backScreen/seconds"], "30");
+        row(page, "backBrightness").set(70);
+        compare(Settings.values["backScreen/brightness"], "70");
+        press(page, "backOn");
+        verify(!ids(page).includes("backSeconds"));
+        Settings.values = {};
+    }
+
+    function test_paper() {
+        Display.refreshControls = true;
+        const page = topPage(open("display"), "displayPage");
+        press(page, "resting");
+        press(page, "resting-1");
+        compare(Display.restingRefreshMode, "text");
+        press(page, "refresh");
+        compare(Display.fullRefreshes, 1);
+        verify(!ids(page).includes("motion"));
+    }
+
+    function test_sound() {
+        Audio.streams.append({
+            streamId: 7,
+            appName: "Music",
+            volume: 0.5,
+            muted: false
+        });
+        const app = open("sound");
+        const page = topPage(app, "soundPage");
+        press(page, "profile");
+        press(page, "profile-2");
+        compare(Settings.audioProfile, "vibrate");
+        row(page, "media").set(65);
+        fuzzyCompare(Audio.volume, 0.65, 0.001);
+        press(page, "mute");
+        verify(Audio.muted);
+        compare(row(page, "media").value, "Muted");
+        row(page, "alarmVolume").set(30);
+        fuzzyCompare(Settings.alarmVolume, 0.3, 0.001);
+        row(page, "stream-7").set(20);
+        compare(row(page, "stream-7").value, "20%");
+        row(page, "stream-7").menu[0].act();
+        compare(row(page, "stream-7").value, "Muted");
+        press(page, "alarm");
+        const tones = topPage(app, "tonesPage");
+        compare(tones.list.current.id, "/sounds/alarm_dawn.wav");
+        press(tones, "/sounds/alarm_bell.wav");
+        compare(Settings.alarmSound, "/sounds/alarm_bell.wav");
+        compare(Audio.previewed, ["/sounds/alarm_bell.wav"]);
+    }
+
+    function test_battery() {
+        const page = topPage(open("battery"), "batteryPage");
+        compare(row(page, "level").title, "80% left");
+        press(page, "profile");
+        press(page, "profile-2");
+        verify(Power.isPowerSaveMode);
+        compare(row(page, "profile").value, "Power saver");
+        press(page, "profile");
+        press(page, "profile-0");
+        verify(!Power.isPowerSaveMode);
+        compare(Power.powerProfile, "performance");
+        press(page, "period");
+        press(page, "period-1");
+        compare(page.hours, 168);
+        verify(ids(page).includes("voltage"));
+        // Every row is reached, the graph too.
+        wait(50);
+        tryVerify(() => page.list.activeFocus);
+        page.list.focusRow(ids(page).indexOf("graph"));
+        keyClick(Qt.Key_Down);
+        compare(page.list.current.id, "voltage");
+    }
+
     function phones() {
         return [
             {
@@ -348,7 +720,8 @@ TestCase {
     function test_everyPhone(data) {
         Security.hasQuickPIN = true;
         Security.dataEncryption = "pin";
-        for (const name of ["", "security", "permissions", "android"]) {
+        twoSims();
+        for (const name of ["", "security", "permissions", "android", "cellular", "wifi", "bluetooth", "display", "sound", "battery"]) {
             const app = start({
                 width: data.width,
                 height: data.height,

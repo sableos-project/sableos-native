@@ -12,13 +12,19 @@ import "cover"
 ApplicationWindow {
     id: app
 
-    // SableOS: its own main page, security, app access and Android pages.
+    // SableOS: its own main page and the pages below; the rest are Marathon's.
     property bool sable: true
     readonly property var sablePages: ({
             "MainPage.qml": "HomePage.qml",
             "SecurityPage.qml": "SecurityPrivacyPage.qml",
             "PermissionsPage.qml": "AccessPage.qml",
-            "AndroidPage.qml": "AndroidHomePage.qml"
+            "AndroidPage.qml": "AndroidHomePage.qml",
+            "CellularPage.qml": "MobilePage.qml",
+            "WiFiPage.qml": "WifiPage.qml",
+            "BluetoothPage.qml": "BluetoothPage.qml",
+            "DisplayPage.qml": "DisplayPage.qml",
+            "SoundPage.qml": "SoundPage.qml",
+            "BatteryPage.qml": "BatteryPage.qml"
         })
 
     property string route: typeof MARATHON_APP_ROUTE !== "undefined" ? MARATHON_APP_ROUTE : ""

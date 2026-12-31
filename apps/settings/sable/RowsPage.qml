@@ -19,10 +19,22 @@ SablePage {
     // What is said where there are no rows.
     property string emptyTitle
     property string emptyText
+    // A link's row, shown once the page is up.
+    property string focusRow
+    readonly property bool inFront: status === PageStatus.Active && !menu.open && !sheet.open
 
+    // What can be done with the row in focus, then with the page.
     function showMore() {
-        if (more.filter(i => i).length > 0)
-            menu.show(title, more);
+        const own = (list.current.menu || []).filter(i => i);
+        const all = own.concat(more.filter(i => i));
+        if (all.length > 0)
+            menu.show(own.length > 0 ? list.current.title : title, all);
+    }
+
+    function showMenu(row) {
+        const own = (row.menu || []).filter(i => i);
+        if (own.length > 0)
+            menu.show(row.title, own);
     }
 
     // The sheet and the menu, then a row's choices.
@@ -36,8 +48,12 @@ SablePage {
         return true;
     }
 
-    onStatusChanged: if (status === PageStatus.Active && !menu.open && !sheet.open)
-        list.focusRow(list.currentIndex)
+    // After the menu too: its row may have come anew meanwhile.
+    onInFrontChanged: if (inFront) {
+        const asked = focusRow === "" ? -1 : list.shown.findIndex(r => r.id === focusRow);
+        focusRow = "";
+        list.focusRow(asked < 0 ? list.currentIndex : asked);
+    }
 
     keyed: event => {
         if (event.key === Qt.Key_Menu) {
@@ -80,6 +96,7 @@ SablePage {
         width: parent.width
         u: page.u
         currentIndex: 0
+        onMenuRequested: row => page.showMenu(row)
     }
     Item {
         anchors.fill: list
@@ -108,7 +125,7 @@ SablePage {
                 id: "more",
                 icon: "menu",
                 name: qsTr("More"),
-                off: page.more.filter(i => i).length === 0
+                off: page.more.concat(list.current.menu || []).filter(i => i).length === 0
             }
         ]
         onPicked: id => id === "back" ? pageStack.pop() : page.showMore()
