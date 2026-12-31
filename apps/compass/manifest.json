@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "compass",
   "name": "Compass",
-  "description": "Which way you face, on a dial that stays level",
+  "description": "Which way you face, on a dial that stays level, and a spirit level",
   "version": "1.0.0",
   "entryPoint": "CompassApp.qml",
   "icon": "assets/icon.svg",
@@ -30,7 +30,11 @@
     "north",
     "direction",
     "heading",
-    "bearing"
+    "bearing",
+    "level",
+    "spirit level",
+    "angle",
+    "plumb"
   ],
   "deepLinks": {},
   "testedOn": {

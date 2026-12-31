@@ -5,7 +5,8 @@ import "sable/ui"
 import "sable/ui/Look.js" as Look
 
 // The dial, and the heading in degrees and words beside it, or under it on
-// a tall screen. T for true north, H to hold the reading, C to calibrate.
+// a tall screen. T for true north, H to hold the reading, C to calibrate, L for
+// the spirit level.
 SablePage {
     id: page
 
@@ -32,6 +33,11 @@ SablePage {
             kept = live;
             keptUp = app.up;
             held = !held && known;
+            break;
+        case "level":
+            pageStack.push(Qt.resolvedUrl("LevelPage.qml"), {
+                app: app
+            });
             break;
         case "calibrate":
             pageStack.push(Qt.resolvedUrl("CalibratePage.qml"), {
@@ -60,7 +66,8 @@ SablePage {
             [Qt.Key_T]: "north",
             [Qt.Key_H]: "hold",
             [Qt.Key_Space]: "hold",
-            [Qt.Key_C]: "calibrate"
+            [Qt.Key_C]: "calibrate",
+            [Qt.Key_L]: "level"
         }[event.key];
         if (!id || event.isAutoRepeat)
             return false;
@@ -173,6 +180,11 @@ SablePage {
                 id: "calibrate",
                 icon: "calibrate",
                 name: qsTr("Calibrate")
+            },
+            {
+                id: "level",
+                icon: "angle",
+                name: qsTr("Level")
             }
         ]
         onPicked: id => page.act(id)

@@ -3,6 +3,7 @@ import QtTest
 import Marathon.Platform 1.0
 import ".."
 import "../Heading.js" as Heading
+import "../Level.js" as Level
 
 // Compass at the Zinwa Q25's app size, with headings of the test's own.
 TestCase {
@@ -97,6 +98,55 @@ TestCase {
         compare(said(page, "degrees"), "312°");
         keyClick(Qt.Key_H);
         compare(said(page, "degrees"), "20°");
+    }
+
+    function test_aSpiritLevel() {
+        const app = makeApp();
+        keyClick(Qt.Key_L);
+        tryVerify(() => app.pageStack.currentPage.objectName === "levelPage" && !app.pageStack.busy);
+        const page = app.pageStack.currentPage;
+        app.up = {
+            x: 0,
+            y: 0,
+            z: 1
+        };
+        verify(page.flat && page.level);
+        compare(said(page, "both"), "Level");
+        // Its right side five degrees up: the bubble goes there.
+        const five = 5 * Math.PI / 180;
+        app.up = {
+            x: -Math.sin(five),
+            y: 0,
+            z: Math.cos(five)
+        };
+        compare(said(page, "off"), "5.0°");
+        compare(said(page, "both"), "5.0° across, 0.0° along");
+        tryVerify(() => page.bubbleX > 0.3);
+        shot(app, "level-flat");
+        keyClick(Qt.Key_Z);
+        verify(page.level && page.zeroed);
+        keyClick(Qt.Key_Z);
+        verify(!page.level && !page.zeroed);
+
+        // On an edge, any of the four.
+        app.up = {
+            x: Math.cos(five),
+            y: Math.sin(five),
+            z: 0
+        };
+        verify(!page.flat);
+        compare(said(page, "off"), "5.0°");
+        shot(app, "level-edge");
+        keyClick(Qt.Key_H);
+        app.up = {
+            x: 0,
+            y: 1,
+            z: 0
+        };
+        compare(said(page, "off"), "5.0°");
+        keyClick(Qt.Key_H);
+        verify(page.level);
+        compare(Level.shown(-0.01), "0.0°");
     }
 
     function test_dialTurnsTheShortWay() {

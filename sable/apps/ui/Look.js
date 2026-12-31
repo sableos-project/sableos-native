@@ -27,6 +27,7 @@ const glyphs = {
     "alarm": "\uE006",
     "alert": "\uE4E0",
     "android": "\uE008",
+    "angle": "\uE7BC",
     "apps": "\uE464",
     "archive": "\uE00C",
     "assistant": "\uE6A2",
