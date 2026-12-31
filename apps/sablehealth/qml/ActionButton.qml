@@ -17,8 +17,8 @@ Button {
     focusPolicy: Qt.StrongFocus
     function activateFromKey(event) {
         if (!event.isAutoRepeat)
-            control.clicked()
-        event.accepted = true
+            control.clicked();
+        event.accepted = true;
     }
     Keys.priority: Keys.AfterItem
     Keys.onReturnPressed: event => control.activateFromKey(event)

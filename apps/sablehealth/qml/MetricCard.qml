@@ -41,7 +41,10 @@ Rectangle {
             width: column.width
             compact: true
             timeline: card.visible && card.showGraph && card.metricId === 3 ? HealthModel.primarySleepTimeline : ({})
-            ink: card.ink; secondary: card.secondary; accent: card.accent; surface: card.surface
+            ink: card.ink
+            secondary: card.secondary
+            accent: card.accent
+            surface: card.surface
         }
         Row {
             id: sleepStrip
@@ -57,8 +60,7 @@ Rectangle {
                     width: Math.max(0, (sleepStrip.width - Math.max(0, segments.count - 1) * sleepStrip.spacing) * modelData.duration / modelData.total)
                     height: 18
                     radius: 2
-                    color: modelData.stage === 0 ? "#D6A34F" : modelData.stage === 2 ? card.accent :
-                           modelData.stage === 3 ? "#8F74C5" : Qt.rgba(card.accent.r, card.accent.g, card.accent.b, 0.35)
+                    color: modelData.stage === 0 ? "#D6A34F" : modelData.stage === 2 ? card.accent : modelData.stage === 3 ? "#8F74C5" : Qt.rgba(card.accent.r, card.accent.g, card.accent.b, 0.35)
                 }
             }
         }
@@ -84,24 +86,40 @@ Rectangle {
             objectName: "stepsGoalRing"
             readonly property real progress: card.visible && card.showGraph && card.metricId === 0 ? HealthModel.stepGoalProgress : -1
             visible: card.showGraph && card.metricId === 0 && progress >= 0
-            width: column.width; height: 42
+            width: column.width
+            height: 42
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Daily step goal progress")
-            onVisibleChanged: { if (visible) requestPaint() }
+            onVisibleChanged: {
+                if (visible)
+                    requestPaint();
+            }
             onProgressChanged: requestPaint()
             onWidthChanged: requestPaint()
-            Connections { target: card; function onAccentChanged() { goalRing.requestPaint() } }
+            Connections {
+                target: card
+                function onAccentChanged() {
+                    goalRing.requestPaint();
+                }
+            }
             onPaint: {
-                if (!visible || width <= 0 || height <= 0) return
-                const c = getContext("2d"); c.clearRect(0, 0, width, height)
-                if (progress < 0) return
-                const r = Math.max(1, Math.min(width, height) / 2 - 4)
-                c.lineWidth = 5
-                c.strokeStyle = card.secondary; c.beginPath(); c.arc(width / 2, height / 2, r, 0, 2 * Math.PI); c.stroke()
+                if (!visible || width <= 0 || height <= 0)
+                    return;
+                const c = getContext("2d");
+                c.clearRect(0, 0, width, height);
+                if (progress < 0)
+                    return;
+                const r = Math.max(1, Math.min(width, height) / 2 - 4);
+                c.lineWidth = 5;
+                c.strokeStyle = card.secondary;
+                c.beginPath();
+                c.arc(width / 2, height / 2, r, 0, 2 * Math.PI);
+                c.stroke();
                 if (progress > 0) {
-                    c.strokeStyle = card.accent; c.beginPath()
-                    c.arc(width / 2, height / 2, r, -Math.PI / 2, (Math.min(1, progress) * 2 - 0.5) * Math.PI)
-                    c.stroke()
+                    c.strokeStyle = card.accent;
+                    c.beginPath();
+                    c.arc(width / 2, height / 2, r, -Math.PI / 2, (Math.min(1, progress) * 2 - 0.5) * Math.PI);
+                    c.stroke();
                 }
             }
         }
@@ -109,14 +127,16 @@ Rectangle {
             visible: goalRing.visible
             width: column.width
             text: qsTr("%1% · %2 goal").arg(Math.round(goalRing.progress * 100)).arg(HealthModel.stepGoal)
-            color: card.secondary; wrapMode: Text.Wrap
+            color: card.secondary
+            wrapMode: Text.Wrap
         }
         Label {
             objectName: "stepGraphUnavailable"
             visible: card.visible && card.showGraph && card.metricId === 0 && !goalRing.visible
             width: column.width
             text: HealthModel.stepGoal > 0 ? qsTr("Step progress unavailable") : qsTr("Set a step goal in Settings to show progress")
-            color: card.secondary; wrapMode: Text.Wrap
+            color: card.secondary
+            wrapMode: Text.Wrap
         }
         Label {
             objectName: "metricDetail"
@@ -126,6 +146,5 @@ Rectangle {
             wrapMode: Text.Wrap
             width: column.width
         }
-
     }
 }

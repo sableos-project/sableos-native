@@ -12,13 +12,14 @@ Column {
     required property color surface
     required property color accent
     function closeDropdown() {
-        if (!metricPicker.popup.visible) return false
-        metricPicker.popup.close()
-        return true
+        if (!metricPicker.popup.visible)
+            return false;
+        metricPicker.popup.close();
+        return true;
     }
     property bool graphMode: true
     required property bool allowEarlierDates
-    signal exploreEarlier()
+    signal exploreEarlier
     spacing: 8
     Flow {
         id: filters
@@ -39,7 +40,9 @@ Column {
                     width: Math.floor((periods.width - 2 * periods.spacing) / 3)
                     selectionControl: true
                     selected: HealthModel.rangeDays === modelData
-                    ink: screen.ink; surface: screen.surface; accent: screen.accent
+                    ink: screen.ink
+                    surface: screen.surface
+                    accent: screen.accent
                     onClicked: HealthModel.rangeDays = modelData
                 }
             }
@@ -65,7 +68,10 @@ Column {
         rows: screen.visible && screen.graphMode ? HealthModel.rangeRows : []
         plotType: HealthModel.rangePlot
         unit: HealthModel.rangeUnit
-        ink: screen.ink; secondary: screen.secondary; surface: screen.surface; accent: screen.accent
+        ink: screen.ink
+        secondary: screen.secondary
+        surface: screen.surface
+        accent: screen.accent
     }
     Label {
         width: screen.width
@@ -83,14 +89,18 @@ Column {
             text: qsTr("Previous day")
             width: Math.floor((dates.width - 2 * dates.spacing) / 3)
             enabled: HealthModel.rangeDayOffset < 365
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            ink: screen.ink
+            surface: screen.surface
+            accent: screen.accent
             onClicked: HealthModel.rangeDayOffset += 1
         }
         ActionButton {
             objectName: "historyToday"
             text: qsTr("Latest")
             width: Math.floor((dates.width - 2 * dates.spacing) / 3)
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            ink: screen.ink
+            surface: screen.surface
+            accent: screen.accent
             onClicked: HealthModel.rangeDayOffset = 0
         }
         ActionButton {
@@ -98,7 +108,9 @@ Column {
             text: qsTr("Next day")
             width: Math.floor((dates.width - 2 * dates.spacing) / 3)
             enabled: HealthModel.rangeDayOffset > 0
-            ink: screen.ink; surface: screen.surface; accent: screen.accent
+            ink: screen.ink
+            surface: screen.surface
+            accent: screen.accent
             onClicked: HealthModel.rangeDayOffset -= 1
         }
     }
@@ -107,7 +119,9 @@ Column {
         visible: !screen.allowEarlierDates
         width: screen.width
         text: qsTr("Explore earlier dates")
-        ink: screen.ink; surface: screen.surface; accent: screen.accent
+        ink: screen.ink
+        surface: screen.surface
+        accent: screen.accent
         onClicked: screen.exploreEarlier()
     }
     Rectangle {
@@ -120,41 +134,51 @@ Column {
         readonly property var analysis: screen.visible ? HealthModel.rangeAnalytics : ({})
         Column {
             id: statsColumn
-            x: 10; y: 10
+            x: 10
+            y: 10
             width: Math.max(1, summaryCard.width - 20)
             spacing: 5
             Label {
                 width: statsColumn.width
                 text: qsTr("Observed-day summary")
-                font.bold: true; color: screen.ink; wrapMode: Text.Wrap
+                font.bold: true
+                color: screen.ink
+                wrapMode: Text.Wrap
             }
             Label {
                 objectName: "historyAnalyticsValues"
                 visible: summaryCard.analysis.state === 2
                 width: statsColumn.width
-                text: visible ? qsTr("Mean %1 · Min %2 · Max %3")
-                    .arg(summaryCard.analysis.mean).arg(summaryCard.analysis.minimum).arg(summaryCard.analysis.maximum) : ""
+                text: visible ? qsTr("Mean %1 · Min %2 · Max %3").arg(summaryCard.analysis.mean).arg(summaryCard.analysis.minimum).arg(summaryCard.analysis.maximum) : ""
                 textFormat: Text.PlainText
-                font.bold: true; color: screen.ink; wrapMode: Text.Wrap
+                font.bold: true
+                color: screen.ink
+                wrapMode: Text.Wrap
             }
             Label {
                 objectName: "historyAnalyticsCoverage"
                 visible: !!summaryCard.analysis.coverage
                 width: statsColumn.width
                 text: summaryCard.analysis.coverage || ""
-                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: screen.secondary
+                wrapMode: Text.Wrap
             }
             Label {
                 objectName: "historyAnalyticsCaption"
                 width: statsColumn.width
                 text: summaryCard.analysis.caption || qsTr("No current validated history window.")
-                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: screen.secondary
+                wrapMode: Text.Wrap
             }
             Label {
                 visible: !!summaryCard.analysis.source
                 width: statsColumn.width
                 text: summaryCard.analysis.source || ""
-                textFormat: Text.PlainText; color: screen.secondary; wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: screen.secondary
+                wrapMode: Text.Wrap
             }
         }
     }
@@ -173,13 +197,17 @@ Column {
                 Label {
                     width: entry.width
                     text: entry.modelData.date + " · " + entry.modelData.value
-                    color: screen.ink; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    color: screen.ink
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
                     font.bold: true
                 }
                 Label {
                     width: entry.width
                     text: entry.modelData.detail
-                    color: screen.secondary; textFormat: Text.PlainText; wrapMode: Text.Wrap
+                    color: screen.secondary
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
                 }
             }
         }

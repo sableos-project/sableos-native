@@ -21,47 +21,50 @@ Item {
     property bool vitalsGraph: true
     readonly property bool rangePage: page === "Trends" || page === "History"
     readonly property bool dailyPage: dataPage && !rangePage
-    readonly property string modePrefix: page === "Sleep" ? "sleep" : rangePage ? "history"
-        : page === "Dashboard" ? "dashboard" : page === "Move" ? "move" : "vitals"
+    readonly property string modePrefix: page === "Sleep" ? "sleep" : rangePage ? "history" : page === "Dashboard" ? "dashboard" : page === "Move" ? "move" : "vitals"
     readonly property int dashboardMode: {
-        const slots = HealthModel.dashboardSlots
-        const styles = HealthModel.dashboardStyles
-        let mode = -1
+        const slots = HealthModel.dashboardSlots;
+        const styles = HealthModel.dashboardStyles;
+        let mode = -1;
         for (let i = 0; i < slots.length; ++i) {
-            if (!HealthModel.visualSupported(slots[i])) continue
-            if (mode === -1) mode = styles[i]
-            else if (mode !== styles[i]) return 2
+            if (!HealthModel.visualSupported(slots[i]))
+                continue;
+            if (mode === -1)
+                mode = styles[i];
+            else if (mode !== styles[i])
+                return 2;
         }
-        return mode
+        return mode;
     }
-    readonly property int displayMode: page === "Dashboard" ? dashboardMode
-        : page === "Sleep" ? (sleepView.graphMode ? 1 : 0)
-        : page === "Move" ? (moveGraph ? 1 : 0)
-        : page === "Vitals" ? (vitalsGraph ? 1 : 0) : (historyView.graphMode ? 1 : 0)
+    readonly property int displayMode: page === "Dashboard" ? dashboardMode : page === "Sleep" ? (sleepView.graphMode ? 1 : 0) : page === "Move" ? (moveGraph ? 1 : 0) : page === "Vitals" ? (vitalsGraph ? 1 : 0) : (historyView.graphMode ? 1 : 0)
     function chooseDisplayMode(graph) {
         if (page === "Dashboard") {
-            const slots = HealthModel.dashboardSlots
-            const styles = []
+            const slots = HealthModel.dashboardSlots;
+            const styles = [];
             for (let i = 0; i < slots.length; ++i)
-                styles.push(HealthModel.visualSupported(slots[i]) && graph ? 1 : 0)
-            HealthModel.saveLayout(slots, styles)
-        } else if (page === "Sleep") sleepView.graphMode = graph
-        else if (page === "Move") moveGraph = graph
-        else if (page === "Vitals") vitalsGraph = graph
-        else if (rangePage) historyView.graphMode = graph
-        scroll.contentY = 0
+                styles.push(HealthModel.visualSupported(slots[i]) && graph ? 1 : 0);
+            HealthModel.saveLayout(slots, styles);
+        } else if (page === "Sleep")
+            sleepView.graphMode = graph;
+        else if (page === "Move")
+            moveGraph = graph;
+        else if (page === "Vitals")
+            vitalsGraph = graph;
+        else if (rangePage)
+            historyView.graphMode = graph;
+        scroll.contentY = 0;
     }
     function refreshView() {
-        if (!refreshAvailable) return false
-        HealthModel.refresh()
-        return true
+        if (!refreshAvailable)
+            return false;
+        HealthModel.refresh();
+        return true;
     }
     readonly property string pageTitle: googleClient.visible ? qsTr("Connect Google Health") : page
     property var draftWidgets: [0, 1, 3, 5]
     property var draftStyles: [1, 0, 1, 0]
     property string selectionMessage: ""
-    readonly property bool dark: appearance === "Dark" ||
-        (appearance === "System" && systemColors.window.r < 0.5)
+    readonly property bool dark: appearance === "Dark" || (appearance === "System" && systemColors.window.r < 0.5)
     readonly property color backgroundColor: dark ? "#000000" : "#F5F7F9"
     readonly property color surfaceColor: dark ? "#141414" : "#FFFFFF"
     readonly property color inkColor: dark ? "#FFFFFF" : "#12171C"
@@ -69,126 +72,157 @@ Item {
     readonly property color accentColor: dark ? "#2E9BD6" : "#1A6FA0"
     readonly property var smokeMetric: HealthModel.metricRows[0]
     readonly property var primaryPages: ["Dashboard", "Sleep", "Move", "Vitals", "Trends"]
-    readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] :
-        page === "Move" ? [0, 6, 7, 8, 9] :
-        page === "Vitals" ? [1, 4, 5, 11, 12, 13, 15] : []
+    readonly property var detailIds: page === "Sleep" ? [2, 3, 10, 11] : page === "Move" ? [0, 6, 7, 8, 9] : page === "Vitals" ? [1, 4, 5, 11, 12, 13, 15] : []
 
     function openPage(name) {
-        googleClient.visible = false
+        googleClient.visible = false;
         if ((name === "Sources" || name === "Settings") && primaryPages.indexOf(page) >= 0)
-            returnPage = page
-        if (name !== "Sleep") sleepView.resetSession()
-        refreshArmed = false
+            returnPage = page;
+        if (name !== "Sleep")
+            sleepView.resetSession();
+        refreshArmed = false;
         if (name === "Settings") {
-            const saved = HealthModel.dashboardSlots
-            draftWidgets = [saved[0], saved[1], saved[2], saved[3]]
-            const styles = HealthModel.dashboardStyles
-            draftStyles = [styles[0], styles[1], styles[2], styles[3]]
-            selectionMessage = ""
+            const saved = HealthModel.dashboardSlots;
+            draftWidgets = [saved[0], saved[1], saved[2], saved[3]];
+            const styles = HealthModel.dashboardStyles;
+            draftStyles = [styles[0], styles[1], styles[2], styles[3]];
+            selectionMessage = "";
         }
-        const nextRange = name === "Trends" || name === "History"
-        if (rangePage && !nextRange) HealthModel.closeHistory()
+        const nextRange = name === "Trends" || name === "History";
+        if (rangePage && !nextRange)
+            HealthModel.closeHistory();
         if (name === "Trends" && HealthModel.rangeDayOffset !== 0) {
-            HealthModel.closeHistory()
-            HealthModel.rangeDayOffset = 0
+            HealthModel.closeHistory();
+            HealthModel.rangeDayOffset = 0;
         }
-        if (nextRange) HealthModel.openHistory()
-        page = name
-        scroll.contentY = 0
+        if (nextRange)
+            HealthModel.openHistory();
+        page = name;
+        scroll.contentY = 0;
     }
 
     function selectWidget(slot, id) {
-        const next = draftWidgets.slice()
-        next[slot] = id
-        draftWidgets = next
-        const styles = draftStyles.slice()
-        styles[slot] = 0
-        draftStyles = styles
-        selectionMessage = ""
+        const next = draftWidgets.slice();
+        next[slot] = id;
+        draftWidgets = next;
+        const styles = draftStyles.slice();
+        styles[slot] = 0;
+        draftStyles = styles;
+        selectionMessage = "";
     }
 
     function chooseStyle(slot, style) {
-        const next = draftStyles.slice(); next[slot] = style; draftStyles = next
-        selectionMessage = ""
+        const next = draftStyles.slice();
+        next[slot] = style;
+        draftStyles = next;
+        selectionMessage = "";
     }
 
     function moveWidget(slot, direction) {
-        const other = slot + direction
-        if (other < 0 || other >= 4) return
-        const widgets = draftWidgets.slice(), styles = draftStyles.slice()
-        const id = widgets[slot], style = styles[slot]
-        widgets[slot] = widgets[other]; styles[slot] = styles[other]
-        widgets[other] = id; styles[other] = style
-        draftWidgets = widgets; draftStyles = styles; selectionMessage = ""
+        const other = slot + direction;
+        if (other < 0 || other >= 4)
+            return;
+        const widgets = draftWidgets.slice(), styles = draftStyles.slice();
+        const id = widgets[slot], style = styles[slot];
+        widgets[slot] = widgets[other];
+        styles[slot] = styles[other];
+        widgets[other] = id;
+        styles[other] = style;
+        draftWidgets = widgets;
+        draftStyles = styles;
+        selectionMessage = "";
     }
 
     function openGoogleClient() {
-        googleClient.visible = true
-        clientPath.forceActiveFocus(Qt.TabFocusReason)
+        googleClient.visible = true;
+        clientPath.forceActiveFocus(Qt.TabFocusReason);
     }
 
     function handleBack() {
         if (googleClient.visible) {
-            googleClient.visible = false
-            return true
+            googleClient.visible = false;
+            return true;
         }
-        if (disconnectDialog.visible) { disconnectDialog.close(); return true }
-        if (historyView.closeDropdown() || sleepView.closeDropdown()) return true
-        if (stepGoalPicker.popup.visible) { stepGoalPicker.popup.close(); return true }
+        if (disconnectDialog.visible) {
+            disconnectDialog.close();
+            return true;
+        }
+        if (historyView.closeDropdown() || sleepView.closeDropdown())
+            return true;
+        if (stepGoalPicker.popup.visible) {
+            stepGoalPicker.popup.close();
+            return true;
+        }
         for (let i = 0; i < widgetPickers.count; ++i) {
-            const row = widgetPickers.itemAt(i) as WidgetPickerRow
-            const picker = row ? row.selector : null
+            const row = widgetPickers.itemAt(i) as WidgetPickerRow;
+            const picker = row ? row.selector : null;
             if (picker && picker.popup.visible) {
-                picker.popup.close()
-                return true
+                picker.popup.close();
+                return true;
             }
         }
-        if (page === "History") { openPage("Trends"); return true }
-        if (page === "Help" || page === "Methods") { page = "Settings"; scroll.contentY = 0; return true }
-        if (page === "Sources" || page === "Settings") { openPage(returnPage); return true }
+        if (page === "History") {
+            openPage("Trends");
+            return true;
+        }
+        if (page === "Help" || page === "Methods") {
+            page = "Settings";
+            scroll.contentY = 0;
+            return true;
+        }
+        if (page === "Sources" || page === "Settings") {
+            openPage(returnPage);
+            return true;
+        }
         if (page === "Dashboard")
-            return false
-        openPage("Dashboard")
-        return true
+            return false;
+        openPage("Dashboard");
+        return true;
     }
 
     function revealFocusedControl(control) {
         if (!control)
-            return
-        let ancestor = control.parent
+            return;
+        let ancestor = control.parent;
         while (ancestor && ancestor !== scroll.contentItem)
-            ancestor = ancestor.parent
+            ancestor = ancestor.parent;
         if (!ancestor)
-            return
-        const top = control.mapToItem(scroll.contentItem, 0, 0).y
-        const bottom = top + control.height
+            return;
+        const top = control.mapToItem(scroll.contentItem, 0, 0).y;
+        const bottom = top + control.height;
         if (top < scroll.contentY)
-            scroll.contentY = Math.max(0, top)
+            scroll.contentY = Math.max(0, top);
         else if (bottom > scroll.contentY + scroll.height)
-            scroll.contentY = Math.max(0, Math.min(bottom - scroll.height, scroll.contentHeight - scroll.height))
+            scroll.contentY = Math.max(0, Math.min(bottom - scroll.height, scroll.contentHeight - scroll.height));
     }
 
     // Navigation smoke check only; never authorizes or creates readings.
     function smokeStep(step) {
-        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings", "History", "Help", "Methods"]
-        if (step < 0 || step >= pages.length) return false
-        openPage(pages[step])
+        const pages = ["Dashboard", "Dashboard", "Sleep", "Move", "Vitals", "Trends", "Sources", "Settings", "History", "Help", "Methods"];
+        if (step < 0 || step >= pages.length)
+            return false;
+        openPage(pages[step]);
         if (step === 6) {
-            openGoogleClient()
-            const ok = googleClient.visible && clientPath.text.length > 0
-            googleClient.visible = false
-            return ok
+            openGoogleClient();
+            const ok = googleClient.visible && clientPath.text.length > 0;
+            googleClient.visible = false;
+            return ok;
         }
-        return page === pages[step]
+        return page === pages[step];
     }
 
     function connectAccount() {
-        if (HealthModel.stagedLive || HealthModel.remembered) HealthModel.reconnect()
-        else if (HealthModel.clientAvailable) HealthModel.connectGooglePath(HealthModel.defaultGoogleClientPath)
-        else openGoogleClient()
+        if (HealthModel.stagedLive || HealthModel.remembered)
+            HealthModel.reconnect();
+        else if (HealthModel.clientAvailable)
+            HealthModel.connectGooglePath(HealthModel.defaultGoogleClientPath);
+        else
+            openGoogleClient();
     }
 
-    SystemPalette { id: systemColors }
+    SystemPalette {
+        id: systemColors
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -306,19 +340,22 @@ Item {
             flickableDirection: Flickable.VerticalFlick
             onDraggingChanged: {
                 if (dragging) {
-                    root.startedAtTop = atYBeginning || verticalOvershoot < 0
-                    root.refreshArmed = false
+                    root.startedAtTop = atYBeginning || verticalOvershoot < 0;
+                    root.refreshArmed = false;
                 } else {
-                    if (root.refreshArmed && root.startedAtTop) root.refreshView()
-                    root.refreshArmed = false
-                    root.startedAtTop = false
+                    if (root.refreshArmed && root.startedAtTop)
+                        root.refreshView();
+                    root.refreshArmed = false;
+                    root.startedAtTop = false;
                 }
             }
             onVerticalOvershootChanged: {
                 if (dragging && root.startedAtTop)
-                    root.refreshArmed = verticalOvershoot <= -48 && root.refreshAvailable
+                    root.refreshArmed = verticalOvershoot <= -48 && root.refreshAvailable;
             }
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+            }
 
             Column {
                 id: pageBody
@@ -350,24 +387,30 @@ Item {
                             objectName: root.modePrefix + "GraphMode"
                             text: qsTr("Graph")
                             width: Math.max(58, implicitWidth)
-                            topInset: 5; bottomInset: 5
+                            topInset: 5
+                            bottomInset: 5
                             padding: 5
                             enabled: root.page !== "Dashboard" || root.dashboardMode >= 0
                             selectionControl: true
                             selected: root.displayMode === 1
-                            ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                            ink: root.inkColor
+                            surface: root.surfaceColor
+                            accent: root.accentColor
                             onClicked: root.chooseDisplayMode(true)
                         }
                         ActionButton {
                             objectName: root.modePrefix + "TextMode"
                             text: qsTr("Text")
                             width: Math.max(58, implicitWidth)
-                            topInset: 5; bottomInset: 5
+                            topInset: 5
+                            bottomInset: 5
                             padding: 5
                             enabled: root.page !== "Dashboard" || root.dashboardMode >= 0
                             selectionControl: true
                             selected: root.displayMode === 0
-                            ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                            ink: root.inkColor
+                            surface: root.surfaceColor
+                            accent: root.accentColor
                             onClicked: root.chooseDisplayMode(false)
                         }
                     }
@@ -375,8 +418,7 @@ Item {
                 Label {
                     visible: root.page === "Dashboard" && (HealthModel.preferencesStatus.length > 0 || root.dashboardMode === -1 || root.dashboardMode === 2)
                     width: pageBody.width
-                    text: HealthModel.preferencesStatus.length > 0 ? HealthModel.preferencesStatus
-                        : root.dashboardMode === -1 ? qsTr("No graph-capable widget selected") : qsTr("Mixed widget styles")
+                    text: HealthModel.preferencesStatus.length > 0 ? HealthModel.preferencesStatus : root.dashboardMode === -1 ? qsTr("No graph-capable widget selected") : qsTr("Mixed widget styles")
                     color: root.secondaryColor
                     wrapMode: Text.Wrap
                 }
@@ -385,9 +427,7 @@ Item {
                     objectName: "refreshHint"
                     visible: root.dataPage && (HealthModel.busy || root.refreshArmed || !HealthModel.readEnabled || !HealthModel.sessionActive)
                     width: pageBody.width
-                    text: HealthModel.busy ? qsTr("Refreshing…") : root.refreshArmed ? qsTr("Release to refresh")
-                        : !HealthModel.readEnabled ? qsTr("Diagnostic · Continue in Sources")
-                        : !HealthModel.connected ? qsTr("Connect in Sources") : qsTr("Pull down to refresh · R")
+                    text: HealthModel.busy ? qsTr("Refreshing…") : root.refreshArmed ? qsTr("Release to refresh") : !HealthModel.readEnabled ? qsTr("Diagnostic · Continue in Sources") : !HealthModel.connected ? qsTr("Connect in Sources") : qsTr("Pull down to refresh · R")
                     color: root.secondaryColor
                     wrapMode: Text.Wrap
                 }
@@ -395,27 +435,37 @@ Item {
                     objectName: "connectionWelcome"
                     visible: root.page === "Dashboard" && !HealthModel.sessionActive
                     width: pageBody.width
-                    radius: 12; color: root.surfaceColor
+                    radius: 12
+                    color: root.surfaceColor
                     implicitHeight: welcomeColumn.implicitHeight + 24
                     Column {
                         id: welcomeColumn
-                        x: 12; y: 12; width: parent.width - 24; spacing: 10
+                        x: 12
+                        y: 12
+                        width: parent.width - 24
+                        spacing: 10
                         Label {
                             width: parent.width
                             text: HealthModel.busy ? qsTr("Loading your Google Health records") : qsTr("Your health, in one place")
-                            font.pixelSize: 20; font.bold: true; color: root.inkColor; wrapMode: Text.WordWrap
+                            font.pixelSize: 20
+                            font.bold: true
+                            color: root.inkColor
+                            wrapMode: Text.WordWrap
                         }
                         Label {
                             width: parent.width
                             text: qsTr("Activity, sleep and heart metrics from Google Health. One approval connects this phone; records stay live and sources stay visible.")
-                            color: root.secondaryColor; wrapMode: Text.WordWrap
+                            color: root.secondaryColor
+                            wrapMode: Text.WordWrap
                         }
                         ActionButton {
                             objectName: "welcomeConnect"
                             visible: !HealthModel.connected
                             enabled: !HealthModel.busy
                             text: qsTr("Open Sources")
-                            ink: root.inkColor; surface: root.backgroundColor; accent: root.accentColor
+                            ink: root.inkColor
+                            surface: root.backgroundColor
+                            accent: root.accentColor
                             onClicked: root.openPage("Sources")
                         }
                     }
@@ -450,8 +500,10 @@ Item {
                     allowEarlierDates: root.page === "History"
                     onExploreEarlier: root.openPage("History")
                     width: pageBody.width
-                    ink: root.inkColor; secondary: root.secondaryColor
-                    surface: root.surfaceColor; accent: root.accentColor
+                    ink: root.inkColor
+                    secondary: root.secondaryColor
+                    surface: root.surfaceColor
+                    accent: root.accentColor
                 }
                 Label {
                     objectName: "methodsText"
@@ -482,8 +534,7 @@ Item {
                             delegate: MetricCard {
                                 required property var modelData
                                 metricId: modelData
-                                showGraph: root.page === "Sleep" ? sleepView.graphMode && !sleepView.periods.length
-                                    : root.page === "Move" ? root.moveGraph : root.page === "Vitals" && root.vitalsGraph
+                                showGraph: root.page === "Sleep" ? sleepView.graphMode && !sleepView.periods.length : root.page === "Move" ? root.moveGraph : root.page === "Vitals" && root.vitalsGraph
                                 ink: root.inkColor
                                 secondary: root.secondaryColor
                                 surface: root.surfaceColor
@@ -499,8 +550,10 @@ Item {
                     visible: root.page === "Sleep"
                     width: pageBody.width
                     summaryComponent: detailMetrics
-                    ink: root.inkColor; secondary: root.secondaryColor
-                    surface: root.surfaceColor; accent: root.accentColor
+                    ink: root.inkColor
+                    secondary: root.secondaryColor
+                    surface: root.surfaceColor
+                    accent: root.accentColor
                 }
                 HistoryChart {
                     objectName: "stepsHistory"
@@ -558,8 +611,7 @@ Item {
                         }
                         Label {
                             width: sourceColumn.width
-                            text: HealthModel.stagedLive ? qsTr("Diagnostic mode: restore the saved account, then start sync explicitly. No automatic read before approval.")
-                                : qsTr("Connection is remembered in the system keyring; records refresh when you reopen the app.")
+                            text: HealthModel.stagedLive ? qsTr("Diagnostic mode: restore the saved account, then start sync explicitly. No automatic read before approval.") : qsTr("Connection is remembered in the system keyring; records refresh when you reopen the app.")
                             color: root.secondaryColor
                             wrapMode: Text.WordWrap
                         }
@@ -573,8 +625,7 @@ Item {
                             id: connectGoogleButton
                             objectName: "connectGoogleButton"
                             visible: !HealthModel.connected && !googleClient.visible
-                            text: HealthModel.busy ? qsTr("Connecting…") : HealthModel.stagedLive ? qsTr("Restore saved account")
-                                : HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
+                            text: HealthModel.busy ? qsTr("Connecting…") : HealthModel.stagedLive ? qsTr("Restore saved account") : HealthModel.remembered ? qsTr("Retry connection") : qsTr("Connect Google Health")
                             enabled: !HealthModel.busy
                             ink: root.inkColor
                             surface: root.surfaceColor
@@ -619,8 +670,8 @@ Item {
                                     surface: root.surfaceColor
                                     accent: root.accentColor
                                     onClicked: {
-                                        googleClient.visible = false
-                                        HealthModel.connectGooglePath(clientPath.text)
+                                        googleClient.visible = false;
+                                        HealthModel.connectGooglePath(clientPath.text);
                                     }
                                 }
                                 ActionButton {
@@ -631,8 +682,8 @@ Item {
                                     surface: root.surfaceColor
                                     accent: root.accentColor
                                     onClicked: {
-                                        googleClient.visible = false
-                                        connectGoogleButton.forceActiveFocus(Qt.TabFocusReason)
+                                        googleClient.visible = false;
+                                        connectGoogleButton.forceActiveFocus(Qt.TabFocusReason);
                                     }
                                 }
                             }
@@ -647,8 +698,10 @@ Item {
                             surface: root.surfaceColor
                             accent: root.accentColor
                             onClicked: {
-                                if (HealthModel.readEnabled) HealthModel.refresh()
-                                else HealthModel.startStagedSync()
+                                if (HealthModel.readEnabled)
+                                    HealthModel.refresh();
+                                else
+                                    HealthModel.startStagedSync();
                             }
                         }
                         ActionButton {
@@ -757,8 +810,6 @@ Item {
                     }
                 }
 
-
-
                 Column {
                     id: settings
                     visible: root.page === "Settings"
@@ -802,7 +853,9 @@ Item {
                         model: goals.map(goal => goal === 0 ? qsTr("No goal") : String(goal))
                         currentIndex: goals.indexOf(HealthModel.stepGoal)
                         Accessible.name: qsTr("Daily step goal")
-                        onActivated: function(index) { HealthModel.stepGoal = goals[index] }
+                        onActivated: function (index) {
+                            HealthModel.stepGoal = goals[index];
+                        }
                     }
                     Label {
                         text: qsTr("Customize Dashboard widgets")
@@ -832,22 +885,30 @@ Item {
                                     model: HealthModel.catalog
                                     currentIndex: root.draftWidgets[slot.index]
                                     Accessible.name: qsTr("Dashboard slot %1").arg(slot.index + 1)
-                                    onActivated: function(id) { root.selectWidget(slot.index, id) }
+                                    onActivated: function (id) {
+                                        root.selectWidget(slot.index, id);
+                                    }
                                 }
                                 ActionButton {
                                     objectName: "moveWidgetUp" + slot.index
-                                    text: "↑"; width: 48
+                                    text: "↑"
+                                    width: 48
                                     enabled: slot.index > 0
                                     Accessible.name: qsTr("Move slot %1 up").arg(slot.index + 1)
-                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
                                     onClicked: root.moveWidget(slot.index, -1)
                                 }
                                 ActionButton {
                                     objectName: "moveWidgetDown" + slot.index
-                                    text: "↓"; width: 48
+                                    text: "↓"
+                                    width: 48
                                     enabled: slot.index < 3
                                     Accessible.name: qsTr("Move slot %1 down").arg(slot.index + 1)
-                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
                                     onClicked: root.moveWidget(slot.index, 1)
                                 }
                             }
@@ -865,14 +926,18 @@ Item {
                                     objectName: "widgetText" + slot.index
                                     text: qsTr("Text")
                                     selected: root.draftStyles[slot.index] === 0
-                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
                                     onClicked: root.chooseStyle(slot.index, 0)
                                 }
                                 ActionButton {
                                     objectName: "widgetVisual" + slot.index
                                     text: qsTr("Graph")
                                     selected: root.draftStyles[slot.index] === 1
-                                    ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                                    ink: root.inkColor
+                                    surface: root.surfaceColor
+                                    accent: root.accentColor
                                     onClicked: root.chooseStyle(slot.index, 1)
                                 }
                             }
@@ -896,9 +961,9 @@ Item {
                             accent: root.accentColor
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
-                                root.draftWidgets = [0, 1, 3, 5]
-                                root.draftStyles = [1, 0, 1, 0]
-                                root.selectionMessage = ""
+                                root.draftWidgets = [0, 1, 3, 5];
+                                root.draftStyles = [1, 0, 1, 0];
+                                root.selectionMessage = "";
                             }
                         }
                         ActionButton {
@@ -919,9 +984,9 @@ Item {
                             width: Math.floor((saveRow.width - 2 * saveRow.spacing) / 3)
                             onClicked: {
                                 if (HealthModel.saveLayout(root.draftWidgets, root.draftStyles))
-                                    root.openPage("Dashboard")
+                                    root.openPage("Dashboard");
                                 else
-                                    root.selectionMessage = HealthModel.preferencesStatus
+                                    root.selectionMessage = HealthModel.preferencesStatus;
                             }
                         }
                     }
@@ -934,13 +999,20 @@ Item {
                     ActionButton {
                         objectName: "methodsButton"
                         text: qsTr("Methods & Sources")
-                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
-                        onClicked: { root.page = "Methods"; scroll.contentY = 0 }
+                        ink: root.inkColor
+                        surface: root.surfaceColor
+                        accent: root.accentColor
+                        onClicked: {
+                            root.page = "Methods";
+                            scroll.contentY = 0;
+                        }
                     }
                     ActionButton {
                         objectName: "helpButton"
                         text: qsTr("Help")
-                        ink: root.inkColor; surface: root.surfaceColor; accent: root.accentColor
+                        ink: root.inkColor
+                        surface: root.surfaceColor
+                        accent: root.accentColor
                         onClicked: root.openPage("Help")
                     }
                 }

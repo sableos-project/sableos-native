@@ -30,7 +30,7 @@ ApplicationWindow {
         repeat: false
         onTriggered: {
             if (window.activeFocusControl)
-                content.revealFocusedControl(window.activeFocusControl)
+                content.revealFocusedControl(window.activeFocusControl);
         }
     }
 

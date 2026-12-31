@@ -19,13 +19,20 @@ Column {
 
     function stageColor(type) {
         switch (type) {
-        case "AWAKE": return "#D69342"
-        case "LIGHT": return "#58B9CD"
-        case "DEEP": return "#246D9C"
-        case "REM": return "#9475C4"
-        case "ASLEEP": return "#5B9D84"
-        case "RESTLESS": return "#BE807A"
-        default: return graph.secondary
+        case "AWAKE":
+            return "#D69342";
+        case "LIGHT":
+            return "#58B9CD";
+        case "DEEP":
+            return "#246D9C";
+        case "REM":
+            return "#9475C4";
+        case "ASLEEP":
+            return "#5B9D84";
+        case "RESTLESS":
+            return "#BE807A";
+        default:
+            return graph.secondary;
         }
     }
     readonly property var laneTypes: ["AWAKE", "REM", "LIGHT", "DEEP", "ASLEEP", "RESTLESS", "UNKNOWN"]
@@ -56,31 +63,44 @@ Column {
             height: Math.max(1, graph.activeLanes.length * 23)
             Accessible.role: Accessible.Graphic
             Accessible.name: qsTr("Sleep stages, ordered by elapsed time; blank spaces are unreported")
-            onVisibleChanged: { if (visible) requestPaint() }
+            onVisibleChanged: {
+                if (visible)
+                    requestPaint();
+            }
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
             Connections {
                 target: graph
-                function onPeriodsChanged() { lanes.requestPaint() }
-                function onSecondaryChanged() { lanes.requestPaint() }
-                function onActiveLanesChanged() { lanes.requestPaint() }
+                function onPeriodsChanged() {
+                    lanes.requestPaint();
+                }
+                function onSecondaryChanged() {
+                    lanes.requestPaint();
+                }
+                function onActiveLanesChanged() {
+                    lanes.requestPaint();
+                }
             }
             onPaint: {
-                if (!visible || width <= 0 || height <= 0) return
-                const c = getContext("2d"); c.clearRect(0, 0, width, height)
-                let previous = null
+                if (!visible || width <= 0 || height <= 0)
+                    return;
+                const c = getContext("2d");
+                c.clearRect(0, 0, width, height);
+                let previous = null;
                 for (const p of graph.periods) {
-                    const y = graph.activeLanes.indexOf(p.type) * 23 + 11.5
-                    const x = width * p.offset, w = width * p.fraction
+                    const y = graph.activeLanes.indexOf(p.type) * 23 + 11.5;
+                    const x = width * p.offset, w = width * p.fraction;
                     if (previous && Math.abs(previous.offset + previous.fraction - p.offset) < 0.0000001) {
-                        c.strokeStyle = graph.secondary; c.lineWidth = 1
-                        c.beginPath()
-                        c.moveTo(x, graph.activeLanes.indexOf(previous.type) * 23 + 11.5)
-                        c.lineTo(x, y); c.stroke()
+                        c.strokeStyle = graph.secondary;
+                        c.lineWidth = 1;
+                        c.beginPath();
+                        c.moveTo(x, graph.activeLanes.indexOf(previous.type) * 23 + 11.5);
+                        c.lineTo(x, y);
+                        c.stroke();
                     }
-                    c.fillStyle = graph.stageColor(p.type)
-                    c.fillRect(x, y - 7, w, 14)
-                    previous = p
+                    c.fillStyle = graph.stageColor(p.type);
+                    c.fillRect(x, y - 7, w, 14);
+                    previous = p;
                 }
             }
         }
@@ -92,41 +112,53 @@ Column {
         width: graph.width
         height: graph.compact || graph.mode === "Stacked" ? 20 : 96
         Accessible.role: Accessible.Graphic
-        Accessible.name: graph.compact ? qsTr("Actual reported sleep intervals in time order")
-            : qsTr("Duration distribution of reported timeline, including gaps")
-        onVisibleChanged: { if (visible) requestPaint() }
+        Accessible.name: graph.compact ? qsTr("Actual reported sleep intervals in time order") : qsTr("Duration distribution of reported timeline, including gaps")
+        onVisibleChanged: {
+            if (visible)
+                requestPaint();
+        }
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         Connections {
             target: graph
-            function onPeriodsChanged() { overview.requestPaint() }
-            function onTotalsChanged() { overview.requestPaint() }
-            function onModeChanged() { overview.requestPaint() }
-            function onSecondaryChanged() { overview.requestPaint() }
+            function onPeriodsChanged() {
+                overview.requestPaint();
+            }
+            function onTotalsChanged() {
+                overview.requestPaint();
+            }
+            function onModeChanged() {
+                overview.requestPaint();
+            }
+            function onSecondaryChanged() {
+                overview.requestPaint();
+            }
         }
         onPaint: {
-            if (!visible || width <= 0 || height <= 0) return
-            const c = getContext("2d"); c.clearRect(0, 0, width, height)
+            if (!visible || width <= 0 || height <= 0)
+                return;
+            const c = getContext("2d");
+            c.clearRect(0, 0, width, height);
             if (graph.compact) {
                 for (const p of graph.periods) {
-                    c.fillStyle = graph.stageColor(p.type)
-                    c.fillRect(p.offset * width, 1, p.fraction * width, height - 2)
+                    c.fillStyle = graph.stageColor(p.type);
+                    c.fillRect(p.offset * width, 1, p.fraction * width, height - 2);
                 }
-                return
+                return;
             }
-            let pos = 0
+            let pos = 0;
             for (const p of graph.totals) {
-                c.fillStyle = graph.stageColor(p.type)
-                c.strokeStyle = graph.stageColor(p.type)
+                c.fillStyle = graph.stageColor(p.type);
+                c.strokeStyle = graph.stageColor(p.type);
                 if (graph.mode === "Stacked") {
-                    c.fillRect(pos * width, 1, p.fraction * width, height - 2)
+                    c.fillRect(pos * width, 1, p.fraction * width, height - 2);
                 } else {
-                    c.beginPath(); c.lineWidth = 15
-                    c.arc(width / 2, height / 2, Math.min(width, height) / 2 - 10,
-                          (pos - 0.25) * Math.PI * 2, (pos + p.fraction - 0.25) * Math.PI * 2)
-                    c.stroke()
+                    c.beginPath();
+                    c.lineWidth = 15;
+                    c.arc(width / 2, height / 2, Math.min(width, height) / 2 - 10, (pos - 0.25) * Math.PI * 2, (pos + p.fraction - 0.25) * Math.PI * 2);
+                    c.stroke();
                 }
-                pos += p.fraction
+                pos += p.fraction;
             }
         }
     }
@@ -141,8 +173,7 @@ Column {
     Label {
         visible: graph.timeline.gap === true || graph.timeline.stale === true
         width: graph.width
-        text: (graph.timeline.stale ? qsTr("Previous reading · ") : "") +
-              (graph.timeline.gap ? qsTr("Some periods not reported") : qsTr("Timeline retained"))
+        text: (graph.timeline.stale ? qsTr("Previous reading · ") : "") + (graph.timeline.gap ? qsTr("Some periods not reported") : qsTr("Timeline retained"))
         wrapMode: Text.Wrap
         color: graph.secondary
     }
@@ -152,10 +183,16 @@ Column {
         Repeater {
             model: graph.totals
             Row {
-                required property var modelData
                 id: legend
+                required property var modelData
                 spacing: 4
-                Rectangle { width: 9; height: 9; radius: 2; y: 4; color: graph.stageColor(legend.modelData.type) }
+                Rectangle {
+                    width: 9
+                    height: 9
+                    radius: 2
+                    y: 4
+                    color: graph.stageColor(legend.modelData.type)
+                }
                 Label {
                     text: legend.modelData.label
                     color: graph.ink

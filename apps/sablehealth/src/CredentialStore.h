@@ -9,35 +9,46 @@
 
 struct KeyringSecret {
     QDBusObjectPath session;
-    QByteArray parameters, value;
-    QString contentType;
+    QByteArray      parameters, value;
+    QString         contentType;
 };
 Q_DECLARE_METATYPE(KeyringSecret)
-QDBusArgument &operator<<(QDBusArgument &argument, const KeyringSecret &secret);
+QDBusArgument       &operator<<(QDBusArgument &argument, const KeyringSecret &secret);
 const QDBusArgument &operator>>(const QDBusArgument &argument, KeyringSecret &secret);
 
 class CredentialStore {
-public:
-    enum class Status { Ready, Missing, Locked, Unavailable, Invalid, CleanupPending };
-    struct Result { Status status = Status::Unavailable; QByteArray value; };
-    virtual ~CredentialStore() = default;
-    virtual Result probe() = 0;
-    virtual Result load() = 0;
+  public:
+    enum class Status {
+        Ready,
+        Missing,
+        Locked,
+        Unavailable,
+        Invalid,
+        CleanupPending
+    };
+    struct Result {
+        Status     status = Status::Unavailable;
+        QByteArray value;
+    };
+    virtual ~CredentialStore()                   = default;
+    virtual Result probe()                       = 0;
+    virtual Result load()                        = 0;
     virtual Result save(const QByteArray &value) = 0;
-    virtual Result remove() = 0;
+    virtual Result remove()                      = 0;
 };
 
 // Secret Service owns the credential. The local file contains only opt-in state.
 class SecretServiceStore final : public CredentialStore {
-public:
+  public:
     explicit SecretServiceStore(QString policyFile = {});
-    Result probe() override;
-    Result load() override;
-    Result save(const QByteArray &value) override;
-    Result remove() override;
+    Result         probe() override;
+    Result         load() override;
+    Result         save(const QByteArray &value) override;
+    Result         remove() override;
     static QString defaultPolicyFile();
-private:
+
+  private:
     QString m_policy;
-    bool enabled() const;
-    bool setEnabled(bool enabled) const;
+    bool    enabled() const;
+    bool    setEnabled(bool enabled) const;
 };
