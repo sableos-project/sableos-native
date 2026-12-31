@@ -97,7 +97,7 @@ ctest --test-dir build --output-on-failure --timeout 900 -j"$(nproc)" $skip
 # ctest shows no output for a suite that passes, so print the totals of each.
 awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} /^Totals:/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
 # Keep the diagnostics from the affected suites visible even when CTest passes.
-awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} (t==\"Qml_tests_ui\" || t==\"Keyboard_QML\") && /QWARN|theme icon not found/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
+awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} (t==\"Qml_tests_ui\" || t==\"Keyboard_QML\") && /QWARN|theme icon not found|dconf-WARNING/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
 # ctest ran tests/ui under C.UTF-8; dates and times read differently under en_US.
 LANG=en_US.UTF-8 KEEL_THEME_ICON_DIRS="$PWD/build/marathon-icon-theme/themes/z1.0/icons-monochrome" sh tests/ui/run.sh
 sh scripts/ci/count-skips.sh build/Testing/Temporary/LastTest.log tests/expected-skips.txt

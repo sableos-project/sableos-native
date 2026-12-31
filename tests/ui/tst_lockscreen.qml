@@ -194,25 +194,45 @@ TestCase {
 
     // An app's own "..." where the preview is cut takes no "…" after it.
     function test_anAppsOwnEllipsisIsNotDoubled() {
-        const preview = body => {
-            NotificationService.clear();
-            NotificationService.append({
-                id: 1,
-                appId: "mail",
-                title: "Linear",
-                body: body,
-                icon: "",
-                timestamp: Date.now(),
-                isRead: false
-            });
-            const label = findChild(card(1), "lockNoteBody");
+        // Keep one real notification alive for all four body updates. A
+        // removed and immediately reinserted ID can leave the ListView with
+        // a pending delegate/label layout, even after forceLayout().
+        NotificationService.append({
+            id: 1,
+            appId: "mail",
+            title: "Linear",
+            body: "",
+            icon: "",
+            timestamp: Date.now(),
+            isRead: false
+        });
+        const list = findChild(lockScreen, "lockNotifications");
+        tryCompare(list, "count", 1);
+        const preview = (body, expectedElide) => {
+            NotificationService.setProperty(0, "body", body);
+            // Wait for the specific delegate and current body, then make
+            // Qt Text perform its own layout at the final positive width.
+            tryVerify(() => {
+                list.forceLayout();
+                const item = list.itemAtIndex(0);
+                if (!item || item.notifId !== 1 || item.body !== body)
+                    return false;
+                const label = findChild(item, "lockNoteBody");
+                return !!label && label.text === body && label.width > 0;
+            }, 5000, "notification body did not reach its visible delegate");
+            const label = findChild(list.itemAtIndex(0), "lockNoteBody");
+            compare(label.maximumLineCount, 2);
+            tryVerify(() => {
+                label.forceLayout();
+                return label.text === body && label.truncated;
+            }, 5000, "notification preview did not truncate: " + body);
+            tryCompare(label, "elide", expectedElide, 5000);
             verify(label.truncated, body);
-            return label.elide;
         };
-        compare(preview("Issue moved...\nSam replied...\nand more"), Text.ElideNone);
-        compare(preview("Issue moved...\nSam replied\nand more"), Text.ElideRight);
-        compare(preview("Sam:\n" + "wait... ".repeat(40)), Text.ElideNone);
-        compare(preview("Sam:\n" + "wait ".repeat(40)), Text.ElideRight);
+        preview("Issue moved...\nSam replied...\nand more", Text.ElideNone);
+        preview("Issue moved...\nSam replied\nand more", Text.ElideRight);
+        preview("Sam:\n" + "wait... ".repeat(40), Text.ElideNone);
+        preview("Sam:\n" + "wait ".repeat(40), Text.ElideRight);
     }
 
     function test_theSensorIsOfferedWhileAFingerCanUnlock() {
