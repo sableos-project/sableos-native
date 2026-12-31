@@ -123,7 +123,7 @@ SablePage {
             {
                 icon: "send",
                 name: qsTr("Send"),
-                key: "Ctrl ↵",
+                key: "Alt/Ctrl ↵",
                 act: () => page.send()
             },
             {
@@ -171,14 +171,19 @@ SablePage {
 
     // The text takes Ctrl with a letter as its own, so it asks here first.
     function chord(event) {
-        if (!(event.modifiers & Qt.ControlModifier))
+        const control = (event.modifiers & Qt.ControlModifier) !== 0;
+        const alt = (event.modifiers & (Qt.AltModifier | Qt.GroupSwitchModifier)) !== 0;
+        if ((!control && !alt) || (event.modifiers & (Qt.ShiftModifier | Qt.MetaModifier)))
             return false;
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            send();
-        else if (event.key === Qt.Key_T)
-            attach();
-        else
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (!event.isAutoRepeat)
+                send();
+        } else if (control && !alt && event.key === Qt.Key_T) {
+            if (!event.isAutoRepeat)
+                attach();
+        } else {
             return false;
+        }
         return true;
     }
 

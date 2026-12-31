@@ -122,6 +122,30 @@ TestCase {
         tryVerify(() => !findChild(front, "addressSheet").shown);
     }
 
+    function test_sableAddressReloadAndPageNavigation() {
+        const app = makeApp();
+        const front = page(app);
+        load(app, "https://news.example/a");
+        const web = front.tab.webView;
+        const before = web.calls.filter(c => c.name === "reload").length;
+        keyClick(Qt.Key_R);
+        tryCompare(web, "loading", false);
+        compare(web.calls.filter(c => c.name === "reload").length, before + 1);
+        keyClick(Qt.Key_Space);
+        verify(web.calls.some(c => c.name === "runJavaScriptInWorld" && c.args[0].indexOf("scrollBy") >= 0 && c.args[0].indexOf("0.85") >= 0 && c.args[1] === "pacific"));
+        keyClick(Qt.Key_Space, Qt.ShiftModifier);
+        verify(web.calls.some(c => c.name === "runJavaScriptInWorld" && c.args[0].indexOf("-0.85") >= 0 && c.args[1] === "pacific"));
+        load(app, "https://en.wikipedia.org/wiki/Sailfish_OS");
+        keyClick(Qt.Key_Backspace);
+        tryVerify(() => String(web.url) === "https://news.example/a");
+        keyClick(Qt.Key_Backspace, Qt.ShiftModifier);
+        tryVerify(() => String(web.url) === "https://en.wikipedia.org/wiki/Sailfish_OS");
+        keyClick(Qt.Key_L);
+        tryVerify(() => findChild(front, "addressSheet").shown);
+        keyClick(Qt.Key_R);
+        compare(web.calls.filter(c => c.name === "reload").length, before + 1);
+    }
+
     function test_keysForThePage() {
         const app = makeApp();
         const front = page(app);

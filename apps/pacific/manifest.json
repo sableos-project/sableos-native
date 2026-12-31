@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "shipwright-pacific",
-  "name": "Pacific",
+  "name": "Sable Browser",
   "version": "0.1.0",
   "entryPoint": "ui/qml/shipwright-pacific.qml",
   "icon": "icons/shipwright-pacific.svg",

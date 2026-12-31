@@ -95,6 +95,36 @@ TestCase {
         compare(field.text, "a");
     }
 
+    function test_touchSymbolSecondPage() {
+        keyboard.currentLayout = "symbols";
+        let key = findKey(keyboard, "=\\<");
+        verify(key, "second symbol page key");
+        mouseClick(key);
+        for (const symbol of ["[", "]", "{", "}", "<", ">", "\\", "|", "%", "^", "="]) {
+            key = findKey(keyboard, symbol);
+            verify(key, "symbol " + symbol);
+            mouseClick(key);
+        }
+        compare(field.text, "[]{}<>\\|%^=");
+        key = findKey(keyboard, "123");
+        verify(key);
+        mouseClick(key);
+        verify(findKey(keyboard, "1"));
+    }
+
+    function test_plainFieldDoesNotKeepPredictionState() {
+        type("teh");
+        keyboard.fieldHints = Qt.ImhSensitiveData | Qt.ImhHiddenText;
+        field.text = "";
+        type("abc  ");
+        keyboard.acceptPrediction("unexpected");
+        compare(field.text, "abc  ");
+        compare(keyboard.currentWord, "");
+        compare(keyboard.currentPredictions, []);
+        compare(keyboard.recentContext, "");
+        verify(!keyboard.canUndoAutoCorrect);
+    }
+
     function test_shiftTogglesAndDoubleTapLocks() {
         keyboard.shifted = false;
         keyboard.handleShift();

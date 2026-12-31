@@ -189,6 +189,7 @@ build() {
                 install -m 644 /work/build-pacific/cxxqt/qml_modules/Shipwright/Pacific/qmldir \
                     /work/build-pacific/cxxqt/qml_modules/Shipwright/Pacific/plugin.qmltypes "$module/"
                 install -D -m 644 /src/apps/pacific/manifest.json "$browser/manifest.json"
+                install -D -m 644 /src/apps/pacific/shipwright-pacific.desktop /work/system/usr/share/applications/shipwright-pacific.desktop
                 mkdir -p "$browser/ui"
                 cp -rL /src/apps/pacific/ui/qml "$browser/ui/qml"
                 # The Store: its program too, which has the pages compiled in and
@@ -206,9 +207,14 @@ build() {
                 (cd /src && CARGO_TARGET_DIR=/work/build-pilotd /usr/local/bin/cargo-aarch64 build \
                     --profile release-unwind --locked --manifest-path crates/Cargo.toml -p pilotd)
                 install -D -m 755 /work/build-pilotd/release-unwind/pilotd /work/system/usr/bin/pilotd
-                for daemon in marathon-radiod marathon-maild marathon-davd marathon-medialibd marathon-audiod; do
+                for daemon in marathon-radiod sable-maild marathon-davd marathon-medialibd marathon-audiod; do
                     install -D -m 755 "/work/build/crates/cargo/release/$daemon" "/work/system/usr/bin/$daemon"
                 done
+                # Keep existing mail activation names and data, but replace the daemon.
+                ln -s sable-maild /work/system/usr/bin/marathon-maild
+                install -D -m 644 /work/build/crates/marathon-maild.service /work/system/usr/lib/systemd/user/marathon-maild.service
+                install -D -m 644 /work/build/crates/org.marathonos.Mail.service /work/system/usr/share/dbus-1/services/org.marathonos.Mail.service
+                install -D -m 644 /work/build/crates/marathon-maild.service.json /work/system/usr/share/marathon-shell/services/marathon-maild.service.json
                 install -D -m 755 /src/packaging/packages/marathon-shell/marathon-shell-session \
                     /work/system/usr/bin/marathon-shell-session
                 # What downloads the assistant'"'"'s model and starts it.

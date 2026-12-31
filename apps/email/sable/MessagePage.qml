@@ -108,13 +108,13 @@ SablePage {
             {
                 icon: "unread",
                 name: qsTr("Mark as unread"),
-                key: "U",
+                key: "Z",
                 act: () => page.leaveUnread()
             },
             {
                 icon: "archive",
                 name: qsTr("Archive"),
-                key: "E",
+                key: "V",
                 act: () => page.move("archive")
             },
             {
@@ -147,7 +147,7 @@ SablePage {
     }
 
     keyed: event => {
-        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier))
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.GroupSwitchModifier))
             return false;
         switch (event.key) {
         case Qt.Key_Down:
@@ -176,7 +176,6 @@ SablePage {
             app.answer(messageId, "reply");
             return true;
         case Qt.Key_L:
-        case Qt.Key_A:
             app.answer(messageId, "replyAll");
             return true;
         case Qt.Key_F:
@@ -185,16 +184,19 @@ SablePage {
         case Qt.Key_I:
             showImages = html !== "";
             return true;
+        case Qt.Key_J:
         case Qt.Key_N:
             step(1);
             return true;
+        case Qt.Key_K:
         case Qt.Key_P:
             step(-1);
             return true;
         case Qt.Key_U:
+        case Qt.Key_Z:
             leaveUnread();
             return true;
-        case Qt.Key_E:
+        case Qt.Key_V:
             move("archive");
             return true;
         case Qt.Key_D:
@@ -202,6 +204,7 @@ SablePage {
         case Qt.Key_Delete:
             move("trash");
             return true;
+        case Qt.Key_A:
         case Qt.Key_O:
             if (attachments.length === 0)
                 return false;

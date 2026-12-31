@@ -43,6 +43,15 @@ Rectangle {
     signal layoutChanged(string layout)
     signal dismissRequested
 
+    onFieldHintsChanged: {
+        keyboard.forgetWord();
+        keyboard.currentTaps = [];
+        keyboard.pendingTap = "";
+        keyboard.lastOriginalWord = "";
+        keyboard.lastCorrectedWord = "";
+        keyboard.lastSpaceTime = 0;
+    }
+
     function lastWord() {
         var words = keyboard.recentContext.trim().split(" ");
         return words[words.length - 1] || "";
@@ -66,6 +75,12 @@ Rectangle {
     }
 
     function handleKeyPress(text) {
+        if (keyboard.fieldWantsPlainInput) {
+            inputContextInstance.insertText(text);
+            if (keyboard.shifted && !keyboard.capsLock)
+                keyboard.shifted = false;
+            return;
+        }
         var tap = keyboard.pendingTap;
         keyboard.pendingTap = "";
         keyboard.swipedWord = "";
@@ -133,6 +148,10 @@ Rectangle {
     }
 
     function handleSpace() {
+        if (keyboard.fieldWantsPlainInput) {
+            inputContextInstance.insertText(" ");
+            return;
+        }
         var now = Date.now();
         var isDoubleTap = (now - keyboard.lastSpaceTime < 300) && keyboard.currentWord.length === 0;
         keyboard.autoSpaced = false;
@@ -217,6 +236,8 @@ Rectangle {
     }
 
     function handleSwipe(points) {
+        if (keyboard.fieldWantsPlainInput)
+            return;
         var words = Dictionary.swipe(points, keyboard.lastWord());
         if (words.length === 0)
             return;
@@ -238,6 +259,8 @@ Rectangle {
     }
 
     function acceptPrediction(word) {
+        if (keyboard.fieldWantsPlainInput)
+            return;
         if (keyboard.swipedWord !== "") {
             if (inputContextInstance.replaceTextBeforeCursor(keyboard.swipedWord, word + " ")) {
                 keyboard.swipedWord = word + " ";
@@ -268,7 +291,8 @@ Rectangle {
     function paste(text) {
         inputContextInstance.insertText(text);
         keyboard.forgetWord();
-        keyboard.lastTyped = text.slice(-1);
+        if (!keyboard.fieldWantsPlainInput)
+            keyboard.lastTyped = text.slice(-1);
     }
 
     // The cursor moved or text went without the keyboard knowing the word.

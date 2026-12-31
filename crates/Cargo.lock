@@ -4335,6 +4335,7 @@ dependencies = [
  "secret-service",
  "serde_json",
  "tiny_http",
+ "tokio",
  "tokio-util",
  "ureq",
  "webpki-roots",

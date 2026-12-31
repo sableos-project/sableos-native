@@ -239,7 +239,11 @@ install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/marathon-charging-generator"
 # unit, and admitted by the shell as a session service
 # (/usr/share/marathon-shell/services) that asks Permissions1.Admit.
 function(marathon_daemon crate bus)
-    set(_bin "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/${crate}")
+    set(_name ${crate})
+    if(ARGC GREATER 2)
+        set(_name ${ARGV2})
+    endif()
+    set(_bin "${MARATHON_CARGO_TARGET_DIR}/${_cargo_profile_dir}/${_name}")
     marathon_cargo(${crate} "${_bin}")
     install(PROGRAMS "${_bin}" DESTINATION ${CMAKE_INSTALL_BINDIR})
     foreach(_file ${crate}.service ${bus}.service ${crate}.service.json)
@@ -254,7 +258,7 @@ function(marathon_daemon crate bus)
 endfunction()
 
 marathon_daemon(marathon-davd org.marathonos.Dav)
-marathon_daemon(marathon-maild org.marathonos.Mail)
+marathon_daemon(marathon-maild org.marathonos.Mail sable-maild)
 marathon_daemon(marathon-medialibd org.marathonos.MediaLibrary)
 marathon_daemon(marathon-radiod org.marathonos.Radio)
 marathon_daemon(marathon-telephonyd org.marathonos.Telephony)

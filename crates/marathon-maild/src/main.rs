@@ -60,6 +60,8 @@ struct Core {
     /// Accounts whose Inbox is watched.
     watched: Arc<Mutex<Vec<i64>>>,
     setup: Arc<AtomicBool>,
+    // IDLE uses Tokio timers, unlike the shared async-io executor.
+    runtime: tokio::runtime::Handle,
 }
 
 impl Core {
@@ -196,6 +198,11 @@ impl Core {
         }
         self.changed(account).await;
         self.flush().await;
+    }
+
+    fn start_watch(&self, account: i64) {
+        let core = self.clone();
+        drop(self.runtime.spawn(async move { core.watch(account).await }));
     }
 
     /// The Inbox, followed with IDLE until the account goes.
@@ -615,8 +622,7 @@ impl Core {
             .await
             .ok();
         self.changed(account).await;
-        let core = self.clone();
-        io::spawn(async move { core.watch(account).await });
+        self.start_watch(account);
     }
 }
 
@@ -1239,24 +1245,37 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         states: Arc::default(),
         watched: Arc::default(),
         setup: Arc::default(),
+        runtime: tokio::runtime::Handle::current(),
     };
     bus.object_server()
         .at(PATH, MailService(core.clone()))
         .await?;
     bus.request_name(BUS_NAME).await?;
     for a in core.store.with(|s| s.accounts()).await? {
-        let core = core.clone();
-        io::spawn(async move { core.watch(a.id).await });
+        core.start_watch(a.id);
     }
     std::future::pending::<()>().await;
     Ok(())
 }
 
+fn mail_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+}
+
 fn main() -> ExitCode {
-    match async_io::block_on(run()) {
+    let runtime = match mail_runtime() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            log::warn("sable-maild", e);
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            log::warn("marathon-maild", e);
+            log::warn("sable-maild", e);
             ExitCode::FAILURE
         }
     }

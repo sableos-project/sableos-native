@@ -166,8 +166,12 @@ TestCase {
         shot(app, "inbox");
         keyClick(Qt.Key_Down);
         compare(list.currentItem.messageId, "1");
-        keyClick(Qt.Key_U);
+        keyClick(Qt.Key_Z);
         compare(MailService.called("markAsRead")[0].args, ["1", true]);
+        keyClick(Qt.Key_J);
+        compare(list.currentItem.messageId, "2");
+        keyClick(Qt.Key_K);
+        compare(list.currentItem.messageId, "1");
         keyClick(Qt.Key_B);
         compare(list.currentItem.messageId, "5");
         keyClick(Qt.Key_T);
@@ -192,7 +196,7 @@ TestCase {
         compare(MailService.called("moveToTrash").length, 0);
         findChild(page, "remorse").cancel();
         compare(app.pendingMoveId, "");
-        keyClick(Qt.Key_E);
+        keyClick(Qt.Key_V);
         compare(app.pendingMoveKind, "archive");
         app.commitPendingMove();
         compare(MailService.called("moveToArchive").length, 1);
@@ -220,9 +224,9 @@ TestCase {
         compare(findChild(page, "sender").text, "Sam Okafor");
         compare(findChild(page, "addressees").text, "to you and 2 others");
         shot(app, "message");
-        keyClick(Qt.Key_O);
+        keyClick(Qt.Key_A);
         compare(MailService.called("saveAttachment")[0].args, ["2", "2"]);
-        keyClick(Qt.Key_P);
+        keyClick(Qt.Key_K);
         compare(page.messageId, "1");
         keyClick(Qt.Key_L);
         page = shown(app, "composePage");
@@ -232,7 +236,7 @@ TestCase {
         type("Yes");
         verify(page.fields.body.startsWith("Yes\n\n"));
         shot(app, "compose");
-        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        keyClick(Qt.Key_Return, Qt.AltModifier);
         const sent = MailService.called("send")[0].args;
         compare(sent[0], "Maya Chen <maya@example.com>, Dana Ruiz <dana@example.com>");
         compare(app.drafts.length, 0);
@@ -299,7 +303,7 @@ TestCase {
         mail();
         const app = start();
         shown(app, "inboxPage");
-        keyClick(Qt.Key_V);
+        keyClick(Qt.Key_Q);
         shown(app, "foldersPage");
         shot(app, "folders");
         keyClick(Qt.Key_Down);

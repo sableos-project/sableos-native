@@ -416,6 +416,12 @@ Item {
             UIStore.openClipboardManager();
             break;
         // The Sym key alone, while typing: emoji, the keyboard's own page.
+        case "sable-emoji":
+            if (!SessionStore.isLocked)
+                virtualKeyboard.toggleEmoji();
+            else
+                return;
+            break;
         case "emoji":
             if (compositor && compositor.focusedTextInputEnabled())
                 virtualKeyboard.toggleEmoji();
@@ -3744,8 +3750,11 @@ Item {
         Connections {
             target: SessionStore
             function onIsLockedChanged() {
-                if (SessionStore.isLocked)
+                if (SessionStore.isLocked) {
                     virtualKeyboard.active = false;
+                    if (shell.compositor && typeof shell.compositor.closeSableSymbols === "function")
+                        shell.compositor.closeSableSymbols();
+                }
             }
         }
         Component.onCompleted: {
@@ -3813,6 +3822,17 @@ Item {
         }
     }
 
+    Comp.SableSymbolSheet {
+        id: sableSymbols
+
+        compositor: shell.compositor
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Constants.safeAreaBottom
+        z: Constants.zIndexKeyboard + 1
+    }
+
     // SableOS: on a phone whose keys feel touch, words above them.
     Loader {
         id: wordBar
@@ -3837,7 +3857,7 @@ Item {
 
         sourceComponent: SableWordBar {
             appMakesRoom: shell.appMakesRoomForKeyboard
-            blocked: SessionStore.isLocked || virtualKeyboard.active || navBar.pinScreenMode
+            blocked: SessionStore.isLocked || virtualKeyboard.active || sableSymbols.visible || navBar.pinScreenMode
         }
     }
 
@@ -3868,8 +3888,12 @@ Item {
     // screen or the switcher.
     Connections {
         function onAppWindowOpenChanged() {
-            if (!UIStore.appWindowOpen && virtualKeyboard.active)
-                virtualKeyboard.active = false;
+            if (!UIStore.appWindowOpen) {
+                if (virtualKeyboard.active)
+                    virtualKeyboard.active = false;
+                if (shell.compositor && typeof shell.compositor.closeSableSymbols === "function")
+                    shell.compositor.closeSableSymbols();
+            }
         }
 
         target: UIStore

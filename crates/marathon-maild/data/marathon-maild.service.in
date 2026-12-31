@@ -1,13 +1,15 @@
 [Unit]
-Description=Marathon mail (IMAP sync and push, SMTP)
+Description=Sable Mail (IMAP sync and push, SMTP)
 PartOf=graphical-session.target
+StartLimitIntervalSec=10min
+StartLimitBurst=4
 
 [Service]
 Type=dbus
 BusName=org.marathonos.Mail
-ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/marathon-maild
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/sable-maild
 Restart=on-failure
-RestartSec=10
+RestartSec=30
 
 [Install]
 WantedBy=graphical-session.target

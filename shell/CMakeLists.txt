@@ -196,6 +196,7 @@ set(QML_FILES
     qml/components/ErrorToast.qml
     qml/components/IncomingCallOverlay.qml
     qml/components/VirtualKeyboard.qml
+    qml/components/SableSymbolSheet.qml
     qml/components/PermissionDialog.qml
     qml/components/AccessDialog.qml
     qml/keyboard/Core/MarathonKeyboard.qml

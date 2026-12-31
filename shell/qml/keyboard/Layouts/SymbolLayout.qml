@@ -8,9 +8,9 @@ Item {
     id: layout
 
     property bool shifted: false
-    readonly property var row1Keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
-    readonly property var row2Keys: ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
-    readonly property var row3Keys: ["*", "\"", "'", ":", ";", "!", "?", "~", "`"]
+    readonly property var row1Keys: shifted ? ["`", "~", "!", "@", "#", "$", "%", "^", "&", "*"] : ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+    readonly property var row2Keys: shifted ? ["\\", "|", "/", "-", "_", "=", "+", "[", "]", ","] : ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
+    readonly property var row3Keys: shifted ? ["<", ">", "(", ")", "{", "}", ";", "\"", "'"] : ["*", "\"", "'", ":", ";", "!", "?", "~", "`"]
 
     signal keyClicked(string text)
     signal backspaceClicked
@@ -19,6 +19,8 @@ Item {
     signal layoutSwitchClicked(string layout)
 
     implicitHeight: layoutColumn.implicitHeight
+    onVisibleChanged: if (!visible)
+        shifted = false
 
     Column {
         id: layoutColumn
@@ -90,10 +92,10 @@ Item {
 
             Key {
                 width: row3.availableWidth * 0.15
-                text: "=\\<"
-                displayText: "=\\<"
+                text: layout.shifted ? "123" : "=\\<"
+                displayText: text
                 isSpecial: true
-                onClicked: Logger.info("SymbolLayout", "Shift symbols - not yet implemented")
+                onClicked: layout.shifted = !layout.shifted
             }
 
             Repeater {

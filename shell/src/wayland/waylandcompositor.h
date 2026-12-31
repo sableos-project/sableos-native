@@ -32,6 +32,7 @@
 #include "src/wayland/processcommand.h"
 #include "src/wayland/altshortcuts.h"
 #include "src/wayland/symcontrol.h"
+#include "src/wayland/sablesymbols.h"
 
 class KeyboardModifiers;
 class QKeyEvent;
@@ -81,6 +82,7 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_PROPERTY(bool keyRemapsActive MEMBER m_keyRemapsActive)
     // The next key pressed is keyCaptured's, not the app's or a mapping's.
     Q_PROPERTY(bool keyCapture MEMBER m_keyCapture)
+    Q_PROPERTY(bool sableSymbolsVisible READ sableSymbolsVisible NOTIFY sableSymbolsChanged)
     // Whether the last press of the mic key (KEY_VOICECOMMAND) typed a
     // character, as with the MP01's Alt, rather than being the assistant key.
     Q_PROPERTY(bool voiceKeyTyped READ voiceKeyTyped NOTIFY voiceKeyTypedChanged)
@@ -176,6 +178,12 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_INVOKABLE void setCompositorActive(bool active, bool keepPicture = false);
     // The app with keyboard focus has text input enabled (it takes text).
     Q_INVOKABLE bool focusedTextInputEnabled() const;
+    bool             sableSymbolsVisible() const {
+        return m_sableSymbols.visible();
+    }
+    Q_INVOKABLE QVariantList sableSymbolRows() const;
+    Q_INVOKABLE void         selectSableSymbol(int scanCode);
+    Q_INVOKABLE void         closeSableSymbols();
     // What the trackpad's swipes are for: the shell's own screen, an
     // Android window, or another app's.
     enum TrackpadFocus : std::uint8_t {
@@ -254,6 +262,7 @@ class WaylandCompositor : public QWaylandCompositor {
     // A Super shortcut: search, switcher, lock, quicksettings, close, keyboard,
     // or Sym+Shift+V's clipboard.
     void systemShortcut(const QString &name);
+    void sableSymbolsChanged();
     // A letter pressed with the speed key modifier: its app, if it has one.
     void speedKeyRequested(const QString &letter);
     void speedKeysChanged();
@@ -462,6 +471,12 @@ class WaylandCompositor : public QWaylandCompositor {
     bool                             remapKey(QObject *watched, QKeyEvent *event);
     KeyboardModifiers               *m_keyboardModifiers = nullptr;
     SymControl                       m_symControl;
+    SableSymbols::State              m_sableSymbols;
+    QPointer<QObject>                m_sableSymbolFocus;
+    int                              m_sableSymbolHints = 0;
+    bool                             sableSymbolEnabled() const;
+    bool                             filterSableSymbol(QKeyEvent *event);
+    void                             dispatchSableSymbol(SableSymbols::Result result);
     AltShortcuts                     m_altShortcuts;
     // The menu (BlackBerry) key: pressed, the app's menu; held, home.
     QTimer                  m_menuHoldTimer;

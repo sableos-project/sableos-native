@@ -15,9 +15,9 @@ fail() { echo "FAIL: $1" >&2; RC=$2; }
 USER_BUS='systemctl --machine=user@.host --user'
 
 echo "==> 1. marathon-maild on disk, its libraries resolved"
-if [ -x /usr/bin/marathon-maild ]; then
-    say "/usr/bin/marathon-maild ✓"
-    BAD="$(ldd /usr/bin/marathon-maild 2>&1 | grep -E 'not found' || true)"
+if [ -x /usr/bin/sable-maild ]; then
+    say "/usr/bin/sable-maild ✓"
+    BAD="$(ldd /usr/bin/sable-maild 2>&1 | grep -E 'not found' || true)"
     [ -z "$BAD" ] && say "ldd clean ✓" || fail "ldd: $BAD" 1
 else
     fail "marathon-maild missing" 1

@@ -50,6 +50,9 @@
 #include <QTouchEvent>
 #include <QScreen>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QInputMethodQueryEvent>
+#include <QInputDevice>
 #include <qpa/qplatformnativeinterface.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -159,6 +162,7 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     m_altShortcuts.requested      = [this](const QString &name) { emit systemShortcut(name); };
     m_symControl.historyRequested = [this] { emit systemShortcut(QStringLiteral("clipboard")); };
     m_symControl.tapped           = [this] { emit systemShortcut(QStringLiteral("emoji")); };
+    connect(qGuiApp, &QGuiApplication::focusObjectChanged, this, [this]() { closeSableSymbols(); });
     m_menuHoldTimer.setSingleShot(true);
     m_menuHoldTimer.setInterval(450);
     connect(&m_menuHoldTimer, &QTimer::timeout, this, [this] {
@@ -379,6 +383,7 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     connect(defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
             [this](QWaylandSurface *newFocus, QWaylandSurface *oldFocus) {
                 Q_UNUSED(oldFocus);
+                closeSableSymbols();
                 if (wlVerbose() && newFocus)
                     qDebug() << "[WaylandCompositor] Keyboard focus changed to surface:"
                              << newFocus;
@@ -1600,6 +1605,8 @@ void WaylandCompositor::handleTextInputBound(wl_client *client) {
 }
 
 void WaylandCompositor::handleTextInputSurfaceEnabled(QWaylandSurface *surface) {
+    if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
+        closeSableSymbols();
     m_textInputSurfaces.insert(surface);
     InputItemGeometry::refresh(m_window);
     if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
@@ -1639,15 +1646,140 @@ bool WaylandCompositor::focusedTextInputEnabled() const {
     return focus && m_textInputSurfaces.contains(focus);
 }
 
+// Match the physical Titan 2 profile only. Other clients and device profiles
+// keep their existing modifier, clipboard and accessibility paths.
+bool WaylandCompositor::sableSymbolEnabled() const {
+    if (marathon::device::profile().device_id != QStringLiteral("unihertz-titan2") ||
+        !m_keyRemapsActive || m_keyCapture || !QGuiApplication::focusObject())
+        return false;
+    if (auto *surface = focusedClientSurface())
+        return isFirstParty(surface) && focusedTextInputEnabled();
+    if (defaultSeat() && defaultSeat()->keyboardFocus())
+        return false;
+    QInputMethodQueryEvent query(Qt::ImEnabled);
+    QCoreApplication::sendEvent(QGuiApplication::focusObject(), &query);
+    return query.value(Qt::ImEnabled).toBool();
+}
+
+QVariantList WaylandCompositor::sableSymbolRows() const {
+    QVariantList rows;
+    for (unsigned row = 0; row < SableSymbols::Starts.size(); ++row) {
+        QVariantList keys;
+        for (unsigned i = 0; i < SableSymbols::Letters[row].size(); ++i) {
+            keys.append(QVariantMap{
+                {QStringLiteral("label"),
+                 QString(QChar::fromLatin1(SableSymbols::Letters[row][i]))},
+                {QStringLiteral("text"), QString(QChar::fromLatin1(SableSymbols::Symbols[row][i]))},
+                {QStringLiteral("code"), SableSymbols::Starts[row] + i},
+            });
+        }
+        rows.append(QVariant::fromValue(keys));
+    }
+    return rows;
+}
+
+void WaylandCompositor::closeSableSymbols() {
+    const bool visible = m_sableSymbols.visible();
+    m_sableSymbols.cancel();
+    m_sableSymbolFocus.clear();
+    if (visible)
+        emit sableSymbolsChanged();
+}
+
+void WaylandCompositor::dispatchSableSymbol(SableSymbols::Result result) {
+    if (result.action == SableSymbols::Action::Pass ||
+        result.action == SableSymbols::Action::Consume)
+        return;
+    QObject *focus = QGuiApplication::focusObject();
+    if (!focus || focus != m_sableSymbolFocus || !sableSymbolEnabled())
+        return;
+    switch (result.action) {
+        case SableSymbols::Action::Commit: {
+            QInputMethodEvent commit;
+            commit.setCommitString(QString(QChar::fromLatin1(result.text)));
+            QCoreApplication::sendEvent(focus, &commit);
+            break;
+        }
+        case SableSymbols::Action::Emoji: emit systemShortcut(QStringLiteral("sable-emoji")); break;
+        case SableSymbols::Action::Tab:
+        case SableSymbols::Action::Escape: {
+            const bool                tab = result.action == SableSymbols::Action::Tab;
+            static const QInputDevice keyboard(QStringLiteral("marathon-osk"), 0,
+                                               QInputDevice::DeviceType::Keyboard);
+            QPointer<QObject>         target(focus);
+            QKeyEvent press(QEvent::KeyPress, tab ? Qt::Key_Tab : Qt::Key_Escape, Qt::NoModifier,
+                            tab ? 23u : 9u, tab ? 0xff09u : 0xff1bu, 0, {}, false, 1, &keyboard);
+            QKeyEvent release(QEvent::KeyRelease, press.key(), Qt::NoModifier,
+                              press.nativeScanCode(), press.nativeVirtualKey(), 0, {}, false, 1,
+                              &keyboard);
+            QCoreApplication::sendEvent(focus, &press);
+            if (target)
+                QCoreApplication::sendEvent(target, &release);
+            break;
+        }
+        default: break;
+    }
+}
+
+void WaylandCompositor::selectSableSymbol(int scanCode) {
+    if (scanCode < 0 || !sableSymbolEnabled() ||
+        QGuiApplication::focusObject() != m_sableSymbolFocus) {
+        closeSableSymbols();
+        return;
+    }
+    const bool visible = m_sableSymbols.visible();
+    dispatchSableSymbol(m_sableSymbols.select(unsigned(scanCode)));
+    if (visible != m_sableSymbols.visible())
+        emit sableSymbolsChanged();
+}
+
+bool WaylandCompositor::filterSableSymbol(QKeyEvent *event) {
+    if (marathon::device::profile().device_id != QStringLiteral("unihertz-titan2"))
+        return false;
+    const bool sym = event->nativeVirtualKey() == KeyRouting::Level5ShiftKeysym;
+    if (!sym && !m_sableSymbols.active() && !m_sableSymbols.chordPending() &&
+        !m_sableSymbols.owns(event->nativeScanCode()))
+        return false;
+    const bool enabled = sableSymbolEnabled();
+    QObject   *focus   = QGuiApplication::focusObject();
+    if (m_sableSymbols.active() && (!enabled || focus != m_sableSymbolFocus))
+        closeSableSymbols();
+    const bool visible = m_sableSymbols.visible();
+    const bool press   = event->type() == QEvent::KeyPress;
+    if (enabled && press && sym && !event->isAutoRepeat() && !m_sableSymbols.active()) {
+        m_sableSymbolFocus = focus;
+        QInputMethodQueryEvent query(Qt::ImHints);
+        QCoreApplication::sendEvent(focus, &query);
+        m_sableSymbolHints = query.value(Qt::ImHints).toInt();
+    }
+    const auto result =
+        m_sableSymbols.key(event->nativeScanCode(), sym, press, event->isAutoRepeat(), enabled);
+    dispatchSableSymbol(result);
+    if (visible != m_sableSymbols.visible())
+        emit sableSymbolsChanged();
+    return result.action != SableSymbols::Action::Pass;
+}
+
 void WaylandCompositor::handleTextInputUpdate(Qt::InputMethodQueries queries) {
-    if (queries & Qt::ImHints)
+    if (queries & Qt::ImHints) {
+        // Qt clients can report hints on every commit. Only a real change
+        // invalidates a held symbol chord.
+        if (m_sableSymbols.active() && QGuiApplication::focusObject()) {
+            QInputMethodQueryEvent query(Qt::ImHints);
+            QCoreApplication::sendEvent(QGuiApplication::focusObject(), &query);
+            if (query.value(Qt::ImHints).toInt() != m_sableSymbolHints)
+                closeSableSymbols();
+        }
         emit textInputHintsChanged();
+    }
 }
 
 void WaylandCompositor::handleTextInputSurfaceDisabled(QWaylandSurface *surface) {
     m_textInputSurfaces.remove(surface);
-    if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
+    if (defaultSeat() && surface == defaultSeat()->keyboardFocus()) {
+        closeSableSymbols();
         emit nativeTextInputPanelRequested(false);
+    }
 }
 
 void WaylandCompositor::handleXdgToplevelCreated(QWaylandXdgToplevel *toplevel,
@@ -3374,6 +3506,9 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
                 emit voiceKeyTypedChanged();
             }
         }
+        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
+            filterSableSymbol(static_cast<QKeyEvent *>(event)))
+            return true;
         if (m_altShortcuts.filter(event, defaultSeat()))
             return true;
         if (m_keyboardModifiers && m_keyboardModifiers->filter(watched, event, defaultSeat()))

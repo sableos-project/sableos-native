@@ -48,7 +48,7 @@ FocusScope {
         // Its start is what says whom it is for.
         onActiveFocusChanged: cursorPosition = activeFocus ? length : 0
         Keys.onReturnPressed: event => {
-            if (event.modifiers & Qt.ControlModifier)
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.GroupSwitchModifier))
                 event.accepted = false;
             else if (field.KeyNavigation.down)
                 field.KeyNavigation.down.forceActiveFocus();

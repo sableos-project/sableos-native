@@ -153,3 +153,8 @@ set_target_properties(camera_backend_policy_test PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON)
 add_test(NAME Camera_BackendPolicy COMMAND camera_backend_policy_test)
+
+# Physical symbol policy does not need a compositor, device, or Qt.
+add_executable(sable_symbols_test keyboard/SableSymbolsTest.cpp)
+set_target_properties(sable_symbols_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME Keyboard_SableSymbols COMMAND sable_symbols_test)

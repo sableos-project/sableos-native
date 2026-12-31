@@ -86,14 +86,22 @@ Item {
 
     // The field in front may have changed: the bar never outlives its own.
     function recheck() {
+        bar.fieldHints = InputMethodEngine.focusHints();
+        if (!bar.wanted || !TrackpadInput.typing()) {
+            bar.close();
+            return;
+        }
         if (bar.open)
             settle.restart();
     }
 
     function take(index) {
+        bar.fieldHints = InputMethodEngine.focusHints();
         const word = bar.words[index];
-        if (!bar.open || !word)
+        if (!bar.open || !word || !bar.wanted || !TrackpadInput.typing() || bar.wordAtCaret() !== bar.word) {
+            bar.close();
             return;
+        }
         const before = bar.wordBefore(bar.word);
         if (bar.word === "")
             field.insertText(word + " ");
@@ -108,8 +116,11 @@ Item {
     }
 
     function deleteWord() {
-        if (bar.blocked)
+        bar.fieldHints = InputMethodEngine.focusHints();
+        if (bar.blocked || bar.plainField || !TrackpadInput.typing()) {
+            bar.close();
             return;
+        }
         const text = field.wordsBeforeCursor(1);
         if (text === "" || !field.deleteBeforeCursor(text))
             return;
