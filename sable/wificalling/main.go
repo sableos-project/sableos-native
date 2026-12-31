@@ -25,14 +25,19 @@ import (
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "try" {
-		fmt.Fprintln(os.Stderr, "usage: sable-wificalling try [-port /dev/wwan0at0] [-v]")
+		fmt.Fprintln(os.Stderr, "usage: sable-wificalling try [-port /dev/wwan0at0] [-sim 1|2] [-v]")
 		os.Exit(2)
 	}
 	flags := flag.NewFlagSet("try", flag.ExitOnError)
 	name := flags.String("port", "/dev/wwan0at0", "the modem's AT port, which nothing else may hold")
+	slot := flags.Int("sim", 0, "the SIM to sign in with, 1 or 2, on a MediaTek modem; 0 is the one the port serves")
 	wait := flags.Duration("wait", 150*time.Second, "how long to try")
 	verbose := flags.Bool("v", false, "say every step")
 	_ = flags.Parse(os.Args[2:]) // it exits by itself
+	if *slot < 0 || *slot > 2 {
+		fmt.Fprintln(os.Stderr, "-sim is 1 or 2")
+		os.Exit(2)
+	}
 	level := slog.LevelWarn
 	if *verbose {
 		level = slog.LevelDebug
@@ -44,7 +49,7 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *wait)
 	defer cancel()
-	if err := try(ctx, *name, log); err != nil {
+	if err := try(ctx, *name, *slot, log); err != nil {
 		fmt.Println("  FAILED:", private(err.Error()))
 		os.Exit(1)
 	}
@@ -52,13 +57,20 @@ func main() {
 
 var imei = regexp.MustCompile(`\b\d{15}\b`)
 
-func try(ctx context.Context, name string, log *slog.Logger) (err error) {
+func try(ctx context.Context, name string, slot int, log *slog.Logger) (err error) {
 	modem, err := openPort(name)
 	if err != nil {
 		return err
 	}
 	// The first command may meet the rest of another's.
 	_, _ = modem.Ask(ctx, "ATE0")
+	if slot != 0 {
+		// The port serves one SIM at a time. ModemManager chooses its own again
+		// when it starts.
+		if _, err := modem.Ask(ctx, fmt.Sprintf("AT+ESUO=%d", 3+slot)); err != nil {
+			return errors.Join(fmt.Errorf("choosing SIM %d: %w", slot, err), modem.Close())
+		}
+	}
 	answer, err := modem.Ask(ctx, "AT+CGSN")
 	if err != nil {
 		return errors.Join(fmt.Errorf("asking for the phone's number (IMEI): %w", err), modem.Close())

@@ -15,7 +15,7 @@ const (
 	eapOnly        = 16417
 	deviceIdentity = 41101
 
-	imeiKind    = 1
+	imeiKind = 1
 )
 
 // way is one way to ask for the tunnel. The carriers' servers differ in what
