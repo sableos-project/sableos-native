@@ -804,7 +804,16 @@ pub async fn send(core: &Core, recipient: String, text: String, slot: i32) {
     } else {
         slot
     };
-    let sent = send_through_modem(&recipient, &text, sim, &mut sim).await;
+    let sent = match crate::wifi::send(sim, &recipient, &text).await {
+        Some(sent) => sent.map_err(|e| {
+            log::warn(
+                "Sms",
+                format_args!("the text did not go over the internet: {e}"),
+            );
+            SendError::Failed
+        }),
+        None => send_through_modem(&recipient, &text, sim, &mut sim).await,
+    };
     let timestamp = now_ms();
     let (to, body, ok) = (recipient.clone(), text, sent.is_ok());
     let stored = core

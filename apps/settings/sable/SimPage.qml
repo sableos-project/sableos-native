@@ -98,6 +98,20 @@ RowsPage {
             detail: qsTr("Never roams, not even for calls and texts. Emergency calls still work."),
             on: !!sim.homeOnly,
             act: () => Modem.setSimHome(page.slot, !page.sim.homeOnly)
+        } : null, sim.hasWays && card.iccid ? {
+            id: "wifiCalling",
+            icon: "wifi",
+            title: qsTr("Wi-Fi calling"),
+            detail: qsTr("Without a signal, and in flight mode, calls and texts go over Wi-Fi. Emergency calls use the mobile network."),
+            on: !!sim.wifiCalling,
+            act: () => Modem.setSimWay(page.slot, "wifi", !page.sim.wifiCalling)
+        } : null, sim.hasWays && card.iccid && twoSims ? {
+            id: "otherCalling",
+            icon: "signal",
+            title: qsTr("Calls over the other SIM's data"),
+            detail: qsTr("Without a signal or Wi-Fi, calls and texts go over the other SIM's mobile data. That SIM's plan pays for it."),
+            on: !!sim.otherCalling,
+            act: () => Modem.setSimWay(page.slot, "sim", !page.sim.otherCalling)
         } : null, forData ? {
             id: "apn",
             icon: "world",
@@ -116,7 +130,7 @@ RowsPage {
             note: true,
             title: qsTr("Access point and MMS"),
             detail: qsTr("Set for this SIM by themselves when mobile data uses it.")
-        } : null, fact("operator", qsTr("Status"), qsTr("Network"), sim.registered && sim.operator !== "" ? sim.operator : qsTr("No service")), sim.registered && Logic.knownType(sim) ? fact("type", qsTr("Status"), qsTr("Type"), sim.networkType) : null, sim.registered ? fact("signal", qsTr("Status"), qsTr("Signal"), Logic.signalQuality(sim.strength)) : null, sim.registered ? fact("roaming", qsTr("Status"), qsTr("Roaming"), sim.roaming ? qsTr("Roaming") : qsTr("Home network")) : null, card.iccid ? {
+        } : null, fact("operator", qsTr("Status"), qsTr("Network"), sim.registered && sim.operator !== "" ? sim.operator : qsTr("No service")), sim.way ? fact("way", qsTr("Status"), qsTr("Calls and texts"), Logic.wayOf(sim)) : null, sim.registered && Logic.knownType(sim) ? fact("type", qsTr("Status"), qsTr("Type"), sim.networkType) : null, sim.registered ? fact("signal", qsTr("Status"), qsTr("Signal"), Logic.signalQuality(sim.strength)) : null, sim.registered ? fact("roaming", qsTr("Status"), qsTr("Roaming"), sim.roaming ? qsTr("Roaming") : qsTr("Home network")) : null, card.iccid ? {
             id: "iccid",
             section: qsTr("Identity"),
             title: qsTr("SIM card (ICCID)"),

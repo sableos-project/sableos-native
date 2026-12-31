@@ -1,0 +1,4 @@
+{
+  "exec": "/usr/bin/sable-wificalling",
+  "permissions": ["system"]
+}

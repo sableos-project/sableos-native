@@ -142,6 +142,50 @@ pub fn give_home(iccid: &str, home: &str) -> std::io::Result<()> {
     sims::keep(&homes_file(), &lines)
 }
 
+/// How a SIM without a network of its own may take calls and texts: over
+/// Wi-Fi, and over the other SIM's mobile data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ways {
+    pub wifi: bool,
+    pub other: bool,
+}
+
+/// For sable-wificalling too, by ICCID (`sable/wificalling/decide.go`).
+fn ways_file() -> PathBuf {
+    marathon_rt::dirs::data().join("marathon/wifi-calling")
+}
+
+fn ways_in(text: &str) -> BTreeMap<String, Ways> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let iccid = words.next()?;
+            let mut ways = Ways::default();
+            for word in words {
+                ways.wifi |= word == "wifi";
+                ways.other |= word == "sim";
+            }
+            (ways != Ways::default()).then(|| (iccid.to_owned(), ways))
+        })
+        .collect()
+}
+
+pub fn ways() -> BTreeMap<String, Ways> {
+    ways_in(&std::fs::read_to_string(ways_file()).unwrap_or_default())
+}
+
+pub fn give_ways(iccid: &str, to: Ways) -> std::io::Result<()> {
+    let mut ways = ways();
+    ways.insert(iccid.to_owned(), to);
+    let mut lines = String::new();
+    for (sim, to) in ways.iter().filter(|(_, to)| **to != Ways::default()) {
+        lines.push_str(sim);
+        lines.push_str(if to.wifi { " wifi" } else { "" });
+        lines.push_str(if to.other { " sim\n" } else { "\n" });
+    }
+    sims::keep(&ways_file(), &lines)
+}
+
 /// The longest name a SIM is given.
 const NAME_LENGTH: usize = 24;
 /// The colors there are to choose from; 0 stands for none chosen.
@@ -293,7 +337,15 @@ pub async fn give_number(bus: &zbus::Connection, slot: i32, number: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{given, homes_in, labelled, labels_in, normalise, with};
+    use super::{given, homes_in, labelled, labels_in, normalise, ways_in, with};
+
+    #[test]
+    fn a_sims_other_ways_are_read() {
+        let ways = ways_in("8901 wifi sim\n8902 sim\n8903\n\n");
+        assert_eq!(ways.len(), 2);
+        assert!(ways["8901"].wifi && ways["8901"].other);
+        assert!(!ways["8902"].wifi && ways["8902"].other);
+    }
 
     #[test]
     fn a_home_network_is_five_or_six_digits() {

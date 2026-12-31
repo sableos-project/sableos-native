@@ -9,7 +9,7 @@
 //! calls and texts.
 
 use crate::i18n::fl;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::pin::Pin;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -43,6 +43,7 @@ use crate::network::{
 };
 use crate::{io, log, ring_rules};
 use marathon_rt::sims::{self, Choice};
+use marathon_rt::wifi_calling;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -152,11 +153,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimLabel"]
         fn name_sim(self: Pin<&mut Modem>, slot: i32, name: &QString, color: i32);
-        /// Switches the SIM in `slot` off or on.
         /// Keeps the SIM in a slot to its home network, or lets it roam.
         #[qinvokable]
         #[cxx_name = "setSimHome"]
         fn set_sim_home(self: Pin<&mut Modem>, slot: i32, home: bool);
+        /// Lets the SIM in a slot take calls and texts over Wi-Fi ("wifi") or
+        /// over the other SIM's mobile data ("sim") while it has no network.
+        #[qinvokable]
+        #[cxx_name = "setSimWay"]
+        fn set_sim_way(self: Pin<&mut Modem>, slot: i32, way: &QString, on: bool);
+        /// Switches the SIM in `slot` off or on.
         #[qinvokable]
         #[cxx_name = "setSimOff"]
         fn set_sim_off(self: Pin<&mut Modem>, slot: i32, off: bool);
@@ -457,6 +463,8 @@ enum Command {
     /// else the one on hold, is taken up.
     Next(bool),
     Inhibit(bool),
+    /// What a SIM may use besides its own network has changed.
+    Ways,
 }
 
 enum CallAction {
@@ -633,11 +641,38 @@ impl Modem {
         }
         self.as_mut().relabel();
         self.command(Command::SimPower(slot, !off));
+        self.command(Command::Ways);
     }
 
     /// What its home network is, the actor knows.
     fn set_sim_home(self: Pin<&mut Self>, slot: i32, home: bool) {
         self.send(Command::Home(slot, home));
+    }
+
+    /// Keeps whether the SIM in `slot` may take calls and texts over Wi-Fi
+    /// ("wifi") or over the other SIM's mobile data ("sim").
+    fn set_sim_way(self: Pin<&mut Self>, slot: i32, way: &QString, on: bool) {
+        let Some(line) = self
+            .lines
+            .iter()
+            .find(|l| l.slot == slot && !l.iccid.is_empty())
+        else {
+            return;
+        };
+        let mut ways = line.ways;
+        match way.to_string().as_str() {
+            "wifi" => ways.wifi = on,
+            "sim" => ways.other = on,
+            _ => return,
+        }
+        if let Err(e) = crate::cards::give_ways(&line.iccid, ways) {
+            log::warn(
+                "modem",
+                format_args!("the SIM's ways to call are not kept: {e}"),
+            );
+        }
+        self.command(Command::Ways);
+        self.relabel();
     }
 
     /// Keeps the ringtone of the SIM in `slot`.
@@ -1526,7 +1561,9 @@ fn label(lines: &mut [Line]) {
     let off = choice.off;
     let mut tones = crate::cards::tones();
     let homes = crate::cards::homes();
+    let ways = crate::cards::ways();
     for line in lines {
+        line.ways = ways.get(&line.iccid).copied().unwrap_or_default();
         line.home_only = homes.contains_key(&line.iccid);
         line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
@@ -1650,6 +1687,20 @@ impl Modem1 {
     ) -> fdo::Result<()> {
         ipc::admit(&h, "Modem", &["system"]).await?;
         ipc::on_gui(&self.qt, move |obj| obj.set_sim_home(slot, home)).await
+    }
+
+    async fn set_sim_way(
+        &self,
+        slot: i32,
+        way: String,
+        on: bool,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| {
+            obj.set_sim_way(slot, &QString::from(way.as_str()), on);
+        })
+        .await
     }
 
     /// The ringtone of the SIM in `slot`, "" for the phone's.
@@ -2039,6 +2090,14 @@ struct Line {
     failover: bool,
     /// Kept to its home network by the person.
     home_only: bool,
+    /// May take calls and texts over Wi-Fi, and over the other SIM's data.
+    ways: crate::cards::Ways,
+    /// Whether this phone has the service for that; of the phone, too.
+    has_ways: bool,
+    /// Which of them it uses now, "wifi", "sim" or "", and how that goes:
+    /// "connecting", "on" or "failed".
+    way: String,
+    way_state: String,
     /// Its own ringtone, "" for the phone's.
     ringtone: String,
     operator: String,
@@ -2071,6 +2130,14 @@ impl Line {
             ("off", QVariant::from(&self.off)),
             ("failover", QVariant::from(&self.failover)),
             ("homeOnly", QVariant::from(&self.home_only)),
+            ("hasWays", QVariant::from(&self.has_ways)),
+            ("wifiCalling", QVariant::from(&self.ways.wifi)),
+            ("otherCalling", QVariant::from(&self.ways.other)),
+            ("way", QVariant::from(&QString::from(self.way.as_str()))),
+            (
+                "wayState",
+                QVariant::from(&QString::from(self.way_state.as_str())),
+            ),
             (
                 "ringtone",
                 QVariant::from(&QString::from(self.ringtone.as_str())),
@@ -2096,6 +2163,11 @@ impl Line {
             ("off".to_owned(), value(self.off)),
             ("failover".to_owned(), value(self.failover)),
             ("homeOnly".to_owned(), value(self.home_only)),
+            ("hasWays".to_owned(), value(self.has_ways)),
+            ("wifiCalling".to_owned(), value(self.ways.wifi)),
+            ("otherCalling".to_owned(), value(self.ways.other)),
+            ("way".to_owned(), value(self.way.clone())),
+            ("wayState".to_owned(), value(self.way_state.clone())),
             ("ringtone".to_owned(), value(self.ringtone.clone())),
         ])
     }
@@ -2379,6 +2451,10 @@ impl Snapshot {
             ringtone: String::new(),
             failover: false,
             home_only: false,
+            ways: crate::cards::Ways::default(),
+            has_ways: false,
+            way: String::new(),
+            way_state: String::new(),
             operator: view.operator,
             registered: view.registered,
             strength: view.strength,
@@ -2397,6 +2473,38 @@ struct Modems {
     /// for all but calls, texts and signal.
     main: Snapshot,
     other: Snapshot,
+    /// The calls there are by the modem, and the slot of each.
+    calls: BTreeMap<String, i32>,
+    internet: Internet,
+}
+
+/// What sable-wificalling carries.
+#[derive(Default)]
+struct Internet {
+    service: Option<wifi_calling::WifiCallingProxy<'static>>,
+    /// It runs.
+    there: bool,
+    lines: Vec<wifi_calling::Line>,
+    calls: BTreeSet<String>,
+}
+
+impl Internet {
+    /// Whether calls of the SIM in `slot` go by it.
+    fn carries(&self, slot: i32) -> Option<&wifi_calling::WifiCallingProxy<'static>> {
+        let service = self.service.as_ref()?;
+        wifi_calling::carries(&self.lines, slot).then_some(service)
+    }
+
+    /// The service while it has calls.
+    fn busy(&self) -> Option<&wifi_calling::WifiCallingProxy<'static>> {
+        self.service.as_ref().filter(|_| !self.calls.is_empty())
+    }
+
+    fn call_changed(&mut self, path: &str, state: Option<u32>) {
+        if over(state_name(state)) {
+            self.calls.remove(path);
+        }
+    }
 }
 
 impl Modems {
@@ -2478,6 +2586,15 @@ impl Modems {
             .filter_map(Snapshot::line)
             .collect();
         view.lines.sort_by_key(|l| l.slot);
+        for line in &mut view.lines {
+            line.has_ways = self.internet.there;
+        }
+        for (slot, state, way) in &self.internet.lines {
+            if let Some(line) = view.lines.iter_mut().find(|l| l.slot == *slot) {
+                way.clone_into(&mut line.way);
+                state.clone_into(&mut line.way_state);
+            }
+        }
         view
     }
 }
@@ -2628,6 +2745,12 @@ enum Event {
     CallChanged(String, Option<u32>),
     /// The caller's number, which can come after the call does.
     CallNumber(String, String),
+    /// sable-wificalling started or stopped.
+    WifiThere(bool),
+    /// What it has signed in.
+    WifiLines(Vec<wifi_calling::Line>),
+    /// A call of its: path, slot, whether it comes in, and the number.
+    WifiCall(OwnedObjectPath, i32, bool, String),
     NmDevices,
     NmState(OwnedObjectPath, u32),
     /// `NetworkManager`'s WWAN switch, off in airplane mode.
@@ -2668,16 +2791,17 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             objects = objects.or(owners.map(|_| Event::Restarted)).boxed();
         }
     }
+    let mut state = Modems::default();
     objects = objects
         .or(nm_events(&bus).await)
         .or(call_states(&bus).await)
+        .or(wifi_events(&mut state.internet).await)
         .boxed();
     let shared = commands
         .map(Event::Command)
         .chain(stream::once(Event::Closed))
         .or(objects);
     let mut shared = std::pin::pin!(shared);
-    let mut state = Modems::default();
     let mut choice = Choice::load();
     let mut homes = crate::cards::homes();
     let mut call_inhibit: Option<zbus::OwnedFd> = None;
@@ -2766,7 +2890,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 .map(|at| NR_HOLD.saturating_sub(at.elapsed())),
         ];
         let next = async {
-            let Modems { main, other } = &mut state;
+            let Modems { main, other, .. } = &mut state;
             let own = future::or(
                 modem_event(main.events.get_mut()),
                 modem_event(other.events.get_mut()),
@@ -2992,6 +3116,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
                 // The state it had before this saw it: a change may have come first.
                 let followed = path.to_string();
+                state.calls.insert(followed.clone(), slot);
                 qt.queue(move |obj| obj.call_added(path.to_string(), incoming, &number, slot))
                     .ok();
                 if let Some(state) = call_state.filter(|s| !matches!(s, 0 | 3 | 6)) {
@@ -2999,8 +3124,30 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                         .ok();
                 }
             }
-            Some(Event::CallChanged(path, state)) => {
-                qt.queue(move |obj| obj.call_changed(&path, state)).ok();
+            Some(Event::CallChanged(path, now)) => {
+                state.internet.call_changed(&path, now);
+                if over(state_name(now)) {
+                    state.calls.remove(&path);
+                }
+                qt.queue(move |obj| obj.call_changed(&path, now)).ok();
+            }
+            Some(Event::WifiLines(lines)) => state.internet.lines = lines,
+            Some(Event::WifiThere(true)) => state.internet.there = true,
+            Some(Event::WifiThere(false)) => {
+                state.internet.there = false;
+                state.internet.lines.clear();
+                for path in std::mem::take(&mut state.internet.calls) {
+                    qt.queue(move |obj| obj.call_changed(&path, None)).ok();
+                }
+            }
+            Some(Event::WifiCall(path, slot, incoming, number)) => {
+                let path = path.to_string();
+                state.internet.calls.insert(path.clone());
+                // One of ours is told of once the service took it.
+                if incoming {
+                    qt.queue(move |obj| obj.call_added(path, true, &number, slot))
+                        .ok();
+                }
             }
             Some(Event::CallNumber(path, number)) => {
                 qt.queue(move |obj| obj.call_number(&path, &number)).ok();
@@ -3488,6 +3635,41 @@ async fn call_states(bus: &zbus::Connection) -> stream::Boxed<Event> {
         .boxed()
 }
 
+/// Follows sable-wificalling, where there is one, now and later.
+async fn wifi_events(internet: &mut Internet) -> stream::Boxed<Event> {
+    let events = async {
+        let bus = io::session_bus().await?;
+        let service = wifi_calling::WifiCallingProxy::new(&bus).await?;
+        let owners = service.inner().receive_owner_changed().await?;
+        let lines = service.receive_lines_changed().await?;
+        let added = service.receive_call_added().await?;
+        let changed = service.receive_call_changed().await?;
+        let signed_in = service.lines().await;
+        internet.there = signed_in.is_ok();
+        internet.lines = signed_in.unwrap_or_default();
+        internet.service = Some(service);
+        let owners = owners.map(|owner| Event::WifiThere(owner.is_some()));
+        let lines = lines.filter_map(|m| Some(Event::WifiLines(m.args().ok()?.lines)));
+        let added = added.filter_map(|m| {
+            let call = m.args().ok()?;
+            let number = call.number.to_owned();
+            Some(Event::WifiCall(call.call, call.slot, call.incoming, number))
+        });
+        let changed = changed.filter_map(|m| {
+            let call = m.args().ok()?;
+            Some(Event::CallChanged(call.call.to_string(), Some(call.state)))
+        });
+        zbus::Result::Ok(lines.or(added.or(changed)).or(owners).boxed())
+    };
+    match events.await {
+        Ok(events) => events,
+        Err(e) => {
+            log::warn("modem", format_args!("Wi-Fi calling is not followed: {e}"));
+            stream::empty().boxed()
+        }
+    }
+}
+
 async fn signals(
     bus: &zbus::Connection,
     rule: zbus::match_rule::Builder<'static>,
@@ -3664,13 +3846,23 @@ async fn act(
             } else {
                 slot
             };
-            let line = modems.dials(slot, is_emergency(&number));
+            let emergency = is_emergency(&number);
+            let line = modems.dials(slot, emergency);
             let slot = line.slot;
             let path = line.path.clone().unwrap_or(path);
-            let voice = VoiceProxy::builder(bus).path(path).build().await?;
-            let created = voice
-                .create_call(HashMap::from([("number", Value::from(number.as_str()))]))
-                .await;
+            // Any network carries an emergency call, and knows where it is.
+            let service = modems.internet.carries(slot).filter(|_| !emergency);
+            let created = match service {
+                Some(service) => service.dial(slot, &number).await,
+                None => {
+                    VoiceProxy::builder(bus)
+                        .path(path)
+                        .build()
+                        .await?
+                        .create_call(HashMap::from([("number", Value::from(number.as_str()))]))
+                        .await
+                }
+            };
             let call = match created {
                 Ok(call) => call,
                 Err(e) => {
@@ -3689,12 +3881,31 @@ async fn act(
             let added = call.to_string();
             qt.queue(move |obj| obj.call_added(added, false, &number, slot))
                 .ok();
+            if service.is_some() {
+                return Ok(());
+            }
             CallProxy::builder(bus)
                 .path(call)
                 .build()
                 .await?
                 .start()
                 .await
+        }
+        Command::Call(call, action) if call.starts_with(wifi_calling::CALLS) => {
+            let Some(service) = &modems.internet.service else {
+                return Ok(());
+            };
+            let call = OwnedObjectPath::try_from(call)?;
+            match action {
+                CallAction::Accept => refused(qt, service.accept(&call).await),
+                CallAction::Hangup => service.hangup(&call).await,
+                CallAction::Dtmf(digit) => service.send_tone(&call, &digit).await,
+                // The carriers' conferences are the modem's alone.
+                CallAction::Join => {
+                    qt.queue(Modem::call_action_failed).ok();
+                    Ok(())
+                }
+            }
         }
         Command::Call(call, action) => {
             let call = CallProxy::builder(bus).path(call).build().await?;
@@ -3712,8 +3923,28 @@ async fn act(
                 CallAction::Join => refused(qt, call.join_multiparty().await),
             }
         }
-        Command::HangupAll => hangup_every(bus, modems).await,
+        Command::HangupAll => {
+            if let Some(service) = modems.internet.busy() {
+                service.hangup_all().await?;
+                if modems.calls.is_empty() {
+                    return Ok(());
+                }
+            }
+            hangup_every(bus, modems).await
+        }
         Command::Next(end_current) => {
+            if let Some(service) = modems.internet.busy() {
+                refused(qt, service.next(end_current).await)?;
+                if modems.calls.is_empty() {
+                    return Ok(());
+                }
+            }
+            // The modem of the SIM that has the calls.
+            let slot = modems.calls.values().next();
+            let other = modems.other.path.clone();
+            let path = other
+                .filter(|_| slot == Some(&modems.other.slot))
+                .unwrap_or(path);
             let voice = VoiceProxy::builder(bus).path(path).build().await?;
             let taken = if end_current {
                 voice.hangup_and_accept().await
@@ -3722,6 +3953,10 @@ async fn act(
             };
             refused(qt, taken)
         }
+        Command::Ways => match &modems.internet.service {
+            Some(service) => service.look().await,
+            None => Ok(()),
+        },
         Command::Roaming(allowed) => data_roaming(bus, allowed).await,
         Command::Data(..)
         | Command::DataSim
@@ -4146,7 +4381,27 @@ mod tests {
         Modems {
             main: first,
             other: second,
+            ..Modems::default()
         }
+    }
+
+    #[test]
+    fn a_sims_calls_go_by_the_internet_once_it_is_signed_in() {
+        let mut modems = two(slot(1, true, true), slot(2, true, false));
+        modems.internet.there = true;
+        modems.internet.lines = vec![(2, "connecting".into(), "sim".into())];
+        assert!(modems.internet.carries(2).is_none());
+        let lines = modems.view(true).lines;
+        assert!(lines.iter().all(|l| l.has_ways));
+        assert_eq!(
+            (lines[0].way.as_str(), lines[1].way_state.as_str()),
+            ("", "connecting")
+        );
+        modems.internet.calls.insert("/c/1".into());
+        modems.internet.call_changed("/c/1", Some(5));
+        assert_eq!(modems.internet.calls.len(), 1);
+        modems.internet.call_changed("/c/1", Some(7));
+        assert!(modems.internet.calls.is_empty());
     }
 
     #[test]

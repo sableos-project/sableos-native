@@ -14,6 +14,7 @@ mod picture;
 mod sim_number;
 mod store;
 mod ussd;
+mod wifi;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -75,7 +76,7 @@ impl Core {
 
     /// Stores an incoming message with its attachments and tells the apps.
     /// `status` is "received", or "incomplete" for a text a part of which
-    /// never came.
+    /// never came. Whether it is stored.
     #[allow(clippy::too_many_arguments, reason = "what a message is made of")]
     pub async fn receive(
         &self,
@@ -86,7 +87,7 @@ impl Core {
         mms_path: String,
         attachments: Vec<(String, String, Vec<u8>)>,
         sim: i32,
-    ) {
+    ) -> bool {
         let (from, body) = (sender.clone(), text.clone());
         let stored = self
             .store
@@ -109,15 +110,17 @@ impl Core {
             })
             .await;
         if let Err(e) = stored {
-            return log::warn(
+            log::warn(
                 "Sms",
                 format_args!("cannot store a message from {sender}: {e}"),
             );
+            return false;
         }
         SmsService::conversations_changed(&self.sms()).await.ok();
         SmsService::message_received(&self.sms(), &sender, &text, timestamp)
             .await
             .ok();
+        true
     }
 
     /// A sent message's new status, when it changed.
@@ -660,6 +663,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     bus.object_server()
         .at(ussd::PATH, ussd::UssdService::new(core.clone()))
+        .await?;
+    bus.object_server()
+        .at(wifi::PATH, wifi::WifiTexts(core.clone()))
         .await?;
     bus.request_name(BUS_NAME).await?;
     io::spawn(own_number::watch(core.clone(), numbers));

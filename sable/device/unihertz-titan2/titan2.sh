@@ -9,7 +9,8 @@
 #   titan2.sh camera                Marathon's camera library with the Titan 2's
 #                                   cameras added
 #   titan2.sh modem                 ModemManager with the Titan 2's modem, for
-#                                   calls, texts and mobile data
+#                                   calls, texts and mobile data, and Wi-Fi
+#                                   calling
 #   titan2.sh fingerprint           Serlk's services for the fingerprint sensor
 #   titan2.sh android               the graphics driver for Android apps: the
 #                                   one in Marathon's Android is too old for
@@ -239,6 +240,8 @@ modem() {
     docker build -q -t sable-titan2-modem -f "$here/modem/Containerfile" "$here/modem" >/dev/null
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -v "$tools/tools:/tools:ro" \
         -v "$folder/source:/src" -v "$folder/out:/out" sable-titan2-modem /modem/build.sh
+    echo "== Wi-Fi calling"
+    "$root/sable/wificalling/build.sh" "$folder/out"
 }
 
 # The fingerprint sensor's services, and what loads Android's libraries for them.
@@ -385,7 +388,7 @@ image() {
         die "There are no services for the fingerprint sensor yet: run $0 fingerprint"
     [ -f "$built/modules/lib/modules/$(ls "$built/modules/lib/modules")/kernel/drivers/input/misc/focaltech_fp.ko" ] ||
         die "The kernel is an old one: run $0 kernel"
-    if [ ! -f "$modem/bin/t2-sensors-cali" ] || [ ! -f "$work/apns/carrier_list.textpb" ]; then
+    if [ ! -f "$modem/bin/sable-wificalling" ] || [ ! -f "$work/apns/carrier_list.textpb" ]; then
         die "There is no software for the modem yet, or an old one: run $0 modem"
     fi
     sources

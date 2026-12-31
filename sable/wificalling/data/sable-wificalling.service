@@ -1,0 +1,15 @@
+[Unit]
+Description=SableOS calls and texts over the internet, for a SIM without a network
+Documentation=https://github.com/sableos-project/sableos-native/tree/main/sable/wificalling
+PartOf=graphical-session.target
+After=pipewire-pulse.socket
+
+[Service]
+Type=dbus
+BusName=org.marathonos.WifiCalling
+ExecStart=/usr/bin/sable-wificalling
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

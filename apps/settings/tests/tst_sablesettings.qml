@@ -417,6 +417,20 @@ TestCase {
         press(sim, "home");
         verify(Modem.sims[0].homeOnly);
         verify(row(sim, "home").on);
+        verify(!ids(sim).includes("wifiCalling")); // not on every phone
+        Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
+                    hasWays: true
+                }));
+        press(sim, "wifiCalling");
+        verify(Modem.sims[0].wifiCalling && row(sim, "wifiCalling").on);
+        press(sim, "otherCalling");
+        verify(Modem.sims[0].otherCalling && row(sim, "otherCalling").on);
+        verify(!ids(sim).includes("way"));
+        Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
+                    way: "sim",
+                    wayState: "failed"
+                }));
+        compare(row(sim, "way").value, "Couldn't connect. Trying again.");
         press(sim, "tone");
         const tones = topPage(app, "tonesPage");
         press(tones, "/sounds/ring_bright.wav");

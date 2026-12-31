@@ -824,7 +824,18 @@ function knownType(sim) {
     return sim.networkType !== "" && sim.networkType !== "Unknown";
 }
 
+// How a SIM without its network gets its calls, which come over the internet.
+function wayOf(sim) {
+    if (sim.wayState === "failed")
+        return qsTr("Couldn't connect. Trying again.");
+    if (sim.wayState === "connecting")
+        return qsTr("Connecting…");
+    return sim.way === "wifi" ? qsTr("Over Wi-Fi") : qsTr("Over the other SIM's data");
+}
+
 function simStatus(sim) {
+    if (sim.wayState === "on")
+        return [sim.way === "wifi" ? qsTr("Wi-Fi calling") : qsTr("Calls over the other SIM's data")];
     if (!sim.registered)
         return [qsTr("No service")];
     return (knownType(sim) ? [sim.networkType] : []).concat(signalQuality(sim.strength));

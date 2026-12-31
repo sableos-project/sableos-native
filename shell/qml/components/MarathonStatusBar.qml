@@ -53,6 +53,13 @@ Item {
                 "glyph": "plane",
                 "label": qsTr("Airplane mode")
             });
+        // A SIM without its own network whose calls come over the internet.
+        const over = Modem.sims.find(sim => sim.wayState === "on");
+        if (over)
+            shown.push({
+                "glyph": "phone-call",
+                "label": over.way === "wifi" ? qsTr("Calls go over Wi-Fi") : qsTr("Calls go over the other SIM's data")
+            });
         if (SystemStatusStore.isDndMode)
             shown.push({
                 "glyph": "minus-circle",

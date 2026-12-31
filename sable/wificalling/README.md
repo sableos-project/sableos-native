@@ -1,14 +1,34 @@
 # Wi-Fi calling
 
-A program of its own that signs in to the carrier's phone service over the
-internet, with [ims-go](https://github.com/damonto/ims-go). It is licensed under
-the GPL, version 3 (`LICENSE`), unlike the rest of SableOS Native.
+Carries the calls and texts of a SIM over the internet while it has no network
+of its own: without a signal, in flight mode or roaming. It goes over Wi-Fi, or
+over the other SIM's mobile data, as each SIM's page in Settings allows. It is
+a program of its own that signs in to the carrier's phone service with
+[ims-go](https://github.com/damonto/ims-go), and is licensed under the GPL,
+version 3 (`LICENSE`), unlike the rest of SableOS Native.
 
-- `sim.go` reads the SIM and has it sign in, through the modem's AT commands
-  (`AT+CRSM`, `AT+CSIM`). It selects nothing on the SIM, which the modem shares.
+- `decide.go` says which SIM signs in and over what. The SIM's own network comes
+  first: the carrier sends calls to where the SIM signed in last, so two at once
+  would take them from each other.
+- `serve.go` is the service on the session's bus, `org.marathonos.WifiCalling`,
+  for the shell (calls) and marathon-telephonyd (texts), and for nobody else.
+- `signin.go` keeps a SIM signed in, and `calls.go` has the calls.
+- `link.go`, `speech.go` and `sound.go` take a call's sound between the network,
+  the codecs and the phone's speaker and microphone.
+- `phone.go` asks ModemManager and NetworkManager, and `sim.go` reads the SIM and
+  has it sign in (`AT+CRSM`, `AT+CSIM`). It selects nothing on the SIM, which the
+  modem shares.
 - `carriers.json` has the carriers that want more than the standard's values.
-- `patches/` are our changes to ims-go, which `build.sh` applies.
 - `private.go` keeps numbers, addresses and keys out of the log.
+- `build.sh` builds it and lays out what an image needs, from `data/`.
 
-So far it is a trial: `sable/device/common/phone/wifi-calling-try.sh` builds it,
-runs it once on a phone, and removes it.
+What it needs of a phone: a ModemManager that takes those two commands on
+`Command` and lets the SIM answer in flight mode. The Titan 2's has both
+(`sable/device/unihertz-titan2/modem/plugin/0008`).
+
+Emergency calls never go this way, as the carrier would not know where the
+phone is. A notice of a picture message is refused, so that it comes again by
+the mobile network, which is the way to fetch the picture.
+
+A log of a sign-in: `systemctl --user edit sable-wificalling`, with
+`Environment=SABLE_WIFICALLING_DEBUG=1` under `[Service]`.

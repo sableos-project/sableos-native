@@ -2,7 +2,8 @@
 --
 -- SPDX-License-Identifier: Apache-2.0
 --
--- While ModemManager has a voice call this selects a card's call profile
+-- While ModemManager has a voice call, or a stream with marathon.call plays
+-- (a call over the internet), this selects a card's call profile
 -- (in place of WirePlumber's device/find-voice-call-profile.lua, which
 -- 60-marathon-call.conf disables), chosen by the marathon.call.speakerphone
 -- setting: among call profiles that differ by output (or the two a device
@@ -20,7 +21,8 @@ cutils = require ("common-utils")
 devinfo = require ("device-info-cache")
 log = Log.open_topic ("s-device")
 
--- What ModemManager says, and what the card is set for.
+-- What ModemManager and the streams say, and what the card is set for.
+modem_call = false
 in_call = false
 routed = false
 SETTLE_MS = 500
@@ -75,15 +77,33 @@ function schedule (force)
   end)
 end
 
+-- Calls over the internet, whose sound is a stream (sable/wificalling).
+call_streams_om = ObjectManager {
+  Interest {
+    type = "node",
+    Constraint { "media.class", "=", "Stream/Output/Audio", type = "pw-global" },
+    Constraint { "marathon.call", "=", "true", type = "pw" },
+  }
+}
+
+function countCalls ()
+  local now = modem_call or call_streams_om:get_n_objects () > 0
+  if now ~= in_call then
+    in_call = now
+    schedule ()
+  end
+end
+
 mm = Plugin.find ("modem-manager")
 mm:connect ("voice-call-start", function ()
-  in_call = true
-  schedule ()
+  modem_call = true
+  countCalls ()
 end)
 mm:connect ("voice-call-stop", function ()
-  in_call = false
-  schedule ()
+  modem_call = false
+  countCalls ()
 end)
+call_streams_om:connect ("objects-changed", countCalls)
 
 Settings.subscribe ("marathon.call.speakerphone", function ()
   if in_call then
@@ -225,3 +245,4 @@ SimpleEventHook {
 }:register ()
 
 alsa_devs_om:activate ()
+call_streams_om:activate ()

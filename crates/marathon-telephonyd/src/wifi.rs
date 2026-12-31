@@ -1,0 +1,65 @@
+//! Texts that go over the internet instead of the modem, by sable-wificalling.
+
+use marathon_rt::{daemon::admit, io, wifi_calling};
+use zbus::message::Header;
+use zbus::{fdo, interface};
+
+use crate::Core;
+
+pub const PATH: &str = "/org/marathonos/Shell/WifiTexts";
+
+/// Takes the texts that came in that way.
+pub struct WifiTexts(pub Core);
+
+#[interface(name = "org.marathonos.Shell.WifiTexts1")]
+impl WifiTexts {
+    async fn received(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        slot: i32,
+        sender: String,
+        text: String,
+        timestamp: i64,
+    ) -> fdo::Result<()> {
+        // An app with only `sms` could forge a text from anyone.
+        admit(&self.0.bus, &h, "Sms", &["system"]).await?;
+        let kept = self
+            .0
+            .receive(
+                sender,
+                text,
+                timestamp,
+                "received",
+                String::new(),
+                Vec::new(),
+                slot,
+            )
+            .await;
+        // The service has it until then, and tries again.
+        if kept {
+            Ok(())
+        } else {
+            Err(fdo::Error::Failed("the text is not stored".to_owned()))
+        }
+    }
+}
+
+/// Sends a text of the SIM in `slot` over the internet; nothing where that
+/// SIM isn't signed in, and the text is for the modem.
+pub async fn send(slot: i32, to: &str, text: &str) -> Option<zbus::Result<()>> {
+    let bus = io::session_bus().await.ok()?;
+    let there = zbus::fdo::DBusProxy::new(&bus).await.ok()?;
+    if !there
+        .name_has_owner(wifi_calling::NAME.try_into().ok()?)
+        .await
+        .ok()?
+    {
+        return None;
+    }
+    let service = wifi_calling::WifiCallingProxy::new(&bus).await.ok()?;
+    let lines = service.lines().await.ok()?;
+    if !wifi_calling::carries(&lines, slot) {
+        return None;
+    }
+    Some(service.send_text(slot, to, text).await)
+}

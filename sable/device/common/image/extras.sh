@@ -59,6 +59,9 @@ cp -r "$here/files/." "$system/"
 
 crates=/work/build/crates
 install -D -m 755 "$crates/cargo/release/marathon-telephonyd" "$system/usr/bin/marathon-telephonyd"
+# The earpiece for calls over the internet too, which Marathon's release has not.
+install -D -m 644 /src/crates/marathon-audiod/data/wireplumber/scripts/marathon/call-routing.lua \
+	"$system/usr/share/wireplumber/scripts/marathon/call-routing.lua"
 for unit in marathon-mms-bearer@ marathon-own-number@; do
 	install -D -m 644 "$crates/$unit.service" "$system/usr/lib/systemd/system/$unit.service"
 done
