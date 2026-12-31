@@ -185,6 +185,71 @@ TestCase {
         compare(app.drafts.alex, undefined);
     }
 
+    function test_aTextForLater() {
+        const page = openFirst(makeApp());
+        page.askWhen();
+        verify(!page.menu.open); // Nothing written.
+        const names = from => page.laterTimes(from).map(t => t.name);
+        compare(names(new Date(2026, 11, 31, 9, 0)), ["In an hour", "This evening", "Tomorrow morning", "Tomorrow evening"]);
+        compare(names(new Date(2026, 11, 31, 17, 30)), ["In an hour", "Tomorrow morning", "Tomorrow evening"]);
+        compare(page.laterTimes(new Date(2026, 11, 31, 9, 0))[2].at, new Date(2027, 0, 1, 8, 0).getTime());
+
+        type("happy new year");
+        page.askWhen();
+        verify(page.menu.open);
+        page.menu.items.find(i => i.name.startsWith("Tomorrow morning")).act();
+        compare(Sms.sent, []);
+        compare(Sms.later.length, 1);
+        compare(Sms.later[0].text, "happy new year");
+        verify(Sms.later[0].at > Date.now());
+        compare(findChild(page, "input").text, "");
+        const last = () => page.messages[page.messages.length - 1];
+        compare(last().status, "later");
+        compare(page.dayOf(last()), "Tomorrow");
+
+        page.change(last());
+        compare(findChild(page, "input").text, "happy new year");
+        verify(last().status !== "later");
+        page.sendLater(Date.now() - 1);
+        verify(findChild(page, "problem").visible);
+        compare(Sms.later.length, 1);
+        page.sendLater(Date.now() + 60000);
+        page.sendNow(last());
+        compare(Sms.sent.length, 1);
+        compare(Sms.sent[0].text, "happy new year");
+        verify(last().status !== "later");
+    }
+
+    function wheelIn(item) {
+        for (const child of item.children) {
+            const found = child._formatTime !== undefined ? child : wheelIn(child);
+            if (found)
+                return found;
+        }
+        return null;
+    }
+
+    function test_aTextForAnotherDay() {
+        const app = makeApp();
+        const page = openFirst(app);
+        type("see you");
+        page.pickDay();
+        tryVerify(() => app.pageStack.currentPage !== page && !app.pageStack.busy);
+        const day = app.pageStack.currentPage;
+        const there = new Date(2031, 4, 6);
+        day.date = there;
+        day.accept();
+        tryVerify(() => app.pageStack.currentPage !== day && app.pageStack.currentPage !== page && !app.pageStack.busy);
+        const time = app.pageStack.currentPage;
+        // The wheel itself, as a finger turns it.
+        const wheel = wheelIn(time);
+        wheel.hour = 7;
+        wheel.minute = 15;
+        time.accept();
+        tryCompare(Sms.later, "length", 1);
+        compare(Sms.later[0].at, new Date(2031, 4, 6, 7, 15).getTime());
+    }
+
     function test_aFailureKeepsTheText() {
         const page = openFirst(makeApp());
         type("ok");

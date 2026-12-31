@@ -23,8 +23,8 @@ use zbus::names::InterfaceName;
 use zbus::{OwnedFd, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::ipc::{self, value, State};
-use crate::wake_timer::WakeTimer;
 use crate::{display, io, log};
+use marathon_rt::wake_timer::WakeTimer;
 
 #[cxx_qt::bridge]
 pub mod qobject {

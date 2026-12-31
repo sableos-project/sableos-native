@@ -4,7 +4,22 @@
 
 use zbus::Variant as Value;
 
-use crate::systemd::SystemdManagerProxy;
+#[zbus::proxy(
+    interface = "org.freedesktop.systemd1.Manager",
+    default_service = "org.freedesktop.systemd1",
+    default_path = "/org/freedesktop/systemd1"
+)]
+trait SystemdManager {
+    fn start_transient_unit(
+        &self,
+        name: &str,
+        mode: &str,
+        properties: &[(&str, Value<'_>)],
+        aux: &[(&str, &[(&str, Value<'_>)])],
+    ) -> zbus::Result<zbus::OwnedObjectPath>;
+
+    fn stop_unit(&self, name: &str, mode: &str) -> zbus::Result<zbus::OwnedObjectPath>;
+}
 
 /// One key's wake-up; setting it again replaces the timer.
 pub struct WakeTimer {
@@ -18,6 +33,7 @@ impl WakeTimer {
     }
 
     /// Wakes the system at `epoch_secs`, or at no time for `epoch_secs <= 0`.
+    /// `bus` is the session's: the timer is the user's.
     pub async fn set(&mut self, bus: &zbus::Connection, epoch_secs: i64) -> zbus::Result<()> {
         // The time is in the name: a stopped transient unit can linger for a
         // moment, so reusing one name would race its garbage collection.

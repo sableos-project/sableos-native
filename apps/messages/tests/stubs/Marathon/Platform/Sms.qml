@@ -5,6 +5,7 @@ QtObject {
     property var conversations: []
     property var messages: ({})
     property var sent: []
+    property var later: []
     property var deleted: []
     property var deletedMessages: []
     property var read: []
@@ -21,6 +22,7 @@ QtObject {
         conversations = convs || [];
         messages = msgs || {};
         sent = [];
+        later = [];
         deleted = [];
         deletedMessages = [];
         read = [];
@@ -50,6 +52,31 @@ QtObject {
                 sim: slot
             }
         ]);
+    }
+    // As telephonyd: it waits in its chat.
+    function sendLater(recipient, text, slot, at) {
+        const id = 900 + later.length;
+        later = later.concat([
+            {
+                recipient: recipient,
+                text: text,
+                sim: slot,
+                at: at
+            }
+        ]);
+        const conv = conversations.find(c => c.contactNumber === recipient);
+        if (conv)
+            messages[conv.id] = (messages[conv.id] || []).concat([
+                {
+                    id: id,
+                    text: text,
+                    timestamp: at,
+                    isOutgoing: true,
+                    status: "later",
+                    sim: slot
+                }
+            ]);
+        return id;
     }
     function deleteConversation(id) {
         deleted = deleted.concat([id]);

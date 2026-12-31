@@ -26,6 +26,9 @@ SablePage {
     readonly property bool canCall: People.numberKey(number) !== ""
     readonly property bool blocked: desk.rules.isBlocked(number)
     property string pendingText: ""
+    readonly property bool canLater: pendingText === "" && input.text.trim() !== "" && attachments.length === 0
+    // A day chosen to send on, until its time is.
+    property var dayPicked: null
     property string problem: ""
     // Pictures to send with the text, as MMS: [{contentType, filePath, name}].
     property var attachments: []
@@ -45,8 +48,13 @@ SablePage {
 
     objectName: "chatPage"
     onReadingChanged: markRead()
-    onStatusChanged: if (status === PageStatus.Active)
-        input.forceActiveFocus()
+    onStatusChanged: {
+        if (status !== PageStatus.Active)
+            return;
+        input.forceActiveFocus();
+        if (dayPicked)
+            Qt.callLater(pickHour);
+    }
     Component.onCompleted: {
         load();
         input.text = app.drafts[conversation.id] || "";
@@ -112,6 +120,107 @@ SablePage {
             Sms.sendMms([number], text, parts);
     }
 
+    // Times to send at, from a moment on: [{name, at}], at in milliseconds.
+    function laterTimes(from) {
+        const hour = (days, h) => new Date(from.getFullYear(), from.getMonth(), from.getDate() + days, h).getTime();
+        const now = from.getTime();
+        return [
+            {
+                name: qsTr("In an hour"),
+                at: now + 3600000
+            },
+            hour(0, 18) - now > 3600000 ? {
+                name: qsTr("This evening"),
+                at: hour(0, 18)
+            } : null,
+            {
+                name: qsTr("Tomorrow morning"),
+                at: hour(1, 8)
+            },
+            {
+                name: qsTr("Tomorrow evening"),
+                at: hour(1, 18)
+            }
+        ].filter(t => t);
+    }
+
+    function clock(at) {
+        return new Date(at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat);
+    }
+
+    function askWhen() {
+        if (!canLater)
+            return;
+        menu.show(qsTr("Send later"), laterTimes(new Date()).map(t => ({
+                    icon: "clock",
+                    name: qsTr("%1, %2").arg(t.name).arg(clock(t.at)),
+                    act: () => sendLater(t.at)
+                })).concat([
+            {
+                icon: "calendar",
+                name: qsTr("Another time"),
+                act: pickDay
+            }
+        ]));
+    }
+
+    function pickDay() {
+        const day = pageStack.push("Sailfish.Silica.DatePickerDialog", {
+            date: new Date()
+        });
+        // The time once the day's page has gone.
+        day.accepted.connect(() => page.dayPicked = day.date);
+    }
+
+    function pickHour() {
+        const day = dayPicked;
+        const now = new Date();
+        dayPicked = null;
+        const time = pageStack.push("Sailfish.Silica.TimePickerDialog", {
+            hour: (now.getHours() + 1) % 24,
+            minute: 0
+        });
+        time.accepted.connect(() => sendLater(new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.hour, time.minute).getTime()));
+    }
+
+    function sendLater(at) {
+        problem = "";
+        if (at <= Date.now()) {
+            problem = qsTr("That time has passed.");
+            return;
+        }
+        if (twoSims && sim === 0) {
+            menu.show(qsTr("Send with"), Sims.lines(Telephony.sims, "message", slot => {
+                otherSim = slot;
+                sendLater(at);
+            }));
+            return;
+        }
+        if (Sms.sendLater(number, input.text.trim(), sim, at) <= 0) {
+            problem = qsTr("The message couldn't be kept for later.");
+            return;
+        }
+        input.text = "";
+        load();
+    }
+
+    // A text that waits goes at once, and no longer later.
+    function sendNow(message) {
+        if (Sms.deleteMessage(message.id))
+            sendText(message.text, message.sim || 0);
+        load();
+    }
+
+    // Back into the field, to change it or its time.
+    function change(message) {
+        if (!Sms.deleteMessage(message.id))
+            return;
+        input.text = message.text;
+        input.cursorPosition = input.length;
+        input.forceActiveFocus();
+        load();
+    }
+
     function switchSim() {
         otherSim = Sims.other(Telephony.sims, sim);
     }
@@ -169,6 +278,8 @@ SablePage {
     function dayOf(message) {
         const at = new Date(message.timestamp);
         const today = new Date();
+        if (at.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).toDateString())
+            return qsTr("Tomorrow");
         const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
         if (at.toDateString() === today.toDateString())
             return qsTr("Today");
@@ -185,7 +296,15 @@ SablePage {
 
     function messageMenu(message) {
         const shown = (message.attachments || []).filter(a => a.contentType.indexOf("image/") === 0)[0];
-        menu.show("", [message.status === "failed" ? {
+        menu.show("", [message.status === "later" ? {
+                icon: "send",
+                name: qsTr("Send now"),
+                act: () => sendNow(message)
+            } : null, message.status === "later" ? {
+                icon: "edit",
+                name: qsTr("Change"),
+                act: () => change(message)
+            } : null, message.status === "failed" ? {
                 icon: "refresh",
                 name: qsTr("Try again"),
                 act: () => retry(message)
@@ -238,7 +357,11 @@ SablePage {
                 name: qsTr("Attach a picture"),
                 act: () => attach()
             },
-            kept ? {
+            canLater ? {
+                icon: "clock",
+                name: qsTr("Send later"),
+                act: () => Qt.callLater(askWhen)
+            } : null, kept ? {
                 icon: pinned ? "unpin" : "pin",
                 name: pinned ? qsTr("Unpin") : qsTr("Pin to the top"),
                 act: () => app.setPinned(id, !pinned)
@@ -605,6 +728,7 @@ SablePage {
                     height: 48 * page.u
                     enabled: page.canSend
                     onClicked: page.send()
+                    onPressAndHold: page.askWhen()
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Send")
                     Accessible.onPressAction: clicked(null)

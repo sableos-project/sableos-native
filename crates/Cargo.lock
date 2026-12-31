@@ -4509,6 +4509,7 @@ dependencies = [
 name = "marathon-telephonyd"
 version = "0.1.0"
 dependencies = [
+ "async-channel 2.5.0",
  "async-io",
  "async-lock",
  "blocking",

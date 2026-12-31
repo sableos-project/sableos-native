@@ -13,8 +13,8 @@ use tz::{TimeZone, TimeZoneRef};
 
 use crate::modem::qobject::Modem;
 use crate::night_light::local;
-use crate::wake_timer::WakeTimer;
 use crate::{clock, io, ipc, log};
+use marathon_rt::wake_timer::WakeTimer;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hours {
@@ -133,7 +133,7 @@ async fn run(qt: cxx_qt::CxxQtThread<Modem>, changed: Receiver<()>) {
                 Err(_stopping) => return,
             }
         }
-        if let Ok(bus) = io::system_bus().await {
+        if let Ok(bus) = io::session_bus().await {
             if let Err(e) = wake.set(&bus, next.unwrap_or(0)).await {
                 log::warn("modem", format_args!("the SIM's hours: {e}"));
             }

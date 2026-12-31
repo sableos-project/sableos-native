@@ -59,6 +59,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "sendMessageFrom"]
         fn send_message_from(self: &Sms, recipient: &QString, text: &QString, slot: i32);
+        /// The same at a later time, in milliseconds since 1970; the id of the
+        /// text that waits, or 0. Deleting it calls it off.
+        #[qinvokable]
+        #[cxx_name = "sendLater"]
+        fn send_later(self: &Sms, recipient: &QString, text: &QString, slot: i32, at: i64) -> i32;
         #[qinvokable]
         #[cxx_name = "getMessages"]
         fn get_messages(self: &Sms, conversation_id: &QString) -> QList_QVariant;
@@ -212,6 +217,7 @@ impl Sms {
     }
     crate::shell::asks! { SMS;
         sim_for(number: &QString) -> i32 => "SimFor";
+        send_later(recipient: &QString, text: &QString, slot: i32, at: i64) -> i32 => "SendLater";
         delete_message(id: i32) -> bool => "DeleteMessage";
         get_messages(conversation_id: &QString) -> QList<QVariant> => "GetMessages";
         generate_conversation_id(number: &QString) -> QString => "GenerateConversationId";

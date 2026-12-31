@@ -108,6 +108,39 @@ fn texts_and_calls_are_kept_for_permitted_apps() {
     });
 }
 
+#[test]
+fn a_text_for_later_waits_in_its_chat_until_it_is_called_off() {
+    let Some(mut bus) = PrivateBus::start() else {
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    async_io::block_on(async {
+        let _shell = bus.shell(&[]).await.unwrap();
+        bus.run(env!("CARGO_BIN_EXE_marathon-telephonyd"), home.path(), BUS)
+            .await
+            .unwrap();
+        let app = bus.connect().await.unwrap();
+        let to = "+14155550142";
+        assert!(
+            call::<i32>(&app, "Sms", "SendLater", &(to, "too late", 0_i32, 1_i64))
+                .await
+                .is_err()
+        );
+        let at = 4_000_000_000_000_i64;
+        let id = call::<i32>(&app, "Sms", "SendLater", &(to, "hello", 0_i32, at))
+            .await
+            .unwrap();
+        let messages = rows(call(&app, "Sms", "GetMessages", &(to,)).await.unwrap());
+        assert_eq!(messages.len(), 1);
+        assert_eq!(text(&messages[0], "status"), "later");
+        assert!(call::<bool>(&app, "Sms", "DeleteMessage", &(id,))
+            .await
+            .unwrap());
+        let left = rows(call(&app, "Sms", "GetMessages", &(to,)).await.unwrap());
+        assert_eq!(left.len(), 0);
+    });
+}
+
 fn denied<T>(r: &zbus::Result<T>) -> bool {
     matches!(r, Err(zbus::Error::FDO(error)) if matches!(**error, zbus::fdo::Error::AccessDenied(_)))
 }

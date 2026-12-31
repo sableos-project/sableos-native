@@ -31,6 +31,18 @@ pub struct Attachment {
     pub path: PathBuf,
 }
 
+/// A text that waits for its time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Later {
+    pub id: i32,
+    pub recipient: String,
+    pub text: String,
+    /// The SIM chosen for it, or 0.
+    pub sim: i32,
+    /// In milliseconds since 1970.
+    pub at: i64,
+}
+
 pub struct Store {
     db: Connection,
     files: PathBuf,
@@ -176,10 +188,11 @@ impl Store {
     /// The threads, newest first.
     pub fn conversations(&self) -> rusqlite::Result<Vec<Row>> {
         let mut query = self.db.prepare(
-            "SELECT conversationId, text, recipient, MAX(timestamp) AS last,
+            "SELECT conversationId, text, recipient,
+                    MAX(CASE WHEN status = 'later' THEN 0 ELSE timestamp END) AS last,
                     SUM(isRead = 0 AND isOutgoing = 0),
                     (SELECT sim FROM messages AS s WHERE s.conversationId = messages.conversationId
-                         AND s.sim > 0 AND (s.isOutgoing = 0 OR s.mmsPath = '')
+                         AND s.sim > 0 AND s.status != 'later' AND (s.isOutgoing = 0 OR s.mmsPath = '')
                      ORDER BY s.timestamp DESC LIMIT 1)
              FROM messages GROUP BY conversationId ORDER BY last DESC",
         )?;
@@ -200,7 +213,14 @@ impl Store {
                 ),
                 ("contactNumber", Value::from(number)),
                 ("lastMessage", Value::from(row.get::<_, String>(1)?)),
-                ("lastTimestamp", Value::from(row.get::<_, i64>(3)?)),
+                (
+                    "lastTimestamp",
+                    // Of a chat with nothing but texts to come: now.
+                    Value::from(match row.get::<_, i64>(3)? {
+                        0 => crate::now_ms(),
+                        last => last,
+                    }),
+                ),
                 ("unreadCount", Value::from(row.get::<_, i32>(4)?)),
                 (
                     "sim",
@@ -283,7 +303,7 @@ impl Store {
         self.db
             .query_row(
                 "SELECT sim, timestamp FROM messages WHERE conversationId = ? AND sim > 0
-                     AND (isOutgoing = 0 OR mmsPath = '')
+                     AND status != 'later' AND (isOutgoing = 0 OR mmsPath = '')
                  ORDER BY timestamp DESC LIMIT 1",
                 [self.conversation_id(number)],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -302,6 +322,47 @@ impl Store {
             )
             .optional()
             .map(|found| found.is_some())
+    }
+
+    /// The texts that go at a later time, their `timestamp`, soonest first.
+    pub fn later(&self) -> rusqlite::Result<Vec<Later>> {
+        self.db
+            .prepare(
+                "SELECT id, recipient, text, sim, timestamp FROM messages
+                 WHERE status = 'later' ORDER BY timestamp",
+            )?
+            .query_map([], |row| {
+                Ok(Later {
+                    id: row.get(0)?,
+                    recipient: row.get(1)?,
+                    text: row.get(2)?,
+                    sim: row.get(3)?,
+                    at: row.get(4)?,
+                })
+            })?
+            .collect()
+    }
+
+    /// Makes a text that waits one that failed now, until it is known to have
+    /// gone: whether it still waited.
+    pub fn take_later(&self, id: i32, now: i64) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "UPDATE messages SET status = 'failed', timestamp = ?
+                     WHERE id = ? AND status = 'later'",
+                params![now, id],
+            )
+            .map(|n| n > 0)
+    }
+
+    /// `take_later` undone: it could not go yet.
+    pub fn wait_again(&self, id: i32, at: i64) -> rusqlite::Result<bool> {
+        self.db
+            .execute(
+                "UPDATE messages SET status = 'later', timestamp = ? WHERE id = ?",
+                params![at, id],
+            )
+            .map(|n| n > 0)
     }
 
     pub fn set_status(&self, id: i32, status: &str) -> rusqlite::Result<bool> {
@@ -472,6 +533,37 @@ mod tests {
 
     fn text(row: &Row, key: &str) -> String {
         String::try_from(row[key].try_clone().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_text_waits_for_its_time_behind_the_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        s.insert(&received("+15550001", "Lunch?", 5)).unwrap();
+        let later = |text, timestamp| Message {
+            sender: "me",
+            recipient: "+15550001",
+            outgoing: true,
+            status: "later",
+            sim: 2,
+            ..received("me", text, timestamp)
+        };
+        let second = s.insert(&later("Happy new year", 9_000)).unwrap();
+        let first = s.insert(&later("Good night", 8_000)).unwrap();
+        let waiting = s.later().unwrap();
+        assert_eq!(
+            waiting.iter().map(|l| (l.id, l.at)).collect::<Vec<_>>(),
+            [(first, 8_000), (second, 9_000)]
+        );
+        // The chat stands where its last message put it.
+        assert_eq!(
+            text(&s.conversations().unwrap()[0], "lastMessage"),
+            "Lunch?"
+        );
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some((1, 5)));
+        assert!(s.take_later(first, 8_001).unwrap());
+        assert!(!s.take_later(first, 8_002).unwrap());
+        assert_eq!(s.later().unwrap().len(), 1);
     }
 
     #[test]

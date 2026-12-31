@@ -10,6 +10,7 @@ pub mod sims;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod units;
+pub mod wake_timer;
 pub mod wifi_calling;
 
 /// Sets a property's field and notifies, if it changed.

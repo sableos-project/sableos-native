@@ -211,9 +211,8 @@ fn between(picture: &Picture, x: f32, y: f32) -> [f32; 3] {
         return [0.0; 3];
     }
     let (right, down) = (x.fract(), y.fract());
-    let mix = |a: [f32; 3], b: [f32; 3], part: f32| {
-        [0, 1, 2].map(|c| a[c] * (1.0 - part) + b[c] * part)
-    };
+    let mix =
+        |a: [f32; 3], b: [f32; 3], part: f32| [0, 1, 2].map(|c| a[c] * (1.0 - part) + b[c] * part);
     let row = |y| mix(picture.at(left, y), picture.at(left + 1, y), right);
     mix(row(top), row(top + 1), down)
 }

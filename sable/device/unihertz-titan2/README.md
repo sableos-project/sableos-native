@@ -48,7 +48,7 @@ ModemManager has too; `modem/plugin/*.patch` change Serlk's plugin. GPL-2.0 or l
 | Android apps | Android starts; without a newer Mesa of its own it cannot draw on the Mali-G615. That one is in, untried |
 | Fingerprint sensor | In, untried here; it works on Serlk's own system. Settings > Security adds fingers. The phone copies the maker's programs for it from its own Android at the first start |
 | GPS, encrypted home, NFC, light | Not yet |
-| Screen on the back | It and its touch work. The time, notifications, callers, alarms and music on it are in; a touch or the second side key, held, lights it: Settings > Back screen. `titan2-back-screen` shows a test picture while the shell leaves it dark |
+| Screen on the back | It and its touch work. The time, notifications, callers, alarms, music and the weather are on it, with a choice of clocks, and a call can be answered there; a touch or the second side key, held, lights it: Settings > Back screen. `titan2-back-screen` shows a test picture while the shell leaves it dark |
 
 ## The fingerprint sensor
 

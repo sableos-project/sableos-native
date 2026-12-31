@@ -5,6 +5,7 @@
 
 mod bearer;
 mod history;
+mod later;
 mod mms;
 mod mmsc;
 mod modem;
@@ -213,6 +214,45 @@ impl SmsService {
         let core = self.0.clone();
         io::spawn(async move { modem::send(&core, recipient, text, 0).await });
         Ok(())
+    }
+
+    /// `SendMessageFrom` at `at`, in milliseconds since 1970: until then the
+    /// text is in its chat with the status "later", and deleting it there
+    /// calls it off. Its id.
+    async fn send_later(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        recipient: String,
+        text: String,
+        slot: i32,
+        at: i64,
+    ) -> fdo::Result<i32> {
+        admit(&self.0.bus, &h, "Sms", SMS).await?;
+        if recipient.is_empty() || text.is_empty() || at <= now_ms() {
+            return Err(fdo::Error::InvalidArgs(
+                "Someone, something to say and a time to come".into(),
+            ));
+        }
+        let id = self
+            .0
+            .store
+            .with(move |s| {
+                s.insert(&Message {
+                    sender: "me",
+                    recipient: &recipient,
+                    text: &text,
+                    timestamp: at,
+                    outgoing: true,
+                    status: "later",
+                    mms_path: "",
+                    sim: slot,
+                })
+            })
+            .await
+            .map_err(|e| failed(&e))?;
+        later::changed();
+        Self::conversations_changed(&self.0.sms()).await.ok();
+        Ok(id)
     }
 
     /// The SIM slot a text to this number goes by unless told otherwise: the
@@ -669,6 +709,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     bus.request_name(BUS_NAME).await?;
     io::spawn(own_number::watch(core.clone(), numbers));
+    later::start(core.clone());
     let texts = core.clone();
     io::spawn(async move { modem::watch(&texts).await });
     mms::watch(&core).await;

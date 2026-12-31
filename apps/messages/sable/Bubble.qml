@@ -66,7 +66,7 @@ M.ListItem {
             anchors.right: parent.right
             width: 3 * root.u
             height: parent.height
-            color: root.failed ? Look.alert : Look.accent
+            color: root.failed ? Look.alert : root.message.status === "later" ? Look.muted : Look.accent
             visible: root.mine
         }
         Column {
@@ -137,7 +137,7 @@ M.ListItem {
         visible: text !== ""
         // The second SIM is named, wherever it carried a message.
         readonly property string sim: root.message.sim === 2 ? qsTr("SIM 2") : ""
-        readonly property string words: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+        readonly property string words: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "later" ? qsTr("Goes at %1").arg(new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)) : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
         text: words !== "" && sim !== "" ? words + " · " + sim : words
         color: root.failed ? Look.alert : Look.muted
         font.family: Theme.fontFamily

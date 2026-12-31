@@ -799,12 +799,23 @@ pub async fn send(core: &Core, recipient: String, text: String, slot: i32) {
     if recipient.is_empty() || text.is_empty() {
         return core.send_failed(&recipient, SendError::Failed.code()).await;
     }
+    let (sim, sent) = give(core, &recipient, &text, slot).await;
+    keep_sent(core, recipient, text, sim, sent).await;
+}
+
+/// Hands a text to the network: the SIM it went by, and how.
+pub async fn give(
+    core: &Core,
+    recipient: &str,
+    text: &str,
+    slot: i32,
+) -> (i32, Result<(), SendError>) {
     let mut sim = if slot == 0 {
-        sim_for(core, recipient.clone()).await
+        sim_for(core, recipient.to_owned()).await
     } else {
         slot
     };
-    let sent = match crate::wifi::send(sim, &recipient, &text).await {
+    let sent = match crate::wifi::send(sim, recipient, text).await {
         Some(sent) => sent.map_err(|e| {
             log::warn(
                 "Sms",
@@ -812,8 +823,19 @@ pub async fn send(core: &Core, recipient: String, text: String, slot: i32) {
             );
             SendError::Failed
         }),
-        None => send_through_modem(&recipient, &text, sim, &mut sim).await,
+        None => send_through_modem(recipient, text, sim, &mut sim).await,
     };
+    (sim, sent)
+}
+
+/// Stores a text as sent or failed and says so.
+pub async fn keep_sent(
+    core: &Core,
+    recipient: String,
+    text: String,
+    sim: i32,
+    sent: Result<(), SendError>,
+) {
     let timestamp = now_ms();
     let (to, body, ok) = (recipient.clone(), text, sent.is_ok());
     let stored = core
