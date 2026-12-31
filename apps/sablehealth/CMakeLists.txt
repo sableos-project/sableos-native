@@ -139,7 +139,7 @@ if(_health_tests)
     COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}/cargo-tests"
             "${CARGO}" test --workspace --locked --offline
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/core")
-  foreach(case test_authorize_google.py test_contract.py test_docker_build.py test_provision_google_client.py)
+  foreach(case test_authorize_google.py test_contract.py test_docker_build.py test_provision_google_client.py test_quality_gate.py)
     add_test(NAME Sable_Health_${case} COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/${case}")
     set_tests_properties(Sable_Health_${case} PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
   endforeach()

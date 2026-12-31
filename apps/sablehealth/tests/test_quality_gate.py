@@ -59,3 +59,7 @@ class QualityGateTest(unittest.TestCase):
                 self.assertFalse(quality_gate.history_complete())
             finally:
                 os.chdir(old)
+
+
+if __name__ == "__main__":
+    unittest.main()
