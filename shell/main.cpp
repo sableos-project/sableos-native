@@ -468,6 +468,7 @@ static QVariantMap deviceProfileMap(const marathon::device::Profile &device) {
     return QVariantMap{
         {QStringLiteral("panelDither"), device.panel_dither},
         {QStringLiteral("navigationKeys"), device.navigation_keys},
+        {QStringLiteral("callButtons"), device.call_buttons},
         {QStringLiteral("speedKey"), device.speed_key},
         {QStringLiteral("pinLetters"), device.pin_letters},
         {QStringLiteral("touchKeys"), !device.touch_keys.isEmpty()},

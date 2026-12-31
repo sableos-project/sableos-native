@@ -16,6 +16,9 @@ add_subdirectory(keyboard)
 # Every file importing Sailfish.Silica also imports Marathon.Silica after it
 add_test(NAME Lint_SilicaImports COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-silica-imports.sh ${CMAKE_SOURCE_DIR})
 
+# Every DeviceProfile value the QML reads is one the shell gives it
+add_test(NAME Lint_DeviceProfile COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-device-profile.sh ${CMAKE_SOURCE_DIR})
+
 # WebEngineView backgrounds must be opaque or fully transparent
 add_test(NAME Lint_WebEngineBackground COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lint/check-webengine-background.sh ${CMAKE_SOURCE_DIR})
 

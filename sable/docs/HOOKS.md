@@ -143,6 +143,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `apps/gallery/GalleryApp.qml`, `CMakeLists.txt`, tests | SableOS opens its own Photos page (`apps/gallery/sable/`) | The approved design | No | 2026-12-27 |
 | `apps/camera/src/CameraController.*`, `capture/CameraControls.qml`, `tests/native/CameraController.qml` | `code` is the text of any QR code in view, and the Wi-Fi code's chip offers what each is for (`apps/camera/sable/Codes.js`); nothing opens by itself | Links, numbers, contacts and places by QR code | Yes, but for the keys | 2026-12-30 |
 | `apps/maps/MapsApp.qml`, `CMakeLists.txt`, `web/maps.html`, tests | SableOS's pages (`apps/maps/sable/`) unless `sable` is false, as in Marathon's tests; the map moves and zooms by keys (`panBy`, `zoomBy`); back closes a menu first | The look of the other apps, and Maps without touch | `panBy` and `zoomBy` | 2026-12-30 |
+| `shell/main.cpp`, `tests/lint/check-device-profile.sh`, `tests/CMakeLists.txt` | `DeviceProfile.callButtons` reaches the QML, and a lint finds a profile value that does not | Phone and end call in the bar of home on the Titan 2 | No | 2026-12-30 |
+| `crates/marathon-shell-native/src/modem.rs`, `apn.rs` | A network that gives only its number, such as 310260, is shown by the SIM's name or the carrier database's | Readable carrier names | Yes | 2026-12-30 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in
