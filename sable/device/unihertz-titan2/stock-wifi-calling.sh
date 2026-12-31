@@ -10,17 +10,13 @@ image=${1:-$HOME/titan2-backup}
 [ -f "$image" ] || { echo "There is no $image" >&2; exit 1; }
 docker image inspect sable-titan2-image >/dev/null 2>&1 || { echo "Run titan2.sh image once first" >&2; exit 1; }
 # shellcheck disable=SC2016 # for the container's shell to expand
-docker run --rm -v "$(realpath "$image"):/vendor.img:ro" sable-titan2-image sh -euc '
+docker run --rm -v "$(realpath "$image"):/vendor.img:ro" -v "$(dirname "$(realpath "$0")")/stock-messages.py:/messages.py:ro" sable-titan2-image sh -euc '
     mkdir /tmp/v
     fsck.erofs --extract=/tmp/v /vendor.img >/dev/null 2>&1 || debugfs -R "rdump / /tmp/v" /vendor.img >/dev/null 2>&1
     cd /tmp/v
-    # The modem does it here; Android only tells it of the Wi-Fi. What its
-    # messages name are the parts of those commands, in their order.
-    for file in lib64/libmtk-ril.so lib64/libmtkmipc-ril.so lib64/libmtkrilutils.so; do
-        echo "== $file"
-        [ -f "$file" ] || continue
-        strings -n 6 "$file" | grep -iE "wifi|wfc|epdg|iwl|EIMSGEO|EXFRM" | c++filt |
-            grep -vE "^(vtable|typeinfo|guard|non-virtual)|RfxStatusKey|std::__" | awk "!seen[\$0]++" | cut -c1-230 | head -260
-    done
+    # The modem does it here; Android only tells it of the Wi-Fi.
+    python3 -I /messages.py /tmp/v
+    echo "== the commands older modems take"
+    strings -n 6 lib64/libmtk-ril.so | grep -E "^(AT)?\+?E(WIFI|WFC|IWL|EPDG|XFRM|IMSGEO|IMSCFG)|%s.*(wlan|ssid)" | awk "!seen[\$0]++" | head -60
 '
 echo "== done"
