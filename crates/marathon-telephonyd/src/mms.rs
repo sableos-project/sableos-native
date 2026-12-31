@@ -349,14 +349,14 @@ async fn tell_mmsd(core: &Core, none: bool) -> bool {
         log::warn("Mms", format_args!("cannot choose the SIM for MMS: {e}"));
         return false;
     }
-    // It takes that up when it starts next, which the next call has it do.
+    // It takes that up as it starts: `watch` sees it come back with its service.
     let Ok(dbus) = zbus::fdo::DBusProxy::new(&core.bus).await else {
         return true;
     };
     let Ok(name) = zbus::names::BusName::try_from(BUS) else {
         return true;
     };
-    if let Ok(pid) = dbus.get_connection_unix_process_id(name).await {
+    if let Ok(pid) = dbus.get_connection_unix_process_id(name.clone()).await {
         let ended = blocking::unblock(move || {
             std::process::Command::new("kill")
                 .arg(pid.to_string())
@@ -364,7 +364,20 @@ async fn tell_mmsd(core: &Core, none: bool) -> bool {
         });
         if !ended.await.is_ok_and(|status| status.success()) {
             log::warn("Mms", "mmsd-tng goes on with its SIM until it starts next");
+            return true;
         }
+        for _ in 0..50 {
+            if !matches!(dbus.name_has_owner(name.clone()).await, Ok(true)) {
+                break;
+            }
+            async_io::Timer::after(Duration::from_millis(100)).await;
+        }
+    }
+    let Ok(name) = zbus::names::WellKnownName::try_from(BUS) else {
+        return true;
+    };
+    if let Err(e) = dbus.start_service_by_name(name, 0).await {
+        log::warn("Mms", format_args!("mmsd-tng did not start again: {e}"));
     }
     true
 }
