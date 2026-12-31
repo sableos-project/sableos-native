@@ -18,7 +18,11 @@ TestCase {
         BackScreenKeeper {
             property int silenced: 0
 
+            property var asked: []
+
             onSilenceAsked: silenced++
+            onAnswerAsked: asked.push("answer")
+            onDeclineAsked: asked.push("decline")
         }
     }
     Component {
@@ -165,6 +169,11 @@ TestCase {
         verify(BackScreen.shown.call.line.endsWith("SIM 2"));
         BackScreen.touched("tap");
         compare(keeper.silenced, 1);
+        verify(BackScreen.shown.call.answers);
+        BackScreen.touched("answer");
+        BackScreen.touched("decline");
+        compare(keeper.asked, ["answer", "decline"]);
+        compare(keeper.silenced, 1);
         keeper.ringing = false;
         compare(BackScreen.shown, null);
     }
@@ -233,6 +242,43 @@ TestCase {
                 not: ["note", "media", "call"]
             },
             {
+                tag: "hands",
+                add: {
+                    face: "hands",
+                    at: [18, 42],
+                    weather: "18°, Partly cloudy"
+                },
+                seen: ["clock", "hands", "date", "weather"],
+                not: ["time", "stacked", "note"]
+            },
+            {
+                tag: "stacked",
+                add: {
+                    face: "stacked",
+                    at: [18, 42],
+                    weather: "18°, Partly cloudy"
+                },
+                seen: ["clock", "stacked", "date", "weather"],
+                not: ["time", "hands", "note"]
+            },
+            {
+                // What there is to tell comes first.
+                tag: "handsWithNote",
+                add: {
+                    face: "hands",
+                    at: [18, 42],
+                    weather: "18°",
+                    note: {
+                        app: "Messages",
+                        title: "Maya Chen",
+                        body: "",
+                        more: 0
+                    }
+                },
+                seen: ["time", "note"],
+                not: ["hands", "weather"]
+            },
+            {
                 tag: "note",
                 add: {
                     note: {
@@ -280,6 +326,39 @@ TestCase {
         });
         data.seen.forEach(name => verify(findChild(face, name).visible, name));
         data.not.forEach(name => verify(!findChild(face, name).visible, name));
+    }
+
+    function test_aCallsButtonsAreHeld() {
+        const face = createTemporaryObject(faces, testCase, {
+            content: {
+                call: {
+                    name: "Maya Chen",
+                    line: "Incoming call",
+                    hint: "Hold a button, or tap to silence",
+                    answers: true
+                }
+            }
+        });
+        const told = [];
+        face.touched.connect(what => told.push(what));
+        waitForRendering(face);
+        const button = findChild(face, "answer");
+        verify(button.y + button.height <= face.height);
+        mouseClick(button);
+        compare(told, []);
+        mousePress(button);
+        tryCompare(told, "length", 1);
+        mouseRelease(button);
+        compare(told, ["answer"]);
+        // An alarm has none.
+        face.content = {
+            call: {
+                name: "Bus",
+                line: "Alarm",
+                hint: ""
+            }
+        };
+        verify(!findChild(face, "answers").visible);
     }
 
     function test_theFacesButtons() {

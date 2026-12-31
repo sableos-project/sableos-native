@@ -21,6 +21,20 @@ RowsPage {
             title: qsTr("Not shown")
         }
     ]
+    readonly property var backFaces: [
+        {
+            id: "plain",
+            title: qsTr("Plain")
+        },
+        {
+            id: "stacked",
+            title: qsTr("Large")
+        },
+        {
+            id: "hands",
+            title: qsTr("Hands")
+        }
+    ]
     // Set here; Settings.get tells of no change.
     property var backSet: ({})
 
@@ -48,7 +62,18 @@ RowsPage {
                 act: () => page.setBack("on", !on)
             }
         ];
-        return !on ? all : all.concat([
+        return !on ? all : all.concat([pickRow({
+                id: "backFace",
+                icon: "clock",
+                title: qsTr("Clock")
+            }, backFaces, back("face", "plain"), id => page.setBack("face", id)),
+            {
+                id: "backWeather",
+                icon: "cloud-sun",
+                title: qsTr("Weather"),
+                on: back("weather", "true") === "true",
+                act: on => page.setBack("weather", on)
+            },
             {
                 id: "backLeaving",
                 icon: "power",
@@ -96,6 +121,14 @@ RowsPage {
                 on: back("calls", "true") === "true",
                 act: on => page.setBack("calls", on)
             },
+            back("calls", "true") === "true" ? {
+                id: "backAnswers",
+                icon: "call",
+                title: qsTr("Answer and decline there"),
+                detail: qsTr("Hold a button for a moment"),
+                on: back("answers", "true") === "true",
+                act: on => page.setBack("answers", on)
+            } : null,
             {
                 id: "backAlarms",
                 icon: "alarm",

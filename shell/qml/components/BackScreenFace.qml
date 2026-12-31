@@ -9,14 +9,17 @@ import "../ui/PhosphorGlyphs.js" as Phosphor
 Rectangle {
     id: face
 
-    // time, date, battery, percent, charging; and one or none of
-    // call {name, line, hint, icon}, which is an alarm's too, note {app, title, body, more}, media {title, artist, playing}.
+    // time, date, battery, percent, charging; face ("hands", "stacked" or the
+    // plain one), at [hour, minute], weather; and one or none of
+    // call {name, line, hint, icon, answers}, which is an alarm's too, note {app, title, body, more}, media {title, artist, playing}.
     // Not an Item's own `state`, which is a string.
     property var content: ({})
     readonly property var call: content.call || null
     readonly property var note: call ? null : content.note || null
     readonly property var media: call || note ? null : content.media || null
     readonly property bool bare: !note && !media
+    // A face of its own while there is nothing else to tell.
+    readonly property string dial: bare && content.at && ["hands", "stacked"].includes(content.face) ? content.face : ""
     // Its glass is 410 x 502 with round corners of about a fifth of that.
     readonly property real u: width / 410
     // The picture moves a little with each minute, so none of it burns in.
@@ -113,6 +116,7 @@ Rectangle {
                 objectName: "time"
                 anchors.left: parent.left
                 anchors.right: parent.right
+                visible: face.dial === ""
                 y: (face.bare ? 88 : 14) * face.u
                 height: size * 1.2
                 color: "#ffffff"
@@ -128,10 +132,100 @@ Rectangle {
                 id: date
 
                 objectName: "date"
-                anchors.top: time.bottom
+                y: face.dial === "hands" ? 324 * face.u : face.dial === "stacked" ? 308 * face.u : time.y + time.height
                 text: face.content.date || ""
                 color: "#b8b8b8"
                 font.pixelSize: (face.bare ? 26 : 22) * face.u
+            }
+            Words {
+                objectName: "weather"
+                anchors.top: date.bottom
+                anchors.topMargin: 6 * face.u
+                text: face.content.weather || ""
+                visible: face.bare && text !== ""
+                color: "#4db4ff"
+                font.pixelSize: 22 * face.u
+            }
+
+            // Two hands over twelve marks.
+            Item {
+                id: hands
+
+                objectName: "hands"
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 4 * face.u
+                width: 304 * face.u
+                height: width
+                visible: face.dial === "hands"
+
+                Repeater {
+                    model: 12
+
+                    Rectangle {
+                        required property int index
+
+                        x: hands.width / 2 - width / 2
+                        width: (index % 3 ? 3 : 5) * face.u
+                        height: (index % 3 ? 12 : 22) * face.u
+                        radius: width / 2
+                        antialiasing: true
+                        color: index % 3 ? "#8c8c8c" : "#ffffff"
+                        transform: Rotation {
+                            origin.x: width / 2
+                            origin.y: hands.height / 2
+                            angle: index * 30
+                        }
+                    }
+                }
+                Rectangle {
+                    objectName: "hourHand"
+                    x: (parent.width - width) / 2
+                    y: parent.height / 2 - height + width / 2
+                    width: 11 * face.u
+                    height: 88 * face.u
+                    radius: width / 2
+                    antialiasing: true
+                    transformOrigin: Item.Bottom
+                    rotation: face.dial ? (face.content.at[0] % 12) * 30 + face.content.at[1] / 2 : 0
+                }
+                Rectangle {
+                    objectName: "minuteHand"
+                    x: (parent.width - width) / 2
+                    y: parent.height / 2 - height + width / 2
+                    width: 7 * face.u
+                    height: 128 * face.u
+                    radius: width / 2
+                    antialiasing: true
+                    color: "#4db4ff"
+                    transformOrigin: Item.Bottom
+                    rotation: face.dial ? face.content.at[1] * 6 : 0
+                }
+            }
+
+            // The hour over the minutes.
+            Column {
+                objectName: "stacked"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: face.dial === "stacked"
+
+                Repeater {
+                    // As the clock writes it: "07:05", "7:05 PM".
+                    model: (/[0-9]+:[0-9]+/.exec(String(face.content.time || "")) || [":"])[0].split(":")
+
+                    Text {
+                        required property string modelData
+                        required property int index
+
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: modelData
+                        height: 146 * face.u
+                        verticalAlignment: Text.AlignVCenter
+                        color: index ? "#4db4ff" : "#ffffff"
+                        font.family: index ? light.name : medium.name
+                        font.pixelSize: 158 * face.u
+                        textFormat: Text.PlainText
+                    }
+                }
             }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -244,13 +338,13 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 name: face.call && face.call.icon || "phone-call"
                 color: "#5dd879"
-                font.pixelSize: 84 * face.u
+                font.pixelSize: (face.call && face.call.answers ? 58 : 84) * face.u
             }
             Words {
                 objectName: "callName"
                 text: face.call ? face.call.name : ""
                 font.pixelSize: 40 * face.u
-                maximumLineCount: 2
+                maximumLineCount: face.call && face.call.answers ? 1 : 2
                 wrapMode: Text.Wrap
             }
             Words {
@@ -262,6 +356,60 @@ Rectangle {
                 text: face.call ? face.call.hint : ""
                 color: "#8c8c8c"
                 font.pixelSize: 19 * face.u
+            }
+            // Held for a moment, as a pocket or a palm touches them too.
+            Row {
+                objectName: "answers"
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 70 * face.u
+                visible: face.call !== null && face.call.answers === true
+
+                Repeater {
+                    model: [
+                        {
+                            what: "decline",
+                            glyph: "phone-disconnect",
+                            fill: "#d60000"
+                        },
+                        {
+                            what: "answer",
+                            glyph: "phone",
+                            fill: "#00b800"
+                        }
+                    ]
+
+                    Rectangle {
+                        id: held
+
+                        required property var modelData
+
+                        objectName: modelData.what
+                        width: 104 * face.u
+                        height: width
+                        radius: width / 2
+                        color: modelData.fill
+                        scale: hold.pressed ? 1.15 : 1
+
+                        Behavior on scale {
+                            NumberAnimation {
+                                duration: hold.pressAndHoldInterval
+                            }
+                        }
+
+                        Glyph {
+                            anchors.centerIn: parent
+                            name: held.modelData.glyph
+                            font.pixelSize: 50 * face.u
+                        }
+                        MouseArea {
+                            id: hold
+
+                            anchors.fill: parent
+                            pressAndHoldInterval: 450
+                            onPressAndHold: face.touched(held.modelData.what)
+                        }
+                    }
+                }
             }
         }
     }

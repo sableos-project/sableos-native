@@ -1,5 +1,6 @@
 import MarathonOS.Shell 1.0
 import QtQuick
+import "../core/Weather.js" as Weather
 
 // When the screen on the phone's back is lit and what it tells
 // (BackScreenFace.qml draws it): who calls; the alarm that rings;
@@ -27,7 +28,17 @@ Item {
     // Not while the main screen is on: a hand on the back means nothing then.
     readonly property bool awaiting: BackScreen.available && choices.on && choices.touch && !lit && !Display.screenOn
 
+    readonly property var outside: choices.weather ? WeatherClient.forecast.current || null : null
+    // Read again as the time turns.
+    readonly property var at: {
+        const now = SystemStatusStore.timeString ? new Date() : new Date();
+        return [now.getHours(), now.getMinutes()];
+    }
+
     readonly property string content: JSON.stringify({
+        face: choices.face,
+        at: at,
+        weather: outside ? qsTr("%1, %2").arg(Weather.temperature(outside.temperature, SettingsManagerCpp.fahrenheit)).arg(Weather.condition(outside.symbol)) : "",
         time: SystemStatusStore.timeString,
         date: SystemStatusStore.dateString,
         battery: SystemStatusStore.batteryLevel,
@@ -36,7 +47,8 @@ Item {
         call: called ? {
             name: caller,
             line: line !== "" ? qsTr("Incoming call · %1").arg(line) : qsTr("Incoming call"),
-            hint: qsTr("Tap to silence")
+            hint: choices.answers ? qsTr("Hold a button, or tap to silence") : qsTr("Tap to silence"),
+            answers: choices.answers
         } : alarm ? {
             icon: "alarm",
             name: alarm.label || alarm.time || "",
@@ -52,6 +64,8 @@ Item {
     })
 
     signal silenceAsked
+    signal answerAsked
+    signal declineAsked
 
     function read() {
         const get = (key, otherwise) => String(SettingsManagerCpp.get("backScreen/" + key, otherwise));
@@ -59,12 +73,16 @@ Item {
             on: get("on", "true") === "true",
             // With the main screen going off.
             leaving: get("leaving", "true") === "true",
+            // "plain", "hands" or "stacked"
+            face: get("face", "plain"),
+            weather: get("weather", "true") === "true",
             touch: get("touch", "true") === "true",
             charging: get("charging", "false") === "true",
             seconds: Number(get("seconds", "10")) || 10,
             // As the main screen is lit.
             along: get("along", "false") === "true",
             calls: get("calls", "true") === "true",
+            answers: get("answers", "true") === "true",
             alarms: get("alarms", "true") === "true",
             music: get("music", "true") === "true",
             // Of these apps, no notification.
@@ -177,7 +195,12 @@ Item {
     Connections {
         function onTouched(what) {
             if (keeper.called) {
-                keeper.silenceAsked();
+                if (what === "answer")
+                    keeper.answerAsked();
+                else if (what === "decline")
+                    keeper.declineAsked();
+                else
+                    keeper.silenceAsked();
                 return;
             }
             if (keeper.alarm) {
