@@ -36,7 +36,7 @@ The owner's client JSON may be provisioned from the Mac through ai-g732 using to
 | 12 | SpO₂ | Provider daily percentage; UTC date key labeled |
 | 13 | Temperature variation | Night minus provider baseline, Fahrenheit difference |
 | 14 | Heart-rate zones | Illustrative calculator in Move; no inferred personal maximum |
-| 15 | Cardio fitness | Provider daily VO2 max; estimates labeled |
+| 15 | Cardio fitness | Provider daily VO2 max (mL/kg/min); estimates labeled |
 | 16 | Weekly goal | Unavailable without a verified provider goal; no guessed target |
 | 17 | Readiness | Unavailable; no recreated proprietary score |
 | 18 | Personal baseline | Withheld without a validated personal-baseline contract |

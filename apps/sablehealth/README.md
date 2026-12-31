@@ -1,6 +1,6 @@
 # Sable Health Native
 
-Version 1.0.0 — SH-N6 integration candidate for SableOS Native. Imported from the standalone PR #5 merge; native packaging and installed-device qualification remain pending. See [SH-N6](docs/SH_N6.md). The earlier reboot cause remains unresolved.
+Version 1.0.0 — SableOS Native mainline integration. Imported from the standalone PR #5 merge. The original SH-N6 integrated ARM64 stage and Titan 2 live preview passed; the final unit-label-only correction requires exact-head QA and CI. Full system-image and installed-device qualification remain separate. See [SH-N6](docs/SH_N6.md). The earlier reboot cause remains unresolved.
 
 ## Connect once, then reopen
 

@@ -31,5 +31,20 @@ only provider.
   Sonar binding must be reviewed separately; do not reuse the old project key
   or token or claim native Sonar analysis from PR #5.
 
-Status: **integration candidate; exact integrated build, physical acceptance,
-native CI and owner merge pending**. Earlier reboot cause is unresolved.
+## Mainline handoff (2026-12-30)
+
+The owner built integrated commit `bfbd3754a911211a5436a46a7e26987006563356`
+(tree `84f250cc6cc52bba3aea30aa1b758b5574c8d117`) on ai-g732 with Qt 6.12.1.
+The staged ARM64 build and Titan 2 synthetic QA passed: 149 PNG frames, 91
+required routes, 40 Wayland capture receipts and three foreground cases;
+engine 140 ms, 50 navigations 643 ms, refresh 116 ms, peak 246988 KiB.
+Same-boot synthetic check passed. The owner confirmed live functionality.
+For final mainline publication, standardize cardio fitness to mL/kg/min
+for daily values and Trends/History. This unit is unchanged in magnitude
+for US display; there is no provider conversion or precision change.
+Regression checks cover the daily value, range unit, plotted value and
+missing-day gap. New-head build, synthetic evidence and CI remain required.
+
+Status: **original integrated stage and live preview accepted; final-head
+qualification, hosted CI, full image and installed-device acceptance pending**.
+Earlier reboot cause is unresolved. Owner alone merges and deploys.

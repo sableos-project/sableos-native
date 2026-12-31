@@ -274,6 +274,23 @@ private slots:
         QVERIFY(!multiple.widgetAvailability(19).isEmpty());
     }
 
+    void cardioFitnessUnitIsConsistent() {
+        using GoogleHealth::Status;
+        GoogleHealth::Summary summary{QDate::currentDate(), {{15, {Status::Available, 30}}}};
+        summary.range.query = {15, 7, true};
+        summary.range.end = summary.date;
+        summary.range.points = {{summary.date.addDays(-1), {Status::Missing, -1}},
+                                {summary.date, {Status::Available, 30}}};
+        HealthModel::seedSession(summary);
+        HealthModel model;
+        QCOMPARE(model.metric(15).value("value").toString(), QStringLiteral("30 mL/kg/min"));
+        QCOMPARE(model.rangeUnit(), QStringLiteral("mL/kg/min"));
+        QCOMPARE(model.rangeRows().size(), 2);
+        QVERIFY(model.rangeRows()[0].toMap().value("plot").isNull());
+        QCOMPARE(model.rangeRows()[1].toMap().value("value").toString(), QStringLiteral("30 mL/kg/min"));
+        QCOMPARE(model.rangeRows()[1].toMap().value("plot").toDouble(), 30.0);
+    }
+
     void independentRangeSelectionPreservesDailyData() {
         HealthModel::seedSession(liveFixture());
         HealthModel model;

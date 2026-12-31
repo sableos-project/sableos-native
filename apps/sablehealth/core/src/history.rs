@@ -40,7 +40,7 @@ pub extern "C" fn sh_range_unit(id: i32) -> *const c_char {
         11 => c"/min",
         12 => c"%",
         13 => c"°F variation",
-        15 => c"ml/kg/min",
+        15 => c"mL/kg/min",
         _ => c"",
     };
     text.as_ptr()

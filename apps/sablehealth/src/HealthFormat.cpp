@@ -11,7 +11,7 @@ QString value(int id, qint64 value) {
     case 11: return QStringLiteral("%1 /min").arg(value);
     case 12: return QStringLiteral("%1%").arg(value);
     case 13: return QStringLiteral("%1 °F").arg((value - 10000) * 9.0 / 500.0, 0, 'f', 2);
-    case 15: return QStringLiteral("%1 ml/kg/min").arg(value);
+    case 15: return QStringLiteral("%1 mL/kg/min").arg(value);
     case 7: return QStringLiteral("%1 mi").arg(value / 100.0, 0, 'f', 2);
     default: return QString::number(value);
     }

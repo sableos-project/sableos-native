@@ -7,6 +7,8 @@ The app contains no demo health records. Open Sources to connect, restore,
 sync or disconnect. Pull to refresh a data screen; dashboard Graph/Text and
 the reported sleep timeline remain available. Trends uses 7/30/90-day ranges.
 Today can be incomplete; date-filtered results exclude out-of-day records.
+Cardio fitness (VO₂ max) uses mL/kg/min in daily and historical views,
+including US settings; values are not rescaled.
 
 ## Account and privacy
 Google account authorization uses the system browser, the existing read-only
@@ -31,9 +33,10 @@ retained as historical evidence, not native-tree coverage.
 
 ## Qualification and rollback
 Standalone PR #5 was merged, with green hosted checks and owner live
-acceptance. SH-N6 is an integration candidate: integrated ARM64 compile,
-synthetic foreground QA, stable staged live preview and actual full system
-image/package build plus launcher-driven acceptance are separate gates. Keep
+acceptance. SH-N6 integrated ARM64 compile, Titan 2 synthetic foreground QA
+and owner staged live preview passed for the original candidate. Final
+unit-label correction requires exact-head QA and CI. Full system image/package
+build and installed launcher-driven acceptance are separate gates. Keep
 the phone awake; never capture live health data. On instability stop and
 collect the fixed read-only reboot census. Prior reboot cause remains
 unresolved. Do not flash or update without owner approval; retain the prior
