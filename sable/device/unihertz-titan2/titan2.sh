@@ -442,10 +442,32 @@ image() {
 update() {
     local ssh=(ssh -o "UserKnownHostsFile=$HOME/.ssh/known_hosts_titan2" -o StrictHostKeyChecking=accept-new
         -o ConnectTimeout=10 "root@${1:-172.16.42.1}")
+    local boot
     [ -f "$out/sableos.img" ] || die "There is no image yet: run $0 image"
+    boot=$("${ssh[@]}" cat /proc/sys/kernel/random/boot_id) ||
+        die "The phone does not answer. Connect it with the cable and start SableOS on it."
     "${ssh[@]}" 'cat >/run/sable-titan2-update.py' <"$here/image/update.py" ||
         die "The phone does not answer. Connect it with the cable and start SableOS on it."
     "${ssh[@]}" python3 -I /run/sable-titan2-update.py <"$out/sableos.img"
+    # Until it restarts, the old system runs on from memory.
+    restarted "$boot" 30 "${ssh[@]}" && return
+    echo "== The phone did not restart. Asking again"
+    "${ssh[@]}" systemctl reboot --ignore-inhibitors || true
+    restarted "$boot" 30 "${ssh[@]}" ||
+        die "The new system is on the phone, but it did not restart. Restart it by hand: hold the power key."
+}
+
+# Whether the phone leaves the start that it was in, within some seconds:
+# restarted <its boot_id> <seconds> <ssh command...>
+restarted() {
+    local boot=$1 until=$((SECONDS + $2)) now
+    shift 2
+    while [ $SECONDS -lt $until ]; do
+        now=$("$@" cat /proc/sys/kernel/random/boot_id 2>/dev/null) || return 0
+        [ "$now" = "$boot" ] || return 0
+        sleep 2
+    done
+    return 1
 }
 
 # Whether a boot image is Serlk's menu, which is compressed after the first page.

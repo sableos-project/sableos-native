@@ -160,7 +160,10 @@ def main():
         IMAGE.unlink(missing_ok=True)
         os.sync()
     print("== Done. The phone restarts: choose Linux partition, then SableOS, in its menu.", flush=True)
-    subprocess.run(["systemd-run", "--quiet", "--on-active=2", "systemctl", "reboot"], check=True)
+    # A timer may be up to a minute late unless told otherwise. titan2.sh sees
+    # to it that the phone does go.
+    timer = ["systemd-run", "--quiet", "--on-active=2", "--timer-property=AccuracySec=100ms"]
+    subprocess.run([*timer, "systemctl", "reboot"], check=False)
 
 
 if __name__ == "__main__":
