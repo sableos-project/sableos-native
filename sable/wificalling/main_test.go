@@ -5,10 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/damonto/ims-go/swu/ike"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,29 +22,21 @@ func TestCarriers(t *testing.T) {
 }
 
 func TestWays(t *testing.T) {
-	list, err := ways("310240")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if list[0] != (way{}) || len(list) != 12 || !slices.Contains(list, way{home: "310260"}) {
-		t.Errorf("%v", list)
-	}
-	if list, _ := ways("23420"); len(list) != 2 {
-		t.Errorf("%v", list)
-	}
-}
-
-func TestNamed(t *testing.T) {
-	card, err := newCard(t, &simReader{modem: &fakeModem{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	as := named{card, way{home: "310260", first: "6"}}
-	if name := as.AKAIdentityState().Pseudonym; name != "6"+card.IMSI()+"@nai.epc.mnc260.mcc310.3gppnetwork.org" {
-		t.Errorf("the name is %s", name)
-	}
-	if state := (named{card, way{}}).AKAIdentityState(); state.HasPseudonym() || (named{card, way{}}).MNC() != "240" {
-		t.Errorf("%+v", state)
+	for _, way := range ways("490154203237518") {
+		first := []ike.Payload{
+			&ike.IDPayload{Tag: 35, IDType: 3, Data: []byte("a")}, &ike.IDPayload{Tag: 36, IDType: 2, Data: []byte("ims")}, note(eapOnly, nil),
+		}
+		if way.first != nil {
+			first = way.first(first)
+		}
+		if first[0].Type() != 35 {
+			t.Errorf("%s: the account's name does not come first", way.name)
+		}
+		for _, payload := range first {
+			if _, err := payload.MarshalBinary(); err != nil {
+				t.Errorf("%s: %v", way.name, err)
+			}
+		}
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 
 	ims "github.com/damonto/ims-go"
 	"github.com/damonto/ims-go/ims/sms"
+	"github.com/damonto/ims-go/swu/tunnel"
 	"github.com/damonto/wwan-go/sim"
 )
 
@@ -73,13 +74,9 @@ func try(ctx context.Context, name string, log *slog.Logger) (err error) {
 		return err
 	}
 	fmt.Printf("  The SIM: network %s %s, group %q, name %q\n", card.MCC(), card.MNC(), card.GID1(), card.SPN())
-	list, err := ways(card.MCC() + card.MNC())
-	if err != nil {
-		return err
-	}
 	var refused error
-	for _, way := range list {
-		fmt.Println("  By", way)
+	for _, way := range ways(device) {
+		fmt.Println("  With", way.name)
 		refused = signIn(ctx, reader, device, way, log)
 		if refused == nil {
 			fmt.Println("  OK: signed in to the carrier over the internet")
@@ -101,8 +98,9 @@ func signIn(ctx context.Context, reader *simReader, device string, way way, log 
 	if err != nil {
 		return err
 	}
-	config.Access.VoWiFi.EPDG = way.server
-	config.TunnelCard = func(card ims.Card) ims.Card { return named{card, way} }
+	config.TunnelCard = func(card ims.Card) ims.Card { return named{card, way.home} }
+	way.tunnel(&config.Access.VoWiFi.Tunnel)
+	tunnel.FirstRequest = way.first
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	client, err := ims.New(keptOpen{reader}, config)
@@ -128,41 +126,6 @@ func signIn(ctx context.Context, reader *simReader, device string, way way, log 
 type keptOpen struct{ *simReader }
 
 func (keptOpen) Close() error { return nil }
-
-// named is the SIM under another network's name, or for another kind of sign-in.
-type named struct {
-	ims.Card
-	way way
-}
-
-func (n named) MCC() string {
-	if n.way.home != "" {
-		return n.way.home[:3]
-	}
-	return n.Card.MCC()
-}
-
-func (n named) MNC() string {
-	if n.way.home != "" {
-		return n.way.home[3:]
-	}
-	return n.Card.MNC()
-}
-
-// AKAIdentityState has the tunnel begin with the account's name for EAP-AKA'
-// (TS 23.003, 19.3.2), which it takes as a name that the server gave before.
-func (n named) AKAIdentityState() sim.AKAIdentityState {
-	if n.way.first == "" {
-		return sim.AKAIdentityState{}
-	}
-	network := n.MNC()
-	if len(network) == 2 {
-		network = "0" + network
-	}
-	return sim.AKAIdentityState{Pseudonym: fmt.Sprintf("%s%s@nai.epc.mnc%s.mcc%s.3gppnetwork.org", n.way.first, n.IMSI(), network, n.MCC())}
-}
-
-func (named) SetAKAIdentityState(sim.AKAIdentityState) {}
 
 func stages(stage string) string {
 	if name, ok := map[string]string{

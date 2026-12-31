@@ -2,8 +2,6 @@
   {
     "name": "T-Mobile US",
     "networks": ["310160", "310200", "310210", "310220", "310230", "310240", "310250", "310260", "310270", "310310", "310490", "310660", "310800"],
-    "servers": ["epdg.epc.mnc260.mcc310.pub.3gppnetwork.org", "ss.epdg.epc.mnc260.mcc310.pub.3gppnetwork.org"],
-    "homes": ["310260"],
     "settings": {
       "dhGroups": [14],
       "ikeEncryptionKeyLens": [128, 256],

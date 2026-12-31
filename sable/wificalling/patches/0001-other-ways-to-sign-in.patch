@@ -1,0 +1,95 @@
+diff --git a/config.go b/config.go
+index b59b27e..e3e7141 100644
+--- a/config.go
++++ b/config.go
+@@ -31,6 +31,9 @@ type Config struct {
+ 	Terminal          TerminalInfo
+ 	Access            AccessConfig
+ 	IMS               ServiceConfig
++	// TunnelCard, if set, gives the card whose identity the tunnel signs in
++	// with, for carriers that know their SIMs there under another network.
++	TunnelCard func(Card) Card
+ 
+ 	smsRequestStatusReport bool
+ }
+diff --git a/swu.go b/swu.go
+index 887a589..325a704 100644
+--- a/swu.go
++++ b/swu.go
+@@ -25,6 +25,10 @@ func (c *Client) openTunnel(ctx context.Context, setup *connectSetup) (swutunnel
+ 		return swutunnel.Info{}, err
+ 	}
+ 
++	card := c.card
++	if c.cfg.TunnelCard != nil {
++		card = c.cfg.TunnelCard(card)
++	}
+ 	var errs error
+ 	for attempt, remote := range remotes {
+ 		tunnelCfg := setup.tunnelCfg
+@@ -35,7 +39,7 @@ func (c *Client) openTunnel(ctx context.Context, setup *connectSetup) (swutunnel
+ 			setup.tunnel = session
+ 			err = session.Connect(ctx, swutunnel.ConnectRequest{
+ 				IMEI:            c.cfg.Terminal.ID,
+-				Card:            c.card,
++				Card:            card,
+ 				AuthenticateAKA: setup.imsCfg.coordinatedAKA(c.card.EAPAKA),
+ 				OnStage: func(stage swutunnel.ConnectStage) {
+ 					c.connectionStage(setup.progressAttempt, ConnectionStage(stage))
+diff --git a/swu/tunnel/aka_notification.go b/swu/tunnel/aka_notification.go
+index 49ee5c0..95fadd1 100644
+--- a/swu/tunnel/aka_notification.go
++++ b/swu/tunnel/aka_notification.go
+@@ -28,6 +28,7 @@ func (f *akaAuthFlow) buildNotificationResponse(message eapaka.AKAMessage, eapDa
+ 	if err := notification.UnmarshalHeader(message.Attributes); err != nil {
+ 		return f.clientErrorResponse(message.Identifier, fmt.Errorf("parsing notification header: %w", err))
+ 	}
++	f.logger().Warn("the server's EAP-AKA notification", "code", notification.Code)
+ 	if f.notificationReceived {
+ 		return f.clientErrorResponse(message.Identifier, errors.New("validating notification: multiple aka notification rounds"))
+ 	}
+diff --git a/swu/tunnel/child_sa.go b/swu/tunnel/child_sa.go
+index 81beec0..25d8f98 100644
+--- a/swu/tunnel/child_sa.go
++++ b/swu/tunnel/child_sa.go
+@@ -477,6 +477,10 @@ func uint16ValuesOrDefault(values, defaults []uint16) []uint16 {
+ 	return values
+ }
+ 
++// FirstRequest, if set, changes what the first IKE_AUTH request says. It is for
++// finding out what a carrier's server wants.
++var FirstRequest func([]ike.Payload) []ike.Payload
++
+ func defaultIKEAuthInitPayloads(cfg handshake.Config, identity string, espSPI uint32) ([]ike.Payload, error) {
+ 	if identity == "" {
+ 		return nil, errors.New("identity is empty")
+@@ -514,6 +518,9 @@ func defaultIKEAuthInitPayloads(cfg handshake.Config, identity string, espSPI ui
+ 		}
+ 		payloads = append(payloads, &ike.NotifyPayload{ProtocolID: protocolIDUnset, NotifyType: notifyTypeN1ModeCapability, Data: data})
+ 	}
++	if FirstRequest != nil {
++		payloads = FirstRequest(payloads)
++	}
+ 	return payloads, nil
+ }
+ 
+diff --git a/swu/tunnel/exchange.go b/swu/tunnel/exchange.go
+index 18cf009..da5db30 100644
+--- a/swu/tunnel/exchange.go
++++ b/swu/tunnel/exchange.go
+@@ -137,6 +137,15 @@ func (s *Session) awaitProtectedIKEAttempt(ctx context.Context, read protectedIK
+ 	payloads, peer, err := s.readProtectedIKEMessage(ctx, read, timeout)
+ 	if peer != nil && (err == nil || payloads != nil) {
+ 		s.logger.Debug("received protected IKE message", "message_id", read.expected.messageID, "peer_addr", peer, "payload_count", len(payloads))
++		var parts []string
++		for _, payload := range payloads {
++			part := fmt.Sprint(payload.Type())
++			if notify, ok := payload.(*ike.NotifyPayload); ok {
++				part += fmt.Sprintf(" %s (%d)", ikeNotifyName(notify.NotifyType), notify.NotifyType)
++			}
++			parts = append(parts, part)
++		}
++		s.logger.Warn("the server's message", "parts", parts)
+ 	}
+ 	if err == nil {
+ 		return payloads, peer, nil

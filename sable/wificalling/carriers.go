@@ -4,15 +4,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	ims "github.com/damonto/ims-go"
 )
 
 // carriers.json: carriers whose servers want more than the standard's own
 // values. "networks" are the codes (country, network) their SIMs carry, and
-// "settings" is a profile of ims-go. "servers" and "homes" are other servers, and
-// other networks to name the SIM's account under, that the trial goes through.
+// "settings" is a profile of ims-go.
 //
 //go:embed carriers.json
 var carriersJSON []byte
@@ -20,8 +18,6 @@ var carriersJSON []byte
 type carrier struct {
 	Name     string                     `json:"name"`
 	Networks []string                   `json:"networks"`
-	Servers  []string                   `json:"servers"`
-	Homes    []string                   `json:"homes"`
 	Settings map[string]json.RawMessage `json:"settings"`
 }
 
@@ -31,56 +27,6 @@ func known() ([]carrier, error) {
 		return nil, fmt.Errorf("reading the carriers: %w", err)
 	}
 	return all, nil
-}
-
-// way is one way to name the SIM's account and its server; nothing in it is as
-// the SIM says.
-type way struct {
-	server string
-	home   string // the code of a network
-	first  string // the digit before the account's number, which names the kind of sign-in
-}
-
-func (w way) String() string {
-	server, home, first := w.server, w.home, "the usual kind"
-	if server == "" {
-		server = "the SIM's server"
-	}
-	if home == "" {
-		home = "the SIM's network"
-	}
-	if w.first != "" {
-		first = "the newer kind"
-	}
-	return server + ", " + home + ", " + first
-}
-
-func ways(network string) ([]way, error) {
-	all, err := known()
-	if err != nil {
-		return nil, err
-	}
-	for _, carrier := range all {
-		if !slices.Contains(carrier.Networks, network) {
-			continue
-		}
-		homes := []string{""}
-		for _, home := range carrier.Homes {
-			if home != network {
-				homes = append(homes, home)
-			}
-		}
-		var list []way
-		for _, first := range []string{"", "6"} {
-			for _, server := range append([]string{""}, carrier.Servers...) {
-				for _, home := range homes {
-					list = append(list, way{server, home, first})
-				}
-			}
-		}
-		return list, nil
-	}
-	return []way{{}, {first: "6"}}, nil
 }
 
 func carriers() (*ims.CarrierProfiles, error) {
