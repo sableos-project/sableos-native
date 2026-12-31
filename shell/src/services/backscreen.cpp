@@ -55,9 +55,9 @@ int runBackScreen(int argc, char *argv[]) {
         if (size < 0 && (errno == EAGAIN || errno == EINTR))
             return;
         if (size <= 0) {
-            input.setEnabled(false);
-            QCoreApplication::quit();
-            return;
+            // Without Qt's own end, which can crash while the screen still draws.
+            // The kernel turns the screen off as its device closes.
+            _exit(0);
         }
         waiting.append(bytes, size);
         // Only the newest matters.
