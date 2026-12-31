@@ -1,6 +1,7 @@
-//! The phone's SIMs: which slot a modem of `ModemManager` is, and the SIM the
-//! person chose for calls, texts and mobile data. The shell writes the choice;
-//! marathon-telephonyd reads it for texts.
+//! The phone's SIMs: which slot a modem of `ModemManager` is, the SIM the
+//! person chose for calls, texts and mobile data, and the rules by which one
+//! is taken and its service told (`sable/docs/SIMS.md`). The shell writes the
+//! choice; marathon-telephonyd reads it for texts. Neither has rules of its own.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -18,14 +19,38 @@ pub fn slot(device: &str) -> i32 {
     }
 }
 
+/// The SIM to use where the one in `wanted` is: that one if it is among the
+/// `usable`, those in the phone and switched on, else the only other. 0, to
+/// ask, stays so while there are two to choose from.
+pub fn settle(wanted: i32, usable: &[i32]) -> i32 {
+    match usable {
+        [] => wanted,
+        [only] => *only,
+        _ if wanted == 0 || usable.contains(&wanted) => wanted,
+        [first, ..] => *first,
+    }
+}
+
+/// How calls and texts of a SIM go now, as all that shows it is told: "off",
+/// "mobile" by its own network, "wifi" or "sim" over the internet, or not:
+/// "connecting" or "failed" to sign in there, or "none". `way` is the way over
+/// the internet and `way_state` how that goes, as sable-wificalling has them.
+pub fn service<'a>(off: bool, registered: bool, way: &'a str, way_state: &'a str) -> &'a str {
+    match way_state {
+        _ if off => "off",
+        "on" => way,
+        _ if registered => "mobile",
+        "connecting" | "failed" => way_state,
+        _ => "none",
+    }
+}
+
 /// The SIM slot for each use; 0 for calls or texts is to ask every time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub calls: i32,
     pub texts: i32,
     pub data: i32,
-    /// When the one for texts was chosen, in milliseconds since 1970.
-    pub texts_since: i64,
     /// The slot of the SIM that is switched off, 0 with both on. Never the
     /// one for mobile data.
     pub off: i32,
@@ -39,7 +64,6 @@ impl Default for Choice {
             calls: 1,
             texts: 1,
             data: 1,
-            texts_since: 0,
             off: 0,
             failover: 0,
         }
@@ -55,9 +79,7 @@ impl Choice {
         let mut choice = Self::default();
         for line in text.lines() {
             if let Some((kind, slot)) = line.split_once('=') {
-                if kind.trim() == "texts_since" {
-                    choice.texts_since = slot.trim().parse().unwrap_or_default();
-                } else if let Ok(slot) = slot.trim().parse() {
+                if let Ok(slot) = slot.trim().parse() {
                     choice.set(kind.trim(), slot);
                 }
             }
@@ -88,36 +110,21 @@ impl Choice {
 
     /// The first SIM for everything until the person chose.
     pub fn load() -> Self {
-        let Ok(text) = std::fs::read_to_string(file()) else {
-            return Self::default();
-        };
-        let mut choice = Self::parse(&text);
-        // Written before it told since when: no later than the file.
-        if !text.contains("texts_since") {
-            let at = std::fs::metadata(file()).and_then(|m| m.modified()).ok();
-            choice.texts_since = at
-                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|at| i64::try_from(at.as_millis()).ok())
-                .unwrap_or_default();
-        }
-        choice
+        Self::parse(&std::fs::read_to_string(file()).unwrap_or_default())
     }
 
     /// The SIM for a text to someone, 0 to ask: that of the `last` message
-    /// with them (its slot and time), unless another was chosen since.
-    pub fn for_text(self, last: Option<(i32, i64)>) -> i32 {
-        match last {
-            Some((slot, at)) if at >= self.texts_since => slot,
-            _ => self.texts,
-        }
+    /// with them, whose number they know, else the one for texts.
+    pub fn for_text(self, last: Option<i32>) -> i32 {
+        last.unwrap_or(self.texts)
     }
 
     pub fn save(self) -> std::io::Result<()> {
         keep(
             &file(),
             &format!(
-                "calls={}\ntexts={}\ndata={}\ntexts_since={}\noff={}\nfailover={}\n",
-                self.calls, self.texts, self.data, self.texts_since, self.off, self.failover
+                "calls={}\ntexts={}\ndata={}\noff={}\nfailover={}\n",
+                self.calls, self.texts, self.data, self.off, self.failover
             ),
         )
     }
@@ -194,7 +201,30 @@ impl Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{slot, Card, Choice};
+    use super::{service, settle, slot, Card, Choice};
+
+    #[test]
+    fn a_sim_that_is_off_or_out_gives_way_to_the_only_other() {
+        assert_eq!(settle(2, &[1, 2]), 2);
+        assert_eq!(settle(2, &[1]), 1);
+        assert_eq!(settle(1, &[2]), 2);
+        assert_eq!(settle(0, &[1, 2]), 0);
+        assert_eq!(settle(0, &[2]), 2);
+        assert_eq!(settle(2, &[]), 2);
+    }
+
+    #[test]
+    fn a_sims_service_is_one_word() {
+        assert_eq!(service(true, true, "wifi", "on"), "off");
+        assert_eq!(service(false, true, "", ""), "mobile");
+        assert_eq!(service(false, false, "wifi", "on"), "wifi");
+        // Roaming, its calls go over the internet all the same.
+        assert_eq!(service(false, true, "sim", "on"), "sim");
+        assert_eq!(service(false, true, "wifi", "connecting"), "mobile");
+        assert_eq!(service(false, false, "wifi", "connecting"), "connecting");
+        assert_eq!(service(false, false, "wifi", "failed"), "failed");
+        assert_eq!(service(false, false, "", ""), "none");
+    }
 
     #[test]
     fn the_sim_for_data_is_never_off() {
@@ -233,10 +263,10 @@ mod tests {
     fn a_choice_is_read_back_and_nonsense_left_out() {
         let choice = Choice::parse("calls=2\nfax=2\ntexts=7\ndata = 2\n");
         assert_eq!((choice.calls, choice.texts, choice.data), (2, 1, 2));
+        // An earlier version kept since when, too.
         let choice = Choice::parse("texts=2\ntexts_since=50\n");
         assert_eq!(choice.for_text(None), 2);
-        assert_eq!(choice.for_text(Some((1, 49))), 2);
-        assert_eq!(choice.for_text(Some((1, 50))), 1);
+        assert_eq!(choice.for_text(Some(1)), 1);
         let mut choice = Choice::default();
         assert!(choice.set("texts", 2));
         assert!(!choice.set("texts", 2));

@@ -16,6 +16,8 @@ RowsPage {
     readonly property var sims: ready ? Logic.simsOf(Modem) : []
     readonly property int count: sims.length
     readonly property bool twoSims: count > 1
+    // Those there are to choose from: a SIM that is off is for nothing.
+    readonly property var usable: sims.filter(s => !s.off)
     readonly property var dataSim: sims.find(s => s.slot === Modem.dataSim) || sims[0] || {}
 
     function nameOf(sim) {
@@ -60,7 +62,7 @@ RowsPage {
 
     // Mobile data goes by one SIM or by none.
     function dataRow() {
-        const choices = sims.map(sim => ({
+        const choices = usable.map(sim => ({
                     name: nameOf(sim),
                     on: Logic.hasData(Modem, sim.slot),
                     act: () => page.tell(Logic.setData(Modem, sim, true))
@@ -82,12 +84,14 @@ RowsPage {
         };
     }
 
-    function useRow(kind, icon, title, now) {
-        const choices = sims.map(sim => ({
+    // Which SIM for calls or texts. With one of the two off there is no choice.
+    function useRow(kind, icon, title, now, detail) {
+        const only = usable.length === 1;
+        const choices = usable.map(sim => ({
                     name: nameOf(sim),
                     on: sim.slot === now,
                     act: () => Modem.setSimFor(kind, sim.slot)
-                })).concat([
+                })).concat(only ? [] : [
             {
                 name: qsTr("Ask every time"),
                 on: now === 0,
@@ -99,6 +103,8 @@ RowsPage {
             section: qsTr("Use this SIM for"),
             icon: icon,
             title: title,
+            detail: only ? qsTr("The other SIM is off") : detail,
+            note: only,
             value: (choices.find(c => c.on) || {}).name || "",
             choices: choices
         };
@@ -121,7 +127,7 @@ RowsPage {
             note: true,
             title: qsTr("Airplane mode is on"),
             detail: sims.some(s => s.hasWays) ? qsTr("The mobile network is off. SIMs with Wi-Fi calling switched on still take calls and texts over Wi-Fi.") : qsTr("The mobile network is off: no calls, texts or mobile data.")
-        } : null, ...sims.map(simRow), ...(twoSims ? [useRow("calls", "call", qsTr("Calls"), Modem.callsSim), useRow("texts", "message", qsTr("Texts"), Modem.textsSim), dataRow()] : []), !twoSims ? {
+        } : null, ...sims.map(simRow), ...(twoSims ? [useRow("calls", "call", qsTr("Calls"), Modem.callsSim, qsTr("Unless a number has a rule of its own in Phone")), useRow("texts", "message", qsTr("Texts"), Modem.textsSim, qsTr("In new chats. Others keep the SIM they are with.")), dataRow()] : []), !twoSims ? {
             id: "dataOn",
             section: qsTr("Mobile data"),
             icon: "swap",
@@ -137,7 +143,7 @@ RowsPage {
             detail: qsTr("Abroad, for example. May cost extra."),
             on: Modem.dataRoamingAllowed,
             act: () => Modem.setDataRoamingAllowed(!Modem.dataRoamingAllowed)
-        } : null, twoSims ? {
+        } : null, usable.length > 1 && Modem.dataEnabled ? {
             id: "failover",
             section: qsTr("Without service"),
             icon: "repeat",
@@ -146,18 +152,6 @@ RowsPage {
             on: !!dataSim.failover,
             act: () => Modem.setSimFor("failover", page.dataSim.failover ? 0 : 1)
         } : null].filter(r => r)
-    more: ready ? [
-        {
-            icon: "world",
-            name: qsTr("Access point (APN)"),
-            act: () => pageStack.push(Qt.resolvedUrl("../pages/ApnPage.qml"))
-        },
-        {
-            icon: "picture",
-            name: qsTr("Picture messages (MMS)"),
-            act: () => pageStack.push(Qt.resolvedUrl("../pages/MmsPage.qml"))
-        }
-    ] : []
 
     onStatusChanged: if (status === PageStatus.Active && ready)
         Modem.loadCards()

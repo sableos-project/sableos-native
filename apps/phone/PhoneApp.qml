@@ -184,6 +184,9 @@ ApplicationWindow {
             Notices.show(qsTr("This phone has no service code %1").arg(number));
             return;
         }
+        // SableOS: a SIM without service gives way only when asked.
+        if (sable && !emergency && Telephony.sims.length > 1 && Sims.offerOther(Telephony.sims, sim || Telephony.callsSim, false, menu, "call", slot => call(number, slot)))
+            return;
         // dialEmergency leaves an audit record before dialling.
         if (emergency)
             Telephony.dialEmergency(number);

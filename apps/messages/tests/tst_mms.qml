@@ -167,6 +167,23 @@ TestCase {
         verify(bubble.text.indexOf("didn't arrive") >= 0);
     }
 
+    function test_aPictureNotFetchedYetSaysWhatItWaitsFor() {
+        const page = conversationWith([
+            {
+                id: 9,
+                text: "",
+                timestamp: now - 1000,
+                isOutgoing: false,
+                sender: "+15551234567",
+                status: "waiting",
+                attachments: []
+            }
+        ]);
+        let bubble = null;
+        tryVerify(() => (bubble = findChild(page, "bubbleStatus")) !== null && bubble.visible);
+        verify(bubble.text.indexOf("waiting for the mobile network") >= 0);
+    }
+
     function test_aReceivedPictureShows() {
         const page = conversationWith([
             {

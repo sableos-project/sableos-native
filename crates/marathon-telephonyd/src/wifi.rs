@@ -4,7 +4,7 @@ use marathon_rt::{daemon::admit, io, wifi_calling};
 use zbus::message::Header;
 use zbus::{fdo, interface};
 
-use crate::Core;
+use crate::{picture, Core};
 
 pub const PATH: &str = "/org/marathonos/Shell/WifiTexts";
 
@@ -40,6 +40,22 @@ impl WifiTexts {
             Ok(())
         } else {
             Err(fdo::Error::Failed("the text is not stored".to_owned()))
+        }
+    }
+
+    /// The data of a text for the messages program, as the notice of a picture
+    /// message is.
+    async fn pushed(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        slot: i32,
+        data: Vec<u8>,
+    ) -> fdo::Result<()> {
+        admit(&self.0.bus, &h, "Sms", &["system"]).await?;
+        if picture::told(&self.0, slot, data).await {
+            Ok(())
+        } else {
+            Err(fdo::Error::Failed("the notice is not stored".to_owned()))
         }
     }
 }

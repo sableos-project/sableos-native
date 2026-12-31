@@ -185,6 +185,7 @@ func (s *service) hooks() hooks {
 		},
 		event: func(slot int, event ims.CallEvent) { s.calls.event(slot, event.Call, event.State) },
 		text:  func(slot int, text ims.SMS) { go s.keep(slot, text) },
+		push:  func(slot int, data []byte) { go s.give("Pushed", int32(slot), data) },
 		lost:  s.calls.endAll,
 	}
 }
@@ -269,9 +270,13 @@ func (s *service) keep(slot int, text ims.SMS) {
 	if at.IsZero() {
 		at = time.Now()
 	}
+	s.give("Received", int32(slot), caller(text.From, text.FromURI), text.Text, at.UnixMilli())
+}
+
+// give calls marathon-telephonyd until that has taken what it is told.
+func (s *service) give(method string, values ...any) {
 	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
-		err := s.session.Object(textsName, textsPath).Call(textsIface+".Received", 0,
-			int32(slot), caller(text.From, text.FromURI), text.Text, at.UnixMilli()).Err
+		err := s.session.Object(textsName, textsPath).Call(textsIface+"."+method, 0, values...).Err
 		if err == nil || errors.Is(err, dbus.ErrClosed) {
 			return
 		}

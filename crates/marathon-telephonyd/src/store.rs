@@ -87,6 +87,11 @@ pub fn display_number(numbers: &str, region: Option<country::Id>) -> String {
     numbers.split(',').map(one).collect::<Vec<_>>().join(", ")
 }
 
+/// The path of what stands in a chat for a message not fetched yet.
+fn waiting(mms_path: &str) -> String {
+    format!("waiting:{mms_path}")
+}
+
 impl Store {
     pub fn open(db: &Path, files: PathBuf) -> rusqlite::Result<Self> {
         if let Some(dir) = db.parent() {
@@ -136,7 +141,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS attachments (id INTEGER PRIMARY KEY AUTOINCREMENT,
                  messageId INTEGER NOT NULL, contentType TEXT NOT NULL, name TEXT NOT NULL,
                  size INTEGER NOT NULL, path TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS idx_attachment_message ON attachments(messageId);",
+             CREATE INDEX IF NOT EXISTS idx_attachment_message ON attachments(messageId);
+             CREATE TABLE IF NOT EXISTS notices (mmsPath TEXT PRIMARY KEY, sim INTEGER NOT NULL,
+                 data BLOB NOT NULL);",
         )
     }
 
@@ -192,7 +199,7 @@ impl Store {
                     MAX(CASE WHEN status = 'later' THEN 0 ELSE timestamp END) AS last,
                     SUM(isRead = 0 AND isOutgoing = 0),
                     (SELECT sim FROM messages AS s WHERE s.conversationId = messages.conversationId
-                         AND s.sim > 0 AND s.status != 'later' AND (s.isOutgoing = 0 OR s.mmsPath = '')
+                         AND s.sim > 0 AND s.status != 'later'
                      ORDER BY s.timestamp DESC LIMIT 1)
              FROM messages GROUP BY conversationId ORDER BY last DESC",
         )?;
@@ -297,16 +304,15 @@ impl Store {
         Ok(i32::try_from(self.db.last_insert_rowid()).unwrap_or(i32::MAX))
     }
 
-    /// The SIM and the time of the last message with this person; a picture sent says
-    /// nothing, as those go by the SIM for data.
-    pub fn last_sim(&self, number: &str) -> rusqlite::Result<Option<(i32, i64)>> {
+    /// The SIM of the last message with this person.
+    pub fn last_sim(&self, number: &str) -> rusqlite::Result<Option<i32>> {
         self.db
             .query_row(
-                "SELECT sim, timestamp FROM messages WHERE conversationId = ? AND sim > 0
-                     AND status != 'later' AND (isOutgoing = 0 OR mmsPath = '')
+                "SELECT sim FROM messages WHERE conversationId = ? AND sim > 0
+                     AND status != 'later'
                  ORDER BY timestamp DESC LIMIT 1",
                 [self.conversation_id(number)],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .optional()
     }
@@ -398,6 +404,57 @@ impl Store {
             [mms_path],
             |row| row.get(0),
         )
+    }
+
+    /// Keeps the notice of a picture message that waits at the carrier, and
+    /// shows it in its chat until `forget_notice`; whether it is a new one.
+    pub fn keep_notice(
+        &self,
+        mms_path: &str,
+        sender: &str,
+        timestamp: i64,
+        sim: i32,
+        data: &[u8],
+    ) -> rusqlite::Result<bool> {
+        let both = self.db.unchecked_transaction()?;
+        let new = !self.has_mms(mms_path)?
+            && self.db.execute(
+                "INSERT OR IGNORE INTO notices (mmsPath, sim, data) VALUES (?, ?, ?)",
+                params![mms_path, sim, data],
+            )? > 0;
+        if new {
+            self.insert(&Message {
+                sender,
+                recipient: "me",
+                text: "",
+                timestamp,
+                outgoing: false,
+                status: "waiting",
+                mms_path: &waiting(mms_path),
+                sim,
+            })?;
+        }
+        both.commit()?;
+        Ok(new)
+    }
+
+    /// The notices kept: each one's path, SIM and data.
+    pub fn notices(&self) -> rusqlite::Result<Vec<(String, i32, Vec<u8>)>> {
+        self.db
+            .prepare("SELECT mmsPath, sim, data FROM notices ORDER BY rowid")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
+    pub fn forget_notice(&self, mms_path: &str) -> rusqlite::Result<()> {
+        let both = self.db.unchecked_transaction()?;
+        self.db
+            .execute("DELETE FROM notices WHERE mmsPath = ?", [mms_path])?;
+        self.db.execute(
+            "DELETE FROM messages WHERE mmsPath = ?",
+            [waiting(mms_path)],
+        )?;
+        both.commit()
     }
 
     /// mmsd-tng's paths of the messages still on their way out.
@@ -536,6 +593,43 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_message_shows_as_waiting_until_it_is_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(dir.path());
+        assert!(s
+            .keep_notice("sim2:T1", "+15555550100", 5, 2, b"told")
+            .unwrap());
+        // The carrier tells of it again.
+        assert!(!s
+            .keep_notice("sim2:T1", "+15555550100", 9, 2, b"told")
+            .unwrap());
+        drop(s);
+        let s = store(dir.path());
+        assert_eq!(
+            s.notices().unwrap(),
+            [("sim2:T1".to_owned(), 2, b"told".to_vec())]
+        );
+        let chat = s.conversation_id("+15555550100");
+        let shown = s.messages(&chat).unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(text(&shown[0], "status"), "waiting");
+        assert!(!s.has_mms("sim2:T1").unwrap());
+
+        let mut fetched = received("+15555550100", "look", 20);
+        fetched.mms_path = "sim2:T1";
+        s.insert(&fetched).unwrap();
+        s.forget_notice("sim2:T1").unwrap();
+        assert_eq!(s.notices().unwrap().len(), 0);
+        let shown = s.messages(&chat).unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(text(&shown[0], "text"), "look");
+        // Nor is it waited for again.
+        assert!(!s
+            .keep_notice("sim2:T1", "+15555550100", 30, 2, b"told")
+            .unwrap());
+    }
+
+    #[test]
     fn a_text_waits_for_its_time_behind_the_chat() {
         let dir = tempfile::tempdir().unwrap();
         let s = store(dir.path());
@@ -560,7 +654,7 @@ mod tests {
             text(&s.conversations().unwrap()[0], "lastMessage"),
             "Lunch?"
         );
-        assert_eq!(s.last_sim("+15550001").unwrap(), Some((1, 5)));
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some(1));
         assert!(s.take_later(first, 8_001).unwrap());
         assert!(!s.take_later(first, 8_002).unwrap());
         assert_eq!(s.later().unwrap().len(), 1);
@@ -595,15 +689,14 @@ mod tests {
             };
             s.insert(&m).unwrap();
         }
-        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some(2));
         let picture = Message {
             mms_path: "/picture",
             ..sent("+15550001", "", 7)
         };
         s.insert(&picture).unwrap();
-        assert_eq!(s.last_sim("+15550001").unwrap(), Some((2, 5)));
-        s.insert(&sent("+15550001", "hi", 8)).unwrap();
-        assert_eq!(s.last_sim("+15550001").unwrap(), Some((1, 8)));
+        // A picture counts as a text does.
+        assert_eq!(s.last_sim("+15550001").unwrap(), Some(1));
         assert_eq!(s.last_sim("+15550002").unwrap(), None);
         let row = &s.messages("+15550001").unwrap()[1];
         assert_eq!(i32::try_from(&row["sim"]).unwrap(), 2);

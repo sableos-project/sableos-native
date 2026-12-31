@@ -24,8 +24,8 @@ Item {
     readonly property string line: {
         const sim = Modem.sims.find(s => s.slot === Modem.callSim);
         const name = Modem.sims.length > 1 && Modem.callSim > 0 ? (sim && sim.name ? sim.name : qsTr("SIM %1").arg(Modem.callSim)) : "";
-        if (sim && sim.wayState === "on") {
-            const way = sim.way === "wifi" ? qsTr("Wi-Fi") : qsTr("Other SIM's data");
+        if (sim && (sim.service === "wifi" || sim.service === "sim")) {
+            const way = sim.service === "wifi" ? qsTr("Wi-Fi") : qsTr("Other SIM's data");
             return name !== "" ? name + " · " + way : way;
         }
         const network = name === "" ? Modem.operatorName : sim && !/^[0-9]+$/.test(sim.operator) ? sim.operator : "";

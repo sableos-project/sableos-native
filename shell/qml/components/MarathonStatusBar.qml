@@ -54,11 +54,11 @@ Item {
                 "label": qsTr("Airplane mode")
             });
         // A SIM without its own network whose calls come over the internet.
-        const over = Modem.sims.find(sim => sim.wayState === "on");
+        const over = Modem.sims.find(sim => sim.service === "wifi" || sim.service === "sim");
         if (over)
             shown.push({
                 "glyph": "phone-call",
-                "label": over.way === "wifi" ? qsTr("Calls go over Wi-Fi") : qsTr("Calls go over the other SIM's data")
+                "label": over.service === "wifi" ? qsTr("Calls go over Wi-Fi") : qsTr("Calls go over the other SIM's data")
             });
         if (SystemStatusStore.isDndMode)
             shown.push({
@@ -95,8 +95,8 @@ Item {
     // data type: signal and Wi-Fi stay.
     readonly property real radioRoom: aroundCutout ? leftIconGroup.x - rightIconGroup.anchors.rightMargin - Constants.displayCutout.x - Constants.displayCutout.width - cutoutGap : Infinity
     readonly property bool radioSignal: Modem.modemAvailable
-    // One for each SIM, by slot.
-    readonly property var signals: !radioSignal ? [] : Modem.sims.length > 1 ? Modem.sims.map(sim => sim.registered ? sim.strength : 0) : [SystemStatusStore.cellularStrength]
+    // One for each SIM, by slot; none in airplane mode, which has its own icon.
+    readonly property var signals: !radioSignal || SystemStatusStore.isAirplaneMode ? [] : Modem.sims.length > 1 ? Modem.sims.map(sim => sim.registered ? sim.strength : 0) : [SystemStatusStore.cellularStrength]
     readonly property bool radioWifi: Network.wifiAvailable && SystemStatusStore.isWifiOn
     readonly property bool radioData: radioSignal && SystemStatusStore.dataType !== "" && SystemStatusStore.dataType !== "Unknown"
     readonly property bool radioCable: SystemStatusStore.ethernetConnected

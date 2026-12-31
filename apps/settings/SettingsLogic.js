@@ -781,6 +781,7 @@ function simsOf(modem) {
             slot: 1,
             operator: modem.registered ? modem.operatorName : "",
             registered: modem.registered,
+            service: modem.registered ? "mobile" : "none",
             strength: modem.signalStrength,
             networkType: modem.networkType
         }
@@ -797,6 +798,7 @@ function noSim(slot) {
         slot: slot,
         operator: "",
         registered: false,
+        service: "none",
         strength: 0,
         networkType: "",
         roaming: false,
@@ -853,16 +855,20 @@ function wayOf(sim) {
 
 // What a SIM does now, in a word or two: "Off", "Wi-Fi calling", "LTE".
 function simState(sim, airplane) {
-    if (sim.off)
+    switch (sim.service) {
+    case "off":
         return qsTr("Off");
-    if (sim.wayState === "connecting")
-        return sim.way === "wifi" ? qsTr("Connecting over Wi-Fi…") : qsTr("Connecting over the other SIM…");
-    if (sim.wayState === "failed")
-        return qsTr("Couldn't connect. Trying again.");
-    if (sim.wayState === "on")
-        return sim.way === "wifi" ? qsTr("Wi-Fi calling") : qsTr("Calls over the other SIM's data");
-    if (sim.registered)
+    case "mobile":
         return knownType(sim) ? sim.networkType : "";
+    case "wifi":
+        return qsTr("Wi-Fi calling");
+    case "sim":
+        return qsTr("Calls over the other SIM's data");
+    case "connecting":
+        return sim.way === "wifi" ? qsTr("Connecting over Wi-Fi…") : qsTr("Connecting over the other SIM…");
+    case "failed":
+        return qsTr("Couldn't connect. Trying again.");
+    }
     return airplane ? qsTr("Airplane mode") : qsTr("No service");
 }
 
@@ -903,10 +909,8 @@ function setSimOn(modem, sim, on) {
 }
 
 function simStatus(sim) {
-    if (sim.wayState === "on")
-        return [sim.way === "wifi" ? qsTr("Wi-Fi calling") : qsTr("Calls over the other SIM's data")];
-    if (!sim.registered)
-        return [qsTr("No service")];
+    if (sim.service !== "mobile")
+        return [simState(sim, false)];
     return (knownType(sim) ? [sim.networkType] : []).concat(signalQuality(sim.strength));
 }
 

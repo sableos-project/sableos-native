@@ -13,7 +13,7 @@ use zbus::OwnedObjectPath;
 
 use crate::mmsc::{Failure, Link};
 use crate::pdu::{self, Notification, Part, Refusal};
-use crate::{bearer, mms, modem, now_ms, Core};
+use crate::{bearer, mms, modem, now_ms, Core, SmsService};
 
 /// Minutes until the next try at a message that could not be fetched.
 const WAITS: [u64; 6] = [1, 2, 5, 15, 60, 240];
@@ -95,9 +95,88 @@ async fn talk<R: Send + 'static>(
     }
 }
 
-/// A message waits at the carrier of the SIM in `slot`, as the text at `path`
-/// says: fetches it, unless that is under way or put off.
-pub fn arrived(core: &Core, slot: i32, path: OwnedObjectPath, told: Notification) {
+/// Where the notice of a message is until that is fetched.
+pub enum Notice {
+    /// A text on the SIM's modem.
+    Modem(OwnedObjectPath),
+    /// In the store: it came over the internet.
+    Store,
+}
+
+impl Notice {
+    /// Whether it is gone, so that the message is not fetched again.
+    async fn done(&self, core: &Core, slot: i32, key: &str) -> bool {
+        match self {
+            Self::Modem(path) => modem::delete(slot, path).await,
+            Self::Store => {
+                let key = key.to_owned();
+                let gone = core.store.with(move |s| s.forget_notice(&key)).await;
+                SmsService::conversations_changed(&core.sms()).await.ok();
+                gone.inspect_err(|e| log::warn("Mms", format_args!("cannot forget a notice: {e}")))
+                    .is_ok()
+            }
+        }
+    }
+}
+
+/// Keeps the notice of a message that came over the internet and shows that it
+/// waits; whether the sender of the notice may forget it.
+pub async fn told(core: &Core, slot: i32, data: Vec<u8>) -> bool {
+    let Some(told) = pdu::notification(&data) else {
+        // A report that a message was delivered or read, or of a program.
+        log::warn(
+            "Mms",
+            format_args!("SIM {slot} was told {} bytes of no message", data.len()),
+        );
+        return true;
+    };
+    let (key, from) = (key(slot, &told.transaction), told.from);
+    let (sender, at) = (from.clone(), now_ms());
+    let new = core
+        .store
+        .with(move |s| s.keep_notice(&key, &sender, at, slot, &data))
+        .await;
+    match new {
+        Ok(true) => {
+            SmsService::conversations_changed(&core.sms()).await.ok();
+            SmsService::message_received(&core.sms(), &from, "", at)
+                .await
+                .ok();
+        }
+        Ok(false) => {}
+        Err(e) => {
+            log::warn("Mms", format_args!("cannot keep a notice: {e}"));
+            return false;
+        }
+    }
+    fetch_kept(core).await;
+    true
+}
+
+/// Fetches the messages whose notices are in the store, by the SIMs that have
+/// a network now. The others wait for theirs, without a try that would put
+/// them off further.
+pub async fn fetch_kept(core: &Core) {
+    let notices = match core.store.with(|s| s.notices()).await {
+        Ok(notices) if notices.is_empty() => return,
+        Ok(notices) => notices,
+        Err(e) => return log::warn("Mms", format_args!("cannot read the notices: {e}")),
+    };
+    let Ok(system) = io::system_bus().await else {
+        return;
+    };
+    for (_, slot, data) in notices {
+        if modem::has_network(&system, slot).await {
+            if let Some(told) = pdu::notification(&data) {
+                arrived(core, slot, Notice::Store, told);
+            }
+        }
+    }
+}
+
+/// A message waits at the carrier of the SIM in `slot`, as `notice` says:
+/// fetches it, unless that is under way or put off.
+pub fn arrived(core: &Core, slot: i32, notice: Notice, told: Notification) {
     let key = key(slot, &told.transaction);
     if !waiting(|w| due(w, &key, Instant::now())) {
         return;
@@ -119,7 +198,7 @@ pub fn arrived(core: &Core, slot: i32, path: OwnedObjectPath, told: Notification
                 keep(&core, slot, &key, told.from.clone(), nothing, "incomplete").await;
             }
         }
-        if modem::delete(slot, &path).await {
+        if notice.done(&core, slot, &key).await {
             waiting(|w| w.remove(&key));
         } else {
             waiting(|w| put_off(w, &key, Instant::now()));

@@ -53,6 +53,7 @@ TestCase {
                 name: "Personal",
                 operator: "Harbour",
                 registered: true,
+                service: "mobile",
                 strength: 80,
                 networkType: "LTE"
             },
@@ -60,6 +61,7 @@ TestCase {
                 slot: 2,
                 operator: "Northline",
                 registered: true,
+                service: "mobile",
                 strength: 60,
                 networkType: "5G"
             }
@@ -459,7 +461,7 @@ TestCase {
         twoSims();
         const app = open("cellular");
         const page = topPage(app, "mobilePage");
-        compare(ids(page), ["sim1", "sim2", "calls", "texts", "data", "failover"]);
+        compare(ids(page), ["sim1", "sim2", "calls", "texts", "data"]);
         compare(row(page, "sim1").title, "Personal");
         compare(row(page, "sim1").detail, "Harbour, +1 202 555 0142, LTE");
         compare(row(page, "sim2").title, "Northline");
@@ -474,6 +476,12 @@ TestCase {
         press(page, "sim2");
         verify(Modem.sims[1].off);
         compare(row(page, "sim2").detail, "Off");
+        // With one SIM there is nothing to choose, nor to move data to.
+        compare(row(page, "calls").value, "Personal");
+        compare(row(page, "calls").choices.length, 1);
+        compare(row(page, "data").choices.length, 2);
+        verify(!ids(page).includes("failover"));
+        press(page, "sim2");
         press(page, "calls");
         press(page, "calls-2");
         compare(Modem.callsSim, 0);
@@ -493,6 +501,9 @@ TestCase {
         const sim = topPage(app, "simPage");
         compare(sim.title, "Personal");
         verify(!row(sim, "use").on);
+        // Off, it has nothing to set.
+        compare(ids(sim), ["name", "use", "hours", "number", "iccid", "imei"]);
+        press(sim, "use");
         verify(row(sim, "elsewhere"));
         // Data and roaming are each SIM's own; data goes by one of them.
         verify(!row(sim, "dataOn").on);
@@ -507,6 +518,7 @@ TestCase {
         press(sim, "use");
         verify(Modem.sims[0].off);
         compare(Modem.dataSim, 2);
+        press(sim, "use");
         verify(!ids(sim).includes("apn"));
         press(sim, "mode");
         press(sim, "mode-1");
@@ -515,6 +527,7 @@ TestCase {
         press(sim, "home");
         verify(Modem.sims[0].homeOnly);
         verify(row(sim, "home").on);
+        verify(!ids(sim).includes("dataRoaming")); // it never roams
         verify(!ids(sim).includes("wifiCalling")); // not on every phone
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
                 hasWays: true
@@ -548,6 +561,7 @@ TestCase {
         twoSims();
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
                 registered: false,
+                service: "none",
                 hasWays: true
             }));
         const page = topPage(open("cellular"), "mobilePage");
@@ -556,8 +570,7 @@ TestCase {
         verify(row(page, "airplane").detail.includes("Wi-Fi calling"));
         verify(row(page, "sim2").detail.endsWith("Airplane mode"));
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
-                way: "wifi",
-                wayState: "on"
+                service: "wifi"
             }));
         verify(row(page, "sim2").detail.endsWith("Wi-Fi calling"));
     }

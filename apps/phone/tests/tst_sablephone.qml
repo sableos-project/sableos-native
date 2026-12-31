@@ -333,6 +333,30 @@ TestCase {
         }, []), 1);
     }
 
+    function test_aSimWithoutServiceOffersTheOther() {
+        Telephony.sims = [
+            {
+                slot: 1,
+                name: "Work",
+                service: "none"
+            },
+            {
+                slot: 2,
+                name: "Personal",
+                service: "wifi"
+            }
+        ];
+        const app = makeApp();
+        tryVerify(() => !app.pageStack.busy);
+        Telephony.log = [];
+        app.call("+15550100", 1);
+        const menu = app.pageStack.currentPage.menu;
+        compare(Telephony.log, []);
+        compare(menu.title, "Work has no service");
+        app.call("+15550100", 2);
+        verify(Telephony.log.length > 0);
+    }
+
     function test_simRulesPage() {
         Telephony.sims = [
             {

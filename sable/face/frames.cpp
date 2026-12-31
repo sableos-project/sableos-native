@@ -61,16 +61,12 @@ namespace {
         ioctl(fd, DMA_BUF_IOCTL_SYNC, &of);
     }
 
-    int degreesOf(Orientation orientation) {
-        switch (orientation) {
-            case Orientation::Rotate90:
-            case Orientation::Rotate90Mirror: return 90;
-            case Orientation::Rotate180:
-            case Orientation::Rotate180Mirror: return 180;
-            case Orientation::Rotate270:
-            case Orientation::Rotate270Mirror: return 270;
-            default: return 0;
-        }
+    // How far a front camera's pictures turn clockwise to stand upright, the
+    // same as in Camera (Camera.qml, `orientation`): its rotation is Android's,
+    // seen from the scene, so they turn the other way.
+    int degreesOf(const Camera &camera) {
+        const int rotation = camera.properties().get(properties::Rotation).value_or(0);
+        return ((360 - rotation) % 360 + 360) % 360;
     }
 
     std::shared_ptr<Camera> frontOf(const CameraManager &manager) {
@@ -224,7 +220,7 @@ int main() {
     for (const std::unique_ptr<Request> &request : requests)
         camera->queueRequest(request.get());
 
-    const Shrinker    shrinker(stream, degreesOf(config->orientation));
+    const Shrinker    shrinker(stream, degreesOf(*camera));
     const std::string heading =
         std::to_string(shrinker.width()) + " " + std::to_string(shrinker.height()) + "\n";
     std::vector<uint8_t> picture;

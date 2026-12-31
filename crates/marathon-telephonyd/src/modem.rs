@@ -17,8 +17,9 @@ use zbus::{MatchRule, MessageStream};
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::mmsc::Link;
+use crate::picture::{self, Notice};
 use crate::store::Message;
-use crate::{mms, now_ms, pdu, picture, Core, SmsService};
+use crate::{mms, now_ms, pdu, Core, SmsService};
 
 const MM: &str = "org.freedesktop.ModemManager1";
 const MESSAGING: &str = "org.freedesktop.ModemManager1.Modem.Messaging";
@@ -37,6 +38,8 @@ pub fn marathon_apns() -> String {
 /// Android's carrier list with the device's own additions.
 pub const APNS: &str = "/usr/share/mobile-broadband-provider-info/apns-conf.xml";
 /// `MMSmsState`.
+/// The state of a modem on a network, or more than that.
+const REGISTERED: i32 = 8;
 const RECEIVING: u32 = 2;
 const RECEIVED: u32 = 3;
 const SENT: u32 = 5;
@@ -123,13 +126,12 @@ async fn modems(bus: &zbus::Connection) -> zbus::Result<Vec<Line>> {
     Ok(found)
 }
 
-/// The line of the SIM in `slot`, else the first with a SIM, else the first.
+/// The line of the SIM in `slot`, as `sims::settle` has it, else the first.
 fn pick(lines: &[(i32, bool)], slot: i32) -> Option<usize> {
-    lines
-        .iter()
-        .position(|&line| line == (slot, true))
-        .or_else(|| lines.iter().position(|&(_, has_sim)| has_sim))
-        .or(if lines.is_empty() { None } else { Some(0) })
+    let usable: Vec<i32> = lines.iter().filter(|l| l.1).map(|l| l.0).collect();
+    let slot = sims::settle(slot, &usable);
+    let at = lines.iter().position(|line| line.0 == slot);
+    at.or(if lines.is_empty() { None } else { Some(0) })
 }
 
 fn take(mut lines: Vec<Line>, slot: i32) -> Option<Line> {
@@ -299,6 +301,23 @@ pub async fn card(bus: &zbus::Connection, slot: i32) -> Option<Card> {
         .await
         .ok()?;
     Some(Card::read(&card)).filter(|card| card.operator.len() >= 5)
+}
+
+/// Whether the SIM in `slot` itself, no other, is on a mobile network.
+pub async fn has_network(bus: &zbus::Connection, slot: i32) -> bool {
+    let lines = modems(bus).await.unwrap_or_default();
+    let Some(line) = lines.into_iter().find(|l| l.slot == slot && l.has_sim) else {
+        return false;
+    };
+    let path = line.modem.inner().path().to_owned().into();
+    let Some(modem) = properties(bus, path).await else {
+        return false;
+    };
+    let Ok(interface) = MODEM.try_into() else {
+        return false;
+    };
+    let state = modem.get(interface, "State").await;
+    state.is_ok_and(|state| i32::try_from(state).is_ok_and(|state| state >= REGISTERED))
 }
 
 /// The data SIM's home network, as MCC and MNC.
@@ -496,8 +515,17 @@ async fn drain(
     let mut seen = Vec::new();
     let mut due: Option<Instant> = None;
     let by_sim = mms::by_sim(core);
+    let mut failed = None;
     for Line { slot, modem, .. } in modems(bus).await? {
-        for path in modem.list().await? {
+        let texts = match modem.list().await {
+            Ok(texts) => texts,
+            // That of a SIM switched off; the other one has its own.
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        };
+        for path in texts {
             let props = PropertiesProxy::builder(bus)
                 .destination(MM)
                 .path(&path)
@@ -512,7 +540,7 @@ async fn drain(
                 RECEIVED if text.is_empty() && by_sim => {
                     let data: Vec<u8> = field(&props, "Data").unwrap_or_default();
                     if let Some(told) = pdu::notification(&data) {
-                        picture::arrived(core, slot, path.clone(), told);
+                        picture::arrived(core, slot, Notice::Modem(path.clone()), told);
                     } else {
                         picture::unread(slot, &path, data.len());
                     }
@@ -544,6 +572,9 @@ async fn drain(
             }
             seen.push(path);
         }
+    }
+    if let Some(e) = failed {
+        return Err(e);
     }
     arriving.retain(|path, _| seen.contains(path));
     Ok(due)
@@ -623,6 +654,7 @@ pub async fn watch(core: &Core) {
         let result = if present {
             follow_region(core, &bus, &mut mcc).await;
             mms::follow_carrier(core, &mut carrier).await;
+            picture::fetch_kept(core).await;
             drain(core, &bus, &mut arriving)
                 .await
                 .map(|next| due = next)
@@ -784,6 +816,20 @@ pub async fn delete(slot: i32, path: &OwnedObjectPath) -> bool {
         .is_ok()
 }
 
+/// The SIM a message to `recipient` goes by: the one in `slot`, or with 0 that
+/// of the chat; the other where that is not in the phone or off.
+pub async fn settled(core: &Core, recipient: &str, slot: i32) -> i32 {
+    let slot = if matches!(slot, 1 | 2) {
+        slot
+    } else {
+        sim_for(core, recipient.to_owned()).await
+    };
+    match io::system_bus().await {
+        Ok(system) => slot_of(&system, slot).await,
+        Err(_) => slot,
+    }
+}
+
 /// The SIM a text to `recipient` goes by unless told otherwise, 0 to ask.
 pub async fn sim_for(core: &Core, recipient: String) -> i32 {
     let last = core.store.with(move |s| s.last_sim(&recipient)).await;
@@ -810,11 +856,7 @@ pub async fn give(
     text: &str,
     slot: i32,
 ) -> (i32, Result<(), SendError>) {
-    let mut sim = if slot == 0 {
-        sim_for(core, recipient.to_owned()).await
-    } else {
-        slot
-    };
+    let mut sim = settled(core, recipient, slot).await;
     let sent = match crate::wifi::send(sim, recipient, text).await {
         Some(sent) => sent.map_err(|e| {
             log::warn(

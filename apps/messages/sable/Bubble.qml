@@ -117,7 +117,7 @@ M.ListItem {
                 objectName: "messageText"
                 width: Math.min(implicitWidth, box.most - 24 * root.u)
                 visible: text !== ""
-                text: root.message.text
+                text: root.message.status === "waiting" ? qsTr("Picture message") : root.message.text
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Look.ink
@@ -137,7 +137,7 @@ M.ListItem {
         visible: text !== ""
         // The second SIM is named, wherever it carried a message.
         readonly property string sim: root.message.sim === 2 ? qsTr("SIM 2") : ""
-        readonly property string words: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "later" ? qsTr("Goes at %1").arg(new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)) : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
+        readonly property string words: root.failed ? qsTr("Not sent. Enter to try again") : root.message.status === "later" ? qsTr("Goes at %1").arg(new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)) : root.message.status === "sending" ? qsTr("Sending…") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.status === "waiting" ? qsTr("Waiting for the mobile network") : root.message.showTime ? new Date(root.message.timestamp).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : ""
         text: words !== "" && sim !== "" ? words + " · " + sim : words
         color: root.failed ? Look.alert : Look.muted
         font.family: Theme.fontFamily

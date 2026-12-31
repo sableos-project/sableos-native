@@ -13,7 +13,7 @@ use marathon_rt::daemon::admit;
 use marathon_rt::io;
 use marathon_rt::sims::{slot, Choice};
 
-use crate::Core;
+use crate::{modem, Core};
 
 pub const PATH: &str = "/org/marathonos/Shell/Ussd";
 const MM: &str = "org.freedesktop.ModemManager1";
@@ -136,7 +136,11 @@ impl UssdService {
         code: String,
     ) -> fdo::Result<(String, bool)> {
         admit(&self.core.bus, &h, "Ussd", CALLERS).await?;
-        self.send(&code, Choice::load().calls).await
+        let slot = match io::system_bus().await {
+            Ok(system) => modem::slot_of(&system, Choice::load().calls).await,
+            Err(_) => Choice::load().calls,
+        };
+        self.send(&code, slot).await
     }
 
     /// `Initiate` with the SIM in `slot`.

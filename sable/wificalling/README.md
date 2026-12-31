@@ -27,8 +27,8 @@ What it needs of a phone: a ModemManager that takes those two commands on
 (`sable/device/unihertz-titan2/modem/plugin/0008`).
 
 Emergency calls never go this way, as the carrier would not know where the
-phone is. A notice of a picture message is refused, so that it comes again by
-the mobile network, which is the way to fetch the picture.
+phone is. The notice of a picture message is given to marathon-telephonyd, which
+fetches the picture once the SIM is on a mobile network.
 
 A log of a sign-in: `systemctl --user edit sable-wificalling`, with
 `Environment=SABLE_WIFICALLING_DEBUG=1` under `[Service]`.

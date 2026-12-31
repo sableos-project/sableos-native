@@ -471,6 +471,62 @@ TestCase {
         compare(chats.rows.length, all);
     }
 
+    function test_aSimWithoutServiceSaysSo() {
+        const sims = [
+            {
+                slot: 1,
+                name: "Work",
+                registered: false,
+                service: "none"
+            },
+            {
+                slot: 2,
+                name: "Personal",
+                registered: false,
+                service: "wifi"
+            }
+        ];
+        Telephony.sims = sims;
+        const app = makeApp();
+        const page = openFirst(app);
+        page.otherSim = 1;
+        type("yes");
+        keyClick(Qt.Key_Return);
+        compare(Sms.sent, []);
+        compare(page.menu.title, "Work has no service");
+        pick(page, "Use Personal");
+        compare(Sms.sent.length, 1);
+        compare(Sms.sent[0].sim, 2);
+
+        // Over Wi-Fi go texts, not pictures.
+        page.pendingText = "";
+        page.attachments = [
+            {
+                contentType: "image/png",
+                filePath: "/p.png",
+                name: "p.png"
+            }
+        ];
+        page.send();
+        compare(page.attachments.length, 1);
+        verify(page.problem.indexOf("mobile network") > 0);
+    }
+
+    function test_aPictureThatWaits() {
+        const bubble = createTemporaryObject(Qt.createComponent(Qt.resolvedUrl("../sable/Bubble.qml")), suite, {
+            width: 400,
+            message: {
+                text: "",
+                status: "waiting",
+                isOutgoing: false,
+                timestamp: 0,
+                attachments: []
+            }
+        });
+        compare(findChild(bubble, "messageText").text, "Picture message");
+        compare(findChild(bubble, "foot").text, "Waiting for the mobile network");
+    }
+
     function test_theSimForTexts() {
         Telephony.sims = [
             {
@@ -525,10 +581,10 @@ TestCase {
         page.pendingText = "";
         page.send();
         compare(Sms.sentMms.map(m => m.sim), [1]);
-        // Another choice for texts holds for the open chat too.
+        // The one for new chats is no matter to a chat with one picked.
         Telephony.textsSim = 2;
-        compare(page.sim, 2);
-        mouseClick(button);
         compare(page.sim, 1);
+        mouseClick(button);
+        compare(page.sim, 2);
     }
 }

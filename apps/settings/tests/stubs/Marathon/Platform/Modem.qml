@@ -95,8 +95,15 @@ QtObject {
     }
     function setSimOff(slot, off) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
-                off: off
+                off: off,
+                service: off ? "off" : "mobile"
             }) : s);
+        // The uses of one that is off go to the other, as in the shell.
+        const on = sims.filter(s => !s.off).map(s => s.slot);
+        if (on.length === 1) {
+            callsSim = on[0];
+            textsSim = on[0];
+        }
     }
     function setSimLabel(slot, name, color) {
         sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {

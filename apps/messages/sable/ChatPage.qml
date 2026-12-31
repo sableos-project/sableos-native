@@ -85,6 +85,8 @@ SablePage {
             }));
             return;
         }
+        if (withoutService(attachments.length > 0, () => send()))
+            return;
         if (attachments.length > 0) {
             sendMms(input.text.trim(), attachments, sim);
             attachments = [];
@@ -96,15 +98,26 @@ SablePage {
         sendText(pendingText, sim);
     }
 
+    // Whether this chat's SIM can't send now: then the other one is offered, or
+    // it says why.
+    function withoutService(picture, act) {
+        if (Sims.reaches(Telephony.sims, sim, picture))
+            return false;
+        const offered = Sims.offerOther(Telephony.sims, sim, picture, menu, "message", slot => {
+            otherSim = slot;
+            act();
+        });
+        if (!offered)
+            problem = picture ? qsTr("Pictures need the mobile network. Yours is kept here.") : qsTr("No service. Your message is kept here.");
+        return true;
+    }
+
     function findSim() {
         chatSim = twoSims ? Sms.simFor(number) : 0;
     }
     onTwoSimsChanged: findSim()
-    // The SIM for texts was chosen anew.
-    onTextsSimChanged: {
-        otherSim = 0;
-        findSim();
-    }
+    // Another for new chats; this one may have none of its own yet.
+    onTextsSimChanged: findSim()
 
     function sendText(text, slot) {
         if (slot > 0)
@@ -228,6 +241,9 @@ SablePage {
     // A message that failed goes again, with its pictures read back from
     // where they were stored, and the failed one goes.
     function retry(message) {
+        problem = "";
+        if (withoutService((message.attachments || []).length > 0, () => retry(message)))
+            return;
         const parts = (message.attachments || []).map(a => ({
                     contentType: a.contentType,
                     filePath: Sms.openAttachment(a.id, a.name),

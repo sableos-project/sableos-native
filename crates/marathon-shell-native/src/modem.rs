@@ -614,29 +614,44 @@ impl Modem {
     }
 
     fn set_sim_for(mut self: Pin<&mut Self>, kind: &QString, slot: i32) {
-        let mut choice = Choice {
-            calls: self.calls_sim,
-            texts: self.texts_sim,
-            data: self.data_sim,
-            ..Choice::load()
-        };
+        let mut choice = Choice::load();
         let kind = kind.to_string();
         if !choice.set(&kind, slot) {
             return;
         }
-        if kind == "texts" {
-            choice.texts_since = crate::clock::now() * 1000;
-        }
         if let Err(e) = choice.save() {
             log::warn("modem", format_args!("the SIM for {kind} is not kept: {e}"));
         }
-        let mut rust = self.as_mut().rust_mut();
-        (rust.calls_sim, rust.texts_sim, rust.data_sim) = (choice.calls, choice.texts, choice.data);
-        self.as_mut().sims_changed();
+        if self.as_mut().settle_sims() {
+            self.as_mut().sims_changed();
+        }
         if kind == "data" || kind == "failover" {
             self.as_mut().relabel();
             self.command(Command::DataSim);
         }
+    }
+
+    /// The SIM for each use, by what is chosen and which SIMs there are;
+    /// whether that is another than before. The choice itself stays, for when
+    /// a SIM is back.
+    fn settle_sims(mut self: Pin<&mut Self>) -> bool {
+        let choice = Choice::load();
+        let usable: Vec<i32> = self
+            .lines
+            .iter()
+            .filter(|l| !l.off)
+            .map(|l| l.slot)
+            .collect();
+        let settle = |slot| sims::settle(slot, &usable);
+        let now = (
+            settle(choice.calls),
+            settle(choice.texts),
+            settle(choice.data),
+        );
+        let mut rust = self.as_mut().rust_mut();
+        let changed = (rust.calls_sim, rust.texts_sim, rust.data_sim) != now;
+        (rust.calls_sim, rust.texts_sim, rust.data_sim) = now;
+        changed
     }
 
     /// Switches the SIM in `slot` off or on. Not the one for mobile data, nor
@@ -782,6 +797,7 @@ impl Modem {
         let mut rust = self.as_mut().rust_mut();
         rust.sims = sims;
         rust.lines = lines;
+        self.as_mut().settle_sims();
         self.as_mut().sims_changed();
     }
 
@@ -1688,14 +1704,29 @@ fn label(lines: &mut [Line]) {
 
 /// For the Phone app: each SIM's slot and operator, the one calls go by and
 /// the one of the call there is.
-/// The SIMs for the apps: slots and operators, the SIM for calls, texts and
+/// The SIMs for the apps: each one's slot, operator, name, color, what its
+/// card is known as, its service and whether it is on a mobile network; the SIM for calls, texts and
 /// data, and the one of the call there is.
-type Sims = (Vec<(i32, String, String, i32, String)>, i32, i32, i32, i32);
+type Sims = (
+    Vec<(i32, String, String, i32, String, String, bool)>,
+    i32,
+    i32,
+    i32,
+    i32,
+);
 
 fn lines(modem: &Modem) -> Sims {
     let sims = modem.lines.iter().filter(|l| !l.off).map(|l| {
         let card = crate::cards::known_as(&l.iccid);
-        (l.slot, l.operator.clone(), l.name.clone(), l.color, card)
+        (
+            l.slot,
+            l.operator.clone(),
+            l.name.clone(),
+            l.color,
+            card,
+            l.service().to_owned(),
+            l.registered,
+        )
     });
     (
         sims.collect(),
@@ -2275,6 +2306,10 @@ struct Line {
 }
 
 impl Line {
+    fn service(&self) -> &str {
+        sims::service(self.off, self.registered, &self.way, &self.way_state)
+    }
+
     fn map(&self) -> QMap<QMapPair_QString_QVariant> {
         let mut map = QMap::<QMapPair_QString_QVariant>::default();
         for (key, value) in [
@@ -2284,6 +2319,7 @@ impl Line {
                 QVariant::from(&QString::from(self.operator.as_str())),
             ),
             ("registered", QVariant::from(&self.registered)),
+            ("service", QVariant::from(&QString::from(self.service()))),
             ("strength", QVariant::from(&self.strength)),
             (
                 "networkType",
@@ -2325,6 +2361,7 @@ impl Line {
             ("slot".to_owned(), value(self.slot)),
             ("operator".to_owned(), value(self.operator.clone())),
             ("registered".to_owned(), value(self.registered)),
+            ("service".to_owned(), value(self.service().to_owned())),
             ("strength".to_owned(), value(self.strength)),
             ("networkType".to_owned(), value(self.network_type)),
             ("roaming".to_owned(), value(self.roaming)),
@@ -2711,20 +2748,17 @@ impl Modems {
         changes
     }
 
-    /// The modem to dial with: the one asked for if it has a SIM, else the
-    /// other. An emergency call goes by one that has a network.
+    /// The modem to dial with: that of the SIM asked for, as `sims::settle` has
+    /// it. An emergency call goes by one that has a network, whichever.
     fn dials(&self, slot: i32, emergency: bool) -> &Snapshot {
         if self.other.path.is_none() {
             return &self.main;
         }
-        let rank = |m: &Snapshot| {
-            (
-                emergency && !m.registered(),
-                m.sim.is_none(),
-                m.off,
-                m.slot != slot,
-            )
-        };
+        let both = [&self.main, &self.other];
+        let usable = both.iter().filter(|m| m.sim.is_some() && !m.off);
+        let usable: Vec<i32> = usable.map(|m| m.slot).collect();
+        let slot = sims::settle(slot, &usable);
+        let rank = |m: &Snapshot| (emergency && !m.registered(), m.slot != slot);
         if rank(&self.other) < rank(&self.main) {
             &self.other
         } else {

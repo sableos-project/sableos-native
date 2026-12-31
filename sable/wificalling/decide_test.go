@@ -1,8 +1,11 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/damonto/ims-go/ims/sms"
 )
 
 func TestWay(t *testing.T) {
@@ -74,6 +77,32 @@ func TestToPort(t *testing.T) {
 		if _, ok := toPort(header); ok {
 			t.Errorf("% x is for a port", header)
 		}
+	}
+}
+
+func TestAPictureNoticeOfTwoTexts(t *testing.T) {
+	var p pushes
+	now := time.Now()
+	segment := func(from string, sequence byte, data string) sms.Incoming {
+		header := []byte{11, 0, 3, 7, 2, sequence, 5, 4, 0x0b, 0x84, 0x23, 0xf0}
+		return sms.Incoming{From: from, UserDataHeader: header, UserData: append(slices.Clone(header), data...)}
+	}
+	if p.add(segment("1", 2, "world"), now) != nil || p.add(segment("2", 1, "other"), now) != nil {
+		t.Error("half a notice is one")
+	}
+	if got := string(p.add(segment("1", 1, "hello "), now)); got != "hello world" {
+		t.Errorf("%q", got)
+	}
+	// Its other half never came.
+	if p.add(segment("2", 2, "late"), now.Add(2*time.Hour)) != nil {
+		t.Error("an old half was used")
+	}
+	alone := []byte{6, 5, 4, 0x0b, 0x84, 0x23, 0xf0}
+	if got := string(p.add(sms.Incoming{UserDataHeader: alone, UserData: append(slices.Clone(alone), "one"...)}, now)); got != "one" {
+		t.Errorf("%q", got)
+	}
+	if p.add(sms.Incoming{Text: "hi", UserData: []byte("hi")}, now) != nil {
+		t.Error("a text is a notice")
 	}
 }
 

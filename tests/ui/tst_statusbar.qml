@@ -71,9 +71,8 @@ TestCase {
         verify(bar.radiosWidth(false, false) > one);
         verify(!bar.modes.some(m => m.glyph === "phone-call"));
         Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
-                    way: "wifi",
-                    wayState: s.slot === 2 ? "on" : ""
-                }));
+                service: s.slot === 2 ? "wifi" : "mobile"
+            }));
         compare(bar.modes.find(m => m.glyph === "phone-call").label, "Calls go over Wi-Fi");
         Modem.sims = [];
         compare(bar.signals.length, 1);

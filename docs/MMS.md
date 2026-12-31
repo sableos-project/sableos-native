@@ -40,7 +40,10 @@ leaves them alone. It still keeps the settings that a person made:
   its own name servers, `pdu.rs` writes and reads the messages;
 - a message that could not be fetched stays on the SIM's modem and is tried
   again after 1, 2, 5, 15 and 60 minutes, then every four hours. One the
-  carrier no longer has shows as incomplete.
+  carrier no longer has shows as incomplete;
+- a notice that comes over Wi-Fi calling (`WifiTexts1.Pushed`) is kept in
+  `messages.db`, as no modem has it. The message shows as `waiting` in its chat
+  and is fetched once its SIM is on a mobile network.
 
 Where the network refuses a connection on the listed APN, the message goes by
 the SIM's mobile data. A SIM that was chosen and is not in the phone any more

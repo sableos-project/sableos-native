@@ -783,6 +783,7 @@ TestCase {
                 slot: 1,
                 operator: "Vodafone",
                 registered: true,
+                service: "mobile",
                 strength: 80,
                 networkType: "LTE",
                 roaming: false,

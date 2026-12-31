@@ -47,21 +47,59 @@ func configuration(l line, net network, kind handshake.PDNType, log *slog.Logger
 			IPSecIntegrityAlgorithms:  []string{"hmac-sha-1-96", "hmac-md5-96"},
 			IPSecEncryptionAlgorithms: []string{"aes-cbc", "null"},
 			IPSecModes:                []string{"trans"},
-			AcceptIncomingSMS:         acceptable,
 		},
 	}, nil
 }
 
-// errLater has the carrier keep a text and send it again.
-var errLater = &sms.RPError{Cause: 42} // congestion, TS 24.011
+// pushPort is where the notices of picture messages go (WAP push).
+const pushPort = 2948
 
-// acceptable turns away the notice of a picture message: fetching it takes the
-// SIM's own mobile data, and the modem gets the notice once it has that.
-func acceptable(_ context.Context, segment sms.Incoming) error {
-	if port, ok := toPort(segment.UserDataHeader); ok && port == 2948 {
-		return errLater
+// pushes puts together the texts whose data is for the messages program. The
+// ims package only has their words, and they have none.
+type pushes struct {
+	parts map[string]*push
+}
+
+type push struct {
+	have map[byte][]byte
+	last time.Time
+}
+
+// add takes a text's part; the data once it is all there, else nil.
+func (p *pushes) add(segment sms.Incoming, now time.Time) []byte {
+	port, ok := toPort(segment.UserDataHeader)
+	if !ok || port != pushPort {
+		return nil
 	}
-	return nil
+	data := segment.UserData[len(segment.UserDataHeader):]
+	part, err := segment.Concat()
+	if err != nil || part == nil {
+		return data
+	}
+	for key, one := range p.parts {
+		if now.Sub(one.last) > time.Hour {
+			delete(p.parts, key)
+		}
+	}
+	key := fmt.Sprint(segment.From, "|", part.Reference, "|", part.Total, "|", part.SixteenBit)
+	one := p.parts[key]
+	if one == nil {
+		one = &push{have: make(map[byte][]byte)}
+		if p.parts == nil {
+			p.parts = make(map[string]*push)
+		}
+		p.parts[key] = one
+	}
+	one.have[part.Sequence], one.last = data, now
+	if len(one.have) < int(part.Total) {
+		return nil
+	}
+	delete(p.parts, key)
+	var all []byte
+	for i := 1; i <= int(part.Total); i++ {
+		all = append(all, one.have[byte(i)]...)
+	}
+	return all
 }
 
 // toPort is the port that a text is for, if it is for a program.
@@ -95,6 +133,7 @@ type session struct {
 	ended  chan struct{}
 	state  string
 	client *ims.Client // while signed in
+	pushes pushes
 }
 
 // hooks are what a session tells the rest.
@@ -104,6 +143,7 @@ type hooks struct {
 	call   func(slot int, incoming ims.IncomingCall)
 	event  func(slot int, event ims.CallEvent)
 	text   func(slot int, text ims.SMS)
+	push   func(slot int, data []byte)
 	lost   func(slot int)
 }
 
@@ -145,6 +185,14 @@ func (s *session) once(ctx context.Context, kind handshake.PDNType, tell hooks, 
 	config, err := configuration(s.line, s.net, kind, log)
 	if err != nil {
 		return false, err
+	}
+	// Nothing is turned away: that would hold up the texts behind it. This runs
+	// for one text at a time.
+	config.IMS.AcceptIncomingSMS = func(_ context.Context, segment sms.Incoming) error {
+		if data := s.pushes.add(segment, time.Now()); data != nil {
+			tell.push(s.line.slot, data)
+		}
+		return nil
 	}
 	client, err := ims.New(&simReader{modem: tell.reader(s.line)}, config)
 	if err != nil {
@@ -191,7 +239,10 @@ func (s *session) once(ctx context.Context, kind handshake.PDNType, tell hooks, 
 		case one := <-voice.Events:
 			tell.event(s.line.slot, one)
 		case one := <-texts.Incoming:
-			tell.text(s.line.slot, one)
+			// One without words was for a program.
+			if one.Text != "" {
+				tell.text(s.line.slot, one)
+			}
 		}
 	}
 }

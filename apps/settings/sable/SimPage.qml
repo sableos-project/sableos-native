@@ -19,6 +19,8 @@ RowsPage {
     // The access point and MMS are those of the SIM that mobile data goes by.
     readonly property bool forData: !twoSims || Modem.dataSim === slot
     readonly property bool connected: Modem.dataConnected
+    // All there is to say of a SIM that is off.
+    readonly property var offRows: ["name", "use", "hours", "number", "iccid", "imei"]
     readonly property bool hasData: Logic.hasData(Modem, slot)
     // The only SIM's number is written to it too, by telephonyd.
     readonly property string number: !twoSims && OwnNumber.number !== "" ? OwnNumber.number : card.number || ""
@@ -86,7 +88,7 @@ RowsPage {
             detail: !hasData && twoSims && Modem.dataEnabled ? qsTr("The other SIM has it now. On: this one takes over.") : hasData && Modem.dataFailed ? qsTr("Couldn't connect. Turn it off and on to try again.") : qsTr("Internet away from Wi-Fi"),
             on: hasData,
             act: () => page.tell(Logic.setData(Modem, page.sim, !page.hasData))
-        } : null, sims.length > 0 ? {
+        } : null, sims.length > 0 && !sim.homeOnly ? {
             id: "dataRoaming",
             section: qsTr("Mobile data"),
             icon: "airplane",
@@ -180,7 +182,7 @@ RowsPage {
             detail: qsTr("Never roams, not even for calls and texts. Emergency calls still work."),
             on: !!sim.homeOnly,
             act: () => Modem.setSimHome(page.slot, !page.sim.homeOnly)
-        } : null, fact("operator", qsTr("Status"), qsTr("Network"), sim.registered && sim.operator !== "" ? sim.operator : Network.airplaneModeEnabled ? qsTr("Airplane mode") : qsTr("No service")), sim.way ? fact("way", qsTr("Status"), qsTr("Calls and texts"), Logic.wayOf(sim)) : null, sim.registered && Logic.knownType(sim) ? fact("type", qsTr("Status"), qsTr("Type"), sim.networkType) : null, sim.registered ? fact("signal", qsTr("Status"), qsTr("Signal"), Logic.signalQuality(sim.strength)) : null, sim.registered ? fact("roaming", qsTr("Status"), qsTr("Roaming"), sim.roaming ? qsTr("Roaming") : qsTr("Home network")) : null, card.iccid ? {
+        } : null, fact("operator", qsTr("Status"), qsTr("Network"), sim.registered && sim.operator !== "" ? sim.operator : Logic.simState(sim, Network.airplaneModeEnabled)), sim.registered && sim.way ? fact("way", qsTr("Status"), qsTr("Calls and texts"), Logic.wayOf(sim)) : null, sim.registered && Logic.knownType(sim) ? fact("type", qsTr("Status"), qsTr("Type"), sim.networkType) : null, sim.registered ? fact("signal", qsTr("Status"), qsTr("Signal"), Logic.signalQuality(sim.strength)) : null, sim.registered ? fact("roaming", qsTr("Status"), qsTr("Roaming"), sim.roaming ? qsTr("Roaming") : qsTr("Home network")) : null, card.iccid ? {
             id: "iccid",
             section: qsTr("Identity"),
             title: qsTr("SIM card (ICCID)"),
@@ -190,7 +192,7 @@ RowsPage {
             section: qsTr("Identity"),
             title: qsTr("IMEI"),
             detail: card.imei
-        } : null].filter(r => r)
+        } : null].filter(r => r && (!sim.off || page.offRows.includes(r.id)))
 
     onStatusChanged: if (status === PageStatus.Active) {
         Modem.loadCards();
