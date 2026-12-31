@@ -9,9 +9,9 @@ titan2.sh, and needs no root: debugfs edits the image file.
   convert.py Q25.ext4.zst BUILD_DIR OUT.img --version V [--phone DIR] [--ssh-key FILE]
 
 BUILD_DIR holds Image.gz, initramfs, dtbs/, modules/lib/modules/<release>, the
-camera library in usr/, what the modem needs in modem/usr/, the service for texts
-in messages/usr/, the fingerprint sensor's in fingerprint/usr/, Android's lists of
-carriers in apns/ and the drivers of Android's /vendor in android/.
+camera library in usr/, what the modem needs in modem/usr/, the services for the
+fingerprint sensor in fingerprint/usr/, Android's lists of carriers in apns/ and
+the drivers of Android's /vendor in android/.
 --phone is a folder with one phone's own files, which titan2.sh takes from its
 backup: firmware/, and the modem's in modem/. An image made with them is for
 that phone alone.
@@ -469,8 +469,8 @@ def main():
         print("== Putting in the Titan 2's", flush=True)
         added = add_mesa(image, replaced)
         check_libraries(image, added + add_camera(image, args.build) + add_modem(image, args.build)
-                        # The service for texts, MMS and carrier codes, and those of the fingerprint sensor.
-                        + add_built(image, args.build / "messages") + add_built(image, args.build / "fingerprint"))
+                        # The services for the fingerprint sensor.
+                        + add_built(image, args.build / "fingerprint"))
         add_carriers(image, args.build)
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)

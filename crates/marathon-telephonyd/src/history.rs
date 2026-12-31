@@ -123,4 +123,29 @@ mod tests {
         assert_eq!(calls[0]["timestamp"], Value::from(KEPT));
         assert_eq!(calls[499]["timestamp"], Value::from(1_i64));
     }
+
+    #[test]
+    fn a_log_from_before_the_sims_takes_new_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("callhistory.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE call_history (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     number TEXT NOT NULL, contact_name TEXT, type TEXT NOT NULL,
+                     timestamp INTEGER NOT NULL, duration INTEGER DEFAULT 0);
+                 INSERT INTO call_history (number, type, timestamp) VALUES ('+15550100', 'missed', 1);",
+            )
+            .unwrap();
+        let log = CallLog::open(&path).unwrap();
+        log.add("+15550101", "Unknown", "outgoing", 2, 5, 2)
+            .unwrap();
+        let sims: Vec<_> = log
+            .calls(None)
+            .unwrap()
+            .iter()
+            .map(|c| i32::try_from(&c["sim"]).unwrap())
+            .collect();
+        assert_eq!(sims, [2, 0]);
+    }
 }

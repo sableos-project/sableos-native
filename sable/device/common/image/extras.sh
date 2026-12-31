@@ -3,6 +3,10 @@
 # the dictionary into SYSTEM, from the arm64 tree they were installed in
 # (a phone's shell/Containerfile).
 #
+# And the service for calls, texts and carrier codes, from the build container's
+# /work/build and /src: the one in Marathon's release knows one SIM only, and
+# refuses the calls that the shell gives it to log.
+#
 #   extras.sh TREE SYSTEM
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,3 +56,12 @@ echo "WordNet 3.1: WordNet" >>"$system/usr/share/sable/packages.txt"
 echo "Atkinson Hyperlegible, Lexend, Literata: OFL-1.1" >>"$system/usr/share/sable/packages.txt"
 echo "OpenDyslexic: CC-BY-3.0 AND Bitstream-Vera" >>"$system/usr/share/sable/packages.txt"
 cp -r "$here/files/." "$system/"
+
+crates=/work/build/crates
+install -D -m 755 "$crates/cargo/release/marathon-telephonyd" "$system/usr/bin/marathon-telephonyd"
+for unit in marathon-mms-bearer@ marathon-own-number@; do
+	install -D -m 644 "$crates/$unit.service" "$system/usr/lib/systemd/system/$unit.service"
+done
+for rules in 50-marathon-mms 50-marathon-own-number; do
+	install -D -m 644 "/src/crates/marathon-telephonyd/data/$rules.rules" "$system/usr/share/polkit-1/rules.d/$rules.rules"
+done
