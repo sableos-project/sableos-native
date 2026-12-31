@@ -14,6 +14,7 @@ use crate::network::{SavedConnectionProxy, Settings};
 
 const MM: &str = "org.freedesktop.ModemManager1";
 const APNS: &str = "/usr/share/mobile-broadband-provider-info/apns-conf.xml";
+const PROVIDERS: &str = "/usr/share/mobile-broadband-provider-info/serviceproviders.xml";
 /// Carriers the upstream database lacks, in the same format; read first.
 const MARATHON_APNS: &str = "/usr/share/marathon/apns-conf.xml";
 /// `ModemManager` access technologies with an EPS attach PDN: LTE and 5G NR.
@@ -375,6 +376,68 @@ fn network_name(apn: &str) -> &str {
     }
 }
 
+/// What people call the network of this number (its MCC and MNC), which some
+/// modems give in place of a name. The database is read once.
+pub fn carrier_name(number: &str) -> Option<String> {
+    static NAMES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| carrier_names(&std::fs::read_to_string(PROVIDERS).unwrap_or_default()))
+        .get(number)
+        .cloned()
+}
+
+/// Each network's number and name in serviceproviders.xml. Of the carriers on
+/// one network, the primary one names it, else the first.
+fn carrier_names(xml: &str) -> HashMap<String, String> {
+    use quick_xml::events::Event;
+    let mut names = HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let (mut name, mut primary, mut in_name) = (String::new(), false, false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) => {
+                let attr = |name: &str| {
+                    e.try_get_attribute(name)
+                        .ok()
+                        .flatten()
+                        .and_then(|a| {
+                            a.normalized_value(quick_xml::XmlVersion::default())
+                                .ok()
+                                .map(std::borrow::Cow::into_owned)
+                        })
+                        .unwrap_or_default()
+                };
+                match AsRef::<str>::as_ref(&e.name()) {
+                    "provider" => {
+                        name.clear();
+                        primary = attr("primary") == "true";
+                    }
+                    // The first; the others are translations, or an APN's.
+                    "name" => in_name = name.is_empty(),
+                    "network-id" if !name.is_empty() => {
+                        let number = attr("mcc") + &attr("mnc");
+                        if primary || !names.contains_key(&number) {
+                            names.insert(number, name.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Text(t)) if in_name => name.push_str(t.as_ref()),
+            // "AT&amp;T" comes in three parts.
+            Ok(Event::GeneralRef(r)) if in_name => {
+                if AsRef::<str>::as_ref(&r) == "amp" {
+                    name.push('&');
+                }
+            }
+            Ok(Event::End(_)) => in_name = false,
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    names
+}
+
 /// The internet ("default") APNs for a SIM in an AOSP apns-conf.xml, in its
 /// order. Those of this very carrier on another's network come first, with true.
 fn carrier_apns(xml: &str, card: &Card) -> Vec<(bool, Suggestion)> {
@@ -421,7 +484,7 @@ fn carrier_apns(xml: &str, card: &Card) -> Vec<(bool, Suggestion)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{carrier_apns, in_use, is_automatic, network_name, put, Card};
+    use super::{carrier_apns, carrier_names, in_use, is_automatic, network_name, put, Card};
 
     #[test]
     fn drops_the_operator_part() {
@@ -448,6 +511,25 @@ mod tests {
             operator: operator.to_owned(),
             ..Card::default()
         }
+    }
+
+    #[test]
+    fn a_networks_number_has_a_name() {
+        let names = carrier_names(
+            r#"<?xml version="1.0"?>
+<serviceproviders format="2.0"><country code="us">
+<provider primary="false"><name>Mint</name><gsm><network-id mcc="310" mnc="260"/></gsm></provider>
+<provider primary="true"><name>T-Mobile</name><name xml:lang="de">Anders</name>
+  <gsm><network-id mcc="310" mnc="260"/><apn value="a"><name>Internet</name></apn></gsm></provider>
+<provider><name>AT&amp;T</name><gsm><network-id mcc="310" mnc="410"/><network-id mcc="310" mnc="280"/></gsm></provider>
+<provider><name>AweSIM</name><gsm><network-id mcc="310" mnc="410"/></gsm></provider>
+</country></serviceproviders>"#,
+        );
+        assert_eq!(names["310260"], "T-Mobile");
+        assert_eq!(names["310410"], "AT&T");
+        assert_eq!(names["310280"], "AT&T");
+        assert_eq!(names.len(), 3);
+        assert!(carrier_names("").is_empty());
     }
 
     #[test]

@@ -1934,6 +1934,8 @@ struct Snapshot {
     emergency_numbers: Vec<String>,
     /// Of the SIM in it, "" with none or one that doesn't say.
     iccid: String,
+    /// The carrier's name on that SIM, likewise.
+    sim_name: String,
     supported: Vec<(u32, u32)>,
     current: u32,
     nm_device: Option<OwnedObjectPath>,
@@ -2092,7 +2094,12 @@ impl Snapshot {
             sim: self.sim.is_some(),
             voice: self.voice,
             emergency_only: self.emergency_only,
-            operator: self.operator.clone(),
+            operator: operator_name(
+                &self.operator,
+                &self.sim_name,
+                self.registration == 5,
+                crate::apn::carrier_name,
+            ),
             network_type: network_type(self.access),
             emergency_numbers: self.emergency_numbers.clone(),
             modes: self.modes(),
@@ -2623,7 +2630,7 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 }
                 if modem.sim != sim {
                     modem.emergency_numbers = emergency_numbers(&bus, modem.sim.as_ref()).await;
-                    modem.iccid = iccid(&bus, modem.sim.as_ref()).await;
+                    (modem.iccid, modem.sim_name) = card(&bus, modem.sim.as_ref()).await;
                     if state.choose(away.unwrap_or(choice.data)) {
                         leave_data(&bus, &state.other).await;
                         was_registered = false;
@@ -2766,7 +2773,7 @@ async fn discover(
             }
         }
         modem.emergency_numbers = emergency_numbers(bus, modem.sim.as_ref()).await;
-        modem.iccid = iccid(bus, modem.sim.as_ref()).await;
+        (modem.iccid, modem.sim_name) = card(bus, modem.sim.as_ref()).await;
         follow_nm(bus, &mut modem).await;
         if modems.is_empty() {
             saved_data(bus, qt).await;
@@ -3210,15 +3217,33 @@ async fn properties(
     props.await.unwrap_or_default()
 }
 
-async fn iccid(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> String {
+/// A SIM's own number and its carrier's name.
+async fn card(bus: &zbus::Connection, sim: Option<&OwnedObjectPath>) -> (String, String) {
     let Some(sim) = sim else {
-        return String::new();
+        return Default::default();
     };
-    properties(bus, sim, SIM)
-        .await
-        .get("SimIdentifier")
-        .and_then(text)
-        .unwrap_or_default()
+    let properties = properties(bus, sim, SIM).await;
+    let of = |name: &str| properties.get(name).and_then(text).unwrap_or_default();
+    (of("SimIdentifier"), of("OperatorName"))
+}
+
+/// The network's name to show. Some networks tell the modem only their number,
+/// such as 310260: then the SIM's name for its own, or the database's.
+fn operator_name(
+    told: &str,
+    sim: &str,
+    roaming: bool,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !number(told) {
+        return told.to_owned();
+    }
+    let sim = sim.trim();
+    if !roaming && !sim.is_empty() && !number(sim) {
+        return sim.to_owned();
+    }
+    lookup(told).unwrap_or_else(|| told.to_owned())
 }
 
 // The SIM's EF_ECC list: readable while it is PIN-locked.
@@ -3784,6 +3809,22 @@ mod tests {
             main: first,
             other: second,
         }
+    }
+
+    #[test]
+    fn a_network_is_shown_by_name() {
+        let name = |told: &str, sim: &str, roaming| {
+            super::operator_name(told, sim, roaming, |number| {
+                (number == "310260").then(|| "T-Mobile".to_owned())
+            })
+        };
+        assert_eq!(name("Vodafone", "Lebara", false), "Vodafone");
+        assert_eq!(name("310260", "", false), "T-Mobile");
+        assert_eq!(name("310260", "Mint", false), "Mint");
+        assert_eq!(name("310260", "Vodafone", true), "T-Mobile");
+        assert_eq!(name("310260", "310260", false), "T-Mobile");
+        assert_eq!(name("99999", "", false), "99999");
+        assert_eq!(name("", "Mint", false), "");
     }
 
     #[test]
