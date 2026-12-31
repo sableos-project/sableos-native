@@ -43,7 +43,7 @@ RowsPage {
                 id: "backOn",
                 icon: "phone",
                 title: qsTr("Use the back screen"),
-                detail: qsTr("The time, notifications, calls and music"),
+                detail: qsTr("The time, notifications, calls, alarms and music"),
                 on: on,
                 act: () => page.setBack("on", !on)
             }
@@ -57,6 +57,21 @@ RowsPage {
                 act: on => page.setBack("leaving", on)
             },
             {
+                id: "backAlong",
+                icon: "phone",
+                title: qsTr("When the main screen goes on"),
+                on: back("along", "false") === "true",
+                act: on => page.setBack("along", on)
+            },
+            {
+                id: "backTouch",
+                icon: "gestures",
+                title: qsTr("When it is touched"),
+                detail: qsTr("While the main screen is off"),
+                on: back("touch", "true") === "true",
+                act: on => page.setBack("touch", on)
+            },
+            {
                 id: "backCharging",
                 icon: "battery",
                 title: qsTr("Always while charging"),
@@ -67,7 +82,35 @@ RowsPage {
                 id: "backNotifications",
                 icon: "bell",
                 title: qsTr("Notifications")
-            }, backNotifications, back("notifications", "title"), id => page.setBack("notifications", id)), pickRow({
+            }, backNotifications, back("notifications", "title"), id => page.setBack("notifications", id)), back("notifications", "title") === "none" ? null : {
+                id: "backApps",
+                icon: "apps",
+                title: qsTr("Apps"),
+                detail: qsTr("Whose notifications show there"),
+                act: () => pageStack.push(Qt.resolvedUrl("BackScreenAppsPage.qml"))
+            },
+            {
+                id: "backCalls",
+                icon: "incoming",
+                title: qsTr("Incoming calls"),
+                on: back("calls", "true") === "true",
+                act: on => page.setBack("calls", on)
+            },
+            {
+                id: "backAlarms",
+                icon: "alarm",
+                title: qsTr("Alarms"),
+                on: back("alarms", "true") === "true",
+                act: on => page.setBack("alarms", on)
+            },
+            {
+                id: "backMusic",
+                icon: "music",
+                title: qsTr("Music"),
+                on: back("music", "true") === "true",
+                act: on => page.setBack("music", on)
+            },
+            pickRow({
                 id: "backSeconds",
                 icon: "timer",
                 title: qsTr("Stays lit")
@@ -85,7 +128,7 @@ RowsPage {
                 value: qsTr("%1%").arg(level),
                 set: level => page.setBack("brightness", level)
             }
-        ]);
+        ]).filter(r => r);
     }
 
     objectName: "backScreenPage"

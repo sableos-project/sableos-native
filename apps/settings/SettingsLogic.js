@@ -319,7 +319,7 @@ const keyActions = [
     { id: "quicksettings", title: qsTr("Quick Settings") },
     { id: "soundprofiles", title: qsTr("Sound profiles") },
     { id: "flashlight", title: qsTr("Flashlight") },
-    { id: "backscreen", title: qsTr("Light the back screen") },
+    { id: "backscreen", title: qsTr("Back screen on or off") },
     { id: "screenshot", title: qsTr("Take a screenshot") },
     ...assistKeyActions
 ];

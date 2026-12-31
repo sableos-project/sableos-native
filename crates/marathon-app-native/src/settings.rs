@@ -399,7 +399,7 @@ properties! {
     fn_key_press: QString = QString::from("home"), "fnKeyPress", fn_key_press_changed, set_fn_key_press(&QString);
     fn_key_hold: QString = QString::from("none"), "fnKeyHold", fn_key_hold_changed, set_fn_key_hold(&QString);
     side_key_press: QString = QString::from("appsize"), "sideKeyPress", side_key_press_changed, set_side_key_press(&QString);
-    side_key_hold: QString = QString::from("switcher"), "sideKeyHold", side_key_hold_changed, set_side_key_hold(&QString);
+    side_key_hold: QString = QString::from("backscreen"), "sideKeyHold", side_key_hold_changed, set_side_key_hold(&QString);
     privacy_switch: QString = QString::from("microphone,camera,location"), "privacySwitch", privacy_switch_changed, set_privacy_switch(&QString);
     trackpad_mode: QString = QString::from("gesture"), "trackpadMode", trackpad_mode_changed, set_trackpad_mode(&QString);
     trackpad_natural_scroll: bool = true, "trackpadNaturalScroll", trackpad_natural_scroll_changed, set_trackpad_natural_scroll(bool);

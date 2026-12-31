@@ -592,7 +592,14 @@ Item {
             runAssistAction(action);
             return;
         }
-        if (!Display.screenOn || !SettingsManagerCpp.firstRunComplete)
+        if (!SettingsManagerCpp.firstRunComplete)
+            return;
+        // The one that is of use with the main screen off.
+        if (action === "backscreen") {
+            backScreenKeeper.toggle();
+            return;
+        }
+        if (!Display.screenOn)
             return;
         // libinput drops these keys, so no activity was seen.
         dimState.restore();
@@ -605,10 +612,6 @@ Item {
         }
         if (action === "flashlight") {
             SystemControlStore.toggleFlashlight();
-            return;
-        }
-        if (action === "backscreen") {
-            backScreenKeeper.toggle();
             return;
         }
         if (SessionStore.isLocked)

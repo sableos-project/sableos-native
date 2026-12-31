@@ -1,0 +1,147 @@
+Subject: [PATCH] mtk-ccci: 5G stays while LTE is for emergencies alone
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied after 0001.
+
+On standalone 5G the modem can answer AT+CEREG? with stat 8, LTE for emergency
+calls alone, and AT+C5GREG? with home (2026-12-30, T-Mobile US). The first
+counted as a registration in LTE and ended the one in 5G, the second brought it
+back, and each change of AccessTechnologies asked for the next reads: the
+registration went and came twice a second, and every connection was cancelled
+within a second of its start. Emergency service ends no registration now, and a
+change that a snapshot's own reads made asks for no other snapshot.
+---
+diff --git a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+index f24b62a..e85a281 100644
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+@@ -349,17 +349,26 @@ static const RegUpdateOps reg_update_default = {
+ };
+ static const RegUpdateOps *reg_update = &reg_update_default;
+ 
++static gboolean
++reg_has_service (MMModem3gppRegistrationState state)
++{
++    return mm_modem_3gpp_registration_state_is_registered (state) &&
++           state != MM_MODEM_3GPP_REGISTRATION_STATE_EMERGENCY_ONLY &&
++           state != MM_MODEM_3GPP_REGISTRATION_STATE_ATTACHED_RLOS;
++}
++
+ /* In standalone 5G this modem reports the registration in unsolicited +CREG
+  * lines with AcT 11, and answers AT+CREG?, AT+CGREG? and AT+CEREG? with "not
+  * registered" (2026-12-25, T-Mobile US). So the state of the 5G core comes
+  * from the unsolicited lines: one with a 5G AcT sets it, and a +CREG without,
+  * or a registration in 2G, 3G or LTE, ends it. Of the read responses only a
+- * registration counts, as not all of them can be believed. */
++ * registration counts, as not all of them can be believed. LTE for emergency
++ * calls alone, which AT+CEREG? can give meanwhile (2026-12-30), is none. */
+ static void
+ reg_apply_5gs (MMBroadbandModemMtkCcci *self, const gchar *line, gboolean solicited, const MMMtkCcciRegUpdate *u)
+ {
+     MMIfaceModem3gpp *iface = MM_IFACE_MODEM_3GPP (self);
+-    gboolean          registered = mm_modem_3gpp_registration_state_is_registered (u->state);
++    gboolean          registered = reg_has_service (u->state);
+ 
+     if (u->c5greg) {
+         if (solicited && !registered)
+@@ -402,7 +411,7 @@ reg_apply_text (MMBroadbandModemMtkCcci *self, guint8 slot, const gchar *text, g
+         reg_apply_5gs (self, lines[i], solicited, &u);
+         /* the AcT of "not registered" is no technology in use (a read
+          * response in standalone 5G: 0, GSM) */
+-        if (self->priv->reg_5gs && !mm_modem_3gpp_registration_state_is_registered (u.state))
++        if (self->priv->reg_5gs && !u.c5greg && !reg_has_service (u.state))
+             u.act = MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN;
+         reg_update->act (iface, u.act);
+         reg_update->location (iface, u.lac, u.tac, u.ci);
+@@ -795,7 +804,10 @@ trace_act_changed (MmGdbusModem *skeleton, GParamSpec *pspec, MMBroadbandModemMt
+     self->priv->trace_act = act;
+     /* what the D-Bus property (the shell's source) says; the snapshot shows
+      * what the modem says for the same slot */
+-    trace_event (self, mm_broadband_modem_mtk_ccci_get_mipc_slot (self), "AccessTechnologies",
++    trace_event (self, mm_broadband_modem_mtk_ccci_get_mipc_slot (self),
++                 /* one that a snapshot itself made asks for no other: they
++                  * would follow each other without end */
++                 self->priv->trace_busy ? NULL : "AccessTechnologies",
+                  "AccessTechnologies %s -> %s (D-Bus property)", old_str, new_str);
+ }
+ 
+diff --git a/src/plugins/mtk-ccci/tests/test-modem.c b/src/plugins/mtk-ccci/tests/test-modem.c
+index 92defeb..d4b7d48 100644
+--- a/src/plugins/mtk-ccci/tests/test-modem.c
++++ b/src/plugins/mtk-ccci/tests/test-modem.c
+@@ -90,6 +90,7 @@ typedef struct {
+     const gchar *cgdcont_reply; /* the AT+CGDCONT? answer (NULL: CID 0 internet.example) */
+     const gchar *cereg_reply;   /* the AT+CEREG? answer (NULL: home LTE) */
+     const gchar *cops_reply;    /* the AT+COPS? answer (NULL: LTE) */
++    const gchar *c5greg_reply;  /* the AT+C5GREG? answer (NULL: none) */
+ } Peer;
+ 
+ static Peer peer;
+@@ -199,6 +200,8 @@ peer_handle (const MMMipcMsg *msg)
+             reply = peer.cops_reply ? peer.cops_reply : "+COPS: 0,2,\"00102\",7\r\nOK";
+         else if (g_str_equal (text, "AT+CEREG?"))
+             reply = peer.cereg_reply ? peer.cereg_reply : "+CEREG: 2,1,\"1A2B\",\"01234567\",7\r\nOK";
++        else if (g_str_equal (text, "AT+C5GREG?") && peer.c5greg_reply)
++            reply = peer.c5greg_reply;
+         tlvs = cnf (0);
+         mm_mipc_tlv_add_str (tlvs, MM_MIPC_T_AT_STRING, reply);
+         peer_send (MM_MIPC_SYS_AT_CNF, msg->txid, msg->slot, tlvs);
+@@ -1128,6 +1131,7 @@ test_carrier_apn (void)
+ 
+ static GPtrArray              *reg_calls;
+ static MMModemAccessTechnology reg_prop;
++static MmGdbusModem           *reg_skeleton; /* when set, a change is told of as the real one is */
+ 
+ static void
+ reg_record (MMIfaceModem3gpp *self, const gchar *what, guint v)
+@@ -1147,6 +1151,10 @@ rec_act (MMIfaceModem3gpp *s, MMModemAccessTechnology act)
+     if (act != MM_MODEM_ACCESS_TECHNOLOGY_UNKNOWN && act != reg_prop) {
+         reg_prop = act;
+         reg_record (s, "act", act);
++        if (reg_skeleton) {
++            mm_gdbus_modem_set_access_technologies (reg_skeleton, act);
++            trace_act_changed (reg_skeleton, NULL, MM_BROADBAND_MODEM_MTK_CCCI (s));
++        }
+     }
+ }
+ static MMModemAccessTechnology rec_get_act (MMBroadbandModemMtkCcci *self) { return reg_prop; }
+@@ -1311,6 +1319,38 @@ test_registration_from_mipc (void)
+         g_assert_null (strstr (calls, "act="));
+     }
+     g_assert_true (sim1->priv->reg_5gs);
++    /* AT+CEREG? says LTE for emergency calls alone and AT+C5GREG? home, in
++     * one snapshot after the other: 5G stays, and no snapshot asks for the
++     * next. Each took the registration, and with it the data, away. */
++    peer.cereg_reply = "+CEREG: 2,8,\"1A2B\",\"01234516\",7\r\nOK";
++    peer.c5greg_reply = "+C5GREG: 2,1,\"1A2B\",\"012345678\",11,1,\"01\"\r\nOK";
++    trace_event (sim1, MM_MIPC_SLOT_SIM1, "test", "test");
++    run_for (2000);
++    {
++        g_autofree gchar *calls = reg_calls_take ();
++        g_autofree gchar *idle = g_strdup_printf ("5gs=%u", MM_MODEM_3GPP_REGISTRATION_STATE_IDLE);
++        g_autofree gchar *in_lte = g_strdup_printf ("act=%s", lte);
++
++        g_assert_nonnull (strstr (calls, "eps=8"));
++        g_assert_null (strstr (calls, idle));
++        g_assert_null (strstr (calls, in_lte));
++    }
++    g_assert_true (sim1->priv->reg_5gs);
++    /* where the two do disagree, one snapshot and no more */
++    reg_skeleton = mm_gdbus_modem_skeleton_new ();
++    peer.cereg_reply = "+CEREG: 2,1,\"1A2B\",\"01234516\",7\r\nOK";
++    trace_event (sim1, MM_MIPC_SLOT_SIM1, "test", "test");
++    run_for (1500);
++    {
++        guint asked = peer.history->len;
++
++        run_for (2500);
++        g_assert_cmpuint (peer.history->len, ==, asked);
++    }
++    g_clear_object (&reg_skeleton);
++    peer.cereg_reply = "+CEREG: 2,0,\"0000\",\"00000000\",0\r\nOK";
++    peer.c5greg_reply = NULL;
++    reg_calls_take ();
+     /* back to LTE */
+     sys_at_ind (MM_MIPC_SLOT_SIM1, "\r\n+CREG: 1,\"1A2B\",\"01234516\",7\r\n");
+     run_for (50);

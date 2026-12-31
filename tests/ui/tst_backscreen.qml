@@ -42,6 +42,8 @@ TestCase {
         MPRIS2Controller.hasActivePlayer = false;
         MPRIS2Controller.calls = [];
         NotificationService.isDndEnabled = false;
+        AlarmManagerCpp.activeAlarms = [];
+        AlarmManagerCpp.snoozed = [];
         AppModel.names = {
             messages: "Messages"
         };
@@ -61,7 +63,7 @@ TestCase {
         });
     }
 
-    function test_aNotificationLightsItWhileLocked() {
+    function test_aNotificationLightsIt() {
         const keeper = createTemporaryObject(keepers, testCase);
         notify("Maya");
         const note = BackScreen.shown.note;
@@ -75,9 +77,14 @@ TestCase {
         SessionStore.isLocked = false;
         compare(BackScreen.shown, null);
         compare(Power.wakelocks, []);
+        // In use too: it may lie on its face.
+        notify("Maya");
+        compare(BackScreen.shown.note.more, 0);
+        keeper.dark();
+        compare(keeper.note, null);
+        SettingsManagerCpp.set("backScreen/without", "phone,messages");
         notify("Maya");
         compare(BackScreen.shown, null);
-        verify(!keeper.lit);
     }
 
     function test_itsChoices() {
@@ -120,6 +127,34 @@ TestCase {
         compare(BackScreen.shown, null);
     }
 
+    function test_aTouchWakesItWhileTheMainScreenIsOff() {
+        const keeper = createTemporaryObject(keepers, testCase);
+        verify(!BackScreen.awaited);
+        SettingsManagerCpp.set("backScreen/seconds", "0.05");
+        notify("Maya");
+        Display.screenOn = false;
+        verify(!BackScreen.awaited);
+        tryCompare(BackScreen, "shown", null);
+        verify(BackScreen.awaited);
+
+        // What came is still told, until a tap puts it away.
+        SettingsManagerCpp.set("backScreen/seconds", "10");
+        BackScreen.touched("wake");
+        compare(BackScreen.shown.note.title, "Maya");
+        verify(!BackScreen.awaited);
+        BackScreen.touched("tap");
+        compare(BackScreen.shown.note, null);
+
+        keeper.dark();
+        verify(BackScreen.awaited);
+        SettingsManagerCpp.set("backScreen/touch", "false");
+        Display.screenOn = true;
+        verify(!BackScreen.awaited);
+        SettingsManagerCpp.set("backScreen/leaving", "false");
+        Display.screenOn = false;
+        verify(!BackScreen.awaited);
+    }
+
     function test_aCallUntilItIsTaken() {
         const keeper = createTemporaryObject(keepers, testCase, {
             caller: "Maya Chen",
@@ -132,6 +167,37 @@ TestCase {
         compare(keeper.silenced, 1);
         keeper.ringing = false;
         compare(BackScreen.shown, null);
+    }
+
+    function test_anAlarm() {
+        const keeper = createTemporaryObject(keepers, testCase);
+        AlarmManagerCpp.activeAlarms = [
+            {
+                id: "one",
+                label: "Bus",
+                time: "07:00"
+            }
+        ];
+        compare(BackScreen.shown.call.name, "Bus");
+        compare(BackScreen.shown.call.icon, "alarm");
+        BackScreen.touched("tap");
+        compare(AlarmManagerCpp.snoozed, ["one"]);
+        AlarmManagerCpp.activeAlarms = [];
+        compare(BackScreen.shown, null);
+        verify(!keeper.lit);
+    }
+
+    function test_alongWithTheMainScreen() {
+        createTemporaryObject(keepers, testCase);
+        SettingsManagerCpp.set("backScreen/leaving", "false");
+        Display.screenOn = false;
+        Display.screenOn = true;
+        compare(BackScreen.shown, null);
+        SettingsManagerCpp.set("backScreen/along", "true");
+        Display.screenOn = false;
+        compare(BackScreen.shown, null);
+        Display.screenOn = true;
+        verify(BackScreen.shown !== null);
     }
 
     function test_aKeyAndMusic() {

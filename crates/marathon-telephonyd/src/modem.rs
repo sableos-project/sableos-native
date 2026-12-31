@@ -403,9 +403,14 @@ fn field<T: TryFrom<OwnedValue>>(props: &HashMap<String, OwnedValue>, key: &str)
 
 /// A text without the code that Google Messages puts after one it could not
 /// send as a chat: " ~" and some sixteen letters and digits, which tell only
-/// that app something.
+/// that app something. Marks that show nothing may stand around it.
 fn without_chat_code(text: &str) -> &str {
-    let Some((said, code)) = text.trim_end().rsplit_once('~') else {
+    let blank = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+    };
+    let Some((said, code)) = text.trim_end_matches(blank).rsplit_once('~') else {
         return text;
     };
     let is_code = (12..=24).contains(&code.len())
@@ -414,8 +419,9 @@ fn without_chat_code(text: &str) -> &str {
             .all(|b| b.is_ascii_alphanumeric() || b"+/-_=".contains(&b))
         && code.bytes().any(|b| b.is_ascii_uppercase())
         && code.bytes().any(|b| b.is_ascii_lowercase());
-    if is_code && said.ends_with(char::is_whitespace) && !said.trim_end().is_empty() {
-        said.trim_end()
+    let words = said.trim_end_matches(blank);
+    if is_code && words.len() < said.len() && !words.is_empty() {
+        words
     } else {
         text
     }
@@ -850,6 +856,10 @@ mod tests {
         assert_eq!(
             without_chat_code("Two\nlines ~aB3-_xYz01234567"),
             "Two\nlines"
+        );
+        assert_eq!(
+            without_chat_code("Did it come? \u{200b}~GUimHABOMkaNXAg\u{0}\u{2060}"),
+            "Did it come?"
         );
         for text in [
             "",

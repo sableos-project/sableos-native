@@ -2,12 +2,14 @@
 //! says what is on it, and a process of its own (`--back-screen`,
 //! shell/src/services/backscreen.cpp) draws it while it is lit: a line of
 //! JSON on its stdin for each change, and a line on its stdout for each tap.
-//! Its end turns the screen off.
+//! Its end turns the screen off. While it is dark, the shell itself can wait
+//! for a touch there, for which the touch has power.
 //!
 //! `MARATHON_BACK_SCREEN` names the KMS configuration of that screen for Qt's
 //! linuxfb, `MARATHON_BACK_TOUCH` its touch; without the first there is none.
 
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -17,8 +19,9 @@ use std::time::{Duration, Instant};
 
 use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::QString;
+use evdev::{AbsoluteAxisCode, EventSummary};
 
-use crate::log;
+use crate::{io, log};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -43,7 +46,12 @@ pub mod qobject {
         #[cxx_name = "setBrightness"]
         fn set_brightness(self: &BackScreen, level: i32);
 
-        /// A touch: "tap", or a button's name.
+        /// Whether a touch while it is dark is told of, as "wake".
+        #[qinvokable]
+        #[cxx_name = "awaitTouch"]
+        fn await_touch(self: Pin<&mut BackScreen>, wait: bool);
+
+        /// A touch: "tap", a button's name, or "wake".
         #[qsignal]
         fn touched(self: Pin<&mut BackScreen>, what: &QString);
     }
@@ -64,6 +72,9 @@ enum Order {
 pub struct BackScreenRust {
     available: bool,
     orders: Option<Sender<Order>>,
+    touch: Option<PathBuf>,
+    /// Its end ends the wait for a touch.
+    waiting: Option<async_channel::Sender<()>>,
 }
 
 struct Screen {
@@ -177,6 +188,37 @@ impl Drawer {
     }
 }
 
+/// A finger that is there as the wait begins is not one that asks for the
+/// screen: it may be the hand that holds the phone.
+const HELD: Duration = Duration::from_millis(500);
+
+/// Tells of each finger that comes down on `path`, until dropped.
+async fn wake_touches(path: PathBuf, qt: CxxQtThread<BackScreen>) -> std::io::Result<()> {
+    // This gives it power, which takes a moment.
+    let mut touch = blocking::unblock(move || evdev::Device::open(path)).await?;
+    touch.set_nonblocking(true)?;
+    let ready = async_io::Async::new(touch.as_fd().try_clone_to_owned()?)?;
+    let began = Instant::now();
+    loop {
+        ready.readable().await?;
+        let down = match touch.fetch_events() {
+            Ok(mut events) => events.any(|e| is_down(&e.destructure())),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => return Err(e),
+        };
+        if down && began.elapsed() > HELD {
+            qt.queue(|obj| obj.touched(&QString::from("wake"))).ok();
+        }
+    }
+}
+
+fn is_down(event: &EventSummary) -> bool {
+    matches!(
+        event,
+        EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_TRACKING_ID, 0..)
+    )
+}
+
 fn run(screen: &Screen, orders: &Receiver<Order>, qt: &CxxQtThread<BackScreen>) {
     let mut drawer: Option<Drawer> = None;
     while let Ok(order) = orders.recv() {
@@ -220,6 +262,7 @@ impl cxx_qt::Initialize for BackScreen {
             return;
         };
         let qt = self.qt_thread();
+        let touch = screen.touch.clone();
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new().name("back-screen".into());
         match thread.spawn(move || run(&screen, &rx, &qt)) {
@@ -227,6 +270,7 @@ impl cxx_qt::Initialize for BackScreen {
                 let mut rust = self.as_mut().rust_mut();
                 rust.available = true;
                 rust.orders = Some(tx);
+                rust.touch = touch;
             }
             Err(e) => log::warn("back_screen", e),
         }
@@ -245,6 +289,27 @@ impl BackScreen {
         self.order(Order::Show(state.to_string().replace('\n', " ")));
     }
 
+    fn await_touch(mut self: Pin<&mut Self>, wait: bool) {
+        use cxx_qt::CxxQtType as _;
+
+        let Some(path) = self.touch.clone().filter(|_| wait) else {
+            self.rust_mut().waiting = None;
+            return;
+        };
+        let qt = self.qt_thread();
+        let (tx, ended) = async_channel::bounded::<()>(1);
+        self.as_mut().rust_mut().waiting = Some(tx);
+        io::spawn(async move {
+            let end = async {
+                ended.recv().await.ok();
+                Ok(())
+            };
+            if let Err(e) = futures_lite::future::or(end, wake_touches(path, qt)).await {
+                log::warn("back_screen", format_args!("its touch: {e}"));
+            }
+        });
+    }
+
     fn hide(&self) {
         self.order(Order::Hide);
     }
@@ -260,7 +325,20 @@ impl BackScreen {
 mod tests {
     use std::path::PathBuf;
 
-    use super::device;
+    use evdev::{AbsoluteAxisCode, EventType, InputEvent};
+
+    use super::{device, is_down};
+
+    #[test]
+    fn a_finger_that_comes_down_wakes_it() {
+        let event = |code: AbsoluteAxisCode, value| {
+            is_down(&InputEvent::new(EventType::ABSOLUTE.0, code.0, value).destructure())
+        };
+        assert!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 0));
+        assert!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 7));
+        assert!(!event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, -1));
+        assert!(!event(AbsoluteAxisCode::ABS_MT_POSITION_X, 7));
+    }
 
     #[test]
     fn the_device_is_the_configurations() {

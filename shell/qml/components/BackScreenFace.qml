@@ -10,7 +10,7 @@ Rectangle {
     id: face
 
     // time, date, battery, percent, charging; and one or none of
-    // call {name, line, hint}, note {app, title, body, more}, media {title, artist, playing}.
+    // call {name, line, hint, icon}, which is an alarm's too, note {app, title, body, more}, media {title, artist, playing}.
     // Not an Item's own `state`, which is a string.
     property var content: ({})
     readonly property var call: content.call || null
@@ -242,7 +242,7 @@ Rectangle {
 
             Glyph {
                 anchors.horizontalCenter: parent.horizontalCenter
-                name: "phone-call"
+                name: face.call && face.call.icon || "phone-call"
                 color: "#5dd879"
                 font.pixelSize: 84 * face.u
             }

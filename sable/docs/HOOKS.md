@@ -148,6 +148,8 @@ syncs in a row, propose it upstream (`SYNC.md`).
 | `crates/marathon-shell-native/src/settings.rs` | A time zone changed outside Settings reaches the shell's clocks at once | The clock kept the old zone until a restart | Yes | 2026-12-30 |
 | `crates/marathon-shell-native/src/back_screen.rs`, `shell/src/services/backscreen.*`, `shell/qml/components/BackScreen*.qml`, `shell/main.cpp` | The small screen on a phone's back, drawn by a process of its own while it is lit | The Titan 2 has one | Yes | 2026-12-30 |
 | `crates/marathon-telephonyd` (`mms.rs`, `picture.rs`, `bearer.rs`, `modem.rs`, `main.rs`), `docs/MMS.md` | Picture messages go without mmsd-tng with one SIM too, by the SIM there is, and by mobile data where the network refuses the listed access point | mmsd-tng had no modem after a change of SIM, and the Q25's carrier takes no second connection | Yes | 2026-12-30 |
+| `crates/marathon-shell-native/src/modem.rs` | The status bar says 5G until it has been gone from beside LTE for 15 s | A network adds and drops it several times a second | Yes | 2026-12-30 |
+| `shell/qml/MarathonShell.qml`, `marathon-shell-native` and `marathon-app-native` (`settings.rs`) | The back screen's key works with the main screen off, and is the second side key held | As the Titan 2's own system has it | Yes | 2026-12-30 |
 
 The hooks in `shell/qml/` all ask `SableLook` (`sable/shell/qml/SableLook.qml`):
 with its `on` false the shell is Marathon's own, but for the two heights in

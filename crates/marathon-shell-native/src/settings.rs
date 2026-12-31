@@ -603,7 +603,7 @@ properties! {
     fn_key_press: QString = QString::from("home"), "keys/fnPress", "fnKeyPress", fn_key_press_changed, on_fn_key_press_changed, set_fn_key_press(&QString);
     fn_key_hold: QString = QString::from("none"), "keys/fnHold", "fnKeyHold", fn_key_hold_changed, on_fn_key_hold_changed, set_fn_key_hold(&QString);
     side_key_press: QString = QString::from("appsize"), "keys/sidePress", "sideKeyPress", side_key_press_changed, on_side_key_press_changed, set_side_key_press(&QString);
-    side_key_hold: QString = QString::from("switcher"), "keys/sideHold", "sideKeyHold", side_key_hold_changed, on_side_key_hold_changed, set_side_key_hold(&QString);
+    side_key_hold: QString = QString::from("backscreen"), "keys/sideHold", "sideKeyHold", side_key_hold_changed, on_side_key_hold_changed, set_side_key_hold(&QString);
     // The privacy switch: "silent", else what it cuts, of "microphone,camera,location".
     privacy_switch: QString = QString::from("microphone,camera,location"), "keys/privacySwitch", "privacySwitch", privacy_switch_changed, on_privacy_switch_changed, set_privacy_switch(&QString);
     // The keyboard's trackpad: "gesture" (scroll, caret, Enter) or "mouse" (pointer).

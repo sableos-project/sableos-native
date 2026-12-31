@@ -1928,6 +1928,8 @@ struct Snapshot {
     quality: u32,
     rssi: f64,
     access: u32,
+    /// When 5G went from beside LTE, for `NR_HOLD` after it.
+    nr_lost: Option<Instant>,
     operator: String,
     registration: u32,
     emergency_only: bool,
@@ -1954,6 +1956,11 @@ struct Snapshot {
 
 // ModemManager's MM_MODEM_MODE_CS: calls, not a choice of data mode.
 const CIRCUIT_SWITCHED: u32 = 1;
+// MM_MODEM_ACCESS_TECHNOLOGY_LTE and _5GNR
+const LTE: u32 = 0x4000;
+const NR: u32 = 0x8000;
+/// How long the status bar still says 5G once it is LTE alone.
+const NR_HOLD: Duration = Duration::from_secs(15);
 const MODEM_FAILED: i32 = -1;
 const MODEM_DISABLED: i32 = 3;
 // MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
@@ -1987,7 +1994,15 @@ impl Snapshot {
                     .map_or(self.quality, |q| q.0);
             }
             "Rssi" => self.rssi = value.downcast_ref().unwrap_or(self.rssi),
-            "AccessTechnologies" => self.access = value.downcast_ref().unwrap_or(self.access),
+            "AccessTechnologies" => {
+                let access = value.downcast_ref().unwrap_or(self.access);
+                self.nr_lost = match (access & NR != 0, self.access & NR != 0) {
+                    (true, _) => None,
+                    (false, true) => Some(Instant::now()),
+                    (false, false) => self.nr_lost,
+                };
+                self.access = access;
+            }
             "OperatorName" => {
                 self.operator = owned()
                     .and_then(|v| String::try_from(v).ok())
@@ -2100,7 +2115,7 @@ impl Snapshot {
                 self.registration == 5,
                 crate::apn::carrier_name,
             ),
-            network_type: network_type(self.access),
+            network_type: network_type(self.access_shown()),
             emergency_numbers: self.emergency_numbers.clone(),
             modes: self.modes(),
             allowed: self.current,
@@ -2110,6 +2125,13 @@ impl Snapshot {
 
     fn registered(&self) -> bool {
         matches!(self.registration, 1 | 5)
+    }
+
+    /// The technologies to name: a network adds 5G to LTE and takes it away
+    /// again several times a second, so it counts for a while after.
+    fn access_shown(&self) -> u32 {
+        let held = self.access & LTE != 0 && self.nr_lost.is_some_and(|at| at.elapsed() < NR_HOLD);
+        self.access | if held { NR } else { 0 }
     }
 
     fn line(&self) -> Option<Line> {
@@ -2263,8 +2285,8 @@ fn failover(
 
 fn network_type(access: u32) -> &'static str {
     [
-        (0x8000, "5G"),
-        (0x4000, "LTE"),
+        (NR, "5G"),
+        (LTE, "LTE"),
         (0x0600, "HSPA+"),
         (0x0100, "HSPA"),
         (0x0020, "UMTS"),
@@ -2368,7 +2390,7 @@ enum Event {
     NmState(OwnedObjectPath, u32),
     /// `NetworkManager`'s WWAN switch, off in airplane mode.
     Wwan(bool),
-    /// Time to look again at where data goes.
+    /// Time to look again at where data goes, or what the network is called.
     Tick,
 }
 
@@ -2458,6 +2480,9 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             radio_off(&bus, &mut state.main);
             radio_off(&bus, &mut state.other);
         }
+        for modem in [&mut state.main, &mut state.other] {
+            modem.nr_lost.take_if(|at| at.elapsed() >= NR_HOLD);
+        }
         if emergency.is_some_and(|until| !in_call && Instant::now() >= until) {
             emergency = None;
         }
@@ -2477,6 +2502,17 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 sims = Some(now);
             }
         }
+        let waits = [
+            lost.map(|at| FAILOVER_HOLD.saturating_sub(at.elapsed())),
+            state
+                .main
+                .nr_lost
+                .map(|at| NR_HOLD.saturating_sub(at.elapsed())),
+            state
+                .other
+                .nr_lost
+                .map(|at| NR_HOLD.saturating_sub(at.elapsed())),
+        ];
         let next = async {
             let Modems { main, other } = &mut state;
             let own = future::or(
@@ -2484,9 +2520,8 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
                 modem_event(other.events.get_mut()),
             );
             let due = async {
-                match lost {
-                    Some(since) => {
-                        let wait = FAILOVER_HOLD.saturating_sub(since.elapsed());
+                match waits.into_iter().flatten().min() {
+                    Some(wait) => {
                         async_io::Timer::after(wait).await;
                         Some(Event::Tick)
                     }
@@ -4044,6 +4079,24 @@ mod tests {
         assert_eq!(network_type(0x4000 | 0x0020), "LTE");
         assert_eq!(network_type(0x0400), "HSPA+");
         assert_eq!(network_type(0), "Unknown");
+    }
+
+    #[test]
+    fn five_g_that_comes_and_goes_beside_lte_is_named_throughout() {
+        let mut modem = Snapshot::default();
+        let mut on = |access: u32| {
+            modem.set("AccessTechnologies", &Value::from(access));
+            network_type(modem.access_shown())
+        };
+        assert_eq!(on(super::LTE), "LTE");
+        assert_eq!(on(super::LTE | super::NR), "5G");
+        assert_eq!(on(super::LTE), "5G");
+        assert_eq!(on(super::LTE), "5G");
+        // Out of LTE too, there is none beside it.
+        assert_eq!(on(0x0020), "UMTS");
+        modem.set("AccessTechnologies", &Value::from(super::LTE));
+        modem.nr_lost = std::time::Instant::now().checked_sub(super::NR_HOLD);
+        assert_eq!(network_type(modem.access_shown()), "LTE");
     }
 
     #[test]
