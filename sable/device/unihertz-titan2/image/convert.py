@@ -75,8 +75,10 @@ Q25_FILES = [
 OLD_TREES = ["boot", "usr/lib/modules", "usr/lib/q25", "usr/share/kernel"]
 # The start entries: label, title, board, further kernel arguments.
 ROOT = "t2.root=part:linux mtk_ccci.power_ctrl=1 mtk_ccci.runtime_data=1 mtk_ccci.wwan_ports=1 mtk_ccci.data=1"
+# As on the Q25: without "splash" Plymouth shows the kernel's log, in colours.
+SPLASH = "quiet loglevel=3 systemd.show_status=false vt.global_cursor_default=0 splash"
 ENTRIES = [
-    ("sableos", "SableOS", "sable", f"{ROOT} quiet loglevel=4"),
+    ("sableos", "SableOS", "sable", f"{ROOT} {SPLASH}"),
     ("sableos-log", "SableOS, showing its log", "sable", f"{ROOT} loglevel=7 systemd.show_status=true"),
     ("sableos-safe", "SableOS, simple screen", "sable-fb", f"{ROOT} loglevel=7 sable.gpu=off"),
     ("rescue", "Rescue (SSH over USB only)", "", "loglevel=7"),
@@ -433,6 +435,8 @@ def add_settings(image, version, ssh_key):
     image.add(image.tmp / "tools/sensors/90-titan2-sensors.rules", "usr/lib/udev/rules.d/90-titan2-sensors.rules", 0o644)
     image.add(image.tmp / "tools/mm-titan2/60-titan2-wwan.conf", "usr/lib/sysctl.d/70-titan2-wwan.conf", 0o644)
     image.add(image.tmp / "tools/netroot/t2-modem-nvcheck", "usr/libexec/sable/t2-modem-nvcheck", 0o755)
+    # The start-up system has made the USB network already, under another name.
+    image.links["etc/systemd/system/marathon-usb-gadget.service"] = "/dev/null"
     if ssh_key:
         image.text("etc/ssh/sable-builder-keys", ssh_key.read_text())
         image.text(
