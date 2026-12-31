@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,33 @@ func TestCarriers(t *testing.T) {
 	}
 	if _, err := configuration("000000000000000", slog.Default()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWays(t *testing.T) {
+	list, err := ways("310240")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list[0] != (way{}) || len(list) != 12 || !slices.Contains(list, way{home: "310260"}) {
+		t.Errorf("%v", list)
+	}
+	if list, _ := ways("23420"); len(list) != 2 {
+		t.Errorf("%v", list)
+	}
+}
+
+func TestNamed(t *testing.T) {
+	card, err := newCard(t, &simReader{modem: &fakeModem{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := named{card, way{home: "310260", first: "6"}}
+	if name := as.AKAIdentityState().Pseudonym; name != "6"+card.IMSI()+"@nai.epc.mnc260.mcc310.3gppnetwork.org" {
+		t.Errorf("the name is %s", name)
+	}
+	if state := (named{card, way{}}).AKAIdentityState(); state.HasPseudonym() || (named{card, way{}}).MNC() != "240" {
+		t.Errorf("%+v", state)
 	}
 }
 

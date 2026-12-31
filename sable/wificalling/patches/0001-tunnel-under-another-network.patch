@@ -1,0 +1,38 @@
+diff --git a/config.go b/config.go
+index b59b27e..e3e7141 100644
+--- a/config.go
++++ b/config.go
+@@ -31,6 +31,9 @@ type Config struct {
+ 	Terminal          TerminalInfo
+ 	Access            AccessConfig
+ 	IMS               ServiceConfig
++	// TunnelCard, if set, gives the card whose identity the tunnel signs in
++	// with, for carriers that know their SIMs there under another network.
++	TunnelCard func(Card) Card
+ 
+ 	smsRequestStatusReport bool
+ }
+diff --git a/swu.go b/swu.go
+index 887a589..325a704 100644
+--- a/swu.go
++++ b/swu.go
+@@ -25,6 +25,10 @@ func (c *Client) openTunnel(ctx context.Context, setup *connectSetup) (swutunnel
+ 		return swutunnel.Info{}, err
+ 	}
+ 
++	card := c.card
++	if c.cfg.TunnelCard != nil {
++		card = c.cfg.TunnelCard(card)
++	}
+ 	var errs error
+ 	for attempt, remote := range remotes {
+ 		tunnelCfg := setup.tunnelCfg
+@@ -35,7 +39,7 @@ func (c *Client) openTunnel(ctx context.Context, setup *connectSetup) (swutunnel
+ 			setup.tunnel = session
+ 			err = session.Connect(ctx, swutunnel.ConnectRequest{
+ 				IMEI:            c.cfg.Terminal.ID,
+-				Card:            c.card,
++				Card:            card,
+ 				AuthenticateAKA: setup.imsCfg.coordinatedAKA(c.card.EAPAKA),
+ 				OnStage: func(stage swutunnel.ConnectStage) {
+ 					c.connectionStage(setup.progressAttempt, ConnectionStage(stage))

@@ -89,7 +89,7 @@ func TestSignsIn(t *testing.T) {
 	good := "DB08" + strings.Repeat("11", 8) + "10" + strings.Repeat("22", 16) + "10" + strings.Repeat("33", 16)
 	modem := &fakeModem{auth: []string{"612B", good + "9000", "9862"}}
 	reader := &simReader{modem: modem}
-	card, err := newCard(t, reader, modem)
+	card, err := newCard(t, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +107,8 @@ func TestSignsIn(t *testing.T) {
 	}
 }
 
-func newCard(t *testing.T, reader *simReader, modem *fakeModem) (*sim.Card, error) {
+func newCard(t *testing.T, reader *simReader) (*sim.Card, error) {
 	t.Helper()
-	modem.files = map[string]string{"2FE2": "981032547698103254F6", "6F07": "083901420000000010", "6FAD": "00000003"}
+	reader.modem.(*fakeModem).files = map[string]string{"2FE2": "981032547698103254F6", "6F07": "083901420000000010", "6FAD": "00000003"}
 	return sim.New(t.Context(), reader, slog.New(slog.DiscardHandler))
 }
