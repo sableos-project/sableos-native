@@ -1541,6 +1541,7 @@ dependencies = [
  "async-channel",
  "async-io",
  "async-lock",
+ "base64",
  "blocking",
  "flate2",
  "futures-lite",

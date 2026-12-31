@@ -43,12 +43,12 @@ bootloader = "none"
 method = "android-boot"
 partition_table = "gpt"
 
-# The panel is 4.5" across the corners, 452 dpi. Its diagonal stays out of
-# diagonal_in: the splash's 2x rule knows no dense square.
+# 452 dpi.
 [display]
 interface = "dsi"
 width = 1440
 height = 1440
+diagonal_in = 4.5
 # 549 units across: a unit is as large in the hand as on the Q25 (0.15 mm),
 # so the larger screen shows a third more.
 scale_dpi = 420

@@ -6,7 +6,8 @@ import MarathonOS.Settings 1.0
 import "../SettingsLogic.js" as Logic
 import "ui/Sims.js" as Sims
 
-// The SIMs, what each is used for, and mobile data.
+// The SIMs and what each is used for. What is set for one SIM is on its own
+// page (SimPage.qml), mobile data and roaming too.
 RowsPage {
     id: page
 
@@ -30,13 +31,14 @@ RowsPage {
         const open = () => pageStack.push(Qt.resolvedUrl("SimPage.qml"), {
                 slot: sim.slot
             });
-        const state = sim.off ? qsTr("Off") : !sim.registered ? qsTr("No service") : Logic.knownType(sim) ? sim.networkType : "";
+        const data = twoSims && !sim.off && Logic.hasData(Modem, sim.slot) ? qsTr("Mobile data") : "";
         const row = {
             id: "sim" + sim.slot,
+            section: twoSims ? qsTr("SIM cards") : "",
             badge: String(sim.slot),
             color: Sims.color([sim], sim.slot, undefined),
             title: nameOf(sim),
-            detail: [sim.name ? carrier : "", number, state].filter(t => t).join(", ")
+            detail: [sim.name ? carrier : "", number, Logic.simState(sim, Network.airplaneModeEnabled), data].filter(t => t).join(", ")
         };
         return Object.assign(row, twoSims ? {
             on: !sim.off,
@@ -47,12 +49,37 @@ RowsPage {
         });
     }
 
-    // The SIM for data stays on.
+    function tell(problem) {
+        if (problem !== "")
+            Notices.show(problem);
+    }
+
     function turn(sim) {
-        if (!sim.off && Modem.dataSim === sim.slot)
-            Notices.show(qsTr("Mobile data uses this SIM. Choose the other one for data first."));
-        else
-            Modem.setSimOff(sim.slot, !sim.off);
+        tell(Logic.setSimOn(Modem, sim, !!sim.off));
+    }
+
+    // Mobile data goes by one SIM or by none.
+    function dataRow() {
+        const choices = sims.map(sim => ({
+                    name: nameOf(sim),
+                    on: Logic.hasData(Modem, sim.slot),
+                    act: () => page.tell(Logic.setData(Modem, sim, true))
+                })).concat([
+            {
+                name: qsTr("Off"),
+                on: !Modem.dataEnabled,
+                act: () => Modem.disableData()
+            }
+        ]);
+        return {
+            id: "data",
+            section: qsTr("Use this SIM for"),
+            icon: "world",
+            title: qsTr("Mobile data"),
+            detail: Modem.dataFailed ? qsTr("Couldn't connect") : "",
+            value: (choices.find(c => c.on) || {}).name || "",
+            choices: choices
+        };
     }
 
     function useRow(kind, icon, title, now) {
@@ -60,7 +87,7 @@ RowsPage {
                     name: nameOf(sim),
                     on: sim.slot === now,
                     act: () => Modem.setSimFor(kind, sim.slot)
-                })).concat(kind === "data" ? [] : [
+                })).concat([
             {
                 name: qsTr("Ask every time"),
                 on: now === 0,
@@ -88,17 +115,21 @@ RowsPage {
             note: true,
             title: qsTr("No texts and VoLTE calls"),
             detail: qsTr("This phone's modem software is missing.")
-        } : null, ...sims.map(simRow), ...(twoSims ? [useRow("calls", "call", qsTr("Calls"), Modem.callsSim), useRow("texts", "message", qsTr("Texts"), Modem.textsSim), useRow("data", "world", qsTr("Mobile data"), Modem.dataSim)] : []),
-        {
+        } : null, Network.airplaneModeEnabled ? {
+            id: "airplane",
+            icon: "airplane",
+            note: true,
+            title: qsTr("Airplane mode is on"),
+            detail: sims.some(s => s.hasWays) ? qsTr("The mobile network is off. SIMs with Wi-Fi calling switched on still take calls and texts over Wi-Fi.") : qsTr("The mobile network is off: no calls, texts or mobile data.")
+        } : null, ...sims.map(simRow), ...(twoSims ? [useRow("calls", "call", qsTr("Calls"), Modem.callsSim), useRow("texts", "message", qsTr("Texts"), Modem.textsSim), dataRow()] : []), !twoSims ? {
             id: "dataOn",
             section: qsTr("Mobile data"),
             icon: "swap",
             title: qsTr("Mobile data"),
             detail: Modem.dataFailed ? qsTr("Couldn't connect. Press to try again.") : qsTr("Internet away from Wi-Fi"),
             on: Modem.dataEnabled,
-            act: () => Modem.dataEnabled ? Modem.disableData() : Modem.enableData()
-        },
-        {
+            act: () => page.tell(Logic.setData(Modem, page.sims[0], !Modem.dataEnabled))
+        } : null, !twoSims ? {
             id: "roaming",
             section: qsTr("Mobile data"),
             icon: "airplane",
@@ -106,12 +137,11 @@ RowsPage {
             detail: qsTr("Abroad, for example. May cost extra."),
             on: Modem.dataRoamingAllowed,
             act: () => Modem.setDataRoamingAllowed(!Modem.dataRoamingAllowed)
-        },
-        twoSims ? {
+        } : null, twoSims ? {
             id: "failover",
-            section: qsTr("Mobile data"),
+            section: qsTr("Without service"),
             icon: "repeat",
-            title: qsTr("Use the other SIM without service"),
+            title: qsTr("Move mobile data to the other SIM"),
             detail: qsTr("After 15 seconds, unless it roams"),
             on: !!dataSim.failover,
             act: () => Modem.setSimFor("failover", page.dataSim.failover ? 0 : 1)

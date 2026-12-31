@@ -44,8 +44,10 @@ QtObject {
             sims = sims.map(s => Object.assign({}, s, {
                     failover: slot === 1
                 }));
-        else
+        else {
             dataSim = slot;
+            setSimOff(slot, false);
+        }
     }
 
     property var cards: []
@@ -79,6 +81,11 @@ QtObject {
                 days: days,
                 from: from,
                 to: to
+            }) : s);
+    }
+    function setSimRoaming(slot, allowed) {
+        sims = sims.map(s => s.slot === slot ? Object.assign({}, s, {
+                dataRoaming: allowed
             }) : s);
     }
     function setSimHome(slot, home) {

@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 use async_channel::Receiver;
 use cxx_qt::{CxxQtThread, CxxQtType, Threading};
@@ -44,6 +45,23 @@ pub(super) fn forget() -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+/// What the camera sees while a face is learnt, for Settings to ask for: a
+/// signal would show it to others too.
+static PICTURE: Mutex<String> = Mutex::new(String::new());
+
+fn show(picture: &str) {
+    let mut now = PICTURE.lock().unwrap_or_else(PoisonError::into_inner);
+    picture.clone_into(&mut now);
+}
+
+/// The newest picture in base64, "" while no face is learnt.
+pub(super) fn picture() -> String {
+    PICTURE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,6 +143,9 @@ async fn learn(qt: &CxxQtThread<Security>, pin: String, stop: Receiver<()>) -> R
         return Err(fl!("face-camera-off"));
     }
     let tell = |line: &str| {
+        if let Some(picture) = line.strip_prefix("picture ") {
+            return show(picture);
+        }
         let (word, done, of) = read(line);
         if word != "done" {
             ipc::signal("Security", "FaceStatus", (word.to_owned(), done, of));
@@ -242,6 +263,7 @@ impl Security {
         let qt = self.qt_thread();
         io::spawn(async move {
             let outcome = learn(&qt, pin, stopped).await;
+            show("");
             ipc::on_gui(&qt, move |mut obj| {
                 let_go(&mut obj.as_mut().rust_mut().stop_learning, &stop);
                 obj.refresh_face();

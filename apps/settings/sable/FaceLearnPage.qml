@@ -7,7 +7,8 @@ import Nemo.KeepAlive 1.2
 import "ui"
 import "ui/Look.js" as Look
 
-// The phone learns the owner's face: a ring that fills, and what to do next.
+// The phone learns the owner's face: what the camera sees, as in a mirror,
+// in a ring that fills, and what to do next.
 // Leaving stops it.
 SablePage {
     id: page
@@ -19,6 +20,9 @@ SablePage {
     property string failure: ""
     property real filled: 0
     property bool started: false
+    readonly property bool looking: phase === "look" && status === PageStatus.Active
+    property bool mirrored: false
+    readonly property bool seen: looking && mirrored
 
     readonly property var guidance: ({
             "": qsTr("Look at the phone"),
@@ -59,6 +63,11 @@ SablePage {
                 page.wants = word;
             }
         }
+        function onFacePictureChanged() {
+            if (page.looking && Security.facePicture !== "")
+                mirror.source = Security.facePicture;
+            asking.waits = false;
+        }
         function onFaceLearnt() {
             page.phase = "done";
             page.filled = 1;
@@ -68,6 +77,21 @@ SablePage {
             page.phase = "failed";
             page.failure = reason;
             Haptics.heavy();
+        }
+    }
+
+    Timer {
+        id: asking
+
+        property bool waits: false
+
+        interval: 100
+        repeat: true
+        running: page.looking
+        onRunningChanged: waits = false
+        onTriggered: if (!waits) {
+            waits = true;
+            Security.loadFacePicture();
         }
     }
 
@@ -94,8 +118,65 @@ SablePage {
             id: ring
 
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(200 * page.u, page.height * 0.42)
+            width: Math.min(280 * page.u, page.height * 0.52, page.width * 0.8)
             height: width
+
+            Image {
+                id: mirror
+
+                objectName: "faceMirror"
+                anchors.fill: parent
+                anchors.margins: 12 * page.u
+                asynchronous: true
+                cache: false
+                retainWhileLoading: true
+                mirror: true
+                fillMode: Image.PreserveAspectCrop
+                visible: page.seen
+                onStatusChanged: if (status === Image.Ready)
+                    page.mirrored = true
+            }
+            // Leaves a circle of it, on any renderer.
+            Shape {
+                anchors.fill: mirror
+                visible: page.seen
+                preferredRendererType: Shape.CurveRenderer
+
+                ShapePath {
+                    strokeWidth: 0
+                    strokeColor: "transparent"
+                    fillColor: Look.black
+                    fillRule: ShapePath.OddEvenFill
+                    startX: -1
+                    startY: -1
+
+                    PathLine {
+                        x: mirror.width + 1
+                        y: -1
+                    }
+                    PathLine {
+                        x: mirror.width + 1
+                        y: mirror.height + 1
+                    }
+                    PathLine {
+                        x: -1
+                        y: mirror.height + 1
+                    }
+                    PathLine {
+                        x: -1
+                        y: -1
+                    }
+                    PathAngleArc {
+                        centerX: mirror.width / 2
+                        centerY: mirror.height / 2
+                        radiusX: mirror.width / 2
+                        radiusY: radiusX
+                        startAngle: 0
+                        sweepAngle: 360
+                        moveToStart: true
+                    }
+                }
+            }
 
             Shape {
                 anchors.fill: parent
@@ -110,6 +191,7 @@ SablePage {
             }
             SableIcon {
                 anchors.centerIn: parent
+                visible: !page.seen
                 name: page.phase === "done" ? "check" : page.phase === "failed" ? "alert" : page.phase === "fetch" ? "download" : "person"
                 size: ring.width * 0.5
                 color: page.phase === "failed" ? Look.alert : Look.ink

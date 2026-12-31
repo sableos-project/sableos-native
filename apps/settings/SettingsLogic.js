@@ -851,6 +851,57 @@ function wayOf(sim) {
     return sim.way === "wifi" ? qsTr("Over Wi-Fi") : qsTr("Over the other SIM's data");
 }
 
+// What a SIM does now, in a word or two: "Off", "Wi-Fi calling", "LTE".
+function simState(sim, airplane) {
+    if (sim.off)
+        return qsTr("Off");
+    if (sim.wayState === "connecting")
+        return sim.way === "wifi" ? qsTr("Connecting over Wi-Fi…") : qsTr("Connecting over the other SIM…");
+    if (sim.wayState === "failed")
+        return qsTr("Couldn't connect. Trying again.");
+    if (sim.wayState === "on")
+        return sim.way === "wifi" ? qsTr("Wi-Fi calling") : qsTr("Calls over the other SIM's data");
+    if (sim.registered)
+        return knownType(sim) ? sim.networkType : "";
+    return airplane ? qsTr("Airplane mode") : qsTr("No service");
+}
+
+// Whether mobile data is on and goes by the SIM in a slot.
+function hasData(modem, slot) {
+    return modem.dataEnabled && (modem.sims.length < 2 || modem.dataSim === slot);
+}
+
+function mayRoam(modem, sim) {
+    return modem.sims.length < 2 ? modem.dataRoamingAllowed : !!sim.dataRoaming;
+}
+
+// Mobile data on or off for a SIM; it goes by one at a time. Returns why not.
+function setData(modem, sim, on) {
+    if (!on) {
+        modem.disableData();
+        return "";
+    }
+    if (sim.roaming && !mayRoam(modem, sim))
+        return qsTr("Roaming: turn on data roaming first");
+    if (modem.sims.length > 1 && modem.dataSim !== sim.slot)
+        modem.setSimFor("data", sim.slot);
+    modem.enableData();
+    return "";
+}
+
+// Turns a SIM off or on. The one that mobile data is chosen for can't be off:
+// the other becomes that, unless data is on. Returns why not.
+function setSimOn(modem, sim, on) {
+    if (!on && modem.dataSim === sim.slot) {
+        const other = modem.sims.find(s => s.slot !== sim.slot);
+        if (modem.dataEnabled || !other)
+            return qsTr("Turn off this SIM's mobile data first");
+        modem.setSimFor("data", other.slot);
+    }
+    modem.setSimOff(sim.slot, !on);
+    return "";
+}
+
 function simStatus(sim) {
     if (sim.wayState === "on")
         return [sim.way === "wifi" ? qsTr("Wi-Fi calling") : qsTr("Calls over the other SIM's data")];

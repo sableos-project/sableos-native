@@ -78,6 +78,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimHome"]
         fn set_sim_home(self: &Modem, slot: i32, home: bool);
+        /// Whether the SIM in a slot may use mobile data while it roams.
+        #[qinvokable]
+        #[cxx_name = "setSimRoaming"]
+        fn set_sim_roaming(self: &Modem, slot: i32, allowed: bool);
         #[qinvokable]
         #[cxx_name = "setSimOff"]
         fn set_sim_off(self: &Modem, slot: i32, off: bool);
@@ -212,6 +216,7 @@ impl Modem {
         set_sim_modes(slot: i32, allowed: u32) => "SetSimModes";
         set_sim_label(slot: i32, name: &QString, color: i32) => "SetSimLabel";
         set_sim_home(slot: i32, home: bool) => "SetSimHome";
+        set_sim_roaming(slot: i32, allowed: bool) => "SetSimRoaming";
         set_sim_off(slot: i32, off: bool) => "SetSimOff";
         set_sim_hours(slot: i32, days: i32, from: i32, to: i32) => "SetSimHours";
         set_sim_way(slot: i32, way: &QString, on: bool) => "SetSimWay";

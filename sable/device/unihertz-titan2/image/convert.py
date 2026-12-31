@@ -416,6 +416,19 @@ def add_android_screen(image):
         image.text(path, config)
 
 
+def scale_splash(image):
+    """The startup screen's double size is for upright panels in the image's
+    script; this square one needs it as much (packaging's marathon.script)."""
+    path = "usr/share/plymouth/themes/marathon/marathon.script"
+    script = (image.read(path) or b"").decode()
+    if "screen_height >= screen_width" in script:
+        return
+    script, changed = re.subn(r"\bscreen_height > screen_width\b", "screen_height >= screen_width", script)
+    if changed != 1:
+        die("the startup screen's script is not as expected")
+    image.text(path, script)
+
+
 def add_settings(image, version, ssh_key):
     image.add(HERE / "files/etc", "etc")
     image.add(HERE / "files/usr", "usr")
@@ -479,6 +492,7 @@ def main():
         add_android_mesa(image, args.build)
         release = add_kernel(image, args.build)
         add_android_screen(image)
+        scale_splash(image)
         add_settings(image, args.version, args.ssh_key)
         if args.phone:
             image.add(args.phone / "firmware", "usr/lib/firmware")

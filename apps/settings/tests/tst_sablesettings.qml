@@ -296,6 +296,11 @@ TestCase {
         verify(findChild(learning, "faceWords").text.includes("40%"));
         Security.faceStatus("look", 0, 0);
         compare(learning.filled, 0);
+        // What the camera sees, two pixels of it.
+        verify(!learning.seen);
+        Security.facePicture = "data:image/x-portable-pixmap;base64," + Qt.btoa("P6\n2 1\n255\nabcdef");
+        tryVerify(() => learning.seen);
+        compare(findChild(learning, "faceMirror").implicitWidth, 2);
         Security.faceStatus("aside", 0, 0);
         verify(headline.text.includes("one side"));
         Security.faceStatus("step", 7, 7);
@@ -454,10 +459,15 @@ TestCase {
         twoSims();
         const app = open("cellular");
         const page = topPage(app, "mobilePage");
-        compare(ids(page), ["sim1", "sim2", "calls", "texts", "data", "dataOn", "roaming", "failover"]);
+        compare(ids(page), ["sim1", "sim2", "calls", "texts", "data", "failover"]);
         compare(row(page, "sim1").title, "Personal");
         compare(row(page, "sim1").detail, "Harbour, +1 202 555 0142, LTE");
         compare(row(page, "sim2").title, "Northline");
+        compare(row(page, "data").value, "Off");
+        press(page, "data");
+        press(page, "data-0");
+        verify(Modem.dataEnabled);
+        verify(row(page, "sim1").detail.endsWith("LTE, Mobile data"));
         // Mobile data keeps its SIM on.
         press(page, "sim1");
         verify(!Modem.sims[0].off);
@@ -469,7 +479,6 @@ TestCase {
         compare(Modem.callsSim, 0);
         compare(row(page, "calls").value, "Ask every time");
         press(page, "data");
-        verify(!page.list.shown.some(r => r.id === "data-2"));
         press(page, "data-1");
         compare(Modem.dataSim, 2);
         press(page, "failover");
@@ -485,6 +494,19 @@ TestCase {
         compare(sim.title, "Personal");
         verify(!row(sim, "use").on);
         verify(row(sim, "elsewhere"));
+        // Data and roaming are each SIM's own; data goes by one of them.
+        verify(!row(sim, "dataOn").on);
+        press(sim, "dataRoaming");
+        verify(Modem.sims[0].dataRoaming && !Modem.sims[1].dataRoaming);
+        press(sim, "dataOn");
+        compare(Modem.dataSim, 1);
+        verify(row(sim, "dataOn").on && row(sim, "use").busy);
+        press(sim, "dataOn");
+        verify(!Modem.dataEnabled);
+        // Without data the SIM may go off, and the other is the one for data.
+        press(sim, "use");
+        verify(Modem.sims[0].off);
+        compare(Modem.dataSim, 2);
         verify(!ids(sim).includes("apn"));
         press(sim, "mode");
         press(sim, "mode-1");
@@ -520,6 +542,40 @@ TestCase {
         texts.choose("/sounds/note.wav");
         compare(Modem.sims[0].textTone, "/sounds/note.wav");
         compare(Modem.sims[0].ringtone, "");
+    }
+
+    function test_simsInAirplaneMode() {
+        twoSims();
+        Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
+                registered: false,
+                hasWays: true
+            }));
+        const page = topPage(open("cellular"), "mobilePage");
+        verify(row(page, "sim2").detail.endsWith("No service"));
+        Network.airplaneModeEnabled = true;
+        verify(row(page, "airplane").detail.includes("Wi-Fi calling"));
+        verify(row(page, "sim2").detail.endsWith("Airplane mode"));
+        Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
+                way: "wifi",
+                wayState: "on"
+            }));
+        verify(row(page, "sim2").detail.endsWith("Wi-Fi calling"));
+    }
+
+    function test_noDataWhereItMayNotRoam() {
+        twoSims();
+        Modem.sims = Modem.sims.map(s => Object.assign({}, s, {
+                roaming: true
+            }));
+        const page = topPage(open("cellular"), "mobilePage");
+        press(page, "data");
+        press(page, "data-1");
+        verify(!Modem.dataEnabled);
+        Modem.setSimRoaming(2, true);
+        press(page, "data");
+        press(page, "data-1");
+        verify(Modem.dataEnabled);
+        compare(Modem.dataSim, 2);
     }
 
     function test_wifi() {

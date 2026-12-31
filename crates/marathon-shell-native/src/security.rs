@@ -1222,6 +1222,12 @@ impl Security1 {
         }
     }
 
+    /// What the camera sees while a face is learnt: a picture in base64, or "".
+    async fn face_picture(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<String> {
+        ipc::admit(&h, "Security", &["system"]).await?;
+        Ok(face::picture())
+    }
+
     async fn cancel_face_enroll(&self, #[zbus(header)] h: Header<'_>) -> fdo::Result<()> {
         ipc::admit(&h, "Security", &["system"]).await?;
         ipc::on_gui(&self.qt, Security::cancel_learning).await

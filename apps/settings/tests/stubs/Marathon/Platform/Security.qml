@@ -23,6 +23,10 @@ QtObject {
     property bool hasFaceCamera: false
     property bool faceEnrolled: false
     property string faceBlocked: ""
+    property string facePicture: ""
+    function loadFacePicture() {
+        facePictureChanged();
+    }
     property bool isLockedOut: false
     property int lockoutSecondsRemaining: 0
     property int failedAttempts: 0
@@ -60,6 +64,7 @@ QtObject {
         hasFaceCamera = false;
         faceEnrolled = false;
         faceBlocked = "";
+        facePicture = "";
         isLockedOut = false;
         failedAttempts = 0;
         canEraseAllContent = false;

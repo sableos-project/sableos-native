@@ -159,6 +159,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setSimHome"]
         fn set_sim_home(self: Pin<&mut Modem>, slot: i32, home: bool);
+        /// Whether the SIM in a slot may use mobile data while it roams.
+        #[qinvokable]
+        #[cxx_name = "setSimRoaming"]
+        fn set_sim_roaming(self: Pin<&mut Modem>, slot: i32, allowed: bool);
         /// Lets the SIM in a slot take calls and texts over Wi-Fi ("wifi") or
         /// over the other SIM's mobile data ("sim") while it has no network.
         #[qinvokable]
@@ -303,6 +307,8 @@ pub struct ModemRust {
     data_connected: bool,
     data_failed: bool,
     data_roaming_allowed: bool,
+    /// Of the SIM that mobile data goes by now.
+    data_iccid: String,
     supported_modes: QList<QVariant>,
     current_modes: u32,
     emergency_only: bool,
@@ -654,6 +660,24 @@ impl Modem {
     /// What its home network is, the actor knows.
     fn set_sim_home(self: Pin<&mut Self>, slot: i32, home: bool) {
         self.send(Command::Home(slot, home));
+    }
+
+    /// Keeps whether the SIM in `slot` may use mobile data while it roams.
+    fn set_sim_roaming(mut self: Pin<&mut Self>, slot: i32, allowed: bool) {
+        let Some(line) = self.lines.iter().find(|l| l.slot == slot) else {
+            return;
+        };
+        let iccid = line.iccid.clone();
+        if !iccid.is_empty() {
+            if let Err(e) = crate::cards::give_roaming(&iccid, allowed) {
+                log::warn("modem", format_args!("data roaming is not kept: {e}"));
+            }
+            self.as_mut().relabel();
+        }
+        // The profile of mobile data has it for the SIM that data goes by.
+        if iccid == self.data_iccid {
+            self.roams(allowed);
+        }
     }
 
     /// Keeps whether the SIM in `slot` may take calls and texts over Wi-Fi
@@ -1433,7 +1457,18 @@ impl Modem {
         self.send(Command::Modes(allowed, slot));
     }
 
-    fn set_data_roaming_allowed(mut self: Pin<&mut Self>, allowed: bool) {
+    /// For the SIM that mobile data goes by.
+    fn set_data_roaming_allowed(self: Pin<&mut Self>, allowed: bool) {
+        match self.lines.iter().find(|l| l.iccid == self.data_iccid) {
+            Some(line) => {
+                let slot = line.slot;
+                self.set_sim_roaming(slot, allowed);
+            }
+            None => self.roams(allowed),
+        }
+    }
+
+    fn roams(mut self: Pin<&mut Self>, allowed: bool) {
         set!(
             self,
             data_roaming_allowed,
@@ -1475,6 +1510,15 @@ impl Modem {
         );
         set!(self, registered, registered_changed, view.registered);
         set!(self, roaming, roaming_changed, view.roaming);
+        self.as_mut().rust_mut().data_iccid.clone_from(&view.iccid);
+        if let Some(allowed) = crate::cards::may_roam(&view.iccid) {
+            set!(
+                self,
+                data_roaming_allowed,
+                data_roaming_allowed_changed,
+                allowed
+            );
+        }
         // The profile's home-only is written only when data is switched on,
         // so data started at home would keep running once roaming.
         if self.roaming && self.data_enabled && !self.data_roaming_allowed {
@@ -1627,11 +1671,13 @@ fn label(lines: &mut [Line]) {
     let mut text_tones = crate::cards::tones(Tone::Text);
     let homes = crate::cards::homes();
     let ways = crate::cards::ways();
+    let roaming = crate::cards::roaming().unwrap_or_default();
     let hours = sim_hours::all();
     for line in lines {
         line.hours = hours.get(&line.iccid).copied().unwrap_or_default();
         line.ways = ways.get(&line.iccid).copied().unwrap_or_default();
         line.home_only = homes.contains_key(&line.iccid);
+        line.data_roaming = roaming.get(&line.iccid) == Some(&true);
         line.text_tone = text_tones.remove(&line.iccid).unwrap_or_default();
         line.ringtone = tones.remove(&line.iccid).unwrap_or_default();
         line.off = line.slot == off;
@@ -1754,6 +1800,17 @@ impl Modem1 {
     ) -> fdo::Result<()> {
         ipc::admit(&h, "Modem", &["system"]).await?;
         ipc::on_gui(&self.qt, move |obj| obj.set_sim_home(slot, home)).await
+    }
+
+    /// Whether the SIM in `slot` may use mobile data while it roams.
+    async fn set_sim_roaming(
+        &self,
+        slot: i32,
+        allowed: bool,
+        #[zbus(header)] h: Header<'_>,
+    ) -> fdo::Result<()> {
+        ipc::admit(&h, "Modem", &["system"]).await?;
+        ipc::on_gui(&self.qt, move |obj| obj.set_sim_roaming(slot, allowed)).await
     }
 
     /// The hours the SIM in `slot` is on: its days, a bit each from Sunday's
@@ -2171,6 +2228,8 @@ struct View {
     modes: Vec<u32>,
     allowed: u32,
     lines: Vec<Line>,
+    /// Of the SIM that mobile data goes by.
+    iccid: String,
 }
 
 /// A SIM as Settings, the status bar and the Phone app show it.
@@ -2189,6 +2248,8 @@ struct Line {
     failover: bool,
     /// Kept to its home network by the person.
     home_only: bool,
+    /// May use mobile data while it roams.
+    data_roaming: bool,
     /// When it is on, if not always.
     hours: Hours,
     /// May take calls and texts over Wi-Fi, and over the other SIM's data.
@@ -2233,6 +2294,7 @@ impl Line {
             ("off", QVariant::from(&self.off)),
             ("failover", QVariant::from(&self.failover)),
             ("homeOnly", QVariant::from(&self.home_only)),
+            ("dataRoaming", QVariant::from(&self.data_roaming)),
             ("days", QVariant::from(&self.hours.days)),
             ("from", QVariant::from(&self.hours.from)),
             ("to", QVariant::from(&self.hours.to)),
@@ -2273,6 +2335,7 @@ impl Line {
             ("off".to_owned(), value(self.off)),
             ("failover".to_owned(), value(self.failover)),
             ("homeOnly".to_owned(), value(self.home_only)),
+            ("dataRoaming".to_owned(), value(self.data_roaming)),
             ("days".to_owned(), value(self.hours.days)),
             ("from".to_owned(), value(self.hours.from)),
             ("to".to_owned(), value(self.hours.to)),
@@ -2539,6 +2602,7 @@ impl Snapshot {
             modes: self.modes(),
             allowed: self.current,
             lines: Vec::new(),
+            iccid: self.iccid.clone(),
         }
     }
 
@@ -2566,6 +2630,7 @@ impl Snapshot {
             text_tone: String::new(),
             failover: false,
             home_only: false,
+            data_roaming: false,
             hours: Hours::default(),
             ways: crate::cards::Ways::default(),
             has_ways: false,
@@ -2988,7 +3053,8 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             let now = (state.main.sim.clone(), state.other.sim.clone(), home);
             if sims.as_ref() != Some(&now) {
                 let sim = state.data_sim(&bus).await;
-                if let Err(e) = data_sim(&bus, sim.as_deref(), now.2.as_deref()).await {
+                let roams = roams(&bus, &qt, &state.main.iccid).await;
+                if let Err(e) = data_sim(&bus, sim.as_deref(), now.2.as_deref(), roams).await {
                     log::warn("modem", format_args!("the SIM of mobile data: {e}"));
                 }
                 sims = Some(now);
@@ -3077,6 +3143,8 @@ async fn run(qt: Qt, commands: Receiver<Command>) {
             }
             Some(Event::Command(Command::Data(on, roaming))) => {
                 data_retries_reset(&bus, &mut state.main).await;
+                // The shell may not know yet that data has moved to another SIM.
+                let roaming = crate::cards::may_roam(&state.main.iccid).unwrap_or(roaming);
                 // NetworkManager's device state confirms the toggle as it
                 // changes; only a refusal resets it here.
                 match mobile_data(&bus, &state.main, on, roaming).await {
@@ -3408,19 +3476,41 @@ async fn leave_data(bus: &zbus::Connection, modem: &Snapshot) {
     }
 }
 
+/// Whether the SIM may use mobile data while it roams. What the profile of
+/// mobile data said before each SIM had its own is the first one's.
+async fn roams(bus: &zbus::Connection, qt: &Qt, iccid: &str) -> Option<bool> {
+    if iccid.is_empty() || crate::cards::roaming().is_some() {
+        return crate::cards::may_roam(iccid);
+    }
+    let (_, settings) = gsm_profile(bus).await?;
+    let allowed = roaming_allowed(&settings);
+    if let Err(e) = crate::cards::give_roaming(iccid, allowed) {
+        log::warn("modem", format_args!("data roaming is not kept: {e}"));
+    }
+    qt.queue(Modem::relabel).ok();
+    Some(allowed)
+}
+
 /// With two SIMs `NetworkManager` may bring mobile data up on either: the
 /// profile is for the one with this identifier, or for any. It names the
-/// `home` network too, or `ModemManager` would let the modem choose again.
+/// `home` network too, or `ModemManager` would let the modem choose again, and
+/// whether that SIM `roams` with it.
 async fn data_sim(
     bus: &zbus::Connection,
     sim: Option<&str>,
     home: Option<&str>,
+    roams: Option<bool>,
 ) -> zbus::Result<()> {
     let Some((path, mut settings)) = gsm_profile(bus).await else {
         return Ok(());
     };
-    let changed = set_gsm(&mut settings, "sim-id", sim);
-    if !set_gsm(&mut settings, "network-id", home) && !changed {
+    let mut changed = set_gsm(&mut settings, "sim-id", sim);
+    changed |= set_gsm(&mut settings, "network-id", home);
+    if let Some(roams) = roams.filter(|to| *to != roaming_allowed(&settings)) {
+        set_roaming(&mut settings, roams);
+        changed = true;
+    }
+    if !changed {
         return Ok(());
     }
     save_profile(bus, &path, &settings).await
@@ -4278,11 +4368,15 @@ async fn data_roaming(bus: &zbus::Connection, allowed: bool) -> zbus::Result<()>
     let Some((path, mut settings)) = gsm_profile(bus).await else {
         return Ok(());
     };
+    set_roaming(&mut settings, allowed);
+    save_profile(bus, &path, &settings).await
+}
+
+fn set_roaming(settings: &mut SavedSettings, allowed: bool) {
     settings
         .entry("gsm".to_owned())
         .or_default()
         .insert("home-only".to_owned(), OwnedValue::from(!allowed));
-    save_profile(bus, &path, &settings).await
 }
 
 /// `home-only` defaults to false, and `NetworkManager` leaves defaults out.
@@ -4422,10 +4516,7 @@ fn set_data(settings: &mut SavedSettings, on: bool, roaming: bool) {
     // Endless retries dial a modem that fails at once many times a second.
     connection.remove("autoconnect-retries");
     if on {
-        settings
-            .entry("gsm".to_owned())
-            .or_default()
-            .insert("home-only".to_owned(), OwnedValue::from(!roaming));
+        set_roaming(settings, roaming);
     }
 }
 

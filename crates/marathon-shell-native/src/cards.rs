@@ -165,6 +165,46 @@ pub fn give_home(iccid: &str, home: &str) -> std::io::Result<()> {
     sims::keep(&homes_file(), &lines)
 }
 
+/// Whether each SIM may use mobile data while it roams: a line of ICCID and
+/// "on" or "off" each.
+fn roaming_file() -> PathBuf {
+    marathon_rt::dirs::data().join("marathon/sim-data-roaming")
+}
+
+fn roaming_in(text: &str) -> BTreeMap<String, bool> {
+    let mut sims = tones_in(text);
+    sims.retain(|_, may| may == "on" || may == "off");
+    sims.into_iter()
+        .map(|(sim, may)| (sim, may == "on"))
+        .collect()
+}
+
+/// None until it is kept for a SIM: the profile of mobile data had it then.
+/// A SIM that is not in it may not.
+pub fn roaming() -> Option<BTreeMap<String, bool>> {
+    std::fs::read_to_string(roaming_file())
+        .ok()
+        .map(|text| roaming_in(&text))
+}
+
+/// Whether the SIM with this ICCID may, None if that is not kept by SIM.
+pub fn may_roam(iccid: &str) -> Option<bool> {
+    if iccid.is_empty() {
+        return None;
+    }
+    Some(roaming()?.get(iccid).copied().unwrap_or_default())
+}
+
+pub fn give_roaming(iccid: &str, may: bool) -> std::io::Result<()> {
+    let mut sims = roaming().unwrap_or_default();
+    sims.insert(iccid.to_owned(), may);
+    let mut lines = String::new();
+    for (sim, may) in &sims {
+        lines.extend([sim.as_str(), if *may { " on\n" } else { " off\n" }]);
+    }
+    sims::keep(&roaming_file(), &lines)
+}
+
 /// How a SIM without a network of its own may take calls and texts: over
 /// Wi-Fi, and over the other SIM's mobile data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -360,7 +400,9 @@ pub async fn give_number(bus: &zbus::Connection, slot: i32, number: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{given, homes_in, known_as, labelled, labels_in, normalise, ways_in, with};
+    use super::{
+        given, homes_in, known_as, labelled, labels_in, normalise, roaming_in, ways_in, with,
+    };
 
     #[test]
     fn a_sim_is_known_by_neither_its_slot_nor_its_number() {
@@ -375,6 +417,15 @@ mod tests {
         assert_eq!(ways.len(), 2);
         assert!(ways["8901"].wifi && ways["8901"].other);
         assert!(!ways["8902"].wifi && ways["8902"].other);
+    }
+
+    #[test]
+    fn each_sim_has_its_own_data_roaming() {
+        let sims = roaming_in("8901 on\n8902 off\n8903 maybe\n");
+        assert_eq!(
+            sims.into_iter().collect::<Vec<_>>(),
+            [("8901".to_owned(), true), ("8902".to_owned(), false)]
+        );
     }
 
     #[test]

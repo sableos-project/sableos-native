@@ -4,7 +4,9 @@
 //! - `look`: one attempt of a few seconds, ending with `yes`, `other` for a
 //!   face that isn't the owner's, `nobody` or `dark`.
 //! - `learn`: the owner's face, straight and from both sides. Prints what to
-//!   do as that changes, `step <done> <of>`, and `done` at the end.
+//!   do as that changes, `step <done> <of>`, and `done` at the end; and
+//!   `picture <data>` for the owner to see themselves by, which goes no
+//!   further than the screen.
 //! - `fetch`: the two networks that find and tell faces, once, with percents.
 //!
 //! No picture is kept, only the numbers that tell the owner's face from
@@ -24,6 +26,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 
 use crate::{service, web, Fault};
 use see::{alike, Eyes, Face, Picture, Reading};
@@ -79,6 +84,18 @@ fn reader() -> PathBuf {
 /// What the shell looks for to know that a face was learnt.
 fn owner() -> PathBuf {
     file("owner.json")
+}
+
+/// The middle of a picture as Settings shows it: a square PPM in base64.
+fn shown(picture: &Picture) -> String {
+    let side = picture.width.min(picture.height);
+    let (left, top) = ((picture.width - side) / 2, (picture.height - side) / 2);
+    let mut ppm = format!("P6\n{side} {side}\n255\n").into_bytes();
+    let rows = picture.rgb.chunks_exact(picture.width * 3);
+    for row in rows.skip(top).take(side) {
+        ppm.extend(row.iter().skip(left * 3).take(side * 3));
+    }
+    STANDARD.encode(ppm)
 }
 
 fn say(line: &str) -> Result<(), Fault> {
@@ -259,6 +276,7 @@ fn learn() -> Result<(), Fault> {
     let mut told = "";
     while Instant::now() < end {
         let picture = camera.next()?;
+        say(&format!("picture {}", shown(&picture)))?;
         let face = eyes.find(&picture)?;
         let wants = lesson.wants(&picture, face.as_ref());
         if wants != told && !wants.is_empty() {
@@ -274,7 +292,7 @@ fn learn() -> Result<(), Fault> {
         }
         // Not the same moment again.
         for _ in 0..3 {
-            camera.next()?;
+            say(&format!("picture {}", shown(&camera.next()?)))?;
         }
     }
     say("late")
@@ -322,6 +340,22 @@ mod tests {
         assert_eq!(picture(&mut from).unwrap().rgb, b"xyz");
         assert!(picture(&mut from).is_err());
         assert!(picture(&mut &b"9000 9000\n"[..]).is_err());
+    }
+
+    #[test]
+    fn the_middle_of_a_picture_is_shown() {
+        let picture = Picture {
+            width: 3,
+            height: 1,
+            rgb: b"abcdefghi".to_vec(),
+        };
+        assert_eq!(shown(&picture), STANDARD.encode(b"P6\n1 1\n255\ndef"));
+        let upright = Picture {
+            width: 1,
+            height: 3,
+            rgb: picture.rgb,
+        };
+        assert_eq!(shown(&upright), STANDARD.encode(b"P6\n1 1\n255\ndef"));
     }
 
     #[test]

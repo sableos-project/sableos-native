@@ -37,6 +37,8 @@ pub mod qobject {
         #[qproperty(bool, fingerprint_touching, cxx_name = "fingerprintTouching", READ, NOTIFY = state_changed)]
         #[qproperty(bool, has_face_camera, cxx_name = "hasFaceCamera", READ, NOTIFY = state_changed)]
         #[qproperty(bool, face_enrolled, cxx_name = "faceEnrolled", READ, NOTIFY = state_changed)]
+        /// What the camera sees while a face is learnt, as an Image's source.
+        #[qproperty(QString, face_picture, cxx_name = "facePicture", READ, NOTIFY = face_picture_changed)]
         /// "", "restart" or "attempts": why a face can't unlock now.
         #[qproperty(QString, face_blocked, cxx_name = "faceBlocked", READ, NOTIFY = state_changed)]
         #[qproperty(bool, is_locked_out, cxx_name = "isLockedOut", READ, NOTIFY = state_changed)]
@@ -100,6 +102,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "fingerprintFailed"]
         fn fingerprint_failed(self: Pin<&mut Self>, reason: &QString);
+        #[qsignal]
+        #[cxx_name = "facePictureChanged"]
+        fn face_picture_changed(self: Pin<&mut Self>);
         /// What learning a face wants next ("closer", "aside"), "step" and how
         /// many of how many, or "fetch" and a percent.
         #[qsignal]
@@ -188,6 +193,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "cancelFaceEnroll"]
         fn cancel_face_enroll(self: &Security);
+        /// Asks for a new `facePicture`.
+        #[qinvokable]
+        #[cxx_name = "loadFacePicture"]
+        fn load_face_picture(self: &Security);
         /// `faceDeleted` or `faceFailed`.
         #[qinvokable]
         #[cxx_name = "deleteFace"]
@@ -217,6 +226,7 @@ pub struct SecurityRust {
     has_face_camera: bool,
     face_enrolled: bool,
     face_blocked: QString,
+    face_picture: QString,
     is_locked_out: bool,
     lockout_seconds_remaining: i32,
     failed_attempts: i32,
@@ -432,6 +442,22 @@ impl Security {
                 let reason = QString::from(&crate::shell::message(&e));
                 qt.queue(move |obj| obj.fingerprint_failed(&reason)).ok();
             }
+        });
+    }
+
+    fn load_face_picture(&self) {
+        let qt = self.qt_thread();
+        io::spawn(async move {
+            let picture: String = SECURITY.ask("FacePicture", &()).await.unwrap_or_default();
+            qt.queue(move |mut obj| {
+                obj.as_mut().rust_mut().face_picture = if picture.is_empty() {
+                    QString::default()
+                } else {
+                    QString::from(&format!("data:image/x-portable-pixmap;base64,{picture}"))
+                };
+                obj.face_picture_changed();
+            })
+            .ok();
         });
     }
 
