@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "PulleyKeys.js" as PulleyKeys
 
@@ -24,6 +25,8 @@ S.PushUpMenu {
 
     Accessible.role: Accessible.PopupMenu
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
         PulleyKeys.handleKey(root, event);
     }
 }

@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "Fling.js" as Fling
 import "ViewKeys.js" as ViewKeys
@@ -6,6 +7,13 @@ import "TrackpadLists.js" as TrackpadLists
 
 S.SilicaGridView {
     id: root
+
+    // The runner declares its input capability. Selection is an explicit
+    // compatibility choice on optical-trackpad devices, never an editor action.
+    // qmllint disable unqualified
+    property bool keyboardSelection: typeof SableScrollOnly === "undefined" || !SableScrollOnly
+    // qmllint enable unqualified
+    readonly property bool _editing: InputPolicy.editing(root.Window.activeFocusItem)
 
     flickDeceleration: Fling.deceleration * S.Theme.pixelRatio
     maximumFlickVelocity: Fling.maxVelocity * S.Theme.pixelRatio
@@ -38,7 +46,7 @@ S.SilicaGridView {
     Binding {
         target: root
         property: "keyNavigationEnabled"
-        value: true
+        value: root.keyboardSelection && !root._editing
     }
 
     // As SilicaListView: the trackpad steps through the cells, a cell a swipe.
@@ -58,7 +66,7 @@ S.SilicaGridView {
                 Qt.callLater(root._checkCells);
         }
     }
-    readonly property bool _trackpadList: trackpadSelects && visible && _cellsSelect && flow === GridView.FlowLeftToRight && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
+    readonly property bool _trackpadList: keyboardSelection && !_editing && trackpadSelects && visible && _cellsSelect && flow === GridView.FlowLeftToRight && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
 
     on_TrackpadListChanged: TrackpadLists.want(root, _trackpadList, typeof MarathonTrackpad !== "undefined" ? MarathonTrackpad : null)
     Component.onCompleted: {
@@ -69,6 +77,8 @@ S.SilicaGridView {
 
     // The first swipe shows the selection on the top-left cell in view.
     function _trackpadReveal() {
+        if (!root.keyboardSelection || root._editing)
+            return;
         if (!currentItem || currentItem.y + currentItem.height <= contentY || currentItem.y >= contentY + height) {
             const top = indexAt(contentX + cellWidth / 2, contentY + 1);
             if (top >= 0)
@@ -79,7 +89,7 @@ S.SilicaGridView {
             currentItem.forceActiveFocus();
     }
 
-    onMovementStarted: if (activeFocus && _trackpadPage)
+    onMovementStarted: if (keyboardSelection && !_editing && activeFocus && _trackpadPage)
         _trackpadPage.forceActiveFocus()
 
     Accessible.role: Accessible.List
@@ -107,19 +117,25 @@ S.SilicaGridView {
         }
     }
 
-    onActiveFocusChanged: if (activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
+    onActiveFocusChanged: if (keyboardSelection && !_editing && activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
         currentItem.forceActiveFocus()
     onCurrentItemChanged: {
         Qt.callLater(_checkCells);
         if (_headerFocus && _headerFocus.visible && Window.activeFocusItem === currentItem)
             _headerFocus.forceActiveFocus();
-        else if (activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
+        else if (keyboardSelection && !_editing && activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
             currentItem.forceActiveFocus();
     }
     Keys.onPressed: function (event) {
+        if (root._editing)
+            return;
+        if (!root.keyboardSelection) {
+            ViewKeys.scrollKey(root, event, S.Theme.itemSizeSmall);
+            return;
+        }
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
             root._headerFocus = null;
-        if (ViewKeys.openPulley(root, event))
+        if (ViewKeys.openPulley(root, event, root.Window.activeFocusItem))
             return;
         switch (event.key) {
         case Qt.Key_Home:

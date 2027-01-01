@@ -237,6 +237,8 @@ TestCase {
         verify(page.fields.body.startsWith("Yes\n\n"));
         shot(app, "compose");
         keyClick(Qt.Key_Return, Qt.AltModifier);
+        compare(MailService.called("send").length, 0);
+        mouseClick(findChild(page, "action-send"));
         const sent = MailService.called("send")[0].args;
         compare(sent[0], "Maya Chen <maya@example.com>, Dana Ruiz <dana@example.com>");
         compare(app.drafts.length, 0);
@@ -318,11 +320,9 @@ TestCase {
         shown(app, "inboxPage");
         shot(app, "none");
         keyClick(Qt.Key_Return);
-        shown(app, "addAccountPage");
+        const add = shown(app, "addAccountPage");
         shot(app, "add");
-        for (let i = 0; i < 6; ++i)
-            keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
+        add.choose("other");
         const page = shown(app, "signInPage");
         verify(!page.showServers);
         type("me@post.example");
@@ -348,14 +348,11 @@ TestCase {
     function test_gmailKnowsItsServers() {
         const app = start();
         app.addAccount();
-        shown(app, "addAccountPage");
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Up);
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
+        const add = shown(app, "addAccountPage");
+        add.choose("gmail");
         const page = shown(app, "signInPage");
         type("me@gmail.com");
-        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
         verify(findChild(page, "passwordField").activeFocus);
         type("abcd efgh");
         shot(app, "gmail");
@@ -367,6 +364,37 @@ TestCase {
         compare(args.slice(2, 5), ["imap.gmail.com", 993, 1]);
         compare(args[9], "abcdefghijklmnop");
         compare(MailService.called("findServers").length, 0);
+    }
+
+    function test_setupTypingDoesNotNavigate() {
+        const app = start();
+        app.addAccount();
+        const add = shown(app, "addAccountPage");
+        const address = findChild(add, "address");
+        address.forceActiveFocus();
+        type("me");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Up);
+        verify(address.activeFocus);
+        keyClick(Qt.Key_End);
+        type("@gmail.com");
+        compare(address.text, "me@gmail.com");
+        compare(app.pageStack.currentPage, add);
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        const password = findChild(page, "passwordField");
+        tryVerify(() => password.activeFocus);
+        type("abcd");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return, Qt.AltModifier);
+        verify(password.activeFocus);
+        keyClick(Qt.Key_End);
+        type("efgh");
+        compare(password.text, "abcdefgh");
+        compare(app.pageStack.currentPage, page);
+        compare(MailService.called("addImapAccount").length, 0);
+        verify(!findChild(page, "help").keyboardActivation);
     }
 
     function test_passwordVisibilityRetainsFocusAndPrivacy() {

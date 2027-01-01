@@ -1,4 +1,5 @@
 #include "src/wayland/waylandcompositor.h"
+#include "../../../sable/input/inputtrace.h"
 #include "src/wayland/keyboardmodifiers.h"
 #include "src/wayland/keyrouting.h"
 #include "src/wayland/keelcover.h"
@@ -375,6 +376,7 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     connect(defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
             [this](QWaylandSurface *newFocus, QWaylandSurface *oldFocus) {
                 Q_UNUSED(oldFocus);
+                SableInputTrace::state("seat-focus", "client=", newFocus != nullptr);
                 closeSableSymbols();
                 m_sableRouter.contextChanged();
                 if (wlVerbose() && newFocus)
@@ -3518,8 +3520,10 @@ bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) 
     // the focused app (including editing and symbol entry).
     if (press && !repeat && m_sableFnHeld && SableKeys::fnChordKey(code))
         emit sableFnUsed();
-    if (filterSableSymbol(event))
+    if (filterSableSymbol(event)) {
+        SableInputTrace::key("shell", *event, sableEditing(), "symbol");
         return true;
+    }
     const bool editing = sableEditing();
     // A surface, including one with no text-input protocol, is never Home.
     const bool home = m_sableLauncherActive && !focusedClientSurface() &&
@@ -3527,13 +3531,20 @@ bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) 
     const auto action = m_sableRouter.event(code, press, repeat, {home, editing, m_sableFnHeld});
     using Action      = SableKeys::Action;
     if (action == Action::Pass) {
+        SableInputTrace::key("shell", *event, editing, "pass");
         // This object is only XKB LevelThree transport/status, not a
         // shortcut handler. It is necessary on Qt 6.12 for Alt symbols.
         return defaultSeat() && m_keyboardModifiers &&
             m_keyboardModifiers->filter(watched, event, defaultSeat());
     }
-    if (action == Action::Consume)
+    if (action == Action::Consume) {
+        SableInputTrace::key("shell", *event, editing, "consume");
         return true;
+    }
+    SableInputTrace::key("shell", *event, editing,
+                         action == Action::Back     ? "system-back" :
+                             action == Action::Home ? "system-home" :
+                                                      "system-action");
 
     // For a consumed Alt chord, let the seat's keymap observe that Alt
     // was used (rather than treating its release as a one-shot latch).

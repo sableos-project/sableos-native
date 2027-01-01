@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Marathon.Silica 1.0 as M
 
 // The keys that do something while a page is in front and no text is being
 // typed in it. Window-wide, as the web view has the focus and takes every key.
@@ -22,8 +23,10 @@ Item {
 
             sequence: modelData
             autoRepeat: ["I", "O", "Space", "Shift+Space"].indexOf(modelData) !== -1
-            enabled: keys.active && (keys.blank ? ["Space", "Shift+Space", "Shift+Backspace"].indexOf(modelData) === -1 : ["C", "Q", "Z"].indexOf(modelData) === -1)
+            enabled: keys.active && M.InputPolicy.actionsAllowed(keys.Window.activeFocusItem) && (keys.blank ? ["Space", "Shift+Space", "Shift+Backspace"].indexOf(modelData) === -1 : ["C", "Q", "Z"].indexOf(modelData) === -1)
             onActivated: {
+                if (!keys.active || !M.InputPolicy.actionsAllowed(keys.Window.activeFocusItem))
+                    return;
                 if (keys.blank && modelData.length === 1)
                     keys.typed(modelData.toLowerCase());
                 else

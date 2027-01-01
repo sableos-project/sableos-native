@@ -1,11 +1,16 @@
 .pragma library
+.import "InputPolicy.js" as InputPolicy
 
-function isActivationKey(event) {
+function isActivationKey(event, control, focus) {
+    if (!InputPolicy.activationAllowed(event, control, focus) || !InputPolicy.plain(event))
+        return false;
     return event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space;
 }
 
 // Opens a list item's context menu; Ctrl+M is left for the page's pulley menu.
-function isMenuKey(event) {
+function isMenuKey(event, control, focus) {
+    if (!InputPolicy.activationAllowed(event, control, focus))
+        return false;
     return event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier));
 }
 

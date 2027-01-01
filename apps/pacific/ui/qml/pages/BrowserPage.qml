@@ -1225,7 +1225,7 @@ Page {
     // ---- SableOS: a key for everything -----------------------------------
 
     // The letters go to the page instead, for one with keys of its own.
-    property bool siteKeys: false
+    property bool siteKeys: true
     readonly property bool _covered: addressSheet.shown || finding || (pageMenu && pageMenu.open) || (tabsMenu && tabsMenu.open) || (linkMenu && linkMenu.visible) || false
 
     Component {
@@ -1245,7 +1245,7 @@ Page {
     }
     Sable.PageKeys {
         objectName: "pageKeys"
-        active: page.sable && page.status === PageStatus.Active && !page._covered && !page.browser.fullscreen && !(page.siteKeys && !page.showNewTab) && !(page.tab && page.tab.webView.editableFocused === true)
+        active: page.sable && page.status === PageStatus.Active && !page._covered && !page.browser.fullscreen && !(page.siteKeys && !page.showNewTab) && (page.showNewTab || (page.tab && page.tab.webView.editableFocused === false))
         blank: page.showNewTab
         onPressed: key => page.act(key)
         onTyped: letter => {

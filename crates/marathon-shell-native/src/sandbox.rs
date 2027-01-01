@@ -288,6 +288,9 @@ fn variables(runner: &Runner) -> Vec<(&'static str, String)> {
     if keyboard_trackpad() {
         vars.push(("MARATHON_TRACKPAD", "1".to_owned()));
     }
+    if !crate::device::VALUES.touch_keys().is_empty() {
+        vars.push(("SABLE_SCROLL_ONLY", "1".to_owned()));
+    }
     let signs = crate::device::VALUES.key_signs();
     if !signs.is_empty() {
         vars.push(("MARATHON_KEY_SIGNS", signs));

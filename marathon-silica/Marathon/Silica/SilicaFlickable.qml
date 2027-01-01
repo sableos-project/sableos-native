@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "Fling.js" as Fling
 import "ViewKeys.js" as ViewKeys
@@ -6,6 +7,13 @@ import "TrackpadLists.js" as TrackpadLists
 
 S.SilicaFlickable {
     id: root
+
+    // The runner declares its input capability. Selection is an explicit
+    // compatibility choice on optical-trackpad devices, never an editor action.
+    // qmllint disable unqualified
+    property bool keyboardSelection: typeof SableScrollOnly === "undefined" || !SableScrollOnly
+    // qmllint enable unqualified
+    readonly property bool _editing: InputPolicy.editing(root.Window.activeFocusItem)
 
     flickDeceleration: Fling.deceleration * S.Theme.pixelRatio
     maximumFlickVelocity: Fling.maxVelocity * S.Theme.pixelRatio
@@ -61,7 +69,7 @@ S.SilicaFlickable {
     // through them as through a list, a control a swipe, instead of scrolling.
     property bool trackpadSelects: false
     property Item _trackpadPage
-    readonly property bool _trackpadList: trackpadSelects && visible && _hasTabStops && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
+    readonly property bool _trackpadList: keyboardSelection && !_editing && trackpadSelects && visible && _hasTabStops && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
 
     on_TrackpadListChanged: TrackpadLists.want(root, _trackpadList, typeof MarathonTrackpad !== "undefined" ? MarathonTrackpad : null)
     Component.onDestruction: TrackpadLists.want(root, false, typeof MarathonTrackpad !== "undefined" ? MarathonTrackpad : null)
@@ -94,6 +102,8 @@ S.SilicaFlickable {
 
     // The first swipe shows the selection on the top stop in view.
     function _trackpadReveal() {
+        if (!root.keyboardSelection || root._editing)
+            return;
         const all = TrackpadLists.stops(root.contentItem);
         const first = all.find(item => item.mapToItem(root.contentItem, 0, 0).y + item.height > root.contentY) || all[0];
         if (first) {
@@ -128,12 +138,18 @@ S.SilicaFlickable {
     }
 
     // A touch scroll puts the selection away.
-    onMovementStarted: if (_trackpadList && TrackpadLists.within(root.Window.activeFocusItem, root.contentItem))
+    onMovementStarted: if (!_editing && _trackpadList && TrackpadLists.within(root.Window.activeFocusItem, root.contentItem))
         root.forceActiveFocus()
 
     Accessible.role: Accessible.Pane
     Keys.onPressed: function (event) {
-        if (ViewKeys.openPulley(root, event))
+        if (root._editing)
+            return;
+        if (!root.keyboardSelection) {
+            ViewKeys.scrollKey(root, event, S.Theme.itemSizeSmall);
+            return;
+        }
+        if (ViewKeys.openPulley(root, event, root.Window.activeFocusItem))
             return;
         if (root._trackpadList && (event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root._trackpadStep(event.key === Qt.Key_Down)) {
             event.accepted = true;

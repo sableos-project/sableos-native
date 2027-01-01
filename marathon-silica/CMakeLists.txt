@@ -13,7 +13,7 @@ foreach(_f IN LISTS _silica_qml _silica_js)
 endforeach()
 # Libraries imported by path; Velocity is also a module member.
 set_source_files_properties(${_silica_js} PROPERTIES QT_QML_SKIP_QMLDIR_ENTRY TRUE)
-set_source_files_properties(Marathon/Silica/Velocity.js PROPERTIES QT_QML_SKIP_QMLDIR_ENTRY FALSE)
+set_source_files_properties(Marathon/Silica/Velocity.js Marathon/Silica/InputPolicy.js PROPERTIES QT_QML_SKIP_QMLDIR_ENTRY FALSE)
 set_source_files_properties(Marathon/Silica/DialogHeaderBackdrop.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 set(_silica_out ${CMAKE_CURRENT_BINARY_DIR}/qml/Marathon/Silica)
 qt_add_qml_module(marathonsilicaplugin

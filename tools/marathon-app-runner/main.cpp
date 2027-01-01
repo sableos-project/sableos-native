@@ -62,6 +62,7 @@ T *exposeClient(QQmlContext *ctx, const char *name, bool singleton = true) {
 
 #include "diag/frametiming.h"
 #include "trackpadsteps.h"
+#include "sableinputdiagnostics.h"
 #include "marathon-app-native/src/rt.cxxqt.h"
 
 #ifdef Q_OS_LINUX
@@ -622,7 +623,11 @@ int main(int argc, char *argv[]) {
     engine->addImportPath("qrc:/");
     engine->addImportPath(":/");
 
-    auto *ctx = view.rootContext();
+    auto      *ctx             = view.rootContext();
+    const bool sableScrollOnly = qEnvironmentVariableIntValue("SABLE_SCROLL_ONLY") == 1;
+    ctx->setContextProperty("SableScrollOnly", sableScrollOnly);
+    auto *inputDiagnostics = new SableInputDiagnostics(&view);
+    ctx->setContextProperty("SableInputDiagnostics", inputDiagnostics);
     ctx->setContextProperty("MarathonAppRegistry", registry);
 
     // Mirror the shell's MARATHON_DEBUG flag into the runner so Logger.info()
@@ -968,14 +973,14 @@ int main(int argc, char *argv[]) {
                          lifecycle.answer(marathon::runner::sendKey(&view, Qt::Key_Menu));
                      });
     QObject::connect(&lifecycle, &marathon::runner::RunnerLifecycle::stepRequested, &lifecycle,
-                     [&view, &lifecycle](int dx, int dy) {
-                         if (lifecycle.getSelecting())
+                     [&view, &lifecycle, sableScrollOnly](int dx, int dy) {
+                         if (!sableScrollOnly && lifecycle.getSelecting())
                              lifecycle.answer(marathon::runner::sendKey(
                                  &view, marathon::runner::stepKey(dx, dy)));
                      });
     marathon::runner::TrackpadScrollFilter trackpadScroll(
         [&lifecycle]() { return lifecycle.getSelecting(); });
-    if (qEnvironmentVariableIsSet("MARATHON_TRACKPAD"))
+    if (!sableScrollOnly && qEnvironmentVariableIsSet("MARATHON_TRACKPAD"))
         view.installEventFilter(&trackpadScroll);
     ctx->setContextProperty("MarathonTrackpad", &lifecycle);
     // Keel.Actions owns its name on Qt's session-bus connection.

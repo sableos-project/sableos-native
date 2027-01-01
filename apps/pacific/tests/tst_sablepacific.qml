@@ -94,6 +94,7 @@ TestCase {
         const front = page(app);
         const browser = front.browser;
         load(app, "https://news.example/a");
+        front.siteKeys = false;
         keyClick(Qt.Key_I);
         fuzzyCompare(front.tab.webView.zoomFactor, 1.1, 0.001);
         keyClick(Qt.Key_O);
@@ -126,6 +127,7 @@ TestCase {
         const app = makeApp();
         const front = page(app);
         load(app, "https://news.example/a");
+        front.siteKeys = false;
         const web = front.tab.webView;
         const before = web.calls.filter(c => c.name === "reload").length;
         keyClick(Qt.Key_R);
@@ -150,10 +152,35 @@ TestCase {
         const app = makeApp();
         const front = page(app);
         load(app, "https://news.example/a");
-        front.act("keyboard");
+        verify(front.siteKeys);
         keyClick(Qt.Key_N);
         compare(front.browser.tabs.count, 1);
         front.act("keyboard");
+        keyClick(Qt.Key_N);
+        compare(front.browser.tabs.count, 2);
+    }
+
+    function test_loadedSiteDoesNotTakeLetters() {
+        const app = makeApp();
+        const front = page(app);
+        load(app, "https://news.example/a");
+        verify(front.siteKeys);
+        const web = front.tab.webView;
+        const before = web.calls.filter(c => c.name === "reload").length;
+        keyClick(Qt.Key_N);
+        keyClick(Qt.Key_R);
+        keyClick(Qt.Key_F);
+        keyClick(Qt.Key_W);
+        compare(front.browser.tabs.count, 1);
+        compare(web.calls.filter(c => c.name === "reload").length, before);
+        verify(!front.finding);
+        compare(app.pageStack.currentPage, front);
+        // A site's editor also wins when the user opted in to browser keys.
+        front.siteKeys = false;
+        web.editableFocused = true;
+        keyClick(Qt.Key_N);
+        compare(front.browser.tabs.count, 1);
+        web.editableFocused = false;
         keyClick(Qt.Key_N);
         compare(front.browser.tabs.count, 2);
     }
@@ -163,6 +190,7 @@ TestCase {
         const front = page(app);
         const browser = front.browser;
         load(app, "https://news.example/a");
+        front.siteKeys = false;
         browser.open("https://en.wikipedia.org/wiki/Sailfish_OS", {
             newTab: true
         });

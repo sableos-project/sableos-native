@@ -1,6 +1,7 @@
 import QtQuick
 import Sailfish.Silica as S
 import "Activation.js" as Activation
+import "InputPolicy.js" as InputPolicy
 import "TrackpadLists.js" as TrackpadLists
 
 S.ComboBox {
@@ -28,9 +29,11 @@ S.ComboBox {
     Accessible.description: description
     Accessible.onPressAction: root._openFromKeyboard()
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem) || !root.activeFocus)
+            return;
         if (!root.enabled)
             return;
-        if (Activation.isActivationKey(event)) {
+        if (Activation.isActivationKey(event, root, root.Window.activeFocusItem)) {
             root._openFromKeyboard();
         } else if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && TrackpadLists.stepping(root)) {
             return;

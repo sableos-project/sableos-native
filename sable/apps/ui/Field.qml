@@ -72,6 +72,7 @@ FocusScope {
         width: field.width - 2 * x - (field.passwordToggleVisible ? reveal.width : 0)
         height: 28 * field.u
         focus: true
+        activeFocusOnTab: true
         clip: true
         color: Look.ink
         selectionColor: Look.accent
@@ -92,8 +93,16 @@ FocusScope {
         font.family: Theme.fontFamily
         font.pixelSize: 18 * field.u
         KeyNavigation.priority: KeyNavigation.AfterItem
-        Keys.onReturnPressed: field.entered()
-        Keys.onEnterPressed: field.entered()
+        Keys.onReturnPressed: event => {
+            event.accepted = true;
+            if (!event.isAutoRepeat && event.modifiers === Qt.NoModifier)
+                field.entered();
+        }
+        Keys.onEnterPressed: event => {
+            event.accepted = true;
+            if (!event.isAutoRepeat && (event.modifiers === Qt.NoModifier || event.modifiers === Qt.KeypadModifier))
+                field.entered();
+        }
 
         Text {
             visible: input.text === "" && !input.preeditText

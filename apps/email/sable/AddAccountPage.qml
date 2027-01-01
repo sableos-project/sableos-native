@@ -59,7 +59,7 @@ SablePage {
 
     function note(provider) {
         if (waitingFor === provider.id)
-            return qsTr("Go on in the browser. Enter here cancels.");
+            return qsTr("Go on in the browser. Use Back to cancel.");
         if (browser(provider.id))
             return qsTr("Signs in through the browser");
         if (provider.id === "outlook")
@@ -110,6 +110,10 @@ SablePage {
         ignoreUnknownSignals: true
 
         function onOauthAuthUrlReady(url) {
+            // qmllint disable unqualified
+            if (typeof SableInputDiagnostics !== "undefined")
+                SableInputDiagnostics.action(2);
+            // qmllint enable unqualified
             Qt.openUrlExternally(url);
         }
         function onOauthLoginSucceeded(accountId) {
@@ -139,10 +143,6 @@ SablePage {
         label: qsTr("Email address")
         hint: qsTr("Then press Enter")
         input.inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-        Keys.onDownPressed: {
-            list.currentIndex = 0;
-            list.currentItem.forceActiveFocus();
-        }
         onEntered: page.goOn()
     }
     ListHeading {
@@ -157,12 +157,7 @@ SablePage {
         id: list
 
         objectName: "providers"
-        // Up from the first goes back to the address.
-        Keys.onUpPressed: event => {
-            event.accepted = currentIndex <= 0;
-            if (event.accepted)
-                address.forceActiveFocus();
-        }
+        keyboardSelection: false
         anchors {
             top: heading.bottom
             bottom: problem.top

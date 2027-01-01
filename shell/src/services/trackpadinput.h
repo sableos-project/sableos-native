@@ -175,16 +175,17 @@ class TrackpadInput : public QObject {
     int               m_frameDy     = 0;
     // The touch surface: the contact followed, by its slot, and where it is.
     TouchKeys m_keys;
-    int       m_slot      = 0;
-    int       m_finger    = -1;
-    bool      m_landed    = false;
-    bool      m_lifted    = false;
-    int       m_touchX    = 0;
-    int       m_touchY    = 0;
-    int       m_touchMinX = 0;
-    int       m_touchMinY = 0;
-    qreal     m_mmX       = 0;
-    qreal     m_mmY       = 0;
+    int       m_slot        = 0;
+    int       m_finger      = -1;
+    bool      m_landed      = false;
+    bool      m_rejectTouch = false;
+    bool      m_lifted      = false;
+    int       m_touchX      = 0;
+    int       m_touchY      = 0;
+    int       m_touchMinX   = 0;
+    int       m_touchMinY   = 0;
+    qreal     m_mmX         = 0;
+    qreal     m_mmY         = 0;
 };
 
 #endif

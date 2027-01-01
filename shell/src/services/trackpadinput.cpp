@@ -1,4 +1,5 @@
 #include "trackpadinput.h"
+#include "../../../sable/input/inputtrace.h"
 
 #include <QDir>
 #include <QGuiApplication>
@@ -198,6 +199,7 @@ void TrackpadInput::open() {
             m_fd       = fd;
             m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
             connect(m_notifier, &QSocketNotifier::activated, this, &TrackpadInput::readEvents);
+            SableInputTrace::state("touchkeys", "raw-device-grabbed=", true);
             emit availableChanged();
             return;
         }
@@ -289,6 +291,7 @@ void TrackpadInput::readTouch(const input_event &e) {
         m_keys.cancel();
         m_finger = -1;
         m_landed = m_lifted = false;
+        m_rejectTouch       = false;
         return;
     }
     if (e.code != SYN_REPORT || m_finger < 0)
@@ -297,9 +300,17 @@ void TrackpadInput::readTouch(const input_event &e) {
     const qreal  x   = (m_touchX - m_touchMinX) * m_mmX;
     const qreal  y   = (m_touchY - m_touchMinY) * m_mmY;
     if (m_landed) {
-        m_keys.down(x, y, now, typing());
+        m_rejectTouch = touchKeys() &&
+            (typing() || (m_lastPhysicalKey.isValid() && m_lastPhysicalKey.elapsed() < 500));
+        SableInputTrace::state("touchkeys", "contact-suppressed=", m_rejectTouch);
+        m_keys.down(x, y, now, typing() || m_rejectTouch);
     } else {
-        const TouchKeys::Move move = m_keys.move(x, y, now);
+        if (touchKeys() && typing() && !m_rejectTouch) {
+            m_rejectTouch = true;
+            stopGestures();
+            SableInputTrace::state("touchkeys", "contact-suppressed=", true);
+        }
+        const TouchKeys::Move move = m_rejectTouch ? TouchKeys::Move{} : m_keys.move(x, y, now);
         m_frameDx += move.dx;
         m_frameDy += move.dy;
         if (move.dx || move.dy)
@@ -312,8 +323,10 @@ void TrackpadInput::readTouch(const input_event &e) {
     m_lifted         = false;
     m_finger         = -1;
     const auto swipe = m_keys.up(now);
-    if (touchKeys())
+    if (touchKeys()) {
+        m_rejectTouch = false;
         return; // Titan 2: no implicit word selection or deletion.
+    }
     switch (swipe) {
         case TouchKeys::Swipe::Up:
             used();
@@ -335,8 +348,10 @@ bool TrackpadInput::eventFilter(QObject *watched, QEvent *event) {
         if (key < Qt::Key_Left || key > Qt::Key_Down) {
             m_keys.key(m_clock.elapsed());
             m_lastPhysicalKey.start();
-            if (touchKeys())
+            if (touchKeys()) {
+                m_rejectTouch = true;
                 stopGestures();
+            }
             emit keyTyped();
         }
     }
@@ -469,7 +484,8 @@ void TrackpadInput::gesture(int dx, int dy) {
         return;
     const qint64 now = m_clock.elapsed();
     if (touchKeys()) {
-        if (typing() || (m_lastPhysicalKey.isValid() && m_lastPhysicalKey.elapsed() < 500)) {
+        if (m_rejectTouch || typing() ||
+            (m_lastPhysicalKey.isValid() && m_lastPhysicalKey.elapsed() < 500)) {
             stopGestures();
             return;
         }
