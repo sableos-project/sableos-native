@@ -23,6 +23,15 @@ TestCase {
         }
     }
 
+    // These collection tests are not testing anniversary memories. Keeping
+    // timestamps on today's local calendar day avoids an accidental Memories
+    // row when the wall clock crosses into a later year.
+    function fixtureTimestamp(id) {
+        const date = new Date();
+        date.setHours(0, 0, 0, id);
+        return date.getTime();
+    }
+
     function photo(id, album) {
         return {
             id: id,
@@ -31,7 +40,7 @@ TestCase {
             album: album,
             width: 48,
             height: 36,
-            timestamp: new Date(2026, 0, id).getTime()
+            timestamp: fixtureTimestamp(id)
         };
     }
 
@@ -40,7 +49,7 @@ TestCase {
             id: id,
             path: "file:///videos/VID_" + id + ".mp4",
             thumbnailPath: "",
-            timestamp: new Date(2026, 0, id).getTime()
+            timestamp: fixtureTimestamp(id)
         };
     }
 

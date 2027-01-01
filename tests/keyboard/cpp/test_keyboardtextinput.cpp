@@ -8,8 +8,10 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QScopedValueRollback>
 #include <QSocketNotifier>
 #include <QTemporaryDir>
+#include <QWaylandKeymap>
 #include <QWaylandQuickCompositor>
 #include <QWaylandQuickItem>
 #include <QWaylandQuickOutput>
@@ -19,7 +21,9 @@
 #include <QWaylandTextInputManagerV3>
 #include <QWaylandXdgShell>
 #include <QTest>
+#include <qpa/qwindowsysteminterface.h>
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -29,6 +33,32 @@
 #include "src/wayland/sablekeypolicy.h"
 
 namespace {
+    // Observe the same spontaneous window-key path as the shell, rather
+    // than manufacturing a QKeyEvent and sending it directly to the seat.
+    class RoutingCompositor : public QWaylandQuickCompositor {
+      public:
+        bool                      checkingPhysicalKeys = false;
+        std::array<bool, 768 + 8> presses{};
+        std::array<bool, 768 + 8> releases{};
+        SableKeys::Router         router;
+
+      protected:
+        bool eventFilter(QObject *watched, QEvent *event) override {
+            const bool press = event->type() == QEvent::KeyPress;
+            if (checkingPhysicalKeys && (press || event->type() == QEvent::KeyRelease) &&
+                event->spontaneous() && qobject_cast<QQuickWindow *>(watched)) {
+                auto *key = static_cast<QKeyEvent *>(event);
+                if (router.event(key->nativeScanCode(), press, key->isAutoRepeat(),
+                                 {false, true, false}) != SableKeys::Action::Pass)
+                    return true;
+                const auto scan = key->nativeScanCode();
+                if (scan < presses.size())
+                    (press ? presses : releases)[scan] = true;
+            }
+            return QWaylandQuickCompositor::eventFilter(watched, event);
+        }
+    };
+
     // InputMethodEngine's focusHints(), which the keyboard reads.
     class FocusHints : public QObject {
         Q_OBJECT
@@ -47,17 +77,17 @@ namespace {
 class TestKeyboardTextInput : public QObject {
     Q_OBJECT
 
-    QTemporaryDir            m_runtime;
-    QWaylandQuickCompositor *m_compositor = nullptr;
-    QQuickWindow            *m_window     = nullptr;
-    QWaylandQuickItem       *m_item       = nullptr;
-    QQmlEngine              *m_engine     = nullptr;
-    QObject                 *m_keyboard   = nullptr;
-    FocusHints               m_hints;
-    QProcess                 m_app;
-    QString                  m_printed;
+    QTemporaryDir      m_runtime;
+    RoutingCompositor *m_compositor = nullptr;
+    QQuickWindow      *m_window     = nullptr;
+    QWaylandQuickItem *m_item       = nullptr;
+    QQmlEngine        *m_engine     = nullptr;
+    QObject           *m_keyboard   = nullptr;
+    FocusHints         m_hints;
+    QProcess           m_app;
+    QString            m_printed;
 
-    QString                  clientText() const {
+    QString            clientText() const {
         const qsizetype start = m_printed.lastIndexOf(QLatin1String("TEXT["));
         if (start < 0)
             return {};
@@ -119,17 +149,24 @@ class TestKeyboardTextInput : public QObject {
         qputenv("XDG_RUNTIME_DIR", m_runtime.path().toLocal8Bit());
         const QByteArray socket = "marathon-test-keyboard";
 
-        m_compositor = new QWaylandQuickCompositor(this);
+        QWindowSystemInterface::setSynchronousWindowSystemEvents(true);
+        m_compositor = new RoutingCompositor;
+        m_compositor->setParent(this);
         m_compositor->setSocketName(socket);
         new QWaylandTextInputManager(m_compositor);
         new QWaylandTextInputManagerV3(m_compositor);
         auto *xdgShell = new QWaylandXdgShell(m_compositor);
         m_compositor->create();
+        auto *keymap = m_compositor->defaultSeat()->keymap();
+        keymap->setRules(QStringLiteral("evdev"));
+        keymap->setModel(QStringLiteral("pc105"));
+        keymap->setLayout(QStringLiteral("us"));
         m_window = new QQuickWindow;
         new QWaylandQuickOutput(m_compositor, m_window);
         m_window->resize(400, 700);
         m_window->show();
         m_window->requestActivate();
+        m_window->installEventFilter(m_compositor);
 
         m_item = new QWaylandQuickItem(m_window->contentItem());
         m_item->setSize(QSizeF(400, 200));
@@ -196,22 +233,28 @@ class TestKeyboardTextInput : public QObject {
 
     void physicalLettersReachWaylandClient() {
         setField(QString());
-        SableKeys::Router router;
-        const unsigned    scans[] = {30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
-                                     49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44};
-        QString           expected;
+        m_item->takeFocus();
+        m_compositor->defaultSeat()->setKeyboardFocus(m_item->surface());
+        QTRY_COMPARE(QGuiApplication::focusObject(), m_item);
+        QTRY_COMPARE(m_compositor->defaultSeat()->keyboardFocus(), m_item->surface());
+
+        const QScopedValueRollback<bool> checking(m_compositor->checkingPhysicalKeys, true);
+        m_compositor->presses.fill(false);
+        m_compositor->releases.fill(false);
+        const unsigned scans[] = {30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
+                                  49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44};
+        QString        expected;
         for (unsigned i = 0; i < 26; ++i) {
-            const QString  text(QChar::fromLatin1(char('a' + i)));
             const unsigned scan = SableKeys::scan(scans[i]);
-            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
-                QVERIFY(router.event(scan, type == QEvent::KeyPress, false, {false, true, false}) ==
-                        SableKeys::Action::Pass);
-                QKeyEvent event(type, Qt::Key_A + int(i), Qt::NoModifier, scan, unsigned('a' + i),
-                                0, text);
-                m_compositor->defaultSeat()->sendFullKeyEvent(&event);
-            }
-            expected += text;
+            // Use the proven Shell_SymControl fixture's native scan-code
+            // injection. Qt maps the scan through the seat's XKB keymap.
+            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease})
+                QWindowSystemInterface::handleExtendedKeyEvent(m_window, type, 0, Qt::NoModifier,
+                                                               scan, 0, 0);
+            expected += QChar::fromLatin1(char('a' + i));
             QTRY_COMPARE(clientText(), expected);
+            QTRY_COMPARE(fieldText(), expected);
+            QTRY_VERIFY(m_compositor->presses[scan] && m_compositor->releases[scan]);
         }
     }
 
