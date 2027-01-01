@@ -53,6 +53,19 @@ struct Fixture {
 };
 
 int main() {
+    // Every element of the positive admission contract is necessary.
+    CHECK(SableTitan2::scrollAllowed(true, true, true, true, true, true, false, false));
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        const bool allowed = SableTitan2::scrollAllowed(
+            mask & 1, mask & 2, mask & 4, mask & 8, mask & 16, mask & 32, mask & 64, mask & 128);
+        CHECK(allowed == (mask == 63));
+    }
+    CHECK(SableTitan2::blockPointer(true, false, true, false)); // queued wheel
+    CHECK(!SableTitan2::blockPointer(true, false, true, true)); // admitted wheel
+    CHECK(SableTitan2::blockPointer(true, false, false, true)); // never a click
+    CHECK(SableTitan2::blockPointer(false, true, true, true));  // alternate path
+    CHECK(SableTitan2::blockPointer(false, true, false, false));
+    CHECK(!SableTitan2::blockPointer(false, false, false, false)); // touchscreen
     CHECK(SableTitan2::matches("Synaptics s1403", true));
     CHECK(!SableTitan2::matches("Synaptics s1403", false));
     CHECK(!SableTitan2::matches("TitanKey", true));

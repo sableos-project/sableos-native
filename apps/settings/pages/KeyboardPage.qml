@@ -8,6 +8,9 @@ import MarathonOS.Settings 1.0
 Page {
     id: page
 
+    readonly property bool titan2: SettingsController.deviceImageId === "unihertz-titan2"
+    readonly property bool homeScroll: Settings.trackpadMode === "titan2-scroll"
+
     function rules() {
         try {
             const parsed = JSON.parse(Settings.keyboardSubstitutions);
@@ -176,6 +179,51 @@ Page {
             SectionHeader {
                 text: qsTr("Hardware keyboard")
             }
+            TextSwitch {
+                objectName: "touchKeysScroll"
+                visible: page.titan2
+                automaticCheck: false
+                checked: page.homeScroll
+                text: qsTr("Scroll on the keyboard")
+                description: qsTr("Home only. Always disabled in apps, text fields, and on the lock screen.")
+                onClicked: Settings.trackpadMode = checked ? "titan2-off" : "titan2-scroll"
+            }
+            Slider {
+                objectName: "keyboardScrollSpeed"
+                visible: page.titan2 && page.homeScroll
+                width: parent.width
+                label: qsTr("Scroll speed")
+                minimumValue: 1
+                maximumValue: 5
+                stepSize: 1
+                value: Settings.trackpadSpeed
+                valueText: value <= 2 ? qsTr("Slower") : value >= 4 ? qsTr("Faster") : qsTr("Normal")
+                onValueChanged: if (visible && value !== Settings.trackpadSpeed)
+                    Settings.trackpadSpeed = value
+            }
+            TextSwitch {
+                objectName: "keyboardNaturalScroll"
+                visible: page.titan2 && page.homeScroll
+                automaticCheck: false
+                checked: Settings.trackpadNaturalScroll
+                text: qsTr("Natural scrolling")
+                description: qsTr("Content follows your finger")
+                onClicked: Settings.trackpadNaturalScroll = !checked
+            }
+            ValueButton {
+                objectName: "keyboardFnSideEntry"
+                visible: page.titan2 || Power.hasFnKey
+                width: parent.width
+                label: qsTr("Fn and side keys")
+                onClicked: pageStack.push(Qt.resolvedUrl("KeysPage.qml"))
+            }
+            ValueButton {
+                objectName: "keyboardRemapEntry"
+                visible: page.titan2 || Power.hasNavigationKeys || Power.hasTrackpad
+                width: parent.width
+                label: qsTr("Key remapping")
+                onClicked: pageStack.push(Qt.resolvedUrl("KeyRemapPage.qml"))
+            }
             BackgroundItem {
                 objectName: "speedKeysEntry"
                 contentHeight: Theme.itemSizeMedium
@@ -199,12 +247,21 @@ Page {
                     }
                 }
             }
+            TextField {
+                objectName: "keyboardTestField"
+                visible: page.titan2
+                width: parent.width
+                label: qsTr("Test typing (not saved)")
+                placeholderText: qsTr("Enter dummy text")
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                maximumLength: 120
+            }
             Label {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
                 wrapMode: Text.Wrap
                 color: Theme.secondaryColor
-                text: qsTr("Launcher shortcuts apply only on Home. In apps, keys enter text normally. On Titan 2, Sym opens the symbol picker and swipes only scroll outside text fields.")
+                text: qsTr("Launcher shortcuts apply only on Home. In apps, keys enter text normally. On Titan 2, Sym opens the symbol picker. Capacitive scrolling is off in apps.")
             }
         }
 

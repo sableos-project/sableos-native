@@ -4561,6 +4561,12 @@ Item {
         value: !SessionStore.isLocked
     }
 
+    Binding {
+        target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
+        property: "safeShellContext"
+        value: shell.sableLauncherContext
+    }
+
     // Settings > Trackpad: "gesture" (scroll and caret) or "mouse" (pointer).
     Binding {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null

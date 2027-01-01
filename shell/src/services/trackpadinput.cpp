@@ -71,20 +71,22 @@ TrackpadInput::TrackpadInput(const QString &touchKeys, QObject *parent, bool tit
     : QObject(parent)
     , m_titan2(titan2)
     , m_keys(touchKeysOf(touchKeys)) {
-    if (m_titan2)
+    if (m_titan2) {
         m_mode = QStringLiteral("titan2-off");
+        qWarning().noquote() << "[SableTitan2Input] R2.6B selected=titan2 effective-mode=off";
+    }
     m_clock.start();
     // Typing and swiping are told apart by when the keys are pressed.
-    if (this->touchKeys())
+    if (m_titan2 || this->touchKeys())
         QCoreApplication::instance()->installEventFilter(this);
     if (m_titan2)
         connect(qGuiApp, &QGuiApplication::focusObjectChanged, this,
                 [this](QObject *) { m_titan2Touch.cancel(); });
-    m_device =
-        new QPointingDevice(QStringLiteral("BBQX0 trackpad"), 0x7470,
-                            QInputDevice::DeviceType::Mouse, QPointingDevice::PointerType::Generic,
-                            QInputDevice::Capability::Position | QInputDevice::Capability::Scroll,
-                            1, 1, QString(), QPointingDeviceUniqueId(), this);
+    m_device = new QPointingDevice(
+        m_titan2 ? QStringLiteral("Sable Titan 2 scroll") : QStringLiteral("BBQX0 trackpad"),
+        0x7470, QInputDevice::DeviceType::Mouse, QPointingDevice::PointerType::Generic,
+        QInputDevice::Capability::Position | QInputDevice::Capability::Scroll, 1, 1, QString(),
+        QPointingDeviceUniqueId(), this);
     QWindowSystemInterface::registerInputDevice(m_device);
     m_idle = new QTimer(this);
     m_idle->setSingleShot(true);
@@ -169,8 +171,12 @@ void TrackpadInput::setMode(const QString &wanted) {
     if (m_mode == mode)
         return;
     m_mode = mode;
-    if (m_titan2)
+    if (m_titan2) {
         m_titan2Touch.cancel();
+        qWarning().noquote() << (m_mode == QLatin1String("titan2-scroll") ?
+                                     "[SableTitan2Input] effective-mode=home-scroll" :
+                                     "[SableTitan2Input] effective-mode=off");
+    }
     m_carry = m_steps = QPointF();
     stopGestures();
     emit modeChanged();
@@ -205,13 +211,25 @@ void TrackpadInput::open() {
             char          name[128] = {};
             input_absinfo x{}, y{}, slot{};
             if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) < 0 ||
-                !SableTitan2::matches(name, isTouchSurface(fd)) ||
+                std::string_view(name) != SableTitan2::TouchDevice) {
+                ::close(fd);
+                continue;
+            }
+            if (!SableTitan2::matches(name, isTouchSurface(fd)) ||
                 ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &x) < 0 ||
                 ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &y) < 0 ||
                 ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) < 0 || x.maximum <= x.minimum ||
                 y.maximum <= y.minimum || slot.minimum != 0 ||
                 slot.maximum >= SableTitan2::MaxSlots || slot.value < 0 ||
-                slot.value > slot.maximum || !touchKeys() || ioctl(fd, EVIOCGRAB, 1) < 0) {
+                slot.value > slot.maximum || !touchKeys()) {
+                if (m_titan2OpenAttempts == 0)
+                    qWarning().noquote() << "[SableTitan2Input] capacitive-capability-check-failed";
+                ::close(fd);
+                continue;
+            }
+            if (ioctl(fd, EVIOCGRAB, 1) < 0) {
+                if (m_titan2OpenAttempts == 0)
+                    qWarning().noquote() << "[SableTitan2Input] capacitive-grab-failed";
                 ::close(fd);
                 continue;
             }
@@ -224,7 +242,7 @@ void TrackpadInput::open() {
             m_titan2OpenAttempts = 0;
             m_notifier           = new QSocketNotifier(fd, QSocketNotifier::Read, this);
             connect(m_notifier, &QSocketNotifier::activated, this, &TrackpadInput::readEvents);
-            qInfo().noquote() << "[SableTitan2Input] capacitive-device-acquired exclusive=true";
+            qWarning().noquote() << "[SableTitan2Input] capacitive-device-acquired exclusive=true";
             SableInputTrace::state("touchkeys", "raw-device-grabbed=", true);
             emit availableChanged();
             return;
@@ -256,7 +274,7 @@ void TrackpadInput::open() {
         if (++m_titan2OpenAttempts < 30)
             QTimer::singleShot(2000, this, &TrackpadInput::open);
         else
-            qInfo().noquote()
+            qWarning().noquote()
                 << "[SableTitan2Input] capacitive-device-unavailable; scrolling disabled";
         return;
     }
@@ -273,7 +291,7 @@ void TrackpadInput::readEvents() {
             return;
         if (m_titan2) {
             m_titan2Touch.cancel();
-            qInfo().noquote() << "[SableTitan2Input] capacitive-device-disconnected";
+            qWarning().noquote() << "[SableTitan2Input] capacitive-device-disconnected";
         }
         delete m_notifier;
         m_notifier = nullptr;
@@ -333,10 +351,40 @@ void TrackpadInput::cancelTitan2Touch() {
     m_titan2Touch.cancel();
 }
 
+void TrackpadInput::setSafeShellContext(bool safe) {
+    if (m_safeShellContext == safe)
+        return;
+    m_safeShellContext = safe;
+    if (m_titan2) {
+        m_titan2Touch.cancel();
+        SableInputTrace::state("titan2-touch", "home-context=", safe);
+    }
+    emit safeShellContextChanged();
+}
+
+bool TrackpadInput::titan2ScrollAllowed() const {
+    if (!m_titan2 || !m_compositor || !m_safeShellContext || m_fd < 0 ||
+        m_mode != QLatin1String("titan2-scroll") || m_strokes)
+        return false;
+    int        focused    = -1;
+    bool       editing    = true;
+    const bool focusKnown = QMetaObject::invokeMethod(
+        m_compositor, "trackpadFocus", Qt::DirectConnection, Q_RETURN_ARG(int, focused));
+    const bool editingKnown = QMetaObject::invokeMethod(
+        m_compositor, "sableEditing", Qt::DirectConnection, Q_RETURN_ARG(bool, editing));
+    return SableTitan2::scrollAllowed(
+        true, true, m_compositor->property("sableLauncherActive").toBool(),
+        m_compositor->property("sableInputUnlocked").toBool(), focusKnown && focused == kFocusShell,
+        editingKnown, editing, m_strokes);
+}
+
 void TrackpadInput::readTitan2Touch(const input_event &event) {
     const bool report  = event.type == EV_SYN && event.code == SYN_REPORT;
-    const bool allowed = report && m_mode == QLatin1String("titan2-scroll") && m_compositor &&
-        m_compositor->property("sableInputUnlocked").toBool() && !m_strokes && !typing();
+    const bool allowed = report && titan2ScrollAllowed();
+    if (report && m_clock.elapsed() - m_lastTouchTrace >= 500 && SableInputTrace::enabled()) {
+        m_lastTouchTrace = m_clock.elapsed();
+        SableInputTrace::state("titan2-touch", "raw-frame-allowed=", allowed);
+    }
     const auto result =
         m_titan2Touch.input(event.type, event.code, event.value, m_clock.elapsed(), allowed);
     using SableTitan2::Event;
@@ -349,7 +397,7 @@ void TrackpadInput::readTitan2Touch(const input_event &event) {
             SableInputTrace::state("titan2-touch", "desynchronised=", true);
             break;
         case Event::Scroll: {
-            if (!m_compositor || typing() || !m_compositor->property("sableInputUnlocked").toBool())
+            if (!titan2ScrollAllowed())
                 return;
             const double distance = result.verticalMm * 12.0 * m_scale * pixels();
             SableInputTrace::state("titan2-touch", "scroll-completed=", true);
@@ -443,6 +491,31 @@ void TrackpadInput::readTouch(const input_event &e) {
 // Every key comes to the window first. The arrows are the caret's, sent from
 // here as a finger slides.
 bool TrackpadInput::eventFilter(QObject *watched, QEvent *event) {
+    // Secondary Qt input paths are never allowed to turn the capacitive
+    // keypad into a pointer. The owned synthetic device may only scroll
+    // in an affirmatively safe context, including at queued delivery.
+    if (m_titan2 && event->isPointerEvent()) {
+        const auto *pointer  = static_cast<QPointerEvent *>(event);
+        const auto *device   = pointer->pointingDevice();
+        const bool  owned    = device && device == m_device;
+        const bool  touchpad = device &&
+            (device->name() == QLatin1String("Synaptics s1403") ||
+             device->type() == QInputDevice::DeviceType::TouchPad);
+        const bool wheel   = event->type() == QEvent::Wheel;
+        const bool blocked = SableTitan2::blockPointer(owned, touchpad, wheel,
+                                                       owned && wheel && titan2ScrollAllowed());
+        if (blocked || event->type() == QEvent::Wheel ||
+            event->type() == QEvent::MouseButtonPress) {
+            if (m_clock.elapsed() - m_lastPointerTrace >= 250 && SableInputTrace::enabled()) {
+                m_lastPointerTrace = m_clock.elapsed();
+                SableInputTrace::state("titan2-pointer", "owned=", owned);
+                SableInputTrace::state("titan2-pointer", "touchpad-class=", touchpad);
+                SableInputTrace::state("titan2-pointer", "blocked=", blocked);
+            }
+        }
+        if (blocked)
+            return true;
+    }
     if (event->type() == QEvent::KeyPress && event->spontaneous() && watched->isWindowType()) {
         if (m_titan2)
             m_titan2Touch.physicalKey(m_clock.elapsed());
@@ -519,6 +592,8 @@ QWindow *TrackpadInput::window() const {
 }
 
 void TrackpadInput::moveMouse(int dx, int dy, qint64 dtMs) {
+    if (m_titan2)
+        return;
     QWindow *w = window();
     if (!w)
         return;
@@ -570,6 +645,8 @@ int TrackpadInput::focus() const {
 // shell's own screen, an Android window as its arrow pad, else the app in
 // front (appStep, through Tasks to its runner).
 void TrackpadInput::deliverStep(int focus, int dx, int dy) {
+    if (m_titan2)
+        return;
     if (focus == kFocusShell && m_navigation) {
         emit step(dx, dy);
     } else if (focus == kFocusAndroid && m_androidArrows) {
@@ -583,6 +660,8 @@ void TrackpadInput::deliverStep(int focus, int dx, int dy) {
 }
 
 void TrackpadInput::gesture(int dx, int dy) {
+    if (m_titan2)
+        return;
     QWindow *w = window();
     if (!w)
         return;
@@ -646,6 +725,8 @@ void TrackpadInput::frame() {
 // As a touchpad scrolls, in phases, so a list follows the swipe exactly and
 // settles where it ends; the flick's moves are more of the same swipe.
 void TrackpadInput::scroll(const std::vector<TrackpadGesture::Scroll> &scrolls) {
+    if (m_titan2 && !titan2ScrollAllowed())
+        return;
     QWindow *w = window();
     if (!w)
         return;
@@ -665,6 +746,8 @@ void TrackpadInput::scroll(const std::vector<TrackpadGesture::Scroll> &scrolls) 
 }
 
 void TrackpadInput::button(bool pressed) {
+    if (m_titan2)
+        return;
     used();
     if (m_strokes) {
         if (pressed)

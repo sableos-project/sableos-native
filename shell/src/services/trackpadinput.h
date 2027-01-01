@@ -57,6 +57,8 @@ class TrackpadInput : public QObject {
     Q_PROPERTY(int speed READ speed WRITE setSpeed NOTIFY speedChanged)
     // The keys themselves feel touch, and stand in for the trackpad.
     Q_PROPERTY(bool touchKeys READ touchKeys CONSTANT)
+    Q_PROPERTY(bool safeShellContext READ safeShellContext WRITE setSafeShellContext NOTIFY
+                   safeShellContextChanged)
 
   public:
     // `touchKeys` is the size in millimetres of the touch surface under the
@@ -94,6 +96,10 @@ class TrackpadInput : public QObject {
     bool touchKeys() const {
         return m_keys.width() > 0;
     }
+    bool safeShellContext() const {
+        return m_safeShellContext;
+    }
+    void setSafeShellContext(bool safe);
     // What has focus takes text.
     Q_INVOKABLE bool typing() const;
 
@@ -105,6 +111,7 @@ class TrackpadInput : public QObject {
     void suggestionSwiped(int third);
     void wordSwiped();
     void modeChanged();
+    void safeShellContextChanged();
     void naturalScrollChanged();
     void availableChanged();
     void activeChanged();
@@ -151,7 +158,11 @@ class TrackpadInput : public QObject {
     void                     key(int qtKey, int evdevCode);
     QWindow                 *window() const;
 
+    bool                     titan2ScrollAllowed() const;
     const bool               m_titan2;
+    bool                     m_safeShellContext = false;
+    qint64                   m_lastTouchTrace   = -1000;
+    qint64                   m_lastPointerTrace = -1000;
     SableTitan2::TouchPolicy m_titan2Touch;
     int                      m_titan2OpenAttempts = 0;
     int                      m_fd                 = -1;

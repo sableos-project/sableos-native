@@ -666,6 +666,45 @@ TestCase {
         Settings.trackpadMode = "gesture";
     }
 
+    function test_titan2KeyboardControls() {
+        SettingsController.deviceImageId = "unihertz-titan2";
+        Power.hasTouchKeys = false;
+        Power.hasFnKey = false;
+        Settings.trackpadMode = "gesture";
+        const s = open("keyboard");
+        const scroll = child(s.page, "touchKeysScroll");
+        verify(scroll.visible);
+        verify(!scroll.checked);
+        verify(!child(s.page, "keyboardScrollSpeed").visible);
+        verify(!child(s.page, "keyboardNaturalScroll").visible);
+        verify(child(s.page, "keyboardFnSideEntry").visible);
+        verify(child(s.page, "keyboardRemapEntry").visible);
+        verify(child(s.page, "keyboardTestField").visible);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-scroll");
+        verify(scroll.checked);
+        verify(child(s.page, "keyboardScrollSpeed").visible);
+        const natural = child(s.page, "keyboardNaturalScroll");
+        const oldDirection = Settings.trackpadNaturalScroll;
+        natural.clicked(null);
+        compare(Settings.trackpadNaturalScroll, !oldDirection);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-off");
+        verify(!natural.visible);
+        child(s.page, "keyboardFnSideEntry").clicked(null);
+        const keys = pushed(s.app, s.page);
+        verify(child(keys, "fnKeyPressButton").visible);
+        const t = open("trackpad");
+        verify(child(t.page, "titan2KeyboardEntry").visible);
+        verify(!child(t.page, "touchKeysScroll").visible);
+        SettingsController.deviceImageId = "zinwa-q25";
+        const q = open("keyboard");
+        verify(!child(q.page, "touchKeysScroll").visible);
+        verify(!child(q.page, "keyboardTestField").visible);
+        SettingsController.deviceImageId = "google-pixel7";
+        verify(!child(q.page, "touchKeysScroll").visible);
+    }
+
     function test_trackpadAndroidArrows() {
         Settings.trackpadMode = "gesture";
         const s = open("trackpad");

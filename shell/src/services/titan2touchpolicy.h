@@ -16,6 +16,19 @@ namespace SableTitan2 {
         return name == TouchDevice && indirectMultitouch;
     }
 
+    // Positive admission only: an app may temporarily report no text focus
+    // during a form transition. Unknown or non-Home contexts are not safe.
+    constexpr bool scrollAllowed(bool enabled, bool acquired, bool home, bool unlocked,
+                                 bool shellFocusKnown, bool editingKnown, bool editing,
+                                 bool strokes) {
+        return enabled && acquired && home && unlocked && shellFocusKnown && editingKnown &&
+            !editing && !strokes;
+    }
+
+    constexpr bool blockPointer(bool owned, bool touchpad, bool wheel, bool allowed) {
+        return owned ? !wheel || !allowed : touchpad;
+    }
+
     enum class Event {
         None,
         Contact,
