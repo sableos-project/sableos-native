@@ -185,6 +185,8 @@ class TestKeyboardTextInput : public QObject {
         env.insert("QT_QUICK_BACKEND", "software");
         env.insert("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
         env.insert("QT_FORCE_STDERR_LOGGING", "1");
+        if (qEnvironmentVariable("SABLE_KEYBOARD_WAYLAND_DEBUG") == QStringLiteral("1"))
+            env.insert("WAYLAND_DEBUG", "client");
         m_app.setProcessEnvironment(env);
         m_app.setProcessChannelMode(QProcess::MergedChannels);
         connect(&m_app, &QProcess::readyRead, this,
@@ -237,6 +239,7 @@ class TestKeyboardTextInput : public QObject {
         m_compositor->defaultSeat()->setKeyboardFocus(m_item->surface());
         QTRY_COMPARE(QGuiApplication::focusObject(), m_item);
         QTRY_COMPARE(m_compositor->defaultSeat()->keyboardFocus(), m_item->surface());
+        m_compositor->processWaylandEvents();
 
         const QScopedValueRollback<bool> checking(m_compositor->checkingPhysicalKeys, true);
         m_compositor->presses.fill(false);
@@ -248,13 +251,22 @@ class TestKeyboardTextInput : public QObject {
             const unsigned scan = SableKeys::scan(scans[i]);
             // Use the proven Shell_SymControl fixture's native scan-code
             // injection. Qt maps the scan through the seat's XKB keymap.
-            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease})
+            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
                 QWindowSystemInterface::handleExtendedKeyEvent(m_window, type, 0, Qt::NoModifier,
                                                                scan, 0, 0);
+                // Qt queues wl_keyboard messages. Unlike the real shell's event
+                // loop, QTest's polling need not reach aboutToBlock; explicitly
+                // dispatch and flush, as the passing Shell_SymControl fixture does.
+                m_compositor->processWaylandEvents();
+            }
+            QTRY_VERIFY2(m_compositor->presses[scan] && m_compositor->releases[scan],
+                         "The native press/release did not pass the routing policy");
             expected += QChar::fromLatin1(char('a' + i));
-            QTRY_COMPARE(clientText(), expected);
+            QTRY_VERIFY2(
+                clientText() == expected,
+                qPrintable(QStringLiteral("Expected %1; actual %2; client output tail:\n%3")
+                               .arg(expected, clientText(), m_printed.right(12000))));
             QTRY_COMPARE(fieldText(), expected);
-            QTRY_VERIFY(m_compositor->presses[scan] && m_compositor->releases[scan]);
         }
     }
 
