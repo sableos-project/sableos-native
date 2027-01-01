@@ -287,6 +287,7 @@ SablePage {
                 id: body
 
                 objectName: "body"
+                activeFocusOnTab: true
                 x: 16 * page.u
                 width: form.width - 2 * x
                 height: Math.max(implicitHeight, sheet.height - y)

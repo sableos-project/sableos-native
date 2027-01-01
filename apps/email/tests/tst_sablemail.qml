@@ -256,21 +256,38 @@ TestCase {
         shown(app, "inboxPage");
         keyClick(Qt.Key_C);
         const page = shown(app, "composePage");
+        const to = findChild(page, "toField");
+        const subject = findChild(page, "subjectField");
+        const body = findChild(page, "body");
         type("nobody");
+        verify(to.activeFocus);
         keyClick(Qt.Key_Down);
-        verify(findChild(page, "subjectField").activeFocus);
-        verify(findChild(page, "toField").bad);
+        keyClick(Qt.Key_Up);
+        verify(to.activeFocus);
+        compare(to.text, "nobody");
+        // Only an intentional tap (or Tab) changes the active editor.
+        mouseClick(subject, subject.width / 2, subject.height / 2);
+        tryVerify(() => subject.activeFocus);
+        verify(to.bad);
         type("Hi");
         keyClick(Qt.Key_Return);
-        verify(findChild(page, "body").activeFocus);
+        verify(subject.activeFocus);
+        compare(subject.text, "Hi");
+        mouseClick(body, 20, 20);
+        tryVerify(() => body.activeFocus);
+        type("Draft");
         keyClick(Qt.Key_Up);
-        verify(findChild(page, "subjectField").activeFocus);
+        verify(body.activeFocus);
+        compare(page.fields.body, "Draft");
+        mouseClick(subject, subject.width / 2, subject.height / 2);
+        tryVerify(() => subject.activeFocus);
         page.send();
         compare(MailService.called("send").length, 0);
         app.pageStack.pop();
         shown(app, "inboxPage");
         tryCompare(app.drafts, "length", 1);
         compare(app.drafts[0].subject, "Hi");
+        compare(app.drafts[0].body, "Draft");
         app.compose({
             draftKey: "new-1",
             defaultSubject: "Second"
