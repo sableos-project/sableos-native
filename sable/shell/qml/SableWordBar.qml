@@ -3,9 +3,8 @@ import QtQuick
 
 // The words over a keyboard whose keys feel touch (Titan 2): as a word is
 // typed, three that finish it, each above its third of the keys; after a
-// space, what usually comes next. A quick swipe up from the keys takes the one
-// above the finger, a tap on it too, and a quick swipe left deletes the word
-// before the caret. The bar comes with the first letter, not with the field.
+// space, what usually comes next. A deliberate tap accepts a suggestion.
+// Touch-key navigation is scroll-only outside text entry.
 Item {
     id: bar
 
@@ -21,7 +20,7 @@ Item {
     readonly property real reservedHeight: open ? height : 0
     // Search, passwords, addresses and numbers want no words.
     property int fieldHints: 0
-    readonly property bool plainField: (fieldHints & (Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhHiddenText | Qt.ImhUrlCharactersOnly | Qt.ImhEmailCharactersOnly | Qt.ImhDigitsOnly | Qt.ImhFormattedNumbersOnly | Qt.ImhDialableCharactersOnly)) !== 0
+    readonly property bool plainField: (fieldHints & (Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData | Qt.ImhHiddenText | Qt.ImhUrlCharactersOnly | Qt.ImhEmailCharactersOnly | Qt.ImhDigitsOnly | Qt.ImhFormattedNumbersOnly | Qt.ImhDialableCharactersOnly)) !== 0
     readonly property bool wanted: !blocked && !plainField && SettingsManagerCpp.keyboardPredictiveText
 
     function close() {
@@ -69,7 +68,7 @@ Item {
         const word = bar.wordAtCaret();
         const before = bar.wordBefore(word);
         // The space after a word: it was meant, and is learnt.
-        if (word === "" && bar.word !== "" && before === bar.word)
+        if (SettingsManagerCpp.keyboardLearnWords && word === "" && bar.word !== "" && before === bar.word)
             Dictionary.learn("", before);
         bar.word = word;
         if (word === "") {
@@ -109,24 +108,10 @@ Item {
             return;
         if (SettingsManagerCpp.keyboardHapticStrength !== "off")
             HapticManager.light();
-        Dictionary.learn(before, word);
+        if (SettingsManagerCpp.keyboardLearnWords)
+            Dictionary.learn(before, word);
         bar.word = "";
         bar.words = [];
-        settle.restart();
-    }
-
-    function deleteWord() {
-        bar.fieldHints = InputMethodEngine.focusHints();
-        if (bar.blocked || bar.plainField || !TrackpadInput.typing()) {
-            bar.close();
-            return;
-        }
-        const text = field.wordsBeforeCursor(1);
-        if (text === "" || !field.deleteBeforeCursor(text))
-            return;
-        if (SettingsManagerCpp.keyboardHapticStrength !== "off")
-            HapticManager.light();
-        bar.word = "";
         settle.restart();
     }
 
@@ -158,14 +143,6 @@ Item {
         function onKeyTyped() {
             if (!bar.blocked)
                 settle.restart();
-        }
-
-        function onSuggestionSwiped(third) {
-            bar.take(third);
-        }
-
-        function onWordSwiped() {
-            bar.deleteWord();
         }
 
         target: TrackpadInput

@@ -97,13 +97,13 @@ Page {
                         model: [
                             {
                                 setting: key.modelData.press,
-                                label: qsTr("Press")
+                                label: key.modelData.id === "fn" ? qsTr("Tap on Home") : qsTr("Press")
                             },
                             {
                                 setting: key.modelData.hold,
                                 label: qsTr("Press and hold")
                             }
-                        ]
+                        ].filter(item => key.modelData.id !== "fn" || item.setting === key.modelData.press)
 
                         ValueButton {
                             id: button

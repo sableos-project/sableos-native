@@ -309,9 +309,12 @@ void TrackpadInput::readTouch(const input_event &e) {
     m_landed = false;
     if (!m_lifted)
         return;
-    m_lifted = false;
-    m_finger = -1;
-    switch (m_keys.up(now)) {
+    m_lifted         = false;
+    m_finger         = -1;
+    const auto swipe = m_keys.up(now);
+    if (touchKeys())
+        return; // Titan 2: no implicit word selection or deletion.
+    switch (swipe) {
         case TouchKeys::Swipe::Up:
             used();
             emit suggestionSwiped(m_keys.third());
@@ -331,6 +334,9 @@ bool TrackpadInput::eventFilter(QObject *watched, QEvent *event) {
         const int key = static_cast<QKeyEvent *>(event)->key();
         if (key < Qt::Key_Left || key > Qt::Key_Down) {
             m_keys.key(m_clock.elapsed());
+            m_lastPhysicalKey.start();
+            if (touchKeys())
+                stopGestures();
             emit keyTyped();
         }
     }
@@ -378,6 +384,8 @@ void TrackpadInput::motion(int dx, int dy, qint64 dtMs) {
     used();
     if (m_strokes)
         strokeMotion(dx, dy, dtMs);
+    else if (touchKeys())
+        gesture(dx, dy);
     else if (m_mode == QLatin1String("mouse"))
         moveMouse(dx, dy, dtMs);
     else
@@ -458,6 +466,16 @@ void TrackpadInput::gesture(int dx, int dy) {
     if (!w)
         return;
     const qint64 now = m_clock.elapsed();
+    if (touchKeys()) {
+        if (typing() || (m_lastPhysicalKey.isValid() && m_lastPhysicalKey.elapsed() < 500)) {
+            stopGestures();
+            return;
+        }
+        scroll(m_gesture.scroll(dx, dy, now));
+        if (!m_frame->isActive())
+            m_frame->start();
+        return;
+    }
     if (typing()) {
         stopGestures();
         const qreal caretStep = kCaretStep / m_scale;
@@ -491,6 +509,10 @@ void TrackpadInput::gesture(int dx, int dy) {
 
 // Between reports: a swipe's end, a flick's next move.
 void TrackpadInput::frame() {
+    if (touchKeys() && typing()) {
+        stopGestures();
+        return;
+    }
     const qint64 now = m_clock.elapsed();
     scroll(m_gesture.tick(now));
     m_stepper.tick(now);
@@ -526,6 +548,8 @@ void TrackpadInput::button(bool pressed) {
             emit strokeSubmit();
         return;
     }
+    if (touchKeys())
+        return;
     QWindow *w = window();
     if (!w)
         return;

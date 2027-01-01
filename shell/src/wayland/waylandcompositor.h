@@ -28,10 +28,8 @@
 #include <functional>
 #include <optional>
 
-#include "src/wayland/keyremap.h"
 #include "src/wayland/processcommand.h"
-#include "src/wayland/altshortcuts.h"
-#include "src/wayland/symcontrol.h"
+#include "src/wayland/sablekeypolicy.h"
 #include "src/wayland/sablesymbols.h"
 
 class KeyboardModifiers;
@@ -71,17 +69,9 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_PROPERTY(qreal nativeScale READ nativeScale NOTIFY nativeScaleChanged)
     // marathon_surface_v1 state by surface id (as a string key).
     Q_PROPERTY(QVariantMap marathonSurfaces READ marathonSurfaces NOTIFY marathonSurfacesChanged)
-    // Speed keys anywhere: the letters with an app, and whether what they are
-    // pressed with is down ("assist", the convenience key the shell reads
-    // from /dev/input), or Super when speedKeyModifier is "super".
-    Q_PROPERTY(QString speedKeyLetters MEMBER m_speedKeyLetters NOTIFY speedKeysChanged)
-    Q_PROPERTY(QString speedKeyModifier MEMBER m_speedKeyModifier NOTIFY speedKeysChanged)
-    Q_PROPERTY(bool speedModifierHeld MEMBER m_speedModifierHeld NOTIFY speedKeysChanged)
-    // Settings > Keyboard > Key remapping (keyremap.h), off while locked.
-    Q_PROPERTY(QVariantMap keyRemaps READ keyRemaps WRITE setKeyRemaps NOTIFY keyRemapsChanged)
-    Q_PROPERTY(bool keyRemapsActive MEMBER m_keyRemapsActive)
-    // The next key pressed is keyCaptured's, not the app's or a mapping's.
-    Q_PROPERTY(bool keyCapture MEMBER m_keyCapture)
+    Q_PROPERTY(bool sableInputUnlocked MEMBER m_sableInputUnlocked)
+    Q_PROPERTY(bool sableLauncherActive MEMBER m_sableLauncherActive)
+    Q_PROPERTY(bool sableFnHeld MEMBER m_sableFnHeld)
     Q_PROPERTY(bool sableSymbolsVisible READ sableSymbolsVisible NOTIFY sableSymbolsChanged)
     // Whether the last press of the mic key (KEY_VOICECOMMAND) typed a
     // character, as with the MP01's Alt, rather than being the assistant key.
@@ -104,17 +94,7 @@ class WaylandCompositor : public QWaylandCompositor {
     explicit WaylandCompositor(QQuickWindow *window);
     // The screen's connector's "panel orientation", as degrees the scene
     // turns clockwise; 0 without a DRM connector.
-    static int  panelRotation(QScreen *screen);
-    QVariantMap keyRemaps() const {
-        return m_keyRemapMap;
-    }
-    void setKeyRemaps(const QVariantMap &map) {
-        if (m_keyRemapMap == map)
-            return;
-        m_keyRemapMap = map;
-        m_keyRemaps   = KeyRemap::table(map);
-        emit keyRemapsChanged();
-    }
+    static int panelRotation(QScreen *screen);
     ~WaylandCompositor() override;
 
     void setApps(Apps *apps) {
@@ -178,6 +158,7 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_INVOKABLE void setCompositorActive(bool active, bool keepPicture = false);
     // The app with keyboard focus has text input enabled (it takes text).
     Q_INVOKABLE bool focusedTextInputEnabled() const;
+    Q_INVOKABLE bool sableEditing() const;
     bool             sableSymbolsVisible() const {
         return m_sableSymbols.visible();
     }
@@ -259,18 +240,11 @@ class WaylandCompositor : public QWaylandCompositor {
     void systemCallTriggered();
     void systemEndTriggered();
     void systemSwitcherTriggered();
-    // A Super shortcut: search, switcher, lock, quicksettings, close, keyboard,
-    // or Sym+Shift+V's clipboard.
+    // Home-only launcher action or explicit symbol picker action.
     void systemShortcut(const QString &name);
     void sableSymbolsChanged();
-    // A letter pressed with the speed key modifier: its app, if it has one.
-    void speedKeyRequested(const QString &letter);
-    void speedKeysChanged();
-    void keyRemapsChanged();
+    void sableFnUsed();
     void voiceKeyTypedChanged();
-    // A key mapped to an app or shell action: its "app:" or "action:" target.
-    void keyRemapTriggered(const QString &target);
-    void keyCaptured(int code);
     void systemHangupTriggered();
     void systemScreenshotTriggered();
     void userActivity();
@@ -438,51 +412,35 @@ class WaylandCompositor : public QWaylandCompositor {
     bool m_passUpdate   = false;
     // Since when a synced frame has been rendering or waiting for its flip,
     // CLOCK_MONOTONIC us (-1: none); updates asked for meanwhile are held.
-    QAtomicInteger<qint64> m_frameBusySince{-1};
-    bool                   m_holdUpdates = false;
-    bool                   m_updateHeld  = false;
-    QTimer                 m_heldUpdateTimer;
-    void                   releaseHeldUpdate();
-    QTimer                 m_gateTimer;
-    QTimer                 m_callbackTimer;
-    qint64                 nextVblankUs();
-    void                   resolveOutputRefresh();
-    void                   advertiseRefresh();
-    qreal                  m_refreshHz      = 0;
-    qint64                 m_softPeriodUs   = 0; // Without a vblank, frames start this apart.
-    qint64                 m_softFrameUs    = 0;
-    bool                   m_hiddenThrottle = true;
-    QElapsedTimer          m_lastUserInput;
-    QElapsedTimer          m_activityEmitted;
-    bool                   m_superShortcut = false;
-    QString                m_speedKeyLetters;
-    QString                m_speedKeyModifier  = QStringLiteral("super");
-    bool                   m_speedModifierHeld = false;
-    // The letter a speed key took the press of: its release is taken too.
-    char                             m_speedLetterDown = 0;
-    QVariantMap                      m_keyRemapMap;
-    QHash<quint32, KeyRemap::Target> m_keyRemaps;
-    // The mapping a key went down with, so its release follows it.
-    QHash<quint32, KeyRemap::Target> m_remapDown;
-    bool                             m_keyRemapsActive = false;
-    bool                             m_keyCapture      = false;
-    quint32                          m_capturedDown    = 0;
-    bool                             m_remapping       = false;
-    bool                             remapKey(QObject *watched, QKeyEvent *event);
-    KeyboardModifiers               *m_keyboardModifiers = nullptr;
-    SymControl                       m_symControl;
-    SableSymbols::State              m_sableSymbols;
-    QPointer<QObject>                m_sableSymbolFocus;
-    int                              m_sableSymbolHints = 0;
-    bool                             sableSymbolEnabled() const;
-    bool                             filterSableSymbol(QKeyEvent *event);
-    void                             dispatchSableSymbol(SableSymbols::Result result);
-    AltShortcuts                     m_altShortcuts;
-    // The menu (BlackBerry) key: pressed, the app's menu; held, home.
-    QTimer                  m_menuHoldTimer;
-    bool                    m_menuDown      = false;
+    QAtomicInteger<qint64>  m_frameBusySince{-1};
+    bool                    m_holdUpdates = false;
+    bool                    m_updateHeld  = false;
+    QTimer                  m_heldUpdateTimer;
+    void                    releaseHeldUpdate();
+    QTimer                  m_gateTimer;
+    QTimer                  m_callbackTimer;
+    qint64                  nextVblankUs();
+    void                    resolveOutputRefresh();
+    void                    advertiseRefresh();
+    qreal                   m_refreshHz      = 0;
+    qint64                  m_softPeriodUs   = 0; // Without a vblank, frames start this apart.
+    qint64                  m_softFrameUs    = 0;
+    bool                    m_hiddenThrottle = true;
+    QElapsedTimer           m_lastUserInput;
+    QElapsedTimer           m_activityEmitted;
+    bool                    m_sableInputUnlocked = false;
+    KeyboardModifiers      *m_keyboardModifiers  = nullptr;
+    SableKeys::Router       m_sableRouter;
+    bool                    m_sableLauncherActive = false;
+    bool                    m_sableFnHeld         = false;
+    bool                    filterSableKeyboard(QObject *watched, QKeyEvent *event);
+    SableSymbols::State     m_sableSymbols;
+    QPointer<QObject>       m_sableSymbolFocus;
+    int                     m_sableSymbolHints = 0;
+    bool                    sableSymbolEnabled() const;
+    bool                    filterSableSymbol(QKeyEvent *event);
+    void                    dispatchSableSymbol(SableSymbols::Result result);
     bool                    m_voiceKeyTyped = false;
-    bool                    m_menuHeld      = false;
     QElapsedTimer           m_keyboardFocusSince;
     QStringList             m_secureApps;
     QSet<QWaylandSurface *> m_enteredSurfaces;

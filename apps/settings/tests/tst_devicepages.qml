@@ -591,6 +591,16 @@ TestCase {
         verify(!KeyboardSettingsStore.autoCapitalizeEnabled);
         verify(!KeyboardSettingsStore.predictionsEnabled);
         verify(!KeyboardSettingsStore.hapticFeedbackEnabled);
+        const period = child(s.page, "doubleSpaceSwitch");
+        const learn = child(s.page, "learnWordsSwitch");
+        verify(period.checked);
+        verify(learn.checked);
+        period.clicked(null);
+        learn.clicked(null);
+        verify(!Settings.keyboardDoubleSpacePeriod);
+        verify(!Settings.keyboardLearnWords);
+        Settings.keyboardDoubleSpacePeriod = true;
+        Settings.keyboardLearnWords = true;
         Settings.vibrationEnabled = false;
         verify(!child(s.page, "hapticSwitch").enabled);
         compare(child(s.page, "hapticSwitch").description, "Turn on Vibration in Sounds first");
@@ -639,7 +649,7 @@ TestCase {
         verify(findChild(s.page, "trackpadMode-mouse") === null);
         verify(child(s.page, "trackpadNaturalScroll").visible);
         verify(child(s.page, "trackpadSpeed").visible);
-        verify(child(s.page, "trackpadAndroidArrows").description.includes("Enter"));
+        verify(!child(s.page, "trackpadAndroidArrows").visible);
         Power.hasTouchKeys = false;
         Settings.trackpadMode = "gesture";
     }

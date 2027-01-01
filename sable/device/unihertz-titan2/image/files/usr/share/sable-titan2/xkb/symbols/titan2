@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Titan 2's keyboard. Alt gives the symbols printed on its keys, as Serlk's
 // layout has them (titan2-tools, tools/atl/overlay/etc/xkb/symbols/titan2). Shift,
-// Alt and Sym behave as on the Q25 (packaging/packages/device-zinwa-q25-marathon).
+// Alt and Shift retain their printed-key latch; Sym is TenSeven symbols.
 default partial alphanumeric_keys modifier_keys
 xkb_symbols "printed" {
     include "us(basic)"
@@ -16,37 +16,37 @@ xkb_symbols "printed" {
                  actions[Group1]=[ LatchMods(modifiers=Shift,latchToLock,clearLocks) ] };
     key <LALT> { type[Group1]="ONE_LEVEL", symbols[Group1]=[ ISO_Level3_Shift ],
                  actions[Group1]=[ LatchMods(modifiers=LevelThree,latchToLock,clearLocks) ] };
-    key <AC01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ a, A, at, at, a, A, a, A ] };
-    key <AB05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ b, B, period, period, Down, Down, Down, Down ] };
-    key <AB03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ c, C, 8, 8, c, C, c, C ] };
-    key <AC03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ d, D, 5, 5, d, D, d, D ] };
-    key <AD03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ e, E, 2, 2, Next, Next, Next, Next ] };
-    key <AC04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ f, F, 6, 6, f, F, f, F ] };
-    key <AC05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ g, G, asterisk, asterisk, Left, Left, Left, Left ] };
-    key <AC06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ h, H, numbersign, numbersign, Home, Home, Home, Home ] };
-    key <AD08> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ i, I, underscore, underscore, i, I, i, I ] };
-    key <AC07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ j, J, plus, plus, Right, Right, Right, Right ] };
-    key <AC08> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ k, K, quotedbl, quotedbl, XF86AudioRaiseVolume, XF86AudioRaiseVolume, XF86AudioRaiseVolume, XF86AudioRaiseVolume ] };
-    key <AC09> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ l, L, apostrophe, apostrophe, XF86AudioLowerVolume, XF86AudioLowerVolume, XF86AudioLowerVolume, XF86AudioLowerVolume ] };
-    key <AB07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ m, M, question, question, Menu, Menu, Menu, Menu ] };
-    key <AB06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ n, N, comma, comma, n, N, n, N ] };
-    key <AD09> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ o, O, slash, slash, o, O, o, O ] };
-    key <AD10> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ p, P, colon, colon, p, P, p, P ] };
-    key <AD01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ q, Q, 0, 0, q, Q, q, Q ] };
-    key <AD04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ r, R, 3, 3, Prior, Prior, Prior, Prior ] };
-    key <AC02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ s, S, 4, 4, s, S, s, S ] };
-    key <AD05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ t, T, parenleft, parenleft, t, T, t, T ] };
-    key <AD07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ u, U, minus, minus, u, U, u, U ] };
-    key <AB04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ v, V, 9, 9, v, V, v, V ] };
-    key <AD02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ w, W, 1, 1, w, W, w, W ] };
-    key <AB02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ x, X, 7, 7, x, X, x, X ] };
-    key <AD06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ y, Y, parenright, parenright, Up, Up, Up, Up ] };
-    key <AB01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ z, Z, exclam, exclam, z, Z, z, Z ] };
-    // Sym+Backspace deletes to the right.
+    key <AC01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ a, A, at, at, backslash, backslash, backslash, backslash ] };
+    key <AB05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ b, B, period, period, braceleft, braceleft, braceleft, braceleft ] };
+    key <AB03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ c, C, 8, 8, parenleft, parenleft, parenleft, parenleft ] };
+    key <AC03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ d, D, 5, 5, slash, slash, slash, slash ] };
+    key <AD03> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ e, E, 2, 2, exclam, exclam, exclam, exclam ] };
+    key <AC04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ f, F, 6, 6, minus, minus, minus, minus ] };
+    key <AC05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ g, G, asterisk, asterisk, underscore, underscore, underscore, underscore ] };
+    key <AC06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ h, H, numbersign, numbersign, equal, equal, equal, equal ] };
+    key <AD08> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ i, I, underscore, underscore, asciicircum, asciicircum, asciicircum, asciicircum ] };
+    key <AC07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ j, J, plus, plus, plus, plus, plus, plus ] };
+    key <AC08> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ k, K, quotedbl, quotedbl, bracketleft, bracketleft, bracketleft, bracketleft ] };
+    key <AC09> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ l, L, apostrophe, apostrophe, bracketright, bracketright, bracketright, bracketright ] };
+    key <AB07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ m, M, question, question, semicolon, semicolon, semicolon, semicolon ] };
+    key <AB06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ n, N, comma, comma, braceright, braceright, braceright, braceright ] };
+    key <AD09> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ o, O, slash, slash, ampersand, ampersand, ampersand, ampersand ] };
+    key <AD10> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ p, P, colon, colon, asterisk, asterisk, asterisk, asterisk ] };
+    key <AD01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ q, Q, 0, 0, grave, grave, grave, grave ] };
+    key <AD04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ r, R, 3, 3, at, at, at, at ] };
+    key <AC02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ s, S, 4, 4, bar, bar, bar, bar ] };
+    key <AD05> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ t, T, parenleft, parenleft, numbersign, numbersign, numbersign, numbersign ] };
+    key <AD07> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ u, U, minus, minus, percent, percent, percent, percent ] };
+    key <AB04> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ v, V, 9, 9, parenright, parenright, parenright, parenright ] };
+    key <AD02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ w, W, 1, 1, asciitilde, asciitilde, asciitilde, asciitilde ] };
+    key <AB02> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ x, X, 7, 7, greater, greater, greater, greater ] };
+    key <AD06> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ y, Y, parenright, parenright, dollar, dollar, dollar, dollar ] };
+    key <AB01> { type[Group1]="EIGHT_LEVEL_SEMIALPHABETIC", [ z, Z, exclam, exclam, less, less, less, less ] };
+    // TenSeven: Sym+Backspace is Escape (never a system action).
     key <BKSP> { type[Group1]="EIGHT_LEVEL", [ BackSpace,BackSpace,BackSpace,BackSpace,
-                  Delete,Delete,Delete,Delete ] };
+                  Escape,Escape,Escape,Escape ] };
     key <RTRN> { type[Group1]="EIGHT_LEVEL", [ Return,Return,Return,Return,
                   Return,Return,Return,Return ] };
     key <SPCE> { type[Group1]="EIGHT_LEVEL", [ space,space,space,space,
-                  space,space,space,space ] };
+                  Tab,Tab,Tab,Tab ] };
 };

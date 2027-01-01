@@ -1,6 +1,7 @@
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QInputMethod>
+#include <QKeyEvent>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -25,6 +26,7 @@
 
 #include "marathon-shell-native/src/words.cxxqt.h"
 #include "services/inputcontext.h"
+#include "src/wayland/sablekeypolicy.h"
 
 namespace {
     // InputMethodEngine's focusHints(), which the keyboard reads.
@@ -190,6 +192,27 @@ class TestKeyboardTextInput : public QObject {
     void cleanupTestCase() {
         m_app.kill();
         m_app.waitForFinished();
+    }
+
+    void physicalLettersReachWaylandClient() {
+        setField(QString());
+        SableKeys::Router router;
+        const unsigned    scans[] = {30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
+                                     49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44};
+        QString           expected;
+        for (unsigned i = 0; i < 26; ++i) {
+            const QString  text(QChar::fromLatin1(char('a' + i)));
+            const unsigned scan = SableKeys::scan(scans[i]);
+            for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                QVERIFY(router.event(scan, type == QEvent::KeyPress, false, {false, true, false}) ==
+                        SableKeys::Action::Pass);
+                QKeyEvent event(type, Qt::Key_A + int(i), Qt::NoModifier, scan, unsigned('a' + i),
+                                0, text);
+                m_compositor->defaultSeat()->sendFullKeyEvent(&event);
+            }
+            expected += text;
+            QTRY_COMPARE(clientText(), expected);
+        }
     }
 
     void capitalisesOnlyAtSentenceStart() {

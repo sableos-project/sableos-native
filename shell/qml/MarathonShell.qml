@@ -77,7 +77,6 @@ Item {
     property var pendingLaunch: null
     property bool volumeUpPressed: false
     // The convenience key opened a speed key while held: its release is not a press.
-    property bool assistOpenedApp: false
     // Pilot for the assistant key, waiting for the PIN: "pilot" or "pilot-voice".
     property string pendingAssist: ""
     property bool powerButtonPressed: false
@@ -295,66 +294,6 @@ Item {
             handleSwitcherKey();
     }
 
-    // Super shortcuts from an external keyboard.
-    // A letter pressed with the speed key modifier (the convenience key, or
-    // Super), from any app: its speed key's app.
-    function openSpeedKey(letter) {
-        if (compositor && compositor.speedModifierHeld) {
-            shell.assistOpenedApp = true;
-            assistHoldTimer.stop();
-        }
-        const id = speedKey.app(letter);
-        if (id === "" || SessionStore.isLocked)
-            return;
-        const entry = AppModel.findById(id);
-        HapticManager.medium();
-        UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
-    }
-
-    // Settings > Keyboard > Key remapping: a key's app or action.
-    function runKeyRemap(target) {
-        if (target.startsWith("app:")) {
-            const id = target.slice(4);
-            const entry = AppModel.findById(id);
-            HapticManager.medium();
-            UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
-            return;
-        }
-        switch (target.slice(7)) {
-        case "back":
-            handleBackKey();
-            break;
-        case "home":
-            handleHomeKeyPress();
-            break;
-        case "switcher":
-            handleSwitcherKey();
-            break;
-        case "search":
-        case "quicksettings":
-        case "lock":
-            handleShortcut(target.slice(7));
-            break;
-        case "screenshot":
-            handleScreenshotKey();
-            break;
-        case "flashlight":
-            SystemControlStore.toggleFlashlight();
-            HapticManager.light();
-            break;
-        case "silent":
-            SystemControlStore.toggleSilent();
-            HapticManager.light();
-            break;
-        case "brightness-up":
-            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness + 10);
-            break;
-        case "brightness-down":
-            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness - 10);
-            break;
-        }
-    }
-
     function handleShortcut(name) {
         // SableOS: what Alt+Space is on the lock screen.
         if (SessionStore.isLocked) {
@@ -363,7 +302,26 @@ Item {
             return;
         }
         switch (name) {
-        // SableOS's, held with the Q25's Alt (KeyRouting::altShortcut).
+        case "sable-page-left":
+        case "sable-page-right":
+            if (shell.sableLauncherKeysAllowed())
+                pageView.currentIndex = Math.max(0, Math.min(pageView.count - 1, pageView.currentIndex + (name === "sable-page-left" ? -1 : 1)));
+            return;
+        case "sable-quick-1":
+        case "sable-quick-2":
+        case "sable-quick-3":
+            if (shell.sableLauncherKeysAllowed()) {
+                if (name === "sable-quick-2")
+                    UIStore.openSearch();
+                else {
+                    const id = name === "sable-quick-1" ? "phone" : "camera";
+                    const entry = AppModel.findById(id);
+                    if (entry)
+                        UIStore.openApp(id, entry.name, entry.icon || "");
+                }
+            }
+            return;
+        // TenSeven launcher command, with Home scope enforced by the compositor.
         case "command":
             soundProfiles.close();
             systemMenu.close();
@@ -678,9 +636,7 @@ Item {
             compositor.systemHangupTriggered.connect(handleHangupKey);
             compositor.systemScreenshotTriggered.connect(handleScreenshotKey);
             compositor.systemShortcut.connect(handleShortcut);
-            compositor.speedKeyRequested.connect(openSpeedKey);
-            compositor.keyRemapTriggered.connect(runKeyRemap);
-            compositor.keyCaptured.connect(SettingsManagerCpp.keyCaptured);
+            compositor.sableFnUsed.connect(() => shell.sableFnConsumed = true);
             // Also reset the idle-screen-off timer when the compositor
             // sees ANY input — without this the timer only resets on
             // events that bubble up to the shell's own cursorTracker
@@ -962,62 +918,56 @@ Item {
     // captures (UIStore.openApp toggles appWindowOpen but the state binding
     // ignored it). Honor the app-window state even under skip-lock.
     state: _skipLock ? (UIStore.appWindowOpen ? "app" : "home") : (SettingsManagerCpp.firstRunComplete ? (SessionStore.showLockScreen ? (showPinScreen ? "pinEntry" : "locked") : (UIStore.appWindowOpen ? "app" : "home")) : "home")
+    // Launcher shortcuts are never a fallback for an application's input.
+    readonly property bool sableLauncherContext: shell.state === "home" && !SessionStore.isLocked && SettingsManagerCpp.firstRunComplete && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && !UIStore.settingsOpen && !shell.promptActive && !systemMenu.open && !pageView.appEditing && pageView.trackpadNavigates && !peekFlow.isFullyOpen && keelDialogs.count === 0 && !virtualKeyboard.active
+    property bool sableFnPressed: false
+    property bool sableFnConsumed: false
+
+    function sableLauncherKeysAllowed() {
+        if (!sableLauncherContext)
+            return false;
+        if (compositor && typeof compositor.sableEditing === "function" && compositor.sableEditing())
+            return false;
+        const focused = shellWindow ? shellWindow.activeFocusItem : null;
+        return !focused || typeof focused.inputMethodHints === "undefined";
+    }
+
+    onSableLauncherContextChanged: {
+        if (!sableLauncherContext) {
+            speedKey.stop();
+            speedKey.letter = "";
+            shell.sableFnConsumed = true;
+        }
+    }
+
     Keys.onPressed: event => {
-        if ((event.key === Qt.Key_Space) && (event.modifiers & Qt.ControlModifier)) {
-            Logger.debug("Shell", "Cmd+Space pressed - Opening Universal Search");
-            UIStore.toggleSearch();
-            HapticManager.light();
-            event.accepted = true;
-        } else if ((event.key === Qt.Key_K) && (event.modifiers & Qt.ControlModifier)) {
-            Logger.debug("Shell", "Cmd+K pressed - Toggling Virtual Keyboard");
-            virtualKeyboard.active = !virtualKeyboard.active;
-            HapticManager.light();
-            event.accepted = true;
-        } else if (event.key === Qt.Key_Menu) {
-            Logger.debug("Shell", "Menu key pressed - Toggling Virtual Keyboard");
-            virtualKeyboard.active = !virtualKeyboard.active;
-            HapticManager.light();
-            event.accepted = true;
-        } else if ((event.key === Qt.Key_3) && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
-            Logger.debug("Shell", "Ctrl+Shift+3 pressed - Taking Screenshot");
-            screenshotFlash.trigger();
-            ScreenshotService.captureScreen(shell);
-            HapticManager.medium();
-            event.accepted = true;
-        } else if (SableLook.on && shell.state === "locked" && Display.screenOn && (PinKeys.digit(event.key) !== "" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
-            // The PIN typed on the lock screen, its first digit included.
+        if (SableLook.on && shell.state === "locked" && Display.screenOn && (PinKeys.digit(event.key) !== "" || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
             lockScreen.engaged();
             lockScreen.unlockRequested();
             if (shell.state === "pinEntry" && PinKeys.digit(event.key) !== "")
                 pinScreen.handleInput(PinKeys.digit(event.key));
             event.accepted = true;
-        } else if ((event.key === Qt.Key_V) && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
-            Logger.debug("Shell", "Cmd+Shift+V pressed - Opening Clipboard Manager");
-            UIStore.openClipboardManager();
-            HapticManager.light();
+            return;
+        }
+        if (!shell.sableLauncherKeysAllowed() || shell.sableFnPressed || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.GroupSwitchModifier)))
+            return;
+        if (speedKey.letter !== "") {
+            if (!event.isAutoRepeat)
+                speedKey.search(event.text);
             event.accepted = true;
-        } else if (shell.state === "home" && !UIStore.searchOpen && !UIStore.appWindowOpen) {
-            if (speedKey.letter !== "") {
-                // Another key while one is held: that was typing, not a hold.
-                if (!event.isAutoRepeat)
-                    speedKey.search(event.text);
-                event.accepted = true;
-            } else if (event.text.length === 1 && /[a-z]/i.test(event.text) && !(event.modifiers & Qt.AltModifier) && speedKey.app(event.text) !== "") {
-                speedKey.letter = event.text;
-                speedKey.restart();
-                event.accepted = true;
-            } else if (event.text.length > 0 && event.text.match(/[a-zA-Z0-9?!@#+\/-]/)) {
-                Logger.info("Shell", "Global search triggered with: '" + event.text + "'");
-                UIStore.openSearch();
-                Qt.callLater(function () {
-                    universalSearch.appendToSearch(event.text);
-                });
-                event.accepted = true;
-            }
+        } else if (event.text.length === 1 && /[a-z]/i.test(event.text) && speedKey.app(event.text) !== "") {
+            speedKey.letter = event.text;
+            speedKey.restart();
+            event.accepted = true;
+        } else if (event.text.length > 0 && /[a-zA-Z0-9?!@#+\/-]/.test(event.text)) {
+            const text = event.text;
+            UIStore.openSearch();
+            Qt.callLater(() => universalSearch.appendToSearch(text));
+            event.accepted = true;
         }
     }
     Keys.onReleased: event => {
-        if (speedKey.letter !== "" && !event.isAutoRepeat && event.text.toLowerCase() === speedKey.letter.toLowerCase()) {
+        if (shell.sableLauncherKeysAllowed() && speedKey.letter !== "" && !event.isAutoRepeat && event.text.toLowerCase() === speedKey.letter.toLowerCase()) {
             speedKey.search("");
             event.accepted = true;
         }
@@ -1039,6 +989,11 @@ Item {
         }
 
         function search(more) {
+            if (!shell.sableLauncherKeysAllowed()) {
+                stop();
+                letter = "";
+                return;
+            }
             const text = letter + more;
             stop();
             letter = "";
@@ -1050,6 +1005,8 @@ Item {
         onTriggered: {
             const id = app(letter);
             letter = "";
+            if (!shell.sableLauncherKeysAllowed() || id === "")
+                return;
             if (id === "sable:profiles") {
                 HapticManager.medium();
                 soundProfiles.show();
@@ -1630,12 +1587,15 @@ Item {
     Connections {
         function onSideKeyPressed(key) {
             if (key === "assist") {
-                if (shell.compositor)
-                    shell.compositor.speedModifierHeld = DeviceProfile.speedKey === "assist";
                 assistHoldTimer.restart();
                 return;
             }
-            if (key === "fn" || key === "side") {
+            if (key === "fn") {
+                shell.sableFnPressed = shell.sableLauncherKeysAllowed();
+                shell.sableFnConsumed = !shell.sableFnPressed;
+                return;
+            }
+            if (key === "side") {
                 shell.keyDown(key);
                 return;
             }
@@ -1660,12 +1620,6 @@ Item {
 
         function onSideKeyReleased(key) {
             if (key === "assist") {
-                if (shell.compositor)
-                    shell.compositor.speedModifierHeld = false;
-                if (shell.assistOpenedApp) {
-                    shell.assistOpenedApp = false;
-                    return;
-                }
                 if (shell.compositor && shell.compositor.voiceKeyTyped) {
                     assistHoldTimer.stop();
                     return;
@@ -1676,7 +1630,15 @@ Item {
                 }
                 return;
             }
-            if (key === "fn" || key === "side") {
+            if (key === "fn") {
+                const invoke = shell.sableFnPressed && !shell.sableFnConsumed && shell.sableLauncherKeysAllowed();
+                shell.sableFnPressed = false;
+                shell.sableFnConsumed = false;
+                if (invoke)
+                    shell.runKeyAction(shell.keyAction("fn", false));
+                return;
+            }
+            if (key === "side") {
                 shell.keyUp(key);
                 return;
             }
@@ -4579,36 +4541,23 @@ Item {
         }
     }
 
-    // The letters the compositor opens apps for with the speed key modifier.
     Binding {
         target: shell.compositor
         when: shell.compositor !== null
-        property: "speedKeyLetters"
-        value: Object.keys(SettingsManagerCpp.speedKeys || {}).join("")
+        property: "sableLauncherActive"
+        value: shell.sableLauncherContext
     }
     Binding {
         target: shell.compositor
         when: shell.compositor !== null
-        property: "speedKeyModifier"
-        value: DeviceProfile.speedKey || "super"
+        property: "sableFnHeld"
+        value: shell.sableFnPressed
     }
     Binding {
         target: shell.compositor
         when: shell.compositor !== null
-        property: "keyRemaps"
-        value: SettingsManagerCpp.keyRemaps || {}
-    }
-    Binding {
-        target: shell.compositor
-        when: shell.compositor !== null
-        property: "keyRemapsActive"
+        property: "sableInputUnlocked"
         value: !SessionStore.isLocked
-    }
-    Binding {
-        target: shell.compositor
-        when: shell.compositor !== null
-        property: "keyCapture"
-        value: SettingsManagerCpp.keyCapture && !SessionStore.isLocked
     }
 
     // Settings > Trackpad: "gesture" (scroll and caret) or "mouse" (pointer).
@@ -4633,12 +4582,12 @@ Item {
     Binding {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
         property: "navigation"
-        value: shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && pageView.trackpadNavigates && SettingsManagerCpp.trackpadMode === "gesture"
+        value: DeviceProfile.touchKeys !== true && shell.state === "home" && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && pageView.trackpadNavigates && SettingsManagerCpp.trackpadMode === "gesture"
     }
     Binding {
         target: typeof TrackpadInput !== "undefined" ? TrackpadInput : null
         property: "androidArrows"
-        value: SettingsManagerCpp.trackpadAndroidArrows
+        value: DeviceProfile.touchKeys !== true && SettingsManagerCpp.trackpadAndroidArrows
     }
     Connections {
         function onStep(dx, dy) {

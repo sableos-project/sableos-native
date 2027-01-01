@@ -42,7 +42,7 @@ FocusScope {
         clip: true
         color: field.bad ? Look.alert : Look.ink
         selectionColor: Look.accent
-        inputMethodHints: field.label === qsTr("Subject") ? Qt.ImhNone : Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+        inputMethodHints: field.label === qsTr("Subject") ? Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase : Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         font.family: Theme.fontFamily
         font.pixelSize: 17 * field.u
         // Its start is what says whom it is for.

@@ -22,6 +22,10 @@ QtObject {
         })
     property var keyRemaps: ({})
     property bool keyCapture: false
+    property bool keyboardDoubleSpacePeriod: true
+    property bool keyboardLearnWords: true
+    property string keyboardSubstitutions: '{"br":"{}","sq":"[]","ar":"->","far":"=>","td":"TODO: ","omw":"On my way!"}'
+    property string keyboardForgetToken: ""
     property string assistKeyHold: "pilot-voice"
     property bool pilotEnabled: true
     property string fnKeyPress: "home"

@@ -145,6 +145,21 @@ TestCase {
         verify(!findKey(keyboard, "}"));
     }
 
+    function test_tenSevenVerbatimFields() {
+        for (const hints of [Qt.ImhEmailCharactersOnly, Qt.ImhUrlCharactersOnly, Qt.ImhHiddenText | Qt.ImhSensitiveData, Qt.ImhNoPredictiveText]) {
+            keyboard.fieldHints = hints;
+            field.text = "";
+            type("test.name+123@example.org  omw  ");
+            compare(field.text, "test.name+123@example.org  omw  ");
+            compare(keyboard.currentPredictions, []);
+        }
+    }
+
+    function test_tenSevenProseShortcut() {
+        type("omw ");
+        compare(field.text, "On my way! ");
+    }
+
     function test_plainFieldDoesNotKeepPredictionState() {
         type("teh");
         keyboard.fieldHints = Qt.ImhSensitiveData | Qt.ImhHiddenText;
@@ -426,7 +441,7 @@ TestCase {
             height: 20
         }
 
-        MarathonKeyboard {
+        SableKeyboard {
             id: keyboard
 
             y: 60

@@ -62,6 +62,10 @@ QtObject {
     property bool automaticTimeZone: true
     property bool showNotificationBadges: true
     property bool keyboardAutoCapitalize: true
+    property bool keyboardDoubleSpacePeriod: true
+    property bool keyboardLearnWords: true
+    property string keyboardSubstitutions: '{"br":"{}","sq":"[]","ar":"->","far":"=>","td":"TODO: ","omw":"On my way!"}'
+    property string keyboardForgetToken: ""
     property bool keyboardAutoCorrection: true
     property bool keyboardPredictiveText: true
     property bool keyboardSwipeTyping: true

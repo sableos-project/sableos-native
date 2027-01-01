@@ -53,10 +53,7 @@ if(TARGET Qt6::WaylandCompositor)
         src/wayland/keyboardmodifiers.h
         src/wayland/keyremap.h
         src/wayland/keyboardmodifiers.cpp
-        src/wayland/symcontrol.h
-        src/wayland/symcontrol.cpp
-        src/wayland/altshortcuts.h
-        src/wayland/altshortcuts.cpp
+        src/wayland/sablekeypolicy.h
         src/wayland/fifov1.h
         src/wayland/fifov1.cpp
         src/wayland/framewatchdog.h
@@ -200,6 +197,7 @@ set(QML_FILES
     qml/components/PermissionDialog.qml
     qml/components/AccessDialog.qml
     qml/keyboard/Core/MarathonKeyboard.qml
+    qml/keyboard/Core/SableKeyboard.qml
     qml/keyboard/UI/Key.qml
     qml/keyboard/UI/PredictionBar.qml
     qml/keyboard/UI/KeyboardTouch.qml

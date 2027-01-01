@@ -169,6 +169,7 @@ class TrackpadInput : public QObject {
     Qt::MouseButtons  m_buttons;
     QElapsedTimer     m_usedAt;
     QElapsedTimer     m_clock;
+    QElapsedTimer     m_lastPhysicalKey;
     qint64            m_lastFrameMs = 0;
     int               m_frameDx     = 0;
     int               m_frameDy     = 0;

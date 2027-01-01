@@ -7,3 +7,5 @@ TryExec=/usr/bin/sablehealth
 Icon=sablehealth
 Terminal=false
 Categories=Utility;
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactors=handset;

@@ -1533,7 +1533,9 @@ int main(int argc, char *argv[]) {
     auto *dictionary = new marathon::Dictionary();
     dictionary->setParent(&app);
     shellSingleton<marathon::Dictionary> = dictionary;
-    auto *domainSuggestions              = new marathon::DomainSuggestions();
+    QObject::connect(settingsManager, &marathon::Settings::keyboardForgetTokenChanged, dictionary,
+                     &marathon::Dictionary::clearHistory);
+    auto *domainSuggestions = new marathon::DomainSuggestions();
     domainSuggestions->setParent(&app);
     shellSingleton<marathon::DomainSuggestions> = domainSuggestions;
     auto *layouts                               = new KeyboardLayouts();

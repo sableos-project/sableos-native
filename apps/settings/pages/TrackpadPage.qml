@@ -34,7 +34,7 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.secondaryHighlightColor
                 font.pixelSize: Theme.fontSizeSmall
-                text: qsTr("Slide a finger over the keys to scroll or to move the selection.\n\nWhile you type, swipe up quickly to take the word above your finger, swipe left quickly to delete the last word, or slide slowly to move the cursor.")
+                text: qsTr("Slide a finger over the keys to scroll. Touch navigation is disabled while entering text.")
             }
             Repeater {
                 model: Power.hasTouchKeys ? [] : Logic.trackpadModes
@@ -80,7 +80,7 @@ Page {
             }
             TextSwitch {
                 objectName: "trackpadAndroidArrows"
-                visible: page.gesture
+                visible: page.gesture && !Power.hasTouchKeys
                 automaticCheck: false
                 checked: Settings.trackpadAndroidArrows
                 text: qsTr("Arrow keys in Android apps")

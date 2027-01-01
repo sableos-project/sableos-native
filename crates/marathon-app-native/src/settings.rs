@@ -106,6 +106,10 @@ pub mod qobject {
         #[qproperty(QString, keyboard_haptic_strength, cxx_name = "keyboardHapticStrength", READ, WRITE = set_keyboard_haptic_strength, NOTIFY)]
         #[qproperty(QString, keyboard_language, cxx_name = "keyboardLanguage", READ, WRITE = set_keyboard_language, NOTIFY)]
         #[qproperty(bool, keyboard_auto_capitalize, cxx_name = "keyboardAutoCapitalize", READ, WRITE = set_keyboard_auto_capitalize, NOTIFY)]
+        #[qproperty(bool, keyboard_double_space_period, cxx_name = "keyboardDoubleSpacePeriod", READ, WRITE = set_keyboard_double_space_period, NOTIFY)]
+        #[qproperty(bool, keyboard_learn_words, cxx_name = "keyboardLearnWords", READ, WRITE = set_keyboard_learn_words, NOTIFY)]
+        #[qproperty(QString, keyboard_substitutions, cxx_name = "keyboardSubstitutions", READ, WRITE = set_keyboard_substitutions, NOTIFY)]
+        #[qproperty(QString, keyboard_forget_token, cxx_name = "keyboardForgetToken", READ, WRITE = set_keyboard_forget_token, NOTIFY)]
         #[qproperty(QString, language, READ, WRITE = set_language, NOTIFY)]
         #[qproperty(QList_QVariant, available_languages, cxx_name = "availableLanguages", READ = available_languages, CONSTANT)]
         #[qproperty(bool, gtk_theming, cxx_name = "gtkTheming", READ, WRITE = set_gtk_theming, NOTIFY)]
@@ -259,6 +263,14 @@ pub mod qobject {
         fn set_keyboard_language(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setKeyboardAutoCapitalize"]
         fn set_keyboard_auto_capitalize(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardDoubleSpacePeriod"]
+        fn set_keyboard_double_space_period(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardLearnWords"]
+        fn set_keyboard_learn_words(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardSubstitutions"]
+        fn set_keyboard_substitutions(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setKeyboardForgetToken"]
+        fn set_keyboard_forget_token(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setLanguage"]
         fn set_language(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setGtkTheming"]
@@ -424,6 +436,10 @@ properties! {
     keyboard_haptic_strength: QString = QString::from("medium"), "keyboardHapticStrength", keyboard_haptic_strength_changed, set_keyboard_haptic_strength(&QString);
     keyboard_language: QString = QString::from("en_US"), "keyboardLanguage", keyboard_language_changed, set_keyboard_language(&QString);
     keyboard_auto_capitalize: bool = true, "keyboardAutoCapitalize", keyboard_auto_capitalize_changed, set_keyboard_auto_capitalize(bool);
+    keyboard_double_space_period: bool = true, "keyboardDoubleSpacePeriod", keyboard_double_space_period_changed, set_keyboard_double_space_period(bool);
+    keyboard_learn_words: bool = true, "keyboardLearnWords", keyboard_learn_words_changed, set_keyboard_learn_words(bool);
+    keyboard_substitutions: QString = QString::from(r#"{"br":"{}","sq":"[]","ar":"->","far":"=>","td":"TODO: ","omw":"On my way!"}"#), "keyboardSubstitutions", keyboard_substitutions_changed, set_keyboard_substitutions(&QString);
+    keyboard_forget_token: QString = QString::default(), "keyboardForgetToken", keyboard_forget_token_changed, set_keyboard_forget_token(&QString);
     language: QString, "language", language_changed, set_language(&QString);
     gtk_theming: bool = true, "gtkTheming", gtk_theming_changed, set_gtk_theming(bool);
     kde_theming: bool = true, "kdeTheming", kde_theming_changed, set_kde_theming(bool);
