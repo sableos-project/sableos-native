@@ -7,3 +7,5 @@ SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
 # Never let libinput additionally promote its contacts/taps to mouse events.
 # Match the verified internal keypad, not the screen, TitanKey or USB mice.
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Synaptics s1403", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+# Diagnostic alias only: raw input verifies the name and capabilities before grabbing.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Synaptics s1403", SYMLINK+="input/sable-titan2-capacitive"

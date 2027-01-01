@@ -9,8 +9,8 @@ Page {
     id: page
 
     // Keys that feel touch have no press of their own to click a pointer
-    // with, so they only scroll and navigate.
-    readonly property bool gesture: Power.hasTouchKeys || Settings.trackpadMode === "gesture"
+    // with. Titan 2 capacitive scrolling is opt-in.
+    readonly property bool gesture: Power.hasTouchKeys ? Settings.trackpadMode === "titan2-scroll" : Settings.trackpadMode === "gesture"
 
     SilicaFlickable {
         anchors.fill: parent
@@ -34,7 +34,16 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.secondaryHighlightColor
                 font.pixelSize: Theme.fontSizeSmall
-                text: qsTr("Slide a finger over the keys to scroll. Touch navigation is disabled while entering text.")
+                text: qsTr("Typing is isolated from the touch sensor by default. Enable scrolling only after testing physical typing. Swipes never move the pointer or select items.")
+            }
+            TextSwitch {
+                objectName: "touchKeysScroll"
+                visible: Power.hasTouchKeys
+                automaticCheck: false
+                checked: Settings.trackpadMode === "titan2-scroll"
+                text: qsTr("Scroll on the keyboard")
+                description: qsTr("Completed vertical swipes only. No scrolling while typing or on the lock screen.")
+                onClicked: Settings.trackpadMode = checked ? "titan2-off" : "titan2-scroll"
             }
             Repeater {
                 model: Power.hasTouchKeys ? [] : Logic.trackpadModes
@@ -52,6 +61,7 @@ Page {
             }
             Slider {
                 objectName: "trackpadSpeed"
+                visible: !Power.hasTouchKeys || page.gesture
                 width: parent.width
                 label: qsTr("Speed")
                 minimumValue: 1

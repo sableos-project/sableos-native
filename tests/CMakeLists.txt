@@ -164,3 +164,7 @@ add_test(NAME Keyboard_SableSymbols COMMAND sable_symbols_test)
 add_executable(sable_key_policy_test keyboard/SableKeyPolicyTest.cpp)
 set_target_properties(sable_key_policy_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME Keyboard_SableInputPolicy COMMAND sable_key_policy_test)
+
+add_executable(titan2_touch_policy_test keyboard/Titan2TouchPolicyTest.cpp)
+set_target_properties(titan2_touch_policy_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME Keyboard_Titan2TouchPolicy COMMAND titan2_touch_policy_test)

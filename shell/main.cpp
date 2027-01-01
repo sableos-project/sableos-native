@@ -1507,7 +1507,9 @@ int main(int argc, char *argv[]) {
         ctx->setContextProperty(QStringLiteral("PlymouthScale"), plymouthDeviceScale());
     }
 #if MARATHON_HAVE_QT_GUI_PRIVATE
-    auto *trackpad                = new TrackpadInput(marathon::device::profile().touch_keys, &app);
+    auto *trackpad                = new TrackpadInput(marathon::device::profile().touch_keys, &app,
+                                                      marathon::device::profile().device_id ==
+                                                          QStringLiteral("unihertz-titan2"));
     shellSingleton<TrackpadInput> = trackpad;
     // The app in front decides what a trackpad step moves (its runner).
     QObject::connect(trackpad, &TrackpadInput::appStep, tasks,

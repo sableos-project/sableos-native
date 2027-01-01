@@ -647,9 +647,21 @@ TestCase {
         const s = open("trackpad");
         verify(child(s.page, "touchKeysHelp").visible);
         verify(findChild(s.page, "trackpadMode-mouse") === null);
+        const scroll = child(s.page, "touchKeysScroll");
+        verify(scroll.visible);
+        verify(!scroll.checked);
+        verify(!child(s.page, "trackpadNaturalScroll").visible);
+        verify(!child(s.page, "trackpadSpeed").visible);
+        verify(!child(s.page, "trackpadAndroidArrows").visible);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-scroll");
+        verify(scroll.checked);
         verify(child(s.page, "trackpadNaturalScroll").visible);
         verify(child(s.page, "trackpadSpeed").visible);
-        verify(!child(s.page, "trackpadAndroidArrows").visible);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-off");
+        verify(!scroll.checked);
+        verify(!child(s.page, "trackpadNaturalScroll").visible);
         Power.hasTouchKeys = false;
         Settings.trackpadMode = "gesture";
     }
