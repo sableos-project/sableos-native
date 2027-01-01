@@ -18,25 +18,39 @@ Item {
     // For its time, by something that happened or a key. The timer's own
     // `running` drops for a moment as it starts over.
     property bool asked: false
+    property bool failureLatched: false
     readonly property bool called: BackScreen.available && choices.on && ringing
     readonly property bool resting: BackScreen.available && choices.on && choices.charging && Power.isPluggedIn && !Display.screenOn
-    readonly property bool lit: called || resting || asked
+    readonly property bool lit: BackScreen.available && choices.on && !failureLatched && (called || resting || asked)
+    // Rear taps cannot act while the main display is on (including editing).
+    readonly property bool touchAdmitted: lit && choices.touch && !Display.screenOn
+
+    // Bound each string before sending an atomic, private pipe frame.
+    function clip(value, limit) {
+        return String(value || "").slice(0, limit);
+    }
 
     readonly property string content: JSON.stringify({
-        time: SystemStatusStore.timeString,
-        date: SystemStatusStore.dateString,
+        touchEnabled: touchAdmitted,
+        time: clip(SystemStatusStore.timeString, 32),
+        date: clip(SystemStatusStore.dateString, 64),
         battery: SystemStatusStore.batteryLevel,
         percent: SystemStatusStore.batteryLevel < 0 ? "" : qsTr("%1%").arg(SystemStatusStore.batteryLevel),
         charging: SystemStatusStore.isPluggedIn,
         call: called ? {
-            name: caller,
-            line: line !== "" ? qsTr("Incoming call · %1").arg(line) : qsTr("Incoming call"),
-            hint: qsTr("Tap to silence")
+            name: clip(caller, 120),
+            line: line !== "" ? qsTr("Incoming call · %1").arg(clip(line, 32)) : qsTr("Incoming call"),
+            hint: touchAdmitted ? qsTr("Tap to silence") : ""
         } : null,
-        note: note,
-        media: MPRIS2Controller.hasActivePlayer && MPRIS2Controller.trackTitle !== "" ? {
-            title: MPRIS2Controller.trackTitle,
-            artist: MPRIS2Controller.trackArtist,
+        note: called || !note ? null : {
+            app: clip(note.app, 60),
+            title: clip(note.title, 120),
+            body: clip(note.body, 240),
+            more: note.more
+        },
+        media: !called && !note && MPRIS2Controller.hasActivePlayer && MPRIS2Controller.trackTitle !== "" ? {
+            title: clip(MPRIS2Controller.trackTitle, 120),
+            artist: clip(MPRIS2Controller.trackArtist, 120),
             playing: MPRIS2Controller.isPlaying
         } : null
     })
@@ -47,6 +61,7 @@ Item {
         const get = (key, otherwise) => String(SettingsManagerCpp.get("backScreen/" + key, otherwise));
         return {
             on: get("on", "true") === "true",
+            touch: get("touch", "false") === "true",
             // With the main screen going off.
             leaving: get("leaving", "true") === "true",
             charging: get("charging", "false") === "true",
@@ -59,7 +74,7 @@ Item {
 
     function light() {
         choices = read();
-        if (!BackScreen.available || !choices.on)
+        if (!BackScreen.available || !choices.on || failureLatched)
             return false;
         timer.interval = choices.seconds * 1000;
         timer.restart();
@@ -148,7 +163,14 @@ Item {
         target: SessionStore
     }
     Connections {
+        function onFailed() {
+            keeper.failureLatched = true;
+            keeper.dark();
+        }
+
         function onTouched(what) {
+            if (!keeper.touchAdmitted)
+                return;
             if (keeper.called) {
                 keeper.silenceAsked();
                 return;

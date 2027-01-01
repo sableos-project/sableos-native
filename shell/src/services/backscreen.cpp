@@ -1,7 +1,10 @@
 #include "backscreen.h"
+#include "reartappolicy.h"
 
 #include <QCursor>
 #include <QGuiApplication>
+#include <QMetaObject>
+#include <QVariant>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
@@ -10,7 +13,12 @@
 #include <QQuickWindow>
 #include <QSocketNotifier>
 #include <QtDebug>
+#include <array>
 #include <cerrno>
+#include <memory>
+#include <optional>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
@@ -26,10 +34,141 @@ namespace {
             std::fflush(stdout);
         }
     };
+
+    // All reads and callbacks live on the rear process GUI thread. The raw fd
+    // is closed before QQuickView / QGuiApplication teardown. Never register a
+    // Qt input device or feed events to the front compositor.
+    class RearTouch {
+      public:
+        explicit RearTouch(QObject *face)
+            : m_face(face) {}
+        ~RearTouch() {
+            closeDevice();
+        }
+
+        void request(bool enabled) {
+            if (enabled == m_requested)
+                return;
+            m_requested = enabled;
+            closeDevice();
+            if (!enabled)
+                return;
+
+            const QByteArray node = qgetenv("MARATHON_BACK_TOUCH");
+            if (node != "/dev/input/titan2-back-touch") {
+                qWarning() << "[SableRearScreen] touch-unavailable";
+                return;
+            }
+            m_fd = ::open(node.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (m_fd < 0) {
+                qWarning() << "[SableRearScreen] touch-unavailable";
+                return;
+            }
+            std::array<char, 128> name{};
+            struct stat           info{};
+            input_absinfo         slot{}, x{}, y{};
+            if (::fstat(m_fd, &info) < 0 || !S_ISCHR(info.st_mode) ||
+                ::ioctl(m_fd, EVIOCGNAME(name.size() - 1), name.data()) < 0 ||
+                QByteArray(name.data()) != "Hynitron cst92xx Touchscreen" ||
+                ::ioctl(m_fd, EVIOCGABS(ABS_MT_SLOT), &slot) < 0 ||
+                ::ioctl(m_fd, EVIOCGABS(ABS_MT_POSITION_X), &x) < 0 ||
+                ::ioctl(m_fd, EVIOCGABS(ABS_MT_POSITION_Y), &y) < 0 || slot.minimum != 0 ||
+                slot.maximum < 0 || slot.maximum >= SableRearTap::Decoder::MaxSlots ||
+                x.maximum <= x.minimum || y.maximum <= y.minimum) {
+                fail("touch-capability-mismatch");
+                return;
+            }
+
+            // Refuse to read if another component has exclusive ownership.
+            if (::ioctl(m_fd, EVIOCGRAB, 1) < 0) {
+                fail("touch-grab-failed");
+                return;
+            }
+            // No partial gesture at acquisition. If the panel already has
+            // fingers on it, leave touch off until the next admission cycle.
+            std::array<int, SableRearTap::Decoder::MaxSlots + 1> ids{};
+            ids[0]           = ABS_MT_TRACKING_ID;
+            const auto bytes = static_cast<unsigned long>(slot.maximum + 2) * sizeof(int);
+            if (::ioctl(m_fd, EVIOCGMTSLOTS(bytes), ids.data()) < 0) {
+                fail("touch-state-unavailable");
+                return;
+            }
+            for (int i = 1; i <= slot.maximum + 1; ++i) {
+                if (ids[static_cast<std::size_t>(i)] >= 0) {
+                    fail("touch-active-at-open");
+                    return;
+                }
+            }
+            m_decoder.emplace(slot.maximum + 1, slot.value, x.minimum, x.maximum, y.minimum,
+                              y.maximum);
+            if (m_decoder->failed()) {
+                fail("touch-capability-mismatch");
+                return;
+            }
+            m_notifier = std::make_unique<QSocketNotifier>(m_fd, QSocketNotifier::Read);
+            QObject::connect(m_notifier.get(), &QSocketNotifier::activated, m_notifier.get(),
+                             [this] { readEvents(); });
+            qWarning() << "[SableRearScreen] touch-acquired exclusive=true";
+        }
+
+      private:
+        void closeDevice() {
+            if (m_notifier)
+                m_notifier->setEnabled(false);
+            if (m_fd >= 0) {
+                ::close(m_fd); // also releases EVIOCGRAB
+                m_fd = -1;
+                qWarning() << "[SableRearScreen] touch-closed";
+            }
+            m_decoder.reset();
+        }
+
+        void fail(const char *reason) {
+            qWarning().noquote() << "[SableRearScreen]" << reason;
+            closeDevice();
+        }
+
+        void readEvents() {
+            if (!m_decoder || m_fd < 0)
+                return;
+            std::array<input_event, 64> events{};
+            const ssize_t               size = ::read(m_fd, events.data(), sizeof(events));
+            if (size < 0 && (errno == EAGAIN || errno == EINTR))
+                return;
+            if (size <= 0 || static_cast<std::size_t>(size) % sizeof(input_event) != 0) {
+                fail("touch-disconnected");
+                return;
+            }
+            const auto count = static_cast<std::size_t>(size) / sizeof(input_event);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto &event = events[i];
+                const auto  tap   = m_decoder->feed(event.type, event.code, event.value);
+                if (m_decoder->failed()) {
+                    fail("touch-sync-lost");
+                    return;
+                }
+                if (tap)
+                    QMetaObject::invokeMethod(m_face, "tapAt", Q_ARG(QVariant, QVariant(tap->x)),
+                                              Q_ARG(QVariant, QVariant(tap->y)));
+            }
+        }
+
+        QObject                             *m_face;
+        int                                  m_fd        = -1;
+        bool                                 m_requested = false;
+        std::optional<SableRearTap::Decoder> m_decoder;
+        std::unique_ptr<QSocketNotifier>     m_notifier;
+    };
 }
 
 int runBackScreen(int argc, char *argv[]) {
+    // Also enforce isolation when launched directly, not just by Rust.
+    qunsetenv("QT_QPA_GENERIC_PLUGINS");
+    qunsetenv("QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS");
+    qputenv("QT_QPA_FB_DISABLE_INPUT", "1");
+    qputenv("QT_IM_MODULE", "none");
     QGuiApplication app(argc, argv);
+    qWarning() << "[SableRearScreen] R2.7 isolated rear renderer";
     QGuiApplication::setOverrideCursor(Qt::BlankCursor);
     QQuickWindow::setTextRenderType(QQuickWindow::QtTextRendering);
 
@@ -43,10 +182,13 @@ int runBackScreen(int argc, char *argv[]) {
         qWarning() << "[BackScreen]" << view.errors();
         return 1;
     }
-    Touches touches;
+    Touches   touches;
+    RearTouch rearTouch(face);
     QObject::connect(face, SIGNAL(touched(QString)), &touches, SLOT(tell(QString)));
 
-    fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
+    const int flags = fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
+        return 1;
     QByteArray      waiting;
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, &view, [&] {
@@ -56,20 +198,49 @@ int runBackScreen(int argc, char *argv[]) {
             return;
         if (size <= 0) {
             input.setEnabled(false);
-            QCoreApplication::quit();
+            rearTouch.request(false);
+            QCoreApplication::exit(size == 0 ? 0 : 1);
             return;
         }
         waiting.append(bytes, size);
-        // Only the newest matters.
+        if (waiting.size() > 65536) {
+            rearTouch.request(false);
+            input.setEnabled(false);
+            QCoreApplication::exit(1);
+            return;
+        }
+        // Keep only the newest display state, but honor every touch
+        // revocation in the batch (including a brief front-screen wake).
         const qsizetype end = waiting.lastIndexOf('\n');
         if (end < 0)
             return;
-        const QByteArray line = waiting.first(end).split('\n').constLast();
+        const auto lines = waiting.first(end).split('\n');
         waiting.remove(0, end + 1);
-        face->setProperty("content", QJsonDocument::fromJson(line).object().toVariantMap());
-        // Lit with something to see on it.
-        if (!view.isVisible())
+        QJsonObject content;
+        for (const auto &line : lines) {
+            QJsonParseError error;
+            const auto      state = QJsonDocument::fromJson(line, &error);
+            if (error.error != QJsonParseError::NoError || !state.isObject()) {
+                rearTouch.request(false);
+                input.setEnabled(false);
+                QCoreApplication::exit(1);
+                return;
+            }
+            content = state.object();
+            if (!content.value(QStringLiteral("touchEnabled")).toBool(false))
+                rearTouch.request(false);
+        }
+        // Close before publishing a state in which touch is forbidden.
+        const bool touchEnabled = content.value(QStringLiteral("touchEnabled")).toBool(false);
+        if (!touchEnabled)
+            rearTouch.request(false);
+        face->setProperty("content", content.toVariantMap());
+        if (!view.isVisible()) {
             view.showFullScreen();
+            qWarning() << "[SableRearScreen] frame-shown";
+        }
+        if (touchEnabled)
+            rearTouch.request(true);
     });
     return QGuiApplication::exec();
 }

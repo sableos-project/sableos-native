@@ -293,6 +293,14 @@ TestCase {
         Settings.set("backScreen/there", "true");
         const page = open("display").page;
         verify(child(page, "backScreen").visible);
+        const touch = child(page, "backTouchSwitch");
+        verify(touch.visible);
+        verify(!touch.checked);
+        touch.clicked(null);
+        verify(touch.checked);
+        compare(Settings.get("backScreen/touch", ""), "true");
+        touch.clicked(null);
+        verify(!touch.checked);
         const charging = child(page, "backChargingSwitch");
         verify(!charging.checked);
         charging.clicked(null);
@@ -306,6 +314,7 @@ TestCase {
         child(page, "backOnSwitch").clicked(null);
         compare(Settings.get("backScreen/on", ""), "false");
         verify(!charging.visible);
+        verify(!touch.visible);
     }
 
     function test_displayEpaper() {

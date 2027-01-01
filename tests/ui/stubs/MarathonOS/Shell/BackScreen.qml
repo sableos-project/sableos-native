@@ -9,6 +9,7 @@ QtObject {
     // How often it went dark: each is a second or so to light it again.
     property int hidden: 0
     signal touched(string what)
+    signal failed
 
     function show(state) {
         shown = JSON.parse(state);

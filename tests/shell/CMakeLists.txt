@@ -480,3 +480,15 @@ foreach(_t IN LISTS _shell_tests)
         target_link_libraries(${_t} marathon_shell_native)
     endif()
 endforeach()
+
+# The rear panel's isolated, Qt-independent protocol-B tap decoder.
+add_executable(test_shell_reartap test_reartap.cpp)
+target_compile_features(test_shell_reartap PRIVATE cxx_std_20)
+add_test(NAME Shell_RearTap COMMAND test_shell_reartap)
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(TARGET marathon-shell AND Python3_Interpreter_FOUND)
+    add_test(NAME Shell_BackScreenLifecycle
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_backscreen_lifecycle.py $<TARGET_FILE:marathon-shell>)
+    set_tests_properties(Shell_BackScreenLifecycle PROPERTIES TIMEOUT 100)
+endif()

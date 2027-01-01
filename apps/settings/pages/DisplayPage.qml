@@ -182,6 +182,15 @@ Page {
                     onClicked: back.set("on", !checked)
                 }
                 TextSwitch {
+                    objectName: "backTouchSwitch"
+                    visible: back.on
+                    text: qsTr("Rear screen touch")
+                    description: qsTr("Experimental. Enable taps only while the main screen is off. Leave off for display-only operation.")
+                    automaticCheck: false
+                    checked: back.get("touch", "false") === "true"
+                    onClicked: back.set("touch", !checked)
+                }
+                TextSwitch {
                     objectName: "backLeavingSwitch"
                     visible: back.on
                     text: qsTr("When the main screen goes off")
