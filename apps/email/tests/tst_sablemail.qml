@@ -369,6 +369,40 @@ TestCase {
         compare(MailService.called("findServers").length, 0);
     }
 
+    function test_passwordVisibilityRetainsFocusAndPrivacy() {
+        const app = start();
+        app.addAccount();
+        shown(app, "addAccountPage");
+        type("me@gmail.com");
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        const field = findChild(page, "passwordField");
+        const toggle = findChild(field, "passwordVisibilityToggle");
+        tryVerify(() => field.activeFocus);
+        verify(toggle.visible);
+        compare(field.input.echoMode, TextInput.Password);
+        type("abcd efgh");
+        field.input.cursorPosition = 3;
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Normal);
+        compare(field.input.displayText, "abcd efgh");
+        compare(field.input.cursorPosition, 3);
+        verify(field.activeFocus);
+        verify(field.input.inputMethodHints & Qt.ImhSensitiveData);
+        verify(field.input.inputMethodHints & Qt.ImhNoPredictiveText);
+        verify(field.input.inputMethodHints & Qt.ImhNoAutoUppercase);
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Password);
+        compare(field.text, "abcd efgh");
+        verify(field.activeFocus);
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Normal);
+        findChild(page, "nameField").forceActiveFocus();
+        tryCompare(field.input, "echoMode", TextInput.Password);
+        compare(field.text, "abcd efgh");
+        compare(MailService.called("addImapAccount").length, 0);
+    }
+
     function test_theAddressIsEnough() {
         const app = start();
         MailService.servers = {

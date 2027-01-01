@@ -51,6 +51,16 @@ int main() {
     CHECK(r.event(scan(17), true, false, field) == Action::Pass);
     CHECK(r.event(scan(17), false, false, field) == Action::Pass);
     CHECK(r.event(SableKeys::LeftAlt, false, false, field) == Action::Pass);
+    CHECK(!SableKeys::fnChordKey(0));
+    CHECK(!SableKeys::fnChordKey(SableKeys::Fn));
+    CHECK(SableKeys::fnChordKey(scan(30)));
+    CHECK(SableKeys::fnChordKey(SableKeys::RightAlt));
+    CHECK(!SableKeys::fnChordKey(9999));
+    constexpr Context fnApp{false, true, true};
+    for (const auto evdev : letters) {
+        CHECK(r.event(scan(evdev), true, false, fnApp) == Action::Pass);
+        CHECK(r.event(scan(evdev), false, false, fnApp) == Action::Pass);
+    }
     constexpr Context fnHome{true, false, true};
     CHECK(r.event(scan(17), true, false, fnHome) == Action::Quick1);
     CHECK(r.event(scan(17), true, true, fnHome) == Action::Consume);

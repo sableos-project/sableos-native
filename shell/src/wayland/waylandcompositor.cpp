@@ -3514,6 +3514,10 @@ bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) 
             emit voiceKeyTypedChanged();
         }
     }
+    // Also cancel the standalone Fn action for a chord which passes to
+    // the focused app (including editing and symbol entry).
+    if (press && !repeat && m_sableFnHeld && SableKeys::fnChordKey(code))
+        emit sableFnUsed();
     if (filterSableSymbol(event))
         return true;
     const bool editing = sableEditing();
@@ -3538,8 +3542,6 @@ bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) 
         keyboard->updateModifierState(code, WL_KEYBOARD_KEY_STATE_PRESSED);
         keyboard->updateModifierState(code, WL_KEYBOARD_KEY_STATE_RELEASED);
     }
-    if (press && m_sableFnHeld)
-        emit sableFnUsed();
     switch (action) {
         case Action::Back: emit systemBackTriggered(); break;
         case Action::Home: emit systemHomeTriggered(); break;

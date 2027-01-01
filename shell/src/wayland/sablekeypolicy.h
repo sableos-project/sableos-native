@@ -13,6 +13,13 @@ namespace SableKeys {
     }
     constexpr unsigned LeftAlt  = scan(56);
     constexpr unsigned RightAlt = scan(100);
+    constexpr unsigned Fn       = scan(251);
+
+    // The dedicated Fn event is delivered separately by the power-key
+    // reader. Only a different real key can turn a tap into a chord.
+    constexpr bool fnChordKey(unsigned code) {
+        return code >= scan(1) && code < scan(768) && code != Fn;
+    }
 
     enum class Action {
         Pass,

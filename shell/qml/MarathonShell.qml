@@ -636,7 +636,7 @@ Item {
             compositor.systemHangupTriggered.connect(handleHangupKey);
             compositor.systemScreenshotTriggered.connect(handleScreenshotKey);
             compositor.systemShortcut.connect(handleShortcut);
-            compositor.sableFnUsed.connect(() => shell.sableFnConsumed = true);
+            compositor.sableFnUsed.connect(() => fnKey.useChord());
             // Also reset the idle-screen-off timer when the compositor
             // sees ANY input — without this the timer only resets on
             // events that bubble up to the shell's own cursorTracker
@@ -920,8 +920,15 @@ Item {
     state: _skipLock ? (UIStore.appWindowOpen ? "app" : "home") : (SettingsManagerCpp.firstRunComplete ? (SessionStore.showLockScreen ? (showPinScreen ? "pinEntry" : "locked") : (UIStore.appWindowOpen ? "app" : "home")) : "home")
     // Launcher shortcuts are never a fallback for an application's input.
     readonly property bool sableLauncherContext: shell.state === "home" && !SessionStore.isLocked && SettingsManagerCpp.firstRunComplete && !UIStore.appWindowOpen && !UIStore.searchOpen && !UIStore.quickSettingsOpen && !UIStore.settingsOpen && !shell.promptActive && !systemMenu.open && !pageView.appEditing && pageView.trackpadNavigates && !peekFlow.isFullyOpen && keelDialogs.count === 0 && !virtualKeyboard.active
-    property bool sableFnPressed: false
-    property bool sableFnConsumed: false
+    // A configured standalone Fn action is not a launcher shortcut.
+    Comp.SableFnKey {
+        id: fnKey
+
+        available: Display.screenOn && !SessionStore.isLocked && SettingsManagerCpp.firstRunComplete
+        pressAction: SettingsManagerCpp.fnKeyPress
+        holdAction: SettingsManagerCpp.fnKeyHold
+        onActionRequested: action => shell.runKeyAction(action)
+    }
 
     function sableLauncherKeysAllowed() {
         if (!sableLauncherContext)
@@ -936,7 +943,6 @@ Item {
         if (!sableLauncherContext) {
             speedKey.stop();
             speedKey.letter = "";
-            shell.sableFnConsumed = true;
         }
     }
 
@@ -949,7 +955,7 @@ Item {
             event.accepted = true;
             return;
         }
-        if (!shell.sableLauncherKeysAllowed() || shell.sableFnPressed || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.GroupSwitchModifier)))
+        if (!shell.sableLauncherKeysAllowed() || fnKey.down || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier | Qt.GroupSwitchModifier)))
             return;
         if (speedKey.letter !== "") {
             if (!event.isAutoRepeat)
@@ -1591,8 +1597,7 @@ Item {
                 return;
             }
             if (key === "fn") {
-                shell.sableFnPressed = shell.sableLauncherKeysAllowed();
-                shell.sableFnConsumed = !shell.sableFnPressed;
+                fnKey.press();
                 return;
             }
             if (key === "side") {
@@ -1631,11 +1636,7 @@ Item {
                 return;
             }
             if (key === "fn") {
-                const invoke = shell.sableFnPressed && !shell.sableFnConsumed && shell.sableLauncherKeysAllowed();
-                shell.sableFnPressed = false;
-                shell.sableFnConsumed = false;
-                if (invoke)
-                    shell.runKeyAction(shell.keyAction("fn", false));
+                fnKey.release();
                 return;
             }
             if (key === "side") {
@@ -4551,7 +4552,7 @@ Item {
         target: shell.compositor
         when: shell.compositor !== null
         property: "sableFnHeld"
-        value: shell.sableFnPressed
+        value: fnKey.down
     }
     Binding {
         target: shell.compositor

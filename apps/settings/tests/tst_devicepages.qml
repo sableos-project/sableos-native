@@ -796,4 +796,28 @@ TestCase {
         compare(press.value, "Open Notes");
         Settings.fnKeyPress = "home";
     }
+
+    function test_fnAndSideKeyHoldSettings() {
+        Apps.reset();
+        Power.hasFnKey = true;
+        const s = open("keys");
+        const original = ({
+                fnKeyHold: Settings.fnKeyHold,
+                assistKeyPress: Settings.assistKeyPress,
+                assistKeyHold: Settings.assistKeyHold,
+                sideKeyPress: Settings.sideKeyPress,
+                sideKeyHold: Settings.sideKeyHold
+            });
+        for (const setting of Object.keys(original)) {
+            const button = child(s.page, setting + "Button");
+            verify(button !== null);
+            button.clicked(null);
+            const picker = pushed(s.app, s.page);
+            child(picker, "keyAction-home").clicked(null);
+            tryVerify(() => s.app.pageStack.currentPage === s.page && s.page.status === PageStatus.Active);
+            compare(Settings[setting], "home");
+            compare(button.value, "Home");
+            Settings[setting] = original[setting];
+        }
+    }
 }

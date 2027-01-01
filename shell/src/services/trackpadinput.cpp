@@ -422,18 +422,20 @@ void TrackpadInput::moveMouse(int dx, int dy, qint64 dtMs) {
 }
 
 bool TrackpadInput::typing() const {
+    // A Wayland client can still have an active text-input surface while
+    // the compositor has no local Qt focus object.
+    bool enabled = false;
+    if (m_compositor)
+        QMetaObject::invokeMethod(m_compositor, "focusedTextInputEnabled", Qt::DirectConnection,
+                                  Q_RETURN_ARG(bool, enabled));
+    if (enabled)
+        return true;
     QObject *focus = QGuiApplication::focusObject();
     if (!focus)
         return false;
     QInputMethodQueryEvent query(Qt::ImEnabled);
     QCoreApplication::sendEvent(focus, &query);
-    if (query.value(Qt::ImEnabled).toBool())
-        return true;
-    bool enabled = false;
-    if (m_compositor)
-        QMetaObject::invokeMethod(m_compositor, "focusedTextInputEnabled", Qt::DirectConnection,
-                                  Q_RETURN_ARG(bool, enabled));
-    return enabled;
+    return query.value(Qt::ImEnabled).toBool();
 }
 
 // What has focus, as the compositor sees it (TrackpadFocus).
@@ -509,7 +511,8 @@ void TrackpadInput::gesture(int dx, int dy) {
 
 // Between reports: a swipe's end, a flick's next move.
 void TrackpadInput::frame() {
-    if (touchKeys() && typing()) {
+    if (touchKeys() &&
+        (typing() || (m_lastPhysicalKey.isValid() && m_lastPhysicalKey.elapsed() < 500))) {
         stopGestures();
         return;
     }

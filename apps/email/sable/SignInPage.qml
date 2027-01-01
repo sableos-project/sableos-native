@@ -65,8 +65,12 @@ SablePage {
         })
 
     objectName: "signInPage"
-    onStatusChanged: if (status === PageStatus.Active && !passwordField.activeFocus)
-        (address === "" ? emailField : passwordField).forceActiveFocus()
+    onStatusChanged: {
+        if (status !== PageStatus.Active)
+            passwordField.hidePassword();
+        else if (!passwordField.activeFocus)
+            (address === "" ? emailField : passwordField).forceActiveFocus();
+    }
     Component.onCompleted: {
         usePreset(provider);
         emailField.text = address;
@@ -342,6 +346,7 @@ SablePage {
                 objectName: "passwordField"
                 label: page.known ? qsTr("App password") : qsTr("Password")
                 secret: true
+                allowPasswordReveal: true
             }
             Entry {
                 id: nameField
