@@ -370,7 +370,8 @@ ApplicationWindow {
             // SableOS: a second call that failed leaves the first.
             if (!root.sable || Phone.calls(Telephony.calls).length === 0)
                 root.closeCallPages();
-            Notices.show(reason === "No modem available" ? qsTr("Calls aren't available: no SIM or modem was found.") : qsTr("The call couldn't be connected. Check your signal and try again."));
+            // The shell's own words, unless they are the modem's.
+            Notices.show(reason === "No modem available" ? qsTr("Calls aren't available: no SIM or modem was found.") : reason === "" || reason.startsWith("CreateCall") ? qsTr("The call couldn't be connected. Check your signal and try again.") : reason);
         }
     }
 

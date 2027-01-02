@@ -2444,6 +2444,7 @@ const NR_HOLD: Duration = Duration::from_secs(15);
 const HOME_AGAIN: Duration = Duration::from_secs(60);
 const MODEM_FAILED: i32 = -1;
 const MODEM_DISABLED: i32 = 3;
+const MODEM_ENABLING: i32 = 5;
 // MM_MODEM_STATE_FAILED_REASON_SIM_MISSING
 const SIM_MISSING: u32 = 2;
 const POWER_LOW: u32 = 2;
@@ -2643,6 +2644,11 @@ impl Snapshot {
         }
     }
 
+    /// As in airplane mode: a call would wait for nothing.
+    fn radio_is_off(&self) -> bool {
+        self.state < MODEM_ENABLING
+    }
+
     fn registered(&self) -> bool {
         matches!(self.registration, 1 | 5)
     }
@@ -2711,6 +2717,15 @@ impl Internet {
     fn carries(&self, slot: i32) -> Option<&wifi_calling::WifiCallingProxy<'static>> {
         let service = self.service.as_ref()?;
         wifi_calling::carries(&self.lines, slot).then_some(service)
+    }
+
+    /// Whether the SIM in `slot` is to sign in, but has not.
+    fn tries(&self, slot: i32) -> bool {
+        self.there
+            && self
+                .lines
+                .iter()
+                .any(|(of, state, _)| *of == slot && state != "on")
     }
 
     /// The service while it has calls.
@@ -3875,6 +3890,18 @@ async fn call_states(bus: &zbus::Connection) -> stream::Boxed<Event> {
         .boxed()
 }
 
+/// Ends a call that never got to a network, and says why.
+fn not_dialed(qt: &Qt, reason: String) {
+    qt.queue(move |mut obj| {
+        // A call on hold for this one comes back to the front.
+        if obj.call.is_none() && obj.call_state.to_string() == "dialing" {
+            obj.as_mut().set_call_state("idle");
+        }
+        obj.call_failed(&QString::from(reason.as_str()));
+    })
+    .ok();
+}
+
 /// Follows sable-wificalling, where there is one, now and later.
 async fn wifi_events(internet: &mut Internet) -> stream::Boxed<Event> {
     let events = async {
@@ -4092,6 +4119,19 @@ async fn act(
             let path = line.path.clone().unwrap_or(path);
             // Any network carries an emergency call, and knows where it is.
             let service = modems.internet.carries(slot).filter(|_| !emergency);
+            if service.is_none() && !emergency && line.radio_is_off() {
+                let reason = if modems.internet.tries(slot) {
+                    // Asked for now, the sign-in does not wait for its time.
+                    if let Some(service) = &modems.internet.service {
+                        service.look().await.ok();
+                    }
+                    fl!("modem-wifi-not-yet")
+                } else {
+                    fl!("modem-no-service")
+                };
+                not_dialed(qt, reason);
+                return Ok(());
+            }
             let created = match service {
                 Some(service) => service.dial(slot, &number).await,
                 None => {
@@ -4106,15 +4146,7 @@ async fn act(
             let call = match created {
                 Ok(call) => call,
                 Err(e) => {
-                    let reason = format!("CreateCall: {e}");
-                    qt.queue(move |mut obj| {
-                        // A call on hold for this one comes back to the front.
-                        if obj.call.is_none() && obj.call_state.to_string() == "dialing" {
-                            obj.as_mut().set_call_state("idle");
-                        }
-                        obj.call_failed(&QString::from(reason.as_str()));
-                    })
-                    .ok();
+                    not_dialed(qt, format!("CreateCall: {e}"));
                     return Err(e);
                 }
             };
@@ -4794,6 +4826,25 @@ mod tests {
         assert_eq!(first.dials(2, false).slot, 1);
         let one = two(slot(1, false, false), Snapshot::default());
         assert_eq!(one.dials(2, true).slot, 1);
+    }
+
+    #[test]
+    fn a_sign_in_that_goes_on_is_told_from_none() {
+        let line = |slot, state: &str| (slot, state.to_owned(), "wifi".to_owned());
+        let mut internet = super::Internet {
+            there: true,
+            lines: vec![line(1, "on"), line(2, "failed")],
+            ..super::Internet::default()
+        };
+        assert!(!internet.tries(1));
+        assert!(internet.tries(2));
+        internet.there = false;
+        assert!(!internet.tries(2));
+        let mut modem = slot(2, true, false);
+        modem.state = super::MODEM_DISABLED;
+        assert!(modem.radio_is_off());
+        modem.state = 7;
+        assert!(!modem.radio_is_off());
     }
 
     #[test]

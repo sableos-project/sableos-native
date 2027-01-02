@@ -40,6 +40,8 @@ bluetooth-receive-failed = Didn't receive { $name }
 location-client-failed = Failed to create location client
 location-start-failed = Failed to start location updates
 modem-none = No modem available
+modem-no-service = This SIM has no service
+modem-wifi-not-yet = Wi-Fi calling isn't connected yet. Try again in a moment.
 
 ## Wi-Fi and the hotspot
 

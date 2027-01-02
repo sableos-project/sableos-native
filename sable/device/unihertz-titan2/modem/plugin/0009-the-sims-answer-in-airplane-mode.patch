@@ -1,0 +1,329 @@
+Subject: [PATCH] mtk-ccci: airplane mode that leaves the SIMs to Wi-Fi calling
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to Serlk's plugin, applied after 0008.
+
+Airplane mode disables both modem objects and then asks each for low power.
+Disabling closed the AT port and the MIPC session, so on the phone (2027-01-02)
+AT+EFUN and AT+CFUN=4 had no port and the radio was not taken off, and the
+second SIM's tunnel answered an error to all that Wi-Fi calling asked of it.
+
+The MIPC session now lasts as long as the modem object, and a radio command
+holds the AT port open itself. Low power takes each SIM's radio off with
+NW_SET_RADIO_STATE_REQ, not with AT+EFUN for the first of them, which would take
+that SIM away. Where the modem refuses, the AT command follows after all. The
+power state is then told from what was asked, as AT+CFUN? may still say on, and
+the power up would be left out.
+---
+diff --git a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+index a0e711e..e4e9fac 100644
+--- a/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
++++ b/src/plugins/mtk-ccci/mm-broadband-modem-mtk-ccci.c
+@@ -1267,6 +1267,41 @@ modem_power_down_finish (MMIfaceModem  *self,
+     return g_task_propagate_boolean (G_TASK (res), error);
+ }
+ 
++/* AT+CFUN? need not know of a radio that NW_SET_RADIO_STATE_REQ took off:
++ * read as on, a power up would be left out. */
++static void
++modem_load_power_state (MMIfaceModem        *_self,
++                        GAsyncReadyCallback  callback,
++                        gpointer             user_data)
++{
++    MMBroadbandModemMtkCcci *self = MM_BROADBAND_MODEM_MTK_CCCI (_self);
++    MMMtkCcciShared         *shared = self->priv->shared;
++    guint8                   served = self->priv->served;
++
++    if (shared &&
++        (mm_mtk_ccci_shared_radio_get_known (shared) & served) == served &&
++        (mm_mtk_ccci_shared_radio_get_low_power (shared) & served) == served &&
++        !(mm_mtk_ccci_shared_radio_get_on (shared) & served)) {
++        GTask *task = g_task_new (self, NULL, callback, user_data);
++
++        g_task_set_source_tag (task, modem_load_power_state);
++        g_task_return_int (task, MM_MODEM_POWER_STATE_LOW);
++        g_object_unref (task);
++        return;
++    }
++    iface_modem_parent->load_power_state (_self, callback, user_data);
++}
++
++static MMModemPowerState
++modem_load_power_state_finish (MMIfaceModem  *self,
++                               GAsyncResult  *res,
++                               GError       **error)
++{
++    if (g_async_result_is_tagged (res, modem_load_power_state))
++        return (MMModemPowerState) g_task_propagate_int (G_TASK (res), error);
++    return iface_modem_parent->load_power_state_finish (self, res, error);
++}
++
+ static void
+ modem_power_down (MMIfaceModem        *_self,
+                   GAsyncReadyCallback  callback,
+@@ -3351,12 +3386,9 @@ disabling_stopped (MMBroadbandModem  *_self,
+         mm_mtk_ccci_ims_stop (ims_of (self, 1));
+     if (self->priv->served & MM_MIPC_SLOT_SIM2)
+         mm_mtk_ccci_ims_stop (ims_of (self, 2));
+-    if (self->priv->mipc && self->priv->mipc_opened) {
+-        /* INTERNAL_CLOSE_REQ is not sent: a new session simply starts with
+-         * INTERNAL_TEST/OPEN next time, as after a client restart */
+-        mm_port_mipc_close (self->priv->mipc);
+-        self->priv->mipc_opened = FALSE;
+-    }
++    /* The MIPC session stays until the modem object goes: low power follows
++     * the disabling and is asked there, and in airplane mode the second SIM
++     * signs in to Wi-Fi calling through its tunnel. */
+     self->priv->rat_session_confirmed = FALSE;
+ 
+     return MM_BROADBAND_MODEM_CLASS (mm_broadband_modem_mtk_ccci_parent_class)->disabling_stopped (_self, error);
+@@ -3876,6 +3908,8 @@ iface_modem_init (MMIfaceModemInterface *iface)
+     iface->command = modem_command;
+     iface->command_finish = modem_command_finish;
+ 
++    iface->load_power_state = modem_load_power_state;
++    iface->load_power_state_finish = modem_load_power_state_finish;
+     iface->modem_power_up = modem_power_up;
+     iface->modem_power_up_finish = modem_power_up_finish;
+     iface->modem_power_down = modem_power_down;
+diff --git a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+index 5f48e6c..11d0c52 100644
+--- a/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
++++ b/src/plugins/mtk-ccci/mm-mtk-ccci-shared.c
+@@ -299,6 +299,8 @@ radio_serial_ready (MMPortSerialAt *port, GAsyncResult *res, GTask *task)
+     GError *error = NULL;
+     gchar  *reply = mm_port_serial_at_command_finish (port, res, &error);
+ 
++    if (mm_port_serial_is_open (MM_PORT_SERIAL (port)))
++        mm_port_serial_close (MM_PORT_SERIAL (port));
+     if (!reply)
+         g_task_return_error (task, error);
+     else
+@@ -326,6 +328,26 @@ radio_command_retry (gpointer user_data)
+     return G_SOURCE_REMOVE;
+ }
+ 
++/* Low power is asked as the modem object is disabled, which closes its ports:
++ * the command holds the port open itself, as mm_base_modem_at_command does. */
++static gboolean
++radio_port_hold (MMMtkCcciShared *self)
++{
++    g_autoptr(GError) error = NULL;
++    gboolean          init_sequence;
++    gboolean          held;
++
++    if (!self->radio_port)
++        return FALSE;
++    g_object_get (self->radio_port, MM_PORT_SERIAL_AT_INIT_SEQUENCE_ENABLED, &init_sequence, NULL);
++    g_object_set (self->radio_port, MM_PORT_SERIAL_AT_INIT_SEQUENCE_ENABLED, FALSE, NULL);
++    held = mm_port_serial_open (MM_PORT_SERIAL (self->radio_port), &error);
++    g_object_set (self->radio_port, MM_PORT_SERIAL_AT_INIT_SEQUENCE_ENABLED, init_sequence, NULL);
++    if (!held)
++        mm_obj_dbg (self, "radio: %s", error->message);
++    return held;
++}
++
+ static void
+ radio_command_try (GTask *task)
+ {
+@@ -333,7 +355,7 @@ radio_command_try (GTask *task)
+     RadioCommand     *ctx = g_task_get_task_data (task);
+     g_autofree gchar *full = NULL;
+ 
+-    if (self->radio_port && mm_port_serial_is_open (MM_PORT_SERIAL (self->radio_port))) {
++    if (radio_port_hold (self)) {
+         mm_obj_dbg (self, "radio: AT%s on %s", ctx->command,
+                     mm_port_get_device (MM_PORT (self->radio_port)));
+         mm_port_serial_at_command (self->radio_port, ctx->command, RADIO_COMMAND_TIMEOUT,
+@@ -383,13 +405,40 @@ radio_command_finish (MMMtkCcciShared *self, GAsyncResult *res, GError **error)
+ }
+ 
+ /*****************************************************************************/
+-/* Radio off: AT+CFUN=4, or NW_SET_RADIO_STATE_REQ 0 on each configured slot
+- * (ID_MM_MTK_CCCI_RADIO_OFF=mipc). Both
+- * complete like radio_command (a reply text). */
++/* Radio off: an AT command, or NW_SET_RADIO_STATE_REQ 0 on each slot to be
++ * off (ID_MM_MTK_CCCI_RADIO_OFF=mipc), which leaves the SIMs themselves on.
++ * Where the modem does not confirm that, the AT command follows: the radio
++ * has to go off. Both complete like radio_command (a reply text). */
+ 
+ static void lte_trace (MMMtkCcciShared *self, guint8 slot, const gchar *fmt, ...) G_GNUC_PRINTF (3, 4);
+ static void radio_off_mipc_step (GTask *task);
+ 
++typedef struct {
++    guint8   left;
++    gboolean failed;
++    gchar   *command;
++} RadioOff;
++
++static void
++radio_off_free (RadioOff *ctx)
++{
++    g_free (ctx->command);
++    g_free (ctx);
++}
++
++static void
++radio_off_at_ready (MMMtkCcciShared *self, GAsyncResult *res, GTask *task)
++{
++    GError *error = NULL;
++    gchar  *reply = radio_command_finish (self, res, &error);
++
++    if (!reply)
++        g_task_return_error (task, error);
++    else
++        g_task_return_pointer (task, reply, g_free);
++    g_object_unref (task);
++}
++
+ /* What NW_SET_RADIO_STATE_REQ 0 took off, 1 brings back, beside AT+EFUN */
+ static void
+ radio_on_mipc (MMMtkCcciShared *self, guint8 slots)
+@@ -413,8 +462,8 @@ static void
+ radio_off_mipc_ready (MMPortMipc *port, GAsyncResult *res, GTask *task)
+ {
+     MMMtkCcciShared     *self = g_task_get_source_object (task);
+-    guint8              *left = g_task_get_task_data (task);
+-    guint8               slot = *left & 1 ? 1 : 2;
++    RadioOff            *ctx = g_task_get_task_data (task);
++    guint8               slot = ctx->left & 1 ? 1 : 2;
+     g_autoptr(GError)    error = NULL;
+     g_autoptr(MMMipcCnf) cnf = mm_port_mipc_request_finish (port, res, &error);
+ 
+@@ -426,7 +475,9 @@ radio_off_mipc_ready (MMPortMipc *port, GAsyncResult *res, GTask *task)
+         lte_trace (self, slot, "radio off: confirm 0x%04x slot 0x%02x txid %u result %u; TLVs %s",
+                    cnf->msg_id, cnf->slot, cnf->txid, cnf->result, tlvs);
+     }
+-    *left &= ~slot;
++    if (!cnf || cnf->result)
++        ctx->failed = TRUE;
++    ctx->left &= ~slot;
+     radio_off_mipc_step (task);
+ }
+ 
+@@ -434,11 +485,16 @@ static void
+ radio_off_mipc_step (GTask *task)
+ {
+     MMMtkCcciShared      *self = g_task_get_source_object (task);
+-    guint8               *left = g_task_get_task_data (task);
+-    guint8                slot = *left & 1 ? 1 : 2;
++    RadioOff             *ctx = g_task_get_task_data (task);
++    guint8                slot = ctx->left & 1 ? 1 : 2;
+     g_autoptr(GByteArray) tlvs = NULL;
+ 
+-    if (!*left || !self->mipc || !mm_port_mipc_get_session_ready (self->mipc)) {
++    if (ctx->failed || (ctx->left && (!self->mipc || !mm_port_mipc_get_session_ready (self->mipc)))) {
++        mm_obj_warn (self, "radio: NW_SET_RADIO_STATE_REQ did not take it off, sending AT%s", ctx->command);
++        radio_command (self, ctx->command, (GAsyncReadyCallback) radio_off_at_ready, task);
++        return;
++    }
++    if (!ctx->left) {
+         g_task_return_pointer (task, g_strdup (""), g_free);
+         g_object_unref (task);
+         return;
+@@ -446,26 +502,31 @@ radio_off_mipc_step (GTask *task)
+     tlvs = mm_mipc_build_radio_state (FALSE);
+     self->off_mipc |= slot;
+     lte_trace (self, slot, "radio off: request NW_SET_RADIO_STATE_REQ 0x0403 slot 0x%02x; TLVs 0100/1=00 "
+-               "(instead of AT+CFUN=4)", slot);
++               "(instead of AT%s)", slot, ctx->command);
+     mm_port_mipc_request (self->mipc, MM_MIPC_NW_SET_RADIO_STATE_REQ, slot, tlvs, RADIO_COMMAND_TIMEOUT, NULL,
+                           (GAsyncReadyCallback) radio_off_mipc_ready, task);
+ }
+ 
+ static void
+-radio_off_command (MMMtkCcciShared *self, GAsyncReadyCallback callback, gpointer user_data)
++radio_off_command (MMMtkCcciShared     *self,
++                   guint8               slots,
++                   const gchar         *command,
++                   GAsyncReadyCallback  callback,
++                   gpointer             user_data)
+ {
+-    GTask  *task;
+-    guint8 *left;
++    GTask    *task;
++    RadioOff *ctx;
+ 
+     if (!self->lte_configured || !self->lte.radio_off_mipc || !self->mipc ||
+         !mm_port_mipc_get_session_ready (self->mipc)) {
+-        radio_command (self, "+CFUN=4", callback, user_data);
++        radio_command (self, command, callback, user_data);
+         return;
+     }
+     task = g_task_new (self, NULL, callback, user_data);
+-    left = g_new (guint8, 1);
+-    *left = self->configured & 3;
+-    g_task_set_task_data (task, left, g_free);
++    ctx = g_new0 (RadioOff, 1);
++    ctx->left = slots;
++    ctx->command = g_strdup (command);
++    g_task_set_task_data (task, ctx, (GDestroyNotify) radio_off_free);
+     radio_off_mipc_step (task);
+ }
+ 
+@@ -1263,8 +1324,9 @@ radio_set_send (GTask *task)
+     command = ctx->target ? g_strdup_printf ("+EFUN=%u", ctx->target) : g_strdup ("+CFUN=4");
+     mm_obj_msg (self, "radio: SIM%s %s -> AT%s", ctx->slots == 3 ? "1+2" : (ctx->slots & 1 ? "1" : "2"),
+                 ctx->on ? "on" : "low power", command);
+-    if (!ctx->target)
+-        radio_off_command (self, (GAsyncReadyCallback) radio_set_ready, task);
++    if (!ctx->on)
++        radio_off_command (self, self->low_power & self->configured & 3, command,
++                           (GAsyncReadyCallback) radio_set_ready, task);
+     else
+         radio_command (self, command, (GAsyncReadyCallback) radio_set_ready, task);
+ }
+diff --git a/src/plugins/mtk-ccci/tests/test-dual-modem.c b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+index 7fa3c28..f86029e 100644
+--- a/src/plugins/mtk-ccci/tests/test-dual-modem.c
++++ b/src/plugins/mtk-ccci/tests/test-dual-modem.c
+@@ -107,6 +107,7 @@ typedef struct {
+     guint8      approve_slot;
+     GByteArray *approve_payload; /* the last RSP's TLVs */
+     guint       busy_efun;      /* answer this many EFUN with SIM busy */
++    gboolean    refuse_radio;   /* NW_SET_RADIO_STATE_REQ fails */
+     gboolean    hold_sys_at;    /* keep SYS_AT CNFs until released */
+     GPtrArray  *held;           /* GByteArray frames */
+     GPtrArray  *history;        /* "<slot>:<text>" of SYS_AT, "<slot>:ims-cfg" ... */
+@@ -273,7 +274,7 @@ peer_handle (const MMMipcMsg *msg)
+         g_autofree gchar *dump = mm_mipc_tlv_dump (msg->payload, msg->len, 8);
+ 
+         g_ptr_array_add (peer.history, g_strdup_printf ("%u:radio-state(%s)", msg->slot, dump));
+-        tlvs = cnf (0);
++        tlvs = cnf (peer.refuse_radio ? 1 : 0);
+         peer_send (MM_MIPC_NW_SET_RADIO_STATE_CNF, msg->txid, msg->slot, tlvs);
+         return;
+     }
+@@ -1446,6 +1447,31 @@ test_lte_round5 (void)
+         g_assert_nonnull (strstr (h, "2:radio-state(0100/1=01)"));
+     }
+ 
++    /* airplane mode switches them off one by one: no AT+EFUN, which would take
++     * the first SIM away */
++    mark = peer.history->len;
++    radio_set_sync (shared, 1, FALSE);
++    radio_set_sync (shared, 2, FALSE);
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_cmpstr (h, ==, "1:radio-state(0100/1=00)|1:radio-state(0100/1=00)|2:radio-state(0100/1=00)");
++    }
++    g_assert_cmpuint (mm_mtk_ccci_shared_radio_get_on (shared), ==, 0);
++    radio_set_sync (shared, 3, TRUE);
++    run_ms (3500);
++
++    /* a modem that refuses: the radio goes off all the same */
++    peer.refuse_radio = TRUE;
++    mark = peer.history->len;
++    radio_set_sync (shared, 3, FALSE);
++    {
++        g_autofree gchar *h = history_from (mark);
++        g_assert_cmpstr (h, ==, "1:radio-state(0100/1=00)|1:AT+CFUN=4");
++    }
++    peer.refuse_radio = FALSE;
++    radio_set_sync (shared, 3, TRUE);
++    run_ms (3500);
++
+     /* AT+CFUN=4 again with the switch off */
+     config.radio_off_mipc = FALSE;
+     config.nw_diag = FALSE;

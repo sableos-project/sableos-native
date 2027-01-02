@@ -24,7 +24,7 @@ version 3 (`LICENSE`), unlike the rest of SableOS Native.
 
 What it needs of a phone: a ModemManager that takes those two commands on
 `Command` and lets the SIM answer in flight mode. The Titan 2's has both
-(`sable/device/unihertz-titan2/modem/plugin/0008`).
+(`sable/device/unihertz-titan2/modem/plugin/0008` and `0009`).
 
 Emergency calls never go this way, as the carrier would not know where the
 phone is. The notice of a picture message is given to marathon-telephonyd, which

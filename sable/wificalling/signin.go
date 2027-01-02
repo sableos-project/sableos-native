@@ -19,7 +19,7 @@ var addresses = []handshake.PDNType{handshake.PDNTypeIPv6, handshake.PDNTypeIPv4
 const (
 	signInWait = 60 * time.Second
 	firstRetry = 20 * time.Second
-	lastRetry  = 15 * time.Minute
+	lastRetry  = 5 * time.Minute
 )
 
 // What a SIM's sign-in is up to, as the shell is told.
@@ -131,6 +131,7 @@ type session struct {
 	over   string
 	stop   context.CancelFunc
 	ended  chan struct{}
+	again  chan struct{} // ends the wait after a sign-in that failed
 	state  string
 	client *ims.Client // while signed in
 	pushes pushes
@@ -171,13 +172,29 @@ func (s *session) run(ctx context.Context, tell hooks, log *slog.Logger) {
 			break
 		}
 		tell.state(s, refused, nil)
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
-		}
-		wait = min(2*wait, lastRetry)
+		wait = s.rest(ctx, wait)
 	}
 	tell.state(s, signedOut, nil)
+}
+
+// rest waits before the next try, unless that is asked for; how long to wait
+// after that one.
+func (s *session) rest(ctx context.Context, wait time.Duration) time.Duration {
+	select {
+	case <-ctx.Done():
+	case <-s.again:
+		return firstRetry
+	case <-time.After(wait):
+	}
+	return min(2*wait, lastRetry)
+}
+
+// retry has a sign-in that waits try now.
+func (s *session) retry() {
+	select {
+	case s.again <- struct{}{}:
+	default:
+	}
 }
 
 // once signs in and stays so while it lasts; whether it got that far.

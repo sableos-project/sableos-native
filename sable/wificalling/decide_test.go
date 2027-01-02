@@ -106,6 +106,27 @@ func TestAPictureNoticeOfTwoTexts(t *testing.T) {
 	}
 }
 
+func TestAFailedSignInTriesAgainWhenAsked(t *testing.T) {
+	s := &session{again: make(chan struct{})}
+	s.retry() // nothing waits: not kept for later
+	if next := s.rest(t.Context(), time.Millisecond); next != 2*time.Millisecond {
+		t.Error("next", next)
+	}
+	done := make(chan time.Duration)
+	go func() { done <- s.rest(t.Context(), time.Hour) }()
+	for {
+		s.retry()
+		select {
+		case next := <-done:
+			if next != firstRetry {
+				t.Error("next", next)
+			}
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 func TestCaller(t *testing.T) {
 	for _, c := range [][3]string{
 		{"+15555550100", "", "+15555550100"},

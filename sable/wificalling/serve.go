@@ -161,7 +161,7 @@ func (s *service) follows(ctx context.Context, slot int, l line, net network, wa
 	}
 	if there == nil && now != "" && now == want {
 		own, stop := context.WithCancel(ctx)
-		made := &session{line: l, net: net, over: now, stop: stop, ended: make(chan struct{}), state: signingIn}
+		made := &session{line: l, net: net, over: now, stop: stop, ended: make(chan struct{}), again: make(chan struct{}), state: signingIn}
 		s.mu.Lock()
 		s.sessions[slot] = made
 		s.mu.Unlock()
@@ -355,11 +355,16 @@ func (m methods) Lines(sender dbus.Sender) ([]status, *dbus.Error) {
 	return append([]status{}, m.s.told...), nil
 }
 
-// Look has it read again what is chosen.
+// Look has it read again what is chosen, and try a failed sign-in now.
 func (m methods) Look(sender dbus.Sender) *dbus.Error {
 	if err := m.admit(sender); err != nil {
 		return err
 	}
+	m.s.mu.Lock()
+	for _, one := range m.s.sessions {
+		one.retry()
+	}
+	m.s.mu.Unlock()
 	select {
 	case m.s.look <- struct{}{}:
 	default:
