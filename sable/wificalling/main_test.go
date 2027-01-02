@@ -8,11 +8,8 @@ import (
 	"testing"
 )
 
-func TestCarriers(t *testing.T) {
-	if _, err := carriers(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := configuration(line{imei: "000000000000000"}, network{iface: "wlan0"}, addresses[0], slog.Default()); err != nil {
+func TestConfiguration(t *testing.T) {
+	if _, err := configuration(line{imei: "000000000000000", network: "00101"}, network{iface: "wlan0"}, addresses[0], slog.Default()); err != nil {
 		t.Fatal(err)
 	}
 }

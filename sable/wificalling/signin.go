@@ -12,8 +12,8 @@ import (
 	"github.com/damonto/ims-go/swu/handshake"
 )
 
-// The addresses to ask the carrier for, best first: T-Mobile US gives an IPv6
-// one and refuses to be asked for both.
+// The addresses to ask the carrier for, best first: some give an IPv6
+// one and refuse to be asked for both.
 var addresses = []handshake.PDNType{handshake.PDNTypeIPv6, handshake.PDNTypeIPv4v6, handshake.PDNTypeIPv4}
 
 const (
@@ -31,7 +31,7 @@ const (
 )
 
 func configuration(l line, net network, kind handshake.PDNType, log *slog.Logger) (*ims.Config, error) {
-	profiles, err := carriers()
+	profiles, err := profile(l.network)
 	if err != nil {
 		return nil, err
 	}
@@ -43,10 +43,9 @@ func configuration(l line, net network, kind handshake.PDNType, log *slog.Logger
 		Terminal: ims.TerminalInfo{ID: l.imei, Vendor: "SableOS", Model: "Phone", SoftwareVersion: "1"},
 		Access:   ims.VoWiFi(config),
 		IMS: ims.ServiceConfig{
-			// For carriers without settings of their own: what TS 33.203 asks of all.
-			IPSecIntegrityAlgorithms:  []string{"hmac-sha-1-96", "hmac-md5-96"},
-			IPSecEncryptionAlgorithms: []string{"aes-cbc", "null"},
-			IPSecModes:                []string{"trans"},
+			IPSecIntegrityAlgorithms:  integrity,
+			IPSecEncryptionAlgorithms: encryption,
+			IPSecModes:                protection,
 		},
 	}, nil
 }

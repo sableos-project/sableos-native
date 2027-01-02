@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,75 +51,24 @@ const (
 	segment = 1024
 )
 
-// tunnelSettings are those of a carrier's settings that a tunnel has.
-type tunnelSettings struct {
-	EPDG                         string   `json:"epdg"`
-	InitialPort                  int      `json:"initialPort"`
-	NATTPort                     int      `json:"nattPort"`
-	DHGroups                     []uint16 `json:"dhGroups"`
-	IKEEncryption                []uint16 `json:"ikeEncryption"`
-	IKEEncryptionKeyLens         []uint16 `json:"ikeEncryptionKeyLens"`
-	IKEEncryptionAESCTRKeyLens   []uint16 `json:"ikeEncryptionAESCTRKeyLens"`
-	IKEIntegrity                 []uint16 `json:"ikeIntegrity"`
-	IKEPRF                       []uint16 `json:"ikePRF"`
-	ChildEncryption              []uint16 `json:"childEncryption"`
-	ChildEncryptionKeyLens       []uint16 `json:"childEncryptionKeyLens"`
-	ChildEncryptionAESCTRKeyLens []uint16 `json:"childEncryptionAESCTRKeyLens"`
-	ChildIntegrity               []uint16 `json:"childIntegrity"`
-	ChildSAMultipleProposals     bool     `json:"enableChildSAMultipleProposals"`
-}
-
-// settingsOf also gives the access point that the carrier has for picture
-// messages over Wi-Fi, where that is one of its own.
-func settingsOf(mcc, mnc string) (found tunnelSettings, pictures string, err error) {
-	all, err := known()
-	if err != nil {
-		return found, "", err
-	}
-	for _, one := range all {
-		if slices.Contains(one.Networks, mcc+mnc) {
-			data, err := json.Marshal(one.Settings)
-			if err != nil {
-				return found, "", err
-			}
-			err = json.Unmarshal(data, &found)
-			return found, one.Pictures, err
-		}
-	}
-	return found, "", nil
-}
-
 // gateway is where a SIM's carrier takes tunnels (TS 23.003, 19.4.2.9).
-func (t tunnelSettings) gateway(mcc, mnc string) (host string, port int) {
-	host, port = t.EPDG, t.InitialPort
-	if host == "" {
-		host = fmt.Sprintf("epdg.epc.mnc%03s.mcc%s.pub.3gppnetwork.org", mnc, mcc)
-	}
-	if port == 0 {
-		port = tunnel.DefaultIKEPort
-	}
-	return host, port
+func gateway(mcc, mnc string) string {
+	return fmt.Sprintf("epdg.epc.mnc%03s.mcc%s.pub.3gppnetwork.org", mnc, mcc)
 }
 
 // config asks for the access point apn, "" for the carrier's usual one.
-func (t tunnelSettings) config(apn string, kind handshake.PDNType, log *slog.Logger) tunnel.Config {
+func config(apn string, kind handshake.PDNType, log *slog.Logger) tunnel.Config {
 	return tunnel.Config{
 		APN: apn, RequestDefaultAPN: apn == "", PDNType: kind, Logger: log,
-		NATTPort:                     t.NATTPort,
-		DHGroups:                     t.DHGroups,
-		IKEEncryption:                t.IKEEncryption,
-		IKEEncryptionKeyLens:         t.IKEEncryptionKeyLens,
-		IKEEncryptionAESCTRKeyLens:   t.IKEEncryptionAESCTRKeyLens,
-		IKEIntegrity:                 t.IKEIntegrity,
-		IKEPRF:                       t.IKEPRF,
-		ChildEncryption:              t.ChildEncryption,
-		ChildEncryptionKeyLens:       t.ChildEncryptionKeyLens,
-		ChildEncryptionAESCTRKeyLens: t.ChildEncryptionAESCTRKeyLens,
-		ChildIntegrity:               t.ChildIntegrity,
-		ChildSAMultipleProposals:     t.ChildSAMultipleProposals,
-		PCSCFIPv4ConfigAttribute:     nameServers4,
-		PCSCFIPv6ConfigAttribute:     nameServers6,
-		DisablePCSCFRestoration:      true,
+		DHGroups:                 offered.DHGroups,
+		IKEEncryptionKeyLens:     offered.IKEEncryptionKeyLens,
+		IKEIntegrity:             offered.IKEIntegrity,
+		IKEPRF:                   offered.IKEPRF,
+		ChildEncryptionKeyLens:   offered.ChildEncryptionKeyLens,
+		ChildIntegrity:           offered.ChildIntegrity,
+		PCSCFIPv4ConfigAttribute: nameServers4,
+		PCSCFIPv6ConfigAttribute: nameServers6,
+		DisablePCSCFRestoration:  true,
 	}
 }
 
@@ -331,12 +279,12 @@ func openInside(ctx context.Context, l line, out outside, first handshake.PDNTyp
 	if err != nil {
 		return nil, err
 	}
-	settings, own, err := settingsOf(card.MCC(), card.MNC())
+	own, err := pictureAccessPoint(identity{card.MCC() + card.MNC(), card.ICCID(), card.IMSI(), card.GID1(), card.SPN()})
 	if err != nil {
-		return nil, err
+		// The mobile network's may do.
+		log.Warn("no access points for Wi-Fi", "err", err)
 	}
-	host, port := settings.gateway(card.MCC(), card.MNC())
-	gateways, err := out.LookupNetIP(ctx, "ip", host)
+	gateways, err := out.LookupNetIP(ctx, "ip", gateway(card.MCC(), card.MNC()))
 	if err != nil {
 		return nil, err
 	}
@@ -349,10 +297,10 @@ func openInside(ctx context.Context, l line, out outside, first handshake.PDNTyp
 	var all error
 	for _, point := range points(own, apn) {
 		for _, kind := range kinds {
-			for _, gateway := range gateways {
-				config := settings.config(point, kind, log)
+			for _, address := range gateways {
+				config := config(point, kind, log)
 				config.ListenPacket = out.ListenPacket
-				config.RemoteAddr = net.JoinHostPort(gateway.Unmap().String(), strconv.Itoa(port))
+				config.RemoteAddr = net.JoinHostPort(address.Unmap().String(), strconv.Itoa(tunnel.DefaultIKEPort))
 				in, e := openOne(ctx, config, tunnel.ConnectRequest{IMEI: l.imei, Card: card, AuthenticateAKA: card.EAPAKA})
 				if e == nil {
 					log.Warn("connected for pictures", "apn", point, "servers", len(in.servers))

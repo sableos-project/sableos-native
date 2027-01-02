@@ -21,10 +21,11 @@ version 3 (`LICENSE`), unlike the rest of SableOS Native.
 - `phone.go` asks ModemManager and NetworkManager, and `sim.go` reads the SIM and
   has it sign in (`AT+CRSM`, `AT+CSIM`). It selects nothing on the SIM, which the
   modem shares.
-- `carriers.json` has the carriers that want more than the standard's values,
-  and those with an access point for picture messages over Wi-Fi alone, such as
-  T-Mobile US's `TMUS` (from Android's carrier settings). Elsewhere it is the
-  one that marathon-telephonyd names, for the mobile network.
+- `carriers.go` has what every carrier is offered, and looks up the access point
+  for picture messages over Wi-Fi. No carrier is named in the code: the access
+  points come from Android's list of all carriers, as LineageOS keeps it, which
+  `build.sh` fetches. Where that has none, the one for the mobile network is
+  asked for.
 - `private.go` keeps numbers, addresses and keys out of the log.
 - `build.sh` builds it and lays out what an image needs, from `data/`.
 

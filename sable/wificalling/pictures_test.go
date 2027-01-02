@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -178,44 +177,50 @@ func TestATunnelIsKeptForTheNextAndARefusalIsToo(t *testing.T) {
 	}
 }
 
-func TestACarriersTunnel(t *testing.T) {
-	found, pictures, err := settingsOf("310", "260")
-	if err != nil || pictures != "TMUS" || len(found.DHGroups) == 0 || len(found.ChildIntegrity) == 0 {
-		t.Errorf("T-Mobile US: %+v, %v", found, err)
-	}
-	for _, apn := range []string{"fast.t-mobile.com", ""} {
-		if _, err := found.config(apn, addresses[0], slog.New(slog.DiscardHandler)).Normalized(); err != nil {
+func TestTheOfferIsValid(t *testing.T) {
+	for _, apn := range []string{"mms", ""} {
+		if _, err := config(apn, addresses[0], slog.New(slog.DiscardHandler)).Normalized(); err != nil {
 			t.Error(err)
 		}
 	}
-	none, pictures, err := settingsOf("001", "01")
-	if err != nil {
-		t.Fatal(err)
+	if host := gateway("001", "01"); host != "epdg.epc.mnc001.mcc001.pub.3gppnetwork.org" {
+		t.Error(host)
 	}
-	if got := points("TMUS", "fast.t-mobile.com"); !slices.Equal(got, []string{"TMUS", "fast.t-mobile.com", ""}) {
-		t.Error(got)
-	}
-	if got := points(pictures, "mms"); !slices.Equal(got, []string{"mms", ""}) {
-		t.Error(got)
-	}
-	if host, port := none.gateway("001", "01"); host != "epdg.epc.mnc001.mcc001.pub.3gppnetwork.org" || port != 500 {
-		t.Error(host, port)
-	}
-	// Each setting for a tunnel has to get here too.
-	all, err := known()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, one := range all {
-		for name, value := range one.Settings {
-			if strings.HasPrefix(name, "ims") {
-				continue
-			}
-			decoder := json.NewDecoder(strings.NewReader(`{"` + name + `":` + string(value) + `}`))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(new(tunnelSettings)); err != nil {
-				t.Error(one.Name, err)
-			}
+	for _, network := range []string{"00101", "001001", ""} {
+		if _, err := profile(network); err != nil {
+			t.Errorf("%q: %v", network, err)
 		}
+	}
+}
+
+func TestTheAccessPointForPictures(t *testing.T) {
+	const list = `<?xml version="1.0"?><apns version="8">
+		<apn mcc="001" mnc="01" apn="internet" type="default,mms"/>
+		<apn mcc="001" mnc="01" apn="phone" type="ims" bearer_bitmask="14|18"/>
+		<apn mcc="001" mnc="01" apn="wifi" type="mms,xcap" bearer_bitmask="18"/>
+		<apn mcc="001" mnc="01" apn="guest" type="mms" bearer_bitmask="18" mvno_type="gid" mvno_match_data="AB01"/>
+		<apn mcc="001" mnc="01" apn="prefix" type="mms" bearer_bitmask="18" mvno_type="imsi" mvno_match_data="00101x7"/>
+		<apn mcc="001" mnc="02" apn="none" type="mms" bearer_bitmask="14|20"/>
+	</apns>`
+	for _, one := range []struct {
+		sim  identity
+		want string
+	}{
+		{identity{network: "00101", imsi: "001010000000001"}, "wifi"},
+		{identity{network: "00101", gid: "ab01ffff"}, "guest"},
+		{identity{network: "00101", gid: "ab"}, "wifi"},
+		{identity{network: "00101", imsi: "001013700000000"}, "prefix"},
+		{identity{network: "00102"}, ""},
+		{identity{network: "00103"}, ""},
+	} {
+		if got, err := forPictures(strings.NewReader(list), one.sim); err != nil || got != one.want {
+			t.Errorf("%+v: %q, %v", one.sim, got, err)
+		}
+	}
+	if got := points("wifi", "mms"); !slices.Equal(got, []string{"wifi", "mms", ""}) {
+		t.Error(got)
+	}
+	if got := points("", "mms"); !slices.Equal(got, []string{"mms", ""}) {
+		t.Error(got)
 	}
 }
