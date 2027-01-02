@@ -540,7 +540,7 @@ async fn drain(
                 RECEIVED if text.is_empty() && by_sim => {
                     let data: Vec<u8> = field(&props, "Data").unwrap_or_default();
                     if let Some(told) = pdu::notification(&data) {
-                        picture::arrived(core, slot, Notice::Modem(path.clone()), told);
+                        picture::arrived(core, slot, Notice::Modem(path.clone()), told).await;
                     } else {
                         picture::unread(slot, &path, data.len());
                     }

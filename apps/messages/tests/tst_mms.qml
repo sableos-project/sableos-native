@@ -181,7 +181,7 @@ TestCase {
         ]);
         let bubble = null;
         tryVerify(() => (bubble = findChild(page, "bubbleStatus")) !== null && bubble.visible);
-        verify(bubble.text.indexOf("waiting for the mobile network") >= 0);
+        verify(bubble.text.indexOf("waiting to download") >= 0);
     }
 
     function test_aReceivedPictureShows() {

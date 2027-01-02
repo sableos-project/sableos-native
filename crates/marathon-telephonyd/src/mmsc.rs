@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket, Type};
 
+use crate::wifi;
+
 /// As Android's own messages app says; some centres turn away what they
 /// don't know.
 const AGENT: &str = "Android MmsLib/1.0";
@@ -17,76 +19,31 @@ const CONNECT_WAIT: Duration = Duration::from_secs(20);
 const TRANSFER_WAIT: Duration = Duration::from_secs(60);
 const LARGEST: u64 = 16 * 1024 * 1024;
 
-/// A connection of a SIM's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Link {
-    pub interface: String,
-    pub dns: Vec<IpAddr>,
-    pub v4: bool,
-    pub v6: bool,
+/// How a centre is reached.
+#[derive(Clone, Debug)]
+pub enum Route {
+    /// Over the SIM's own connection.
+    Mobile(Link),
+    /// Over the internet, through a tunnel to the carrier's access point.
+    Internet { slot: i32, apn: String },
 }
 
-impl Link {
-    fn socket(&self, to: &SocketAddr, kind: Type, protocol: Protocol) -> std::io::Result<Socket> {
-        let socket = Socket::new(Domain::for_address(*to), kind, Some(protocol))?;
-        if !self.interface.is_empty() {
-            socket.bind_device(Some(self.interface.as_bytes()))?;
-        }
+impl Route {
+    fn connect(&self, host: &str, port: u16) -> Result<Socket, String> {
+        let socket = match self {
+            Self::Mobile(link) => link.connect(host, port)?,
+            Self::Internet { slot, apn } => {
+                let bare = host.trim_start_matches('[').trim_end_matches(']');
+                async_io::block_on(wifi::reach(*slot, apn, bare, port))
+                    .map_err(|e| format!("cannot reach {host} over the internet: {e}"))?
+                    .into()
+            }
+        };
+        socket
+            .set_read_timeout(Some(TRANSFER_WAIT))
+            .and_then(|()| socket.set_write_timeout(Some(TRANSFER_WAIT)))
+            .map_err(|e| e.to_string())?;
         Ok(socket)
-    }
-
-    fn ask(&self, server: IpAddr, name: &str, kind: u16) -> std::io::Result<Vec<IpAddr>> {
-        let server = SocketAddr::new(server, 53);
-        let socket: UdpSocket = self.socket(&server, Type::DGRAM, Protocol::UDP)?.into();
-        socket.set_read_timeout(Some(DNS_WAIT))?;
-        socket.connect(server)?;
-        let id = std::process::id().to_be_bytes();
-        let id = [id[2], id[3]];
-        socket.send(&question(id, name, kind))?;
-        let mut answer = [0; 4096];
-        let length = socket.recv(&mut answer)?;
-        Ok(addresses(&answer[..length], id))
-    }
-
-    /// The addresses of a host, by the SIM's own name servers: many centres
-    /// have a name inside the carrier's network only.
-    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
-        if let Ok(address) = bare.parse() {
-            return Ok(vec![address]);
-        }
-        let mut last = "no name servers".to_owned();
-        for server in &self.dns {
-            let kinds = [(self.v4, 1), (self.v6, 28)];
-            for (_, kind) in kinds.iter().filter(|(there, _)| *there) {
-                match self.ask(*server, host, *kind) {
-                    Ok(found) if !found.is_empty() => return Ok(found),
-                    Ok(_) => "no address".clone_into(&mut last),
-                    Err(e) => last = e.to_string(),
-                }
-            }
-        }
-        Err(format!("cannot find {host}: {last}"))
-    }
-
-    fn connect(&self, host: &str, port: u16) -> Result<std::net::TcpStream, String> {
-        let mut last = String::new();
-        for address in self.resolve(host)? {
-            let to = SocketAddr::new(address, port);
-            let stream = self
-                .socket(&to, Type::STREAM, Protocol::TCP)
-                .and_then(|socket| {
-                    socket.connect_timeout(&to.into(), CONNECT_WAIT)?;
-                    socket.set_read_timeout(Some(TRANSFER_WAIT))?;
-                    socket.set_write_timeout(Some(TRANSFER_WAIT))?;
-                    Ok(socket.into())
-                });
-            match stream {
-                Ok(stream) => return Ok(stream),
-                Err(e) => last = e.to_string(),
-            }
-        }
-        Err(format!("cannot reach {host}: {last}"))
     }
 
     fn exchange(
@@ -151,6 +108,77 @@ impl Link {
             "{} sends round in circles",
             url.host
         )))
+    }
+}
+
+/// A connection of a SIM's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub interface: String,
+    pub dns: Vec<IpAddr>,
+    pub v4: bool,
+    pub v6: bool,
+}
+
+impl Link {
+    fn socket(&self, to: &SocketAddr, kind: Type, protocol: Protocol) -> std::io::Result<Socket> {
+        let socket = Socket::new(Domain::for_address(*to), kind, Some(protocol))?;
+        if !self.interface.is_empty() {
+            socket.bind_device(Some(self.interface.as_bytes()))?;
+        }
+        Ok(socket)
+    }
+
+    fn ask(&self, server: IpAddr, name: &str, kind: u16) -> std::io::Result<Vec<IpAddr>> {
+        let server = SocketAddr::new(server, 53);
+        let socket: UdpSocket = self.socket(&server, Type::DGRAM, Protocol::UDP)?.into();
+        socket.set_read_timeout(Some(DNS_WAIT))?;
+        socket.connect(server)?;
+        let id = std::process::id().to_be_bytes();
+        let id = [id[2], id[3]];
+        socket.send(&question(id, name, kind))?;
+        let mut answer = [0; 4096];
+        let length = socket.recv(&mut answer)?;
+        Ok(addresses(&answer[..length], id))
+    }
+
+    /// The addresses of a host, by the SIM's own name servers: many centres
+    /// have a name inside the carrier's network only.
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(address) = bare.parse() {
+            return Ok(vec![address]);
+        }
+        let mut last = "no name servers".to_owned();
+        for server in &self.dns {
+            let kinds = [(self.v4, 1), (self.v6, 28)];
+            for (_, kind) in kinds.iter().filter(|(there, _)| *there) {
+                match self.ask(*server, host, *kind) {
+                    Ok(found) if !found.is_empty() => return Ok(found),
+                    Ok(_) => "no address".clone_into(&mut last),
+                    Err(e) => last = e.to_string(),
+                }
+            }
+        }
+        Err(format!("cannot find {host}: {last}"))
+    }
+
+    fn connect(&self, host: &str, port: u16) -> Result<Socket, String> {
+        let mut last = String::new();
+        for address in self.resolve(host)? {
+            let to = SocketAddr::new(address, port);
+            let stream = self
+                .socket(&to, Type::STREAM, Protocol::TCP)
+                .and_then(|socket| {
+                    socket.connect_timeout(&to.into(), CONNECT_WAIT)?;
+                    Ok(socket)
+                });
+            match stream {
+                Ok(stream) => return Ok(stream),
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(format!("cannot reach {host}: {last}"))
     }
 }
 
@@ -389,12 +417,12 @@ mod tests {
         (address, asked)
     }
 
-    const HERE: Link = Link {
+    const HERE: Route = Route::Mobile(Link {
         interface: String::new(),
         dns: Vec::new(),
         v4: true,
         v6: false,
-    };
+    });
 
     #[test]
     fn a_message_is_fetched_where_the_centre_sends() {

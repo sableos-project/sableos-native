@@ -15,6 +15,10 @@ version 3 (`LICENSE`), unlike the rest of SableOS Native.
 - `signin.go` keeps a SIM signed in, and `calls.go` has the calls.
 - `link.go`, `speech.go` and `sound.go` take a call's sound between the network,
   the codecs and the phone's speaker and microphone.
+- `pictures.go` reaches the carrier's centre for picture messages. It opens a
+  second tunnel, to the access point that marathon-telephonyd names, with a
+  network stack of its own, and gives that program a pipe to the centre
+  (`Reach`). What is said there is marathon-telephonyd's.
 - `phone.go` asks ModemManager and NetworkManager, and `sim.go` reads the SIM and
   has it sign in (`AT+CRSM`, `AT+CSIM`). It selects nothing on the SIM, which the
   modem shares.
@@ -28,7 +32,11 @@ What it needs of a phone: a ModemManager that takes those two commands on
 
 Emergency calls never go this way, as the carrier would not know where the
 phone is. The notice of a picture message is given to marathon-telephonyd, which
-fetches the picture once the SIM is on a mobile network.
+fetches the picture.
+
+Not every carrier takes picture messages from the internet. The log then has
+"not connected for pictures" with the carrier's reason, or "the centre for
+pictures is not reached".
 
 A log of a sign-in: `systemctl --user edit sable-wificalling`, with
 `Environment=SABLE_WIFICALLING_DEBUG=1` under `[Service]`.

@@ -11,9 +11,9 @@ use async_io::Timer;
 use marathon_rt::{io, log};
 use zbus::OwnedObjectPath;
 
-use crate::mmsc::{Failure, Link};
+use crate::mmsc::{Failure, Route};
 use crate::pdu::{self, Notification, Part, Refusal};
-use crate::{bearer, mms, modem, now_ms, Core, SmsService};
+use crate::{bearer, mms, modem, now_ms, wifi, Core, SmsService};
 
 /// Minutes until the next try at a message that could not be fetched.
 const WAITS: [u64; 6] = [1, 2, 5, 15, 60, 240];
@@ -21,9 +21,34 @@ const WAITS: [u64; 6] = [1, 2, 5, 15, 60, 240];
 const TRIES: u32 = 3;
 const BETWEEN: Duration = Duration::from_secs(5);
 
-/// The messages being fetched or waiting for another try: how many there
-/// were, and when the next is due, none while one runs.
-type Waiting = HashMap<String, (usize, Option<Instant>)>;
+/// What a SIM's messages go by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Mobile,
+    /// Through Wi-Fi calling, while the SIM has no network of its own.
+    Internet,
+}
+
+async fn way(slot: i32) -> Option<Way> {
+    let system = io::system_bus().await.ok()?;
+    if modem::has_network(&system, slot).await {
+        Some(Way::Mobile)
+    } else {
+        wifi::carries(slot).await.then_some(Way::Internet)
+    }
+}
+
+/// A message being fetched or waiting for another try.
+struct Try {
+    /// How many there were.
+    tries: usize,
+    /// When the next is due; none while one runs.
+    next: Option<Instant>,
+    /// What the last one went by.
+    way: Way,
+}
+
+type Waiting = HashMap<String, Try>;
 static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
 
 fn waiting<R>(with: impl FnOnce(&mut Waiting) -> R) -> R {
@@ -31,26 +56,37 @@ fn waiting<R>(with: impl FnOnce(&mut Waiting) -> R) -> R {
     with(waiting.get_or_insert_default())
 }
 
-/// Whether to try now; if so, a try runs from here on.
-fn due(waiting: &mut Waiting, key: &str, now: Instant) -> bool {
-    match waiting.get_mut(key) {
-        None => {
-            waiting.insert(key.to_owned(), (0, None));
-            true
-        }
-        Some((_, next)) if next.is_some_and(|at| at <= now) => {
-            *next = None;
-            true
-        }
-        Some(_) => false,
+/// Whether to try now; if so, a try runs from here on. What the carrier did
+/// not give over the internet is asked for as soon as the SIM has a network.
+fn due(waiting: &mut Waiting, key: &str, now: Instant, way: Way) -> bool {
+    let Some(last) = waiting.get_mut(key) else {
+        let first = Try {
+            tries: 0,
+            next: None,
+            way,
+        };
+        waiting.insert(key.to_owned(), first);
+        return true;
+    };
+    let Some(at) = last.next else {
+        return false;
+    };
+    let better = last.way == Way::Internet && way == Way::Mobile;
+    if at > now && !better {
+        return false;
     }
+    if better {
+        last.tries = 0;
+    }
+    (last.next, last.way) = (None, way);
+    true
 }
 
 fn put_off(waiting: &mut Waiting, key: &str, now: Instant) {
-    if let Some((tries, next)) = waiting.get_mut(key) {
-        let minutes = WAITS[(*tries).min(WAITS.len() - 1)];
-        *tries += 1;
-        *next = Some(now + Duration::from_mins(minutes));
+    if let Some(last) = waiting.get_mut(key) {
+        let minutes = WAITS[last.tries.min(WAITS.len() - 1)];
+        last.tries += 1;
+        last.next = Some(now + Duration::from_mins(minutes));
     }
 }
 
@@ -70,7 +106,7 @@ impl From<Refusal> for Failure {
 
 /// Says something to the carrier until it is understood.
 async fn talk<R: Send + 'static>(
-    link: &Link,
+    route: &Route,
     proxy: &str,
     url: &str,
     body: Option<Vec<u8>>,
@@ -78,10 +114,10 @@ async fn talk<R: Send + 'static>(
 ) -> Result<R, Failure> {
     let mut tries = 0;
     loop {
-        let (link, proxy, url) = (link.clone(), proxy.to_owned(), url.to_owned());
+        let (route, proxy, url) = (route.clone(), proxy.to_owned(), url.to_owned());
         let said = body.clone();
         let result = blocking::unblock(move || {
-            let answer = link.talk(&proxy, &url, said.as_deref())?;
+            let answer = route.talk(&proxy, &url, said.as_deref())?;
             Ok(read(&answer)?)
         })
         .await;
@@ -91,6 +127,35 @@ async fn talk<R: Send + 'static>(
                 Timer::after(BETWEEN).await;
             }
             result => return result,
+        }
+    }
+}
+
+/// The way to a SIM's centre, up until it is released.
+struct Reach {
+    route: Route,
+    held: Option<bearer::Held>,
+}
+
+impl Reach {
+    async fn by(way: Way, slot: i32, apn: &str) -> Result<Self, String> {
+        if way == Way::Internet {
+            let apn = apn.to_owned();
+            return Ok(Self {
+                route: Route::Internet { slot, apn },
+                held: None,
+            });
+        }
+        let held = bearer::hold(slot, apn).await?;
+        Ok(Self {
+            route: Route::Mobile(held.link().clone()),
+            held: Some(held),
+        })
+    }
+
+    async fn release(self) {
+        if let Some(held) = self.held {
+            held.release().await;
         }
     }
 }
@@ -154,36 +219,36 @@ pub async fn told(core: &Core, slot: i32, data: Vec<u8>) -> bool {
 }
 
 /// Fetches the messages whose notices are in the store, by the SIMs that have
-/// a network now. The others wait for theirs, without a try that would put
-/// them off further.
+/// a network now or are signed in over the internet. The others wait for
+/// theirs, without a try that would put them off further.
 pub async fn fetch_kept(core: &Core) {
     let notices = match core.store.with(|s| s.notices()).await {
         Ok(notices) if notices.is_empty() => return,
         Ok(notices) => notices,
         Err(e) => return log::warn("Mms", format_args!("cannot read the notices: {e}")),
     };
-    let Ok(system) = io::system_bus().await else {
-        return;
-    };
     for (_, slot, data) in notices {
-        if modem::has_network(&system, slot).await {
-            if let Some(told) = pdu::notification(&data) {
-                arrived(core, slot, Notice::Store, told);
-            }
+        if let (Some(way), Some(told)) = (way(slot).await, pdu::notification(&data)) {
+            fetch_by(core, way, slot, Notice::Store, told);
         }
     }
 }
 
 /// A message waits at the carrier of the SIM in `slot`, as `notice` says:
 /// fetches it, unless that is under way or put off.
-pub fn arrived(core: &Core, slot: i32, notice: Notice, told: Notification) {
+pub async fn arrived(core: &Core, slot: i32, notice: Notice, told: Notification) {
+    let way = way(slot).await.unwrap_or(Way::Mobile);
+    fetch_by(core, way, slot, notice, told);
+}
+
+fn fetch_by(core: &Core, way: Way, slot: i32, notice: Notice, told: Notification) {
     let key = key(slot, &told.transaction);
-    if !waiting(|w| due(w, &key, Instant::now())) {
+    if !waiting(|w| due(w, &key, Instant::now(), way)) {
         return;
     }
     let core = core.clone();
     io::spawn(async move {
-        match fetch(&core, slot, &key, &told).await {
+        match fetch(&core, way, slot, &key, &told).await {
             Ok(()) => {}
             Err(Failure::ForNow(why)) => {
                 log::warn("Mms", format_args!("a message by SIM {slot} waits: {why}"));
@@ -209,7 +274,7 @@ pub fn arrived(core: &Core, slot: i32, notice: Notice, told: Notification) {
 /// Says once that the text at `path` has neither words nor a notice of a
 /// message; it stays on the modem.
 pub fn unread(slot: i32, path: &OwnedObjectPath, length: usize) {
-    if waiting(|w| due(w, path.as_str(), Instant::now())) {
+    if waiting(|w| due(w, path.as_str(), Instant::now(), Way::Mobile)) {
         log::warn(
             "Mms",
             format_args!("SIM {slot} has a text of {length} bytes of data that is no message"),
@@ -252,18 +317,24 @@ async fn is_kept(core: &Core, key: &str) -> bool {
         })
 }
 
-async fn fetch(core: &Core, slot: i32, key: &str, told: &Notification) -> Result<(), Failure> {
+async fn fetch(
+    core: &Core,
+    way: Way,
+    slot: i32,
+    key: &str,
+    told: &Notification,
+) -> Result<(), Failure> {
     if is_kept(core, key).await {
         return Ok(());
     }
     let carrier = mms::carrier(core, slot)
         .await
         .ok_or_else(|| Failure::ForNow("no MMS settings for its carrier".to_owned()))?;
-    let held = bearer::hold(slot, &carrier.apn)
+    let reach = Reach::by(way, slot, &carrier.apn)
         .await
         .map_err(Failure::ForNow)?;
-    let link = held.link().clone();
-    let result = talk(&link, &carrier.proxy, &told.location, None, pdu::received).await;
+    let route = reach.route.clone();
+    let result = talk(&route, &carrier.proxy, &told.location, None, pdu::received).await;
     let done = match result {
         Ok(message) => {
             let from = if message.from.is_empty() {
@@ -277,7 +348,7 @@ async fn fetch(core: &Core, slot: i32, key: &str, told: &Notification) -> Result
             let thanks = pdu::fetched(&told.transaction);
             let (proxy, mmsc) = (carrier.proxy, carrier.mmsc);
             let heard =
-                blocking::unblock(move || link.talk(&proxy, &mmsc, Some(&thanks)).map(drop)).await;
+                blocking::unblock(move || route.talk(&proxy, &mmsc, Some(&thanks)).map(drop)).await;
             if let Err(e) = heard {
                 log::warn(
                     "Mms",
@@ -286,9 +357,11 @@ async fn fetch(core: &Core, slot: i32, key: &str, told: &Notification) -> Result
             }
             Ok(())
         }
+        // Nothing is given up before the SIM's own network says so too.
+        Err(Failure::Final(why)) if way == Way::Internet => Err(Failure::ForNow(why)),
         Err(e) => Err(e),
     };
-    held.release().await;
+    reach.release().await;
     done
 }
 
@@ -311,7 +384,8 @@ pub async fn send(
         log::warn("Mms", format_args!("no MMS settings for SIM {slot}"));
         return Err("mms-unavailable");
     };
-    let held = bearer::hold(slot, &carrier.apn).await.map_err(|e| {
+    let way = way(slot).await.unwrap_or(Way::Mobile);
+    let reach = Reach::by(way, slot, &carrier.apn).await.map_err(|e| {
         log::warn(
             "Mms",
             format_args!("a message by SIM {slot} was not sent: {e}"),
@@ -320,20 +394,21 @@ pub async fn send(
     })?;
     let body = pdu::send(&transaction, recipients, &parts);
     let sent = talk(
-        held.link(),
+        &reach.route,
         &carrier.proxy,
         &carrier.mmsc,
         Some(body),
         pdu::sent,
     )
     .await;
-    held.release().await;
+    reach.release().await;
     sent.map_err(|e| {
         log::warn(
             "Mms",
             format_args!("a message by SIM {slot} was not sent: {e:?}"),
         );
         match e {
+            Failure::ForNow(_) if way == Way::Internet => "not-over-wifi",
             Failure::ForNow(_) => "network",
             Failure::Final(_) => "refused",
         }
@@ -359,15 +434,33 @@ mod tests {
     fn a_message_is_tried_once_at_a_time_and_ever_later() {
         let mut waiting = Waiting::new();
         let now = Instant::now();
-        assert!(due(&mut waiting, "a", now));
-        assert!(!due(&mut waiting, "a", now + Duration::from_hours(9)));
-        assert!(due(&mut waiting, "b", now));
+        assert!(due(&mut waiting, "a", now, Way::Mobile));
+        assert!(!due(
+            &mut waiting,
+            "a",
+            now + Duration::from_hours(9),
+            Way::Mobile
+        ));
+        assert!(due(&mut waiting, "b", now, Way::Mobile));
         for minutes in [1, 2, 5, 15, 60, 240, 240] {
             put_off(&mut waiting, "a", now);
             let at = now + Duration::from_mins(minutes);
             let early = now + Duration::from_secs(minutes * 60 - 1);
-            assert!(!due(&mut waiting, "a", early));
-            assert!(due(&mut waiting, "a", at));
+            assert!(!due(&mut waiting, "a", early, Way::Mobile));
+            assert!(due(&mut waiting, "a", at, Way::Mobile));
         }
+    }
+    #[test]
+    fn what_did_not_come_over_the_internet_comes_with_the_network() {
+        let mut waiting = Waiting::new();
+        let now = Instant::now();
+        assert!(due(&mut waiting, "a", now, Way::Internet));
+        assert!(!due(&mut waiting, "a", now, Way::Mobile));
+        put_off(&mut waiting, "a", now);
+        assert!(!due(&mut waiting, "a", now, Way::Internet));
+        assert!(due(&mut waiting, "a", now, Way::Mobile));
+        put_off(&mut waiting, "a", now);
+        assert!(!due(&mut waiting, "a", now, Way::Mobile));
+        assert!(!due(&mut waiting, "a", now, Way::Internet));
     }
 }

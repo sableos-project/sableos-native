@@ -107,6 +107,8 @@ Page {
             return qsTr("Not sent. This SIM has no message centre number; your carrier can set one.");
         case "network":
             return qsTr("Not sent. No mobile network is available; check the signal and try again.");
+        case "not-over-wifi":
+            return qsTr("Not sent. Your carrier didn't take the picture over Wi-Fi calling; try again on the mobile network.");
         case "sim":
             return qsTr("Not sent. Check the SIM card.");
         case "refused":

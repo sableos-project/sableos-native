@@ -31,6 +31,9 @@ pub trait WifiCalling {
     fn hangup_all(&self) -> zbus::Result<()>;
     /// Returns once the carrier has the text.
     fn send_text(&self, slot: i32, to: &str, text: &str) -> zbus::Result<()>;
+    /// A connection to a server inside the network of the SIM's carrier, by the
+    /// access point `apn`.
+    fn reach(&self, slot: i32, apn: &str, host: &str, port: u16) -> zbus::Result<zbus::OwnedFd>;
 
     #[zbus(signal)]
     fn lines_changed(&self, lines: Vec<Line>) -> zbus::Result<()>;

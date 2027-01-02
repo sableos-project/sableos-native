@@ -13,8 +13,8 @@ Each SIM has one `service`, worked out in one place (`sims::service`):
 |---|---|---|---|
 | `off` | no | no | Off |
 | `mobile` | by its own network | yes | LTE, 5G |
-| `wifi` | over Wi-Fi | only if it is `registered` too | Wi-Fi calling |
-| `sim` | over the other SIM's data | only if it is `registered` too | Calls over the other SIM's data |
+| `wifi` | over Wi-Fi | over Wi-Fi, where the carrier lets them | Wi-Fi calling |
+| `sim` | over the other SIM's data | the same way, where the carrier lets them | Calls over the other SIM's data |
 | `connecting`, `failed` | not yet | no | Connecting, Couldn't connect |
 | `none` | no | no | Airplane mode, No service |
 
@@ -47,9 +47,10 @@ Then, for all of them:
   what still means something: its name, switch, hours, number and identity.
 - "Home network only" leaves out "Data roaming", as the SIM never roams.
 - Airplane mode turns off the mobile network of both SIMs. Wi-Fi calling goes on.
-- Picture messages need the mobile network. A notice that comes over Wi-Fi is
-  kept, the chat shows that a picture waits, and it is fetched when the SIM is
-  on a mobile network.
+- Picture messages go by the SIM's mobile network where it has one, and by Wi-Fi
+  calling otherwise. Not every carrier takes them that way: one that arrives
+  then waits in the chat and is fetched once the SIM is on a mobile network,
+  and one to send says that it wasn't sent.
 
 ## Where it is kept
 

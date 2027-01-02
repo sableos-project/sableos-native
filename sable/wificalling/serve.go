@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ims "github.com/damonto/ims-go"
+	"github.com/damonto/ims-go/swu/handshake"
 	"github.com/godbus/dbus/v5"
 )
 
@@ -41,6 +42,8 @@ type service struct {
 	session *dbus.Conn
 	calls   *calls
 	look    chan struct{}
+
+	pictures pictures
 
 	mu       sync.Mutex
 	sessions map[int]*session
@@ -173,12 +176,17 @@ func (s *service) follows(ctx context.Context, slot int, l line, net network, wa
 
 func (s *service) hooks() hooks {
 	return hooks{
-		reader: func(l line) asker { return simPort{s.phone.bus, dbus.ObjectPath(l.path)} },
+		reader: func(l line) asker { return simPort{s.phone.bus, dbusPath(l)} },
 		state: func(one *session, state string, client *ims.Client) {
 			s.mu.Lock()
 			one.state, one.client = state, client
 			s.mu.Unlock()
 			s.tell()
+		},
+		kind: func(one *session, kind handshake.PDNType) {
+			s.mu.Lock()
+			one.kind = kind
+			s.mu.Unlock()
 		},
 		call: func(slot int, incoming ims.IncomingCall) {
 			s.calls.arrived(slot, caller(incoming.FromNumber, incoming.FromURI), incoming.Call)
@@ -186,9 +194,14 @@ func (s *service) hooks() hooks {
 		event: func(slot int, event ims.CallEvent) { s.calls.event(slot, event.Call, event.State) },
 		text:  func(slot int, text ims.SMS) { go s.keep(slot, text) },
 		push:  func(slot int, data []byte) { go s.give("Pushed", int32(slot), data) },
-		lost:  s.calls.endAll,
+		lost: func(slot int) {
+			s.calls.endAll(slot)
+			s.pictures.end(slot)
+		},
 	}
 }
+
+func dbusPath(l line) dbus.ObjectPath { return dbus.ObjectPath(l.path) }
 
 // caller is the number to show, "" for one that is hidden.
 func caller(number, address string) string {
@@ -432,4 +445,19 @@ func (m methods) SendText(slot int32, to, text string, sender dbus.Sender) *dbus
 		return err
 	}
 	return failure(m.s.sendText(slot, to, text))
+}
+
+// Reach gives a connection to a server inside the network of the SIM's
+// carrier, by the access point apn: the centre for picture messages.
+func (m methods) Reach(slot int32, apn, host string, port uint16, sender dbus.Sender) (dbus.UnixFD, *dbus.Error) {
+	if err := m.admit(sender); err != nil {
+		return -1, err
+	}
+	end, err := m.s.reach(int(slot), apn, host, port)
+	if err != nil {
+		return -1, failure(err)
+	}
+	// The caller has one of its own once the answer is sent.
+	time.AfterFunc(10*time.Second, func() { _ = end.Close() })
+	return dbus.UnixFD(end.Fd()), nil
 }

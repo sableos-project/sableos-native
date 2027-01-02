@@ -185,7 +185,7 @@ ApplicationWindow {
             return;
         }
         // SableOS: a SIM without service gives way only when asked.
-        if (sable && !emergency && Telephony.sims.length > 1 && Sims.offerOther(Telephony.sims, sim || Telephony.callsSim, false, menu, "call", slot => call(number, slot)))
+        if (sable && !emergency && Telephony.sims.length > 1 && Sims.offerOther(Telephony.sims, sim || Telephony.callsSim, menu, "call", slot => call(number, slot)))
             return;
         // dialEmergency leaves an audit record before dialling.
         if (emergency)

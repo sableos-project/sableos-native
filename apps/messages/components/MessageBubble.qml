@@ -133,7 +133,7 @@ ListItem {
         anchors.top: time.visible ? time.bottom : body.bottom
         x: root.outgoing ? parent.width - width - Theme.horizontalPageMargin : Theme.horizontalPageMargin
         visible: root.outgoing ? root.message.status === "sending" || root.message.status === "failed" : root.message.status === "incomplete" || root.message.status === "waiting"
-        text: root.message.status === "failed" ? qsTr("Not sent · Tap to try again") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.status === "waiting" ? qsTr("Picture message, waiting for the mobile network") : qsTr("Sending…")
+        text: root.message.status === "failed" ? qsTr("Not sent · Tap to try again") : root.message.status === "incomplete" ? qsTr("Part of this message didn't arrive") : root.message.status === "waiting" ? qsTr("Picture message, waiting to download") : qsTr("Sending…")
         font.pixelSize: Theme.fontSizeTiny
         color: root.message.status === "failed" ? Theme.errorColor : root.outgoing ? Theme.secondaryHighlightColor : Theme.secondaryColor
 

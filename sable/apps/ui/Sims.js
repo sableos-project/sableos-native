@@ -49,21 +49,20 @@ function defaults(sims, icon, now, act) {
 }
 
 // Whether the SIM in `slot`, or the only one, takes calls and texts now, by
-// its `service` (sable/docs/SIMS.md). A picture message needs the mobile
-// network itself.
-function reaches(sims, slot, picture) {
+// its `service` (sable/docs/SIMS.md).
+function reaches(sims, slot) {
     const sim = sims.length === 1 ? sims[0] : sims.find(s => s.slot === slot);
     if (!sim || sim.service === undefined)
         return true;
-    return picture ? !!sim.registered : ["mobile", "wifi", "sim"].includes(sim.service);
+    return ["mobile", "wifi", "sim"].includes(sim.service);
 }
 
 // Whether the SIM in `slot` has no service while the other has: then `menu`
 // offers that one, and `act` is called with it once it is picked. Never the
 // other by itself, as people know it by another number.
-function offerOther(sims, slot, picture, menu, icon, act) {
+function offerOther(sims, slot, menu, icon, act) {
     const spare = other(sims, slot);
-    if (!menu || reaches(sims, slot, picture) || spare === slot || !reaches(sims, spare, picture))
+    if (!menu || reaches(sims, slot) || spare === slot || !reaches(sims, spare))
         return false;
     menu.show(qsTr("%1 has no service").arg(name(sims, slot)), [
         {

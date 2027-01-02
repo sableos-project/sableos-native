@@ -133,7 +133,8 @@ type session struct {
 	ended  chan struct{}
 	again  chan struct{} // ends the wait after a sign-in that failed
 	state  string
-	client *ims.Client // while signed in
+	client *ims.Client       // while signed in
+	kind   handshake.PDNType // what the carrier last gave
 	pushes pushes
 }
 
@@ -141,6 +142,7 @@ type session struct {
 type hooks struct {
 	reader func(line) asker
 	state  func(s *session, state string, client *ims.Client)
+	kind   func(s *session, kind handshake.PDNType)
 	call   func(slot int, incoming ims.IncomingCall)
 	event  func(slot int, event ims.CallEvent)
 	text   func(slot int, text ims.SMS)
@@ -233,6 +235,7 @@ func (s *session) once(ctx context.Context, kind handshake.PDNType, tell hooks, 
 	if err != nil {
 		return false, fmt.Errorf("signing in: %w", err)
 	}
+	tell.kind(s, kind)
 	tell.state(s, signedIn, client)
 	log.Warn("signed in over the internet", "over", s.over)
 	for {

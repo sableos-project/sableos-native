@@ -498,7 +498,7 @@ TestCase {
         compare(Sms.sent.length, 1);
         compare(Sms.sent[0].sim, 2);
 
-        // Over Wi-Fi go texts, not pictures.
+        // So do pictures.
         page.pendingText = "";
         page.attachments = [
             {
@@ -508,8 +508,8 @@ TestCase {
             }
         ];
         page.send();
-        compare(page.attachments.length, 1);
-        verify(page.problem.indexOf("mobile network") > 0);
+        compare(page.attachments.length, 0);
+        compare(page.problem, "");
     }
 
     function test_aPictureThatWaits() {
@@ -524,7 +524,7 @@ TestCase {
             }
         });
         compare(findChild(bubble, "messageText").text, "Picture message");
-        compare(findChild(bubble, "foot").text, "Waiting for the mobile network");
+        compare(findChild(bubble, "foot").text, "Waiting to download");
     }
 
     function test_theSimForTexts() {

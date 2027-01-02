@@ -1,5 +1,7 @@
 //! Texts that go over the internet instead of the modem, by sable-wificalling.
 
+use std::os::fd::OwnedFd;
+
 use marathon_rt::{daemon::admit, io, wifi_calling};
 use zbus::message::Header;
 use zbus::{fdo, interface};
@@ -60,9 +62,8 @@ impl WifiTexts {
     }
 }
 
-/// Sends a text of the SIM in `slot` over the internet; nothing where that
-/// SIM isn't signed in, and the text is for the modem.
-pub async fn send(slot: i32, to: &str, text: &str) -> Option<zbus::Result<()>> {
+/// The service, where the SIM in `slot` is signed in with it.
+async fn service(slot: i32) -> Option<wifi_calling::WifiCallingProxy<'static>> {
     let bus = io::session_bus().await.ok()?;
     let there = zbus::fdo::DBusProxy::new(&bus).await.ok()?;
     if !there
@@ -74,8 +75,25 @@ pub async fn send(slot: i32, to: &str, text: &str) -> Option<zbus::Result<()>> {
     }
     let service = wifi_calling::WifiCallingProxy::new(&bus).await.ok()?;
     let lines = service.lines().await.ok()?;
-    if !wifi_calling::carries(&lines, slot) {
-        return None;
-    }
-    Some(service.send_text(slot, to, text).await)
+    wifi_calling::carries(&lines, slot).then_some(service)
+}
+
+/// Whether the SIM in `slot` is signed in over the internet.
+pub async fn carries(slot: i32) -> bool {
+    service(slot).await.is_some()
+}
+
+/// A connection to a server inside the network of that SIM's carrier.
+pub async fn reach(slot: i32, apn: &str, host: &str, port: u16) -> Result<OwnedFd, String> {
+    let service = service(slot)
+        .await
+        .ok_or_else(|| "the SIM is not signed in over the internet".to_owned())?;
+    let end = service.reach(slot, apn, host, port).await;
+    end.map(OwnedFd::from).map_err(|e| e.to_string())
+}
+
+/// Sends a text of the SIM in `slot` over the internet; nothing where that
+/// SIM isn't signed in, and the text is for the modem.
+pub async fn send(slot: i32, to: &str, text: &str) -> Option<zbus::Result<()>> {
+    Some(service(slot).await?.send_text(slot, to, text).await)
 }

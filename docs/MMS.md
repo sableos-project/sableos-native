@@ -43,7 +43,12 @@ leaves them alone. It still keeps the settings that a person made:
   carrier no longer has shows as incomplete;
 - a notice that comes over Wi-Fi calling (`WifiTexts1.Pushed`) is kept in
   `messages.db`, as no modem has it. The message shows as `waiting` in its chat
-  and is fetched once its SIM is on a mobile network.
+  until it is fetched;
+- a SIM with no network of its own that is signed in with Wi-Fi calling fetches
+  and sends over that (`Route::Internet`). `mmsc.rs` then talks through
+  sable-wificalling's `Reach`, which opens a second tunnel to the carrier, to
+  its APN for MMS, as the centre is reached from the carrier's network only.
+  What doesn't come that way is asked for at once when the SIM has a network.
 
 Where the network refuses a connection on the listed APN, the message goes by
 the SIM's mobile data. A SIM that was chosen and is not in the phone any more

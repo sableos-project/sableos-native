@@ -85,7 +85,7 @@ SablePage {
             }));
             return;
         }
-        if (withoutService(attachments.length > 0, () => send()))
+        if (withoutService(() => send()))
             return;
         if (attachments.length > 0) {
             sendMms(input.text.trim(), attachments, sim);
@@ -100,15 +100,15 @@ SablePage {
 
     // Whether this chat's SIM can't send now: then the other one is offered, or
     // it says why.
-    function withoutService(picture, act) {
-        if (Sims.reaches(Telephony.sims, sim, picture))
+    function withoutService(act) {
+        if (Sims.reaches(Telephony.sims, sim))
             return false;
-        const offered = Sims.offerOther(Telephony.sims, sim, picture, menu, "message", slot => {
+        const offered = Sims.offerOther(Telephony.sims, sim, menu, "message", slot => {
             otherSim = slot;
             act();
         });
         if (!offered)
-            problem = picture ? qsTr("Pictures need the mobile network. Yours is kept here.") : qsTr("No service. Your message is kept here.");
+            problem = qsTr("No service. Your message is kept here.");
         return true;
     }
 
@@ -277,6 +277,8 @@ SablePage {
             return qsTr("Not sent. This SIM has no message centre number; your carrier can set one.");
         case "network":
             return qsTr("Not sent. No mobile network is available; check the signal and try again.");
+        case "not-over-wifi":
+            return qsTr("Not sent. Your carrier didn't take the picture over Wi-Fi calling; try again on the mobile network.");
         case "sim":
             return qsTr("Not sent. Check the SIM card.");
         case "refused":
