@@ -31,8 +31,9 @@ const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
 const STATE_DIR: &str = "/run/marathon-mms-bearer";
-/// `MMBearerIpFamily` IPv4: MMS proxies are IPv4.
-const IPV4: u32 = 1;
+/// `MMBearerIpFamily`, as tried: what mobile data asks for, which every
+/// network gives, then IPv4 alone. Centres are reached over IPv4.
+const FAMILIES: [u32; 2] = [1 << 2, 1];
 const STATIC: u32 = 2;
 /// `MMBearerApnType` MMS.
 const FOR_MMS: u32 = 1 << 3;
@@ -421,6 +422,14 @@ fn valid_interface(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && !matches!(name, "." | "..")
+}
+
+/// Turns IPv6 of a valid interface off, or on again for who has it next.
+fn without_ipv6(interface: &str, off: bool) {
+    let setting = format!("/proc/sys/net/ipv6/conf/{interface}/disable_ipv6");
+    // It is not there without IPv6 or once the interface is gone.
+    std::fs::write(setting, if off { "1" } else { "0" }).ok();
 }
 
 /// The interface, address and MTU of a bearer's static IPv4.
@@ -446,8 +455,37 @@ async fn up(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
     if connected_on(bus, modem.as_str(), apn).await {
         return Ok(());
     }
-    let mut settings = HashMap::from([("apn", Value::from(apn)), ("ip-type", Value::from(IPV4))]);
-    if two_sims(bus).await {
+    let two = two_sims(bus).await;
+    let mut result = Err("no connection".to_owned());
+    for family in FAMILIES {
+        result = connect_as(bus, &modem, slot, apn, family, two).await;
+        match &result {
+            Ok(()) => {
+                log::warn(
+                    "mms-bearer",
+                    format_args!("SIM {slot} is connected on {apn}"),
+                );
+                break;
+            }
+            Err(e) => log::warn(
+                "mms-bearer",
+                format_args!("SIM {slot}, family {family}: {e}"),
+            ),
+        }
+    }
+    result
+}
+
+async fn connect_as(
+    bus: &Connection,
+    modem: &OwnedObjectPath,
+    slot: i32,
+    apn: &str,
+    family: u32,
+    two: bool,
+) -> Result<(), String> {
+    let mut settings = HashMap::from([("apn", Value::from(apn)), ("ip-type", Value::from(family))]);
+    if two {
         // The modem lends it the mobile data where that is the other SIM's.
         settings.insert("apn-type", Value::from(FOR_MMS));
     }
@@ -483,6 +521,8 @@ async fn connect(bus: &Connection, bearer: &OwnedObjectPath) -> Result<(), Strin
         .unwrap_or_default();
     let (interface, address, mtu) =
         addressing(&interface, &config).ok_or("the bearer has no static IPv4 address")?;
+    // The phone's other traffic would take the way that IPv6 announces here.
+    without_ipv6(&interface, true);
     if let Some(mtu) = mtu {
         ip(&["link", "set", "dev", &interface, "mtu", &mtu.to_string()])?;
     }
@@ -501,6 +541,7 @@ async fn down(bus: &Connection, slot: i32, apn: &str) -> Result<(), String> {
     if valid_interface(&interface) {
         ip(&["addr", "flush", "dev", &interface]).ok();
         ip(&["link", "set", "dev", &interface, "down"]).ok();
+        without_ipv6(&interface, false);
     }
     bus.call_method(Some(MM), bearer.as_str(), Some(BEARER), "Disconnect", &())
         .await

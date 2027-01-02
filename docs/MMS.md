@@ -39,7 +39,8 @@ leaves them alone. It still keeps the settings that a person made:
 - `mmsc.rs` talks to the carrier over sockets bound to that SIM's bearer, with
   its own name servers, `pdu.rs` writes and reads the messages;
 - a message that could not be fetched stays on the SIM's modem and is tried
-  again after 1, 2, 5, 15 and 60 minutes, then every four hours. One the
+  again after 1, 2, 5, 15 and 60 minutes, then every four hours, and what
+  waited for a network as soon as its SIM has one (`StateChanged`). One the
   carrier no longer has shows as incomplete;
 - a notice that comes over Wi-Fi calling (`WifiTexts1.Pushed`) is kept in
   `messages.db`, as no modem has it. The message shows as `waiting` in its chat
@@ -66,8 +67,10 @@ to that bearer's interface. Where the MMS APN isn't the internet one (eir's
 then starts root's `marathon-mms-bearer@<apn>.service`, which:
 
 - creates a bearer on the APN through ModemManager and connects it;
+- asks for IPv4 and IPv6 as mobile data does, and for IPv4 alone if that is
+  refused;
 - gives the bearer's interface its static IPv4 address, with no route or
-  DNS, so only mmsd-tng's bound sockets use it.
+  DNS and with IPv6 off, so only sockets bound to it use it.
 
 telephonyd then calls `ProcessMessageQueue()`, and stops the unit once MMS
 has been quiet for 90 s, which disconnects and deletes the bearer. A polkit

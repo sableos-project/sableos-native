@@ -599,7 +599,38 @@ async fn signals(
     }
 }
 
-/// Drains the modem at start, on each `Messaging.Added` and change to a text, when `ModemManager`
+/// Whether a modem that goes from one state to another gets its network.
+const fn is_registration(old: i32, new: i32) -> bool {
+    old < REGISTERED && new >= REGISTERED
+}
+
+/// Each time a SIM gets a mobile network.
+async fn registrations(bus: &zbus::Connection) -> futures_lite::stream::Boxed<()> {
+    let rule = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(MM)
+        .interface(MODEM)
+        .member("StateChanged")
+        .build();
+    let stream = match rule {
+        Ok(rule) => MessageStream::for_match_rule(rule, bus, None).await,
+        Err(e) => Err(e),
+    };
+    match stream {
+        Ok(stream) => stream
+            .filter_map(|message| {
+                let (old, new, _): (i32, i32, u32) = message.ok()?.body().deserialize().ok()?;
+                is_registration(old, new).then_some(())
+            })
+            .boxed(),
+        Err(e) => {
+            log::warn("Sms", format_args!("cannot follow the networks: {e}"));
+            futures_lite::stream::pending().boxed()
+        }
+    }
+}
+
+/// Drains the modem at start, on each `Messaging.Added` and change to a text, when a SIM gets its network, when `ModemManager`
 /// comes onto the bus and, while it is there, once a minute and when a text
 /// still arriving is due. While it is not
 /// there nothing is asked of it (asking would try to start it) and a failure
@@ -639,6 +670,8 @@ pub async fn watch(core: &Core) {
         signals(&bus, added, "Messaging.Added")
             .await
             .or(signals(&bus, changed, "Sms changes").await);
+    // What waits for a SIM's own network is fetched as soon as that is there.
+    let mut registered = registrations(&bus).await;
     let (mut mcc, mut carrier) = (None, None);
     let mut failing: Option<String> = None;
     let mut arriving = HashMap::new();
@@ -676,6 +709,9 @@ pub async fn watch(core: &Core) {
         }
         let signal = futures_lite::future::or(async { added.next().await.unwrap_or(()) }, async {
             owner_changed.next().await.unwrap_or(());
+        });
+        let signal = futures_lite::future::or(signal, async {
+            registered.next().await.unwrap_or(());
         });
         if present {
             futures_lite::future::or(signal, async {
@@ -916,9 +952,18 @@ pub async fn keep_sent(
 #[cfg(test)]
 mod tests {
     use super::{
-        carrier_of, carrier_of_apns, country, country_of, iso_ms, pick, without_chat_code, Card,
-        Carrier, SendError,
+        carrier_of, carrier_of_apns, country, country_of, is_registration, iso_ms, pick,
+        without_chat_code, Card, Carrier, SendError,
     };
+
+    #[test]
+    fn a_network_that_comes_is_told_from_data_that_connects() {
+        assert!(is_registration(3, 8));
+        assert!(is_registration(7, 11));
+        assert!(!is_registration(8, 10));
+        assert!(!is_registration(11, 8));
+        assert!(!is_registration(8, 3));
+    }
 
     #[test]
     fn a_text_loses_only_the_code_of_a_chat_app() {
