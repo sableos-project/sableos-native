@@ -113,5 +113,9 @@ chip's kernel driver. It can go when Marathon's image has Mesa 26.3.
 
 `titan2-last-words` keeps the newest messages in the memory that a restart
 leaves alone, and systemd puts them at `/var/lib/systemd/pstore` afterwards.
+The hardware watchdog, which restarts a phone that has frozen, loses them, so
+they are in `/var/log/sable-last-words` too, a file for each start. A processor
+that is stuck for 10 seconds restarts the phone with the kernel's own report
+(`61-sable-titan2-frozen.conf`), before that watchdog does after 30.
 From the PC, `ssh … sh -s <sable/device/common/phone/restarts.sh` lists the
 starts that ended suddenly, with their last messages, without long numbers.

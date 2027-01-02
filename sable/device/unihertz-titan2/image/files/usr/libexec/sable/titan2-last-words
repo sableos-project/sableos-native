@@ -1,27 +1,101 @@
 #!/usr/bin/python3 -I
-"""Keeps the newest messages in memory that a sudden restart leaves alone.
+"""Keeps the newest messages where a sudden restart leaves them alone.
 
 What the kernel and the services say goes to /dev/pmsg0 as it is said. After
 a restart systemd-pstore puts it at /var/lib/systemd/pstore, for root only.
 The journal lacks the last seconds then, as they were not on the disk yet, and
 the kernel's own record has only what is fit for the screen.
+
+The hardware watchdog, which restarts a phone that has frozen, loses that
+memory too. So the messages also go to a file, on the disk within a second,
+with the state of the screen and, for the first half hour, a sign of life each
+ten seconds: every sudden restart so far came in the first minutes.
 """
 
+import glob
 import os
+import queue
 import subprocess
 import threading
+import time
 
 # The sensor's driver tells of every step it takes, thousands a minute.
-LOUD = (b"focaltech:", b"trustlet")
+LOUD = (b"focaltech:", b"trustlet", b" PWR SINFO-", b" PWR TINFO-", b" PWR RATIO-")
 LONGEST = 400
+FOLDER = "/var/log/sable-last-words"
+FILES = 8
+LARGEST = 1 << 20
+# Nobody waits for the disk; what does not fit is left out.
+TO_DISK = queue.Queue(maxsize=5000)
 
 
 def keep(out, line):
     if not any(word in line for word in LOUD):
+        line = line.rstrip(b"\n")[:LONGEST] + b"\n"
         try:
-            os.write(out, line.rstrip(b"\n")[:LONGEST] + b"\n")
+            os.write(out, line)
         except OSError:
             pass
+        try:
+            TO_DISK.put_nowait(line)
+        except queue.Full:
+            pass
+
+
+def value(path):
+    try:
+        with open(path, "rb") as file:
+            return file.read(40).strip().decode("ascii", "replace")
+    except OSError:
+        return "?"
+
+
+def state():
+    """Whether each screen is on, how bright, and whether the phone charges."""
+    found = []
+    for pattern in ("/sys/class/drm/card*-*/dpms", "/sys/class/backlight/*/brightness",
+                    "/sys/class/power_supply/*/online"):
+        for path in sorted(glob.glob(pattern)):
+            found.append("%s=%s" % (path.split("/")[-2], value(path)))
+    return " ".join(found)
+
+
+def signs():
+    """The state as it changes, and that the phone still runs."""
+    last, told = None, 0.0
+    while True:
+        up, now = time.monotonic(), state()
+        if now != last or (up < 1800 and up - told >= 10):
+            line = "[%12.6f] last-words: %s\n" % (up, now)
+            try:
+                TO_DISK.put_nowait(line.encode())
+            except queue.Full:
+                pass
+            last, told = now, up
+        time.sleep(2 if up < 1800 else 10)
+
+
+def disk():
+    """One file for each start, of its newest messages only."""
+    os.makedirs(FOLDER, mode=0o700, exist_ok=True)
+    for old in sorted(glob.glob(FOLDER + "/*.log"), key=os.path.getmtime)[: 1 - FILES]:
+        os.remove(old)
+    with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as file:
+        path = "%s/%s.log" % (FOLDER, file.read().strip().replace("-", ""))
+    while True:
+        text = TO_DISK.get()
+        time.sleep(0.5)
+        while not TO_DISK.empty():
+            text += TO_DISK.get()
+        try:
+            if os.path.exists(path) and os.path.getsize(path) > LARGEST:
+                os.replace(path, path[:-4] + ".old")
+            with open(path, "ab", opener=lambda p, flags: os.open(p, flags, 0o600)) as file:
+                file.write(text)
+                file.flush()
+                os.fdatasync(file.fileno())
+        except OSError:
+            time.sleep(5)
 
 
 def kernel(out):
@@ -41,6 +115,8 @@ def kernel(out):
 def main():
     out = os.open("/dev/pmsg0", os.O_WRONLY)
     threading.Thread(target=kernel, args=(out,), daemon=True).start()
+    for task in (disk, signs):
+        threading.Thread(target=task, daemon=True).start()
     with subprocess.Popen(
         ["journalctl", "--follow", "--lines=0", "--no-pager", "--output=short-precise", "_TRANSPORT=stdout", "+",
          "_TRANSPORT=syslog", "+", "_TRANSPORT=journal"],
