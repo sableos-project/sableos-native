@@ -26,8 +26,12 @@ Item {
     readonly property var alarm: BackScreen.available && choices.on && choices.alarms && !ringing && AlarmManagerCpp.activeAlarms[0] || null
     readonly property bool resting: BackScreen.available && choices.on && choices.charging && Power.isPluggedIn && !Display.screenOn
     readonly property bool lit: BackScreen.available && choices.on && !failureLatched && (called || alarm !== null || resting || asked)
-    // Rear taps cannot act while the main display is on (including editing).
-    readonly property bool touchAdmitted: lit && choices.touch && !Display.screenOn
+    // When the main screen was last lit, and whether the call that rings did it.
+    property real litAt: 0
+    property bool woken: false
+    // Rear taps cannot act while the main screen is in use (including editing).
+    // A call lights it too: that is not use.
+    readonly property bool touchAdmitted: lit && choices.touch && (!Display.screenOn || called && (woken || SessionStore.isLocked))
     // Dark, a touch lights it, and only then is its touch open to the shell.
     readonly property bool awaiting: BackScreen.available && choices.on && !failureLatched && choices.touch && !lit && !Display.screenOn
 
@@ -148,7 +152,11 @@ Item {
             BackScreen.show(content);
     }
     onAwaitingChanged: BackScreen.awaitTouch(awaiting)
-    onRingingChanged: choices = read()
+    onRingingChanged: {
+        choices = read();
+        // It is lit just before the call is shown.
+        woken = ringing && (!Display.screenOn || Date.now() - litAt < 5000);
+    }
     onAlarmingChanged: choices = read()
     Component.onCompleted: {
         // For Settings, which offers the choices where there is one.
@@ -185,6 +193,7 @@ Item {
         function onScreenOnChanged() {
             keeper.choices = keeper.read();
             if (Display.screenOn) {
+                keeper.litAt = Date.now();
                 if (keeper.choices.along)
                     keeper.light();
                 return;

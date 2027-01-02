@@ -93,7 +93,7 @@ RowsPage {
                 id: "backTouch",
                 icon: "gestures",
                 title: qsTr("Touch"),
-                detail: qsTr("Experimental. Lights it, and its buttons work, while the main screen is off"),
+                detail: qsTr("Experimental. Lights it, and its buttons work, while the main screen is off or a call rings"),
                 on: touch,
                 act: on => page.setBack("touch", on)
             },

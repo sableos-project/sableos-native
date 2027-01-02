@@ -28,6 +28,7 @@
 #include <functional>
 #include <optional>
 
+#include "src/wayland/keyremap.h"
 #include "src/wayland/processcommand.h"
 #include "src/wayland/sablekeypolicy.h"
 #include "src/wayland/sablesymbols.h"
@@ -72,6 +73,11 @@ class WaylandCompositor : public QWaylandCompositor {
     Q_PROPERTY(bool sableInputUnlocked MEMBER m_sableInputUnlocked)
     Q_PROPERTY(bool sableLauncherActive MEMBER m_sableLauncherActive)
     Q_PROPERTY(bool sableFnHeld MEMBER m_sableFnHeld)
+    // Settings > Keyboard > Key remapping (keyremap.h), off while locked.
+    Q_PROPERTY(QVariantMap keyRemaps READ keyRemaps WRITE setKeyRemaps NOTIFY keyRemapsChanged)
+    Q_PROPERTY(bool keyRemapsActive READ keyRemapsActive WRITE setKeyRemapsActive)
+    // The next key pressed is keyCaptured's, not the app's or a mapping's.
+    Q_PROPERTY(bool keyCapture READ keyCapture WRITE setKeyCapture)
     Q_PROPERTY(bool sableSymbolsVisible READ sableSymbolsVisible NOTIFY sableSymbolsChanged)
     // Whether the last press of the mic key (KEY_VOICECOMMAND) typed a
     // character, as with the MP01's Alt, rather than being the assistant key.
@@ -97,6 +103,28 @@ class WaylandCompositor : public QWaylandCompositor {
     static int panelRotation(QScreen *screen);
     ~WaylandCompositor() override;
 
+    QVariantMap keyRemaps() const {
+        return m_keyRemapMap;
+    }
+    void setKeyRemaps(const QVariantMap &map) {
+        if (m_keyRemapMap == map)
+            return;
+        m_keyRemapMap  = map;
+        m_remapper.map = KeyRemap::table(map);
+        emit keyRemapsChanged();
+    }
+    bool keyRemapsActive() const {
+        return m_remapper.active;
+    }
+    void setKeyRemapsActive(bool active) {
+        m_remapper.active = active;
+    }
+    bool keyCapture() const {
+        return m_remapper.capture;
+    }
+    void setKeyCapture(bool capture) {
+        m_remapper.capture = capture;
+    }
     void setApps(Apps *apps) {
         m_apps = apps;
     }
@@ -244,6 +272,10 @@ class WaylandCompositor : public QWaylandCompositor {
     void systemShortcut(const QString &name);
     void sableSymbolsChanged();
     void sableFnUsed();
+    void keyRemapsChanged();
+    // "app:<id>" or "action:<name>"
+    void keyRemapTriggered(const QString &target);
+    void keyCaptured(int code);
     void voiceKeyTypedChanged();
     void systemHangupTriggered();
     void systemScreenshotTriggered();
@@ -434,6 +466,9 @@ class WaylandCompositor : public QWaylandCompositor {
     bool                    m_sableLauncherActive = false;
     bool                    m_sableFnHeld         = false;
     bool                    filterSableKeyboard(QObject *watched, QKeyEvent *event);
+    QVariantMap             m_keyRemapMap;
+    KeyRemap::Mapper        m_remapper;
+    bool                    remapKey(QObject *watched, QKeyEvent *event);
     SableSymbols::State     m_sableSymbols;
     QPointer<QObject>       m_sableSymbolFocus;
     int                     m_sableSymbolHints = 0;

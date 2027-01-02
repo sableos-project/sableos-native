@@ -182,6 +182,32 @@ TestCase {
         compare(BackScreen.shown, null);
     }
 
+    // A call lights the main screen just before it is shown.
+    function test_aCallThatLightsTheMainScreen() {
+        SettingsManagerCpp.set("backScreen/touch", "true");
+        const keeper = createTemporaryObject(keepers, testCase);
+        SessionStore.isLocked = false;
+        Display.screenOn = false;
+        Display.screenOn = true;
+        verify(!BackScreen.shown.touchEnabled);
+        keeper.ringing = true;
+        verify(BackScreen.shown.touchEnabled);
+        verify(BackScreen.shown.call.answers);
+        BackScreen.touched("answer");
+        compare(keeper.asked, ["answer"]);
+        keeper.ringing = false;
+        verify(!keeper.touchAdmitted);
+
+        // In use as it rings: only what the lock screen has shown.
+        keeper.litAt = 0;
+        keeper.ringing = true;
+        verify(!BackScreen.shown.touchEnabled);
+        BackScreen.touched("answer");
+        compare(keeper.asked, ["answer"]);
+        SessionStore.isLocked = true;
+        verify(BackScreen.shown.call.answers);
+    }
+
     function test_anAlarm() {
         SettingsManagerCpp.set("backScreen/touch", "true");
         SettingsManagerCpp.set("backScreen/leaving", "false");

@@ -295,6 +295,50 @@ Item {
             handleSwitcherKey();
     }
 
+    // Settings > Keyboard > Key remapping: a key's app or action.
+    function runKeyRemap(target) {
+        if (target.startsWith("app:")) {
+            const id = target.slice(4);
+            const entry = AppModel.findById(id);
+            HapticManager.medium();
+            UIStore.openApp(id, entry && entry.name ? entry.name : id, entry && entry.icon ? entry.icon : "");
+            return;
+        }
+        switch (target.slice(7)) {
+        case "back":
+            handleBackKey();
+            break;
+        case "home":
+            handleHomeKeyPress();
+            break;
+        case "switcher":
+            handleSwitcherKey();
+            break;
+        case "search":
+        case "quicksettings":
+        case "lock":
+            handleShortcut(target.slice(7));
+            break;
+        case "screenshot":
+            handleScreenshotKey();
+            break;
+        case "flashlight":
+            SystemControlStore.toggleFlashlight();
+            HapticManager.light();
+            break;
+        case "silent":
+            SystemControlStore.toggleSilent();
+            HapticManager.light();
+            break;
+        case "brightness-up":
+            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness + 10);
+            break;
+        case "brightness-down":
+            SystemControlStore.setBrightnessFromUser(SystemControlStore.brightness - 10);
+            break;
+        }
+    }
+
     function handleShortcut(name) {
         // SableOS: what Alt+Space is on the lock screen.
         if (SessionStore.isLocked) {
@@ -643,6 +687,8 @@ Item {
             compositor.systemHangupTriggered.connect(handleHangupKey);
             compositor.systemScreenshotTriggered.connect(handleScreenshotKey);
             compositor.systemShortcut.connect(handleShortcut);
+            compositor.keyRemapTriggered.connect(runKeyRemap);
+            compositor.keyCaptured.connect(SettingsManagerCpp.keyCaptured);
             compositor.sableFnUsed.connect(() => fnKey.useChord());
             // Also reset the idle-screen-off timer when the compositor
             // sees ANY input — without this the timer only resets on
@@ -4654,6 +4700,24 @@ Item {
         when: shell.compositor !== null
         property: "sableInputUnlocked"
         value: !SessionStore.isLocked
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyRemaps"
+        value: SettingsManagerCpp.keyRemaps || {}
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyRemapsActive"
+        value: !SessionStore.isLocked
+    }
+    Binding {
+        target: shell.compositor
+        when: shell.compositor !== null
+        property: "keyCapture"
+        value: SettingsManagerCpp.keyCapture && !SessionStore.isLocked
     }
 
     Binding {

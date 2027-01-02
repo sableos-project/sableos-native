@@ -12,6 +12,7 @@
 #include <QQuickView>
 #include <QQuickWindow>
 #include <QSocketNotifier>
+#include <QTimer>
 #include <QtDebug>
 #include <array>
 #include <cerrno>
@@ -41,7 +42,11 @@ namespace {
     class RearTouch {
       public:
         explicit RearTouch(QObject *face)
-            : m_face(face) {}
+            : m_face(face) {
+            m_lifted.setSingleShot(true);
+            m_lifted.setInterval(250);
+            QObject::connect(&m_lifted, &QTimer::timeout, &m_lifted, [this] { begin(); });
+        }
         ~RearTouch() {
             closeDevice();
         }
@@ -84,23 +89,35 @@ namespace {
                 fail("touch-grab-failed");
                 return;
             }
-            // No partial gesture at acquisition. If the panel already has
-            // fingers on it, leave touch off until the next admission cycle.
+            m_slots = slot.maximum + 1;
+            m_x     = x;
+            m_y     = y;
+            begin();
+        }
+
+      private:
+        // No partial gesture at acquisition: with fingers on the panel, as
+        // when a ringing phone is picked up, wait until they are gone.
+        void begin() {
+            std::array<input_event, 64> old{};
+            while (::read(m_fd, old.data(), sizeof(old)) > 0) {}
+            input_absinfo                                        slot{};
             std::array<int, SableRearTap::Decoder::MaxSlots + 1> ids{};
             ids[0]           = ABS_MT_TRACKING_ID;
-            const auto bytes = static_cast<unsigned long>(slot.maximum + 2) * sizeof(int);
-            if (::ioctl(m_fd, EVIOCGMTSLOTS(bytes), ids.data()) < 0) {
+            const auto bytes = static_cast<unsigned long>(m_slots + 1) * sizeof(int);
+            if (::ioctl(m_fd, EVIOCGABS(ABS_MT_SLOT), &slot) < 0 ||
+                ::ioctl(m_fd, EVIOCGMTSLOTS(bytes), ids.data()) < 0) {
                 fail("touch-state-unavailable");
                 return;
             }
-            for (int i = 1; i <= slot.maximum + 1; ++i) {
+            for (int i = 1; i <= m_slots; ++i) {
                 if (ids[static_cast<std::size_t>(i)] >= 0) {
-                    fail("touch-active-at-open");
+                    m_lifted.start();
                     return;
                 }
             }
-            m_decoder.emplace(slot.maximum + 1, slot.value, x.minimum, x.maximum, y.minimum,
-                              y.maximum);
+            m_decoder.emplace(m_slots, slot.value, m_x.minimum, m_x.maximum, m_y.minimum,
+                              m_y.maximum);
             if (m_decoder->failed()) {
                 fail("touch-capability-mismatch");
                 return;
@@ -111,8 +128,8 @@ namespace {
             qWarning() << "[SableRearScreen] touch-acquired exclusive=true";
         }
 
-      private:
         void closeDevice() {
+            m_lifted.stop();
             if (m_notifier)
                 m_notifier->setEnabled(false);
             if (m_fd >= 0) {
@@ -159,7 +176,10 @@ namespace {
         }
 
         QObject                             *m_face;
-        int                                  m_fd        = -1;
+        int                                  m_fd    = -1;
+        int                                  m_slots = 0;
+        input_absinfo                        m_x{}, m_y{};
+        QTimer                               m_lifted;
         bool                                 m_requested = false;
         qint64                               m_down      = 0; // as the events tell it, in ms
         std::optional<SableRearTap::Decoder> m_decoder;

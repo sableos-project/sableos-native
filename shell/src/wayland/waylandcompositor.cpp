@@ -3492,22 +3492,62 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
         }
         if (type == QEvent::KeyPress)
             emit keyPressed();
-        if (type == QEvent::KeyPress || type == QEvent::KeyRelease)
-            return filterSableKeyboard(watched, static_cast<QKeyEvent *>(event));
+        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
+            auto *keyEvent = static_cast<QKeyEvent *>(event);
+            // The Qt 6.12 LevelThree transport and a remapped key send an
+            // event through this filter again. Bypass the policy for those
+            // and for OSK events.
+            if (!keyEvent->spontaneous())
+                return false;
+            return remapKey(watched, keyEvent) || filterSableKeyboard(watched, keyEvent);
+        }
     }
 
     return QObject::eventFilter(watched, event);
+}
+
+// Before the keyboard policy, which then sees the key a mapping makes of it.
+bool WaylandCompositor::remapKey(QObject *watched, QKeyEvent *event) {
+    const quint32 code   = event->nativeScanCode() > 8 ? event->nativeScanCode() - 8 : 0;
+    const bool    press  = event->type() == QEvent::KeyPress;
+    const bool    repeat = event->isAutoRepeat();
+    const auto    result = m_remapper.event(code, press, repeat);
+    if (result.what == KeyRemap::Mapper::Pass)
+        return false;
+    if (result.what != KeyRemap::Mapper::Key) {
+        SableInputTrace::key("shell", *event, sableEditing(), "remap");
+        // Fn held with this key was a chord, not Fn's own press.
+        if (press && !repeat && m_sableFnHeld)
+            emit sableFnUsed();
+        if (result.what == KeyRemap::Mapper::Captured)
+            emit keyCaptured(int(result.key));
+        else if (result.what == KeyRemap::Mapper::Act)
+            emit keyRemapTriggered(result.action);
+        return true;
+    }
+    // The target key as the seat's keymap types it now: Shift and Alt apply.
+    const quint32     keycode = result.key + 8;
+    xkb_keysym_t      sym     = XKB_KEY_NoSymbol;
+    int               key     = 0;
+    QString           text;
+    QWaylandKeyboard *keyboard = defaultSeat() ? defaultSeat()->keyboard() : nullptr;
+    if (xkb_state *state =
+            keyboard ? QWaylandKeyboardPrivate::get(keyboard)->xkbState() : nullptr) {
+        sym  = xkb_state_key_get_one_sym(state, keycode);
+        key  = QXkbCommon::keysymToQtKey(sym, event->modifiers(), state, keycode);
+        text = QXkbCommon::lookupString(state, keycode);
+    }
+    QKeyEvent mapped(event->type(), key, event->modifiers(), keycode, sym, event->nativeModifiers(),
+                     text, repeat, event->count(), event->device());
+    if (!filterSableKeyboard(watched, &mapped))
+        QCoreApplication::sendEvent(watched, &mapped);
+    return true;
 }
 
 bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) {
     const auto code   = event->nativeScanCode();
     const bool press  = event->type() == QEvent::KeyPress;
     const bool repeat = event->isAutoRepeat();
-
-    // The Qt 6.12 LevelThree transport can send a corrected event through
-    // this filter again. Bypass the policy for that event and OSK events.
-    if (!event->spontaneous())
-        return false;
 
     if (press && code == KeyRouting::VoiceCommandScanCode && !repeat) {
         const bool typed = !event->text().isEmpty();

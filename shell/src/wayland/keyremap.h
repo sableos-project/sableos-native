@@ -15,14 +15,16 @@ namespace KeyRemap {
         QString action;
     };
 
-    // The power key stays the way out of any mapping. The volume and
-    // assistant keys are read from /dev/input as well (power.rs), so a
+    // The power key stays the way out of any mapping. The volume, side, Fn
+    // and assistant keys are read from /dev/input as well (power.rs), so a
     // mapping could not stop what they already do.
     inline bool remappable(quint32 code) {
         switch (code) {
             case 114: // KEY_VOLUMEDOWN
             case 115: // KEY_VOLUMEUP
             case 116: // KEY_POWER
+            case 250: // the side key
+            case 251: // Fn
             case 582: // KEY_VOICECOMMAND
             case 583: // KEY_ASSISTANT
                 return false;
@@ -65,5 +67,62 @@ namespace KeyRemap {
         return action == QLatin1String("action:brightness-up") ||
             action == QLatin1String("action:brightness-down");
     }
+
+    // What the compositor does with each event of a key. A press decides, and
+    // its repeats and release follow it, whatever has changed since.
+    class Mapper {
+      public:
+        enum What {
+            Pass,     // not a mapped key
+            Consume,  // nothing more to do
+            Captured, // the key Settings asked for
+            Key,      // another key's event
+            Act       // an app's or an action's moment
+        };
+        struct Result {
+            What    what = Pass;
+            quint32 key  = 0;
+            QString action;
+        };
+
+        Result event(quint32 code, bool press, bool repeat) {
+            if (!code)
+                return {};
+            if (code == m_captured) {
+                if (!press && !repeat)
+                    m_captured = 0;
+                return {Consume, 0, {}};
+            }
+            if (capture && press && !repeat && remappable(code)) {
+                capture    = false;
+                m_captured = code;
+                return {Captured, code, {}};
+            }
+            Target target;
+            if (const auto down = m_down.constFind(code); down != m_down.constEnd()) {
+                target = *down;
+                if (!press && !repeat)
+                    m_down.remove(code);
+            } else if (active && press && !repeat && map.contains(code)) {
+                target = map.value(code);
+                m_down.insert(code, target);
+            } else {
+                return {};
+            }
+            if (target.key)
+                return {Key, target.key, {}};
+            if (press && (!repeat || repeats(target.action)))
+                return {Act, 0, target.action};
+            return {Consume, 0, {}};
+        }
+
+        QHash<quint32, Target> map;
+        bool                   active  = false;
+        bool                   capture = false;
+
+      private:
+        QHash<quint32, Target> m_down;
+        quint32                m_captured = 0;
+    };
 
 } // namespace KeyRemap
