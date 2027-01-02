@@ -6,6 +6,7 @@ import "Fling.js" as Fling
 S.ListItem {
     id: root
 
+    property bool keyboardActivation: true
     activeFocusOnTab: true
 
     // Android's tap timeout: the press shows once it hasn't become a scroll
@@ -30,12 +31,12 @@ S.ListItem {
     Accessible.role: Accessible.ListItem
     Accessible.onPressAction: root.clicked(null)
     Keys.onPressed: function (event) {
-        if (!root.enabled)
+        if (!root.enabled || !root.keyboardActivation)
             return;
-        if (Activation.isMenuKey(event) && root.menu) {
+        if (Activation.isMenuKey(event, root, root.Window.activeFocusItem) && root.menu) {
             event.accepted = true;
             root._openMenuFromKeyboard();
-        } else if (Activation.isActivationKey(event)) {
+        } else if (Activation.isActivationKey(event, root, root.Window.activeFocusItem)) {
             event.accepted = true;
             root.clicked(null);
         }

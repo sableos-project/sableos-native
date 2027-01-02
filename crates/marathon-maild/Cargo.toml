@@ -5,7 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "sable-maild"
+path = "src/main.rs"
+
 [dependencies]
+tokio = { version = "1", features = ["rt", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 async-channel = "2.5.0"
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
@@ -25,7 +30,7 @@ serde_json = "1.0.154"
 tiny_http = "0.12.0"
 ureq = "3.5.0"
 webpki-roots = "1.0.11"
-zbus = { version = "=6.10.0", default-features = false, features = ["default-rt", "service"] }
+zbus = { version = "=6.12.0", default-features = false, features = ["default-rt", "service"] }
 
 [lints]
 workspace = true

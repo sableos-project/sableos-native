@@ -11,7 +11,7 @@ S.ValueButton {
     Accessible.description: description
     Accessible.onPressAction: root.clicked(null)
     Keys.onPressed: function (event) {
-        if (root.enabled && Activation.isActivationKey(event)) {
+        if (root.enabled && Activation.isActivationKey(event, root, root.Window.activeFocusItem)) {
             event.accepted = true;
             root.clicked(null);
         }

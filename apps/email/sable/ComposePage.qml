@@ -9,8 +9,7 @@ import "Mail.js" as Mail
 import "ui"
 import "ui/Look.js" as Look
 
-// Writing a message. Down and Enter go from field to field into the text,
-// Ctrl+Enter sends, Ctrl+T attaches, and Back keeps a draft.
+// Writing a message. Text entry never sends or attaches; explicit actions do.
 SablePage {
     id: page
 
@@ -123,7 +122,7 @@ SablePage {
             {
                 icon: "send",
                 name: qsTr("Send"),
-                key: "Ctrl ↵",
+                key: "Alt/Ctrl ↵",
                 act: () => page.send()
             },
             {
@@ -166,20 +165,7 @@ SablePage {
             showMenu();
             return true;
         }
-        return chord(event);
-    }
-
-    // The text takes Ctrl with a letter as its own, so it asks here first.
-    function chord(event) {
-        if (!(event.modifiers & Qt.ControlModifier))
-            return false;
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            send();
-        else if (event.key === Qt.Key_T)
-            attach();
-        else
-            return false;
-        return true;
+        return false;
     }
 
     Timer {
@@ -212,6 +198,8 @@ SablePage {
     SilicaFlickable {
         id: sheet
 
+        keyboardSelection: false
+
         anchors {
             top: title.bottom
             bottom: bar.top
@@ -242,7 +230,6 @@ SablePage {
                 u: page.u
                 label: qsTr("To")
                 wrong: page.to.invalid
-                KeyNavigation.down: page.copies ? ccField : subjectField
             }
             AddressField {
                 id: ccField
@@ -253,8 +240,6 @@ SablePage {
                 u: page.u
                 label: qsTr("Cc")
                 wrong: page.cc.invalid
-                KeyNavigation.up: toField
-                KeyNavigation.down: bccField
             }
             AddressField {
                 id: bccField
@@ -265,8 +250,6 @@ SablePage {
                 u: page.u
                 label: qsTr("Bcc")
                 wrong: page.bcc.invalid
-                KeyNavigation.up: ccField
-                KeyNavigation.down: subjectField
             }
             AddressField {
                 id: subjectField
@@ -275,8 +258,6 @@ SablePage {
                 width: parent.width
                 u: page.u
                 label: qsTr("Subject")
-                KeyNavigation.up: page.copies ? bccField : toField
-                KeyNavigation.down: body
             }
             Repeater {
                 model: page.attachments
@@ -306,6 +287,7 @@ SablePage {
                 id: body
 
                 objectName: "body"
+                activeFocusOnTab: true
                 x: 16 * page.u
                 width: form.width - 2 * x
                 height: Math.max(implicitHeight, sheet.height - y)
@@ -321,14 +303,6 @@ SablePage {
                     sheet.follow(cursorRectangle.y, cursorRectangle.height)
                 onActiveFocusChanged: if (!activeFocus)
                     sheet.contentY = 0
-                Keys.onPressed: event => {
-                    if (page.chord(event))
-                        event.accepted = true;
-                    else if (event.key === Qt.Key_Up && cursorRectangle.y <= topPadding + 1) {
-                        event.accepted = true;
-                        subjectField.forceActiveFocus();
-                    }
-                }
 
                 Text {
                     y: body.topPadding

@@ -17,6 +17,7 @@ QtObject {
     ]
     property string osVersion: "postmarketOS edge"
     property string kernelVersion: "linux 6.12"
+    property string deviceImageId: ""
     property string deviceModel: "Purism Librem 5"
     property string displayResolution: "720x1440"
     property string displayRefreshRate: "60 Hz"
@@ -58,6 +59,7 @@ QtObject {
     property var calls: []
 
     function reset() {
+        deviceImageId = "";
         samples = 0;
         wifiDialogVisible = false;
         wifiDialogConnecting = false;

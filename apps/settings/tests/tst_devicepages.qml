@@ -293,6 +293,14 @@ TestCase {
         Settings.set("backScreen/there", "true");
         const page = open("display").page;
         verify(child(page, "backScreen").visible);
+        const touch = child(page, "backTouchSwitch");
+        verify(touch.visible);
+        verify(!touch.checked);
+        touch.clicked(null);
+        verify(touch.checked);
+        compare(Settings.get("backScreen/touch", ""), "true");
+        touch.clicked(null);
+        verify(!touch.checked);
         const charging = child(page, "backChargingSwitch");
         verify(!charging.checked);
         charging.clicked(null);
@@ -306,6 +314,7 @@ TestCase {
         child(page, "backOnSwitch").clicked(null);
         compare(Settings.get("backScreen/on", ""), "false");
         verify(!charging.visible);
+        verify(!touch.visible);
     }
 
     function test_displayEpaper() {
@@ -591,6 +600,16 @@ TestCase {
         verify(!KeyboardSettingsStore.autoCapitalizeEnabled);
         verify(!KeyboardSettingsStore.predictionsEnabled);
         verify(!KeyboardSettingsStore.hapticFeedbackEnabled);
+        const period = child(s.page, "doubleSpaceSwitch");
+        const learn = child(s.page, "learnWordsSwitch");
+        verify(period.checked);
+        verify(learn.checked);
+        period.clicked(null);
+        learn.clicked(null);
+        verify(!Settings.keyboardDoubleSpacePeriod);
+        verify(!Settings.keyboardLearnWords);
+        Settings.keyboardDoubleSpacePeriod = true;
+        Settings.keyboardLearnWords = true;
         Settings.vibrationEnabled = false;
         verify(!child(s.page, "hapticSwitch").enabled);
         compare(child(s.page, "hapticSwitch").description, "Turn on Vibration in Sounds first");
@@ -637,11 +656,62 @@ TestCase {
         const s = open("trackpad");
         verify(child(s.page, "touchKeysHelp").visible);
         verify(findChild(s.page, "trackpadMode-mouse") === null);
+        const scroll = child(s.page, "touchKeysScroll");
+        verify(scroll.visible);
+        verify(!scroll.checked);
+        verify(!child(s.page, "trackpadNaturalScroll").visible);
+        verify(!child(s.page, "trackpadSpeed").visible);
+        verify(!child(s.page, "trackpadAndroidArrows").visible);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-scroll");
+        verify(scroll.checked);
         verify(child(s.page, "trackpadNaturalScroll").visible);
         verify(child(s.page, "trackpadSpeed").visible);
-        verify(child(s.page, "trackpadAndroidArrows").description.includes("Enter"));
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-off");
+        verify(!scroll.checked);
+        verify(!child(s.page, "trackpadNaturalScroll").visible);
         Power.hasTouchKeys = false;
         Settings.trackpadMode = "gesture";
+    }
+
+    function test_titan2KeyboardControls() {
+        SettingsController.deviceImageId = "unihertz-titan2";
+        Power.hasTouchKeys = false;
+        Power.hasFnKey = false;
+        Settings.trackpadMode = "gesture";
+        const s = open("keyboard");
+        const scroll = child(s.page, "touchKeysScroll");
+        verify(scroll.visible);
+        verify(!scroll.checked);
+        verify(!child(s.page, "keyboardScrollSpeed").visible);
+        verify(!child(s.page, "keyboardNaturalScroll").visible);
+        verify(child(s.page, "keyboardFnSideEntry").visible);
+        verify(child(s.page, "keyboardRemapEntry").visible);
+        verify(child(s.page, "keyboardTestField").visible);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-scroll");
+        verify(scroll.checked);
+        verify(child(s.page, "keyboardScrollSpeed").visible);
+        const natural = child(s.page, "keyboardNaturalScroll");
+        const oldDirection = Settings.trackpadNaturalScroll;
+        natural.clicked(null);
+        compare(Settings.trackpadNaturalScroll, !oldDirection);
+        scroll.clicked(null);
+        compare(Settings.trackpadMode, "titan2-off");
+        verify(!natural.visible);
+        child(s.page, "keyboardFnSideEntry").clicked(null);
+        const keys = pushed(s.app, s.page);
+        verify(child(keys, "fnKeyPressButton").visible);
+        const t = open("trackpad");
+        verify(child(t.page, "titan2KeyboardEntry").visible);
+        verify(!child(t.page, "touchKeysScroll").visible);
+        SettingsController.deviceImageId = "zinwa-q25";
+        const q = open("keyboard");
+        verify(!child(q.page, "touchKeysScroll").visible);
+        verify(!child(q.page, "keyboardTestField").visible);
+        SettingsController.deviceImageId = "google-pixel7";
+        verify(!child(q.page, "touchKeysScroll").visible);
     }
 
     function test_trackpadAndroidArrows() {
@@ -785,5 +855,29 @@ TestCase {
         Settings.fnKeyPress = "app:notes";
         compare(press.value, "Open Notes");
         Settings.fnKeyPress = "home";
+    }
+
+    function test_fnAndSideKeyHoldSettings() {
+        Apps.reset();
+        Power.hasFnKey = true;
+        const s = open("keys");
+        const original = ({
+                fnKeyHold: Settings.fnKeyHold,
+                assistKeyPress: Settings.assistKeyPress,
+                assistKeyHold: Settings.assistKeyHold,
+                sideKeyPress: Settings.sideKeyPress,
+                sideKeyHold: Settings.sideKeyHold
+            });
+        for (const setting of Object.keys(original)) {
+            const button = child(s.page, setting + "Button");
+            verify(button !== null);
+            button.clicked(null);
+            const picker = pushed(s.app, s.page);
+            child(picker, "keyAction-home").clicked(null);
+            tryVerify(() => s.app.pageStack.currentPage === s.page && s.page.status === PageStatus.Active);
+            compare(Settings[setting], "home");
+            compare(button.value, "Home");
+            Settings[setting] = original[setting];
+        }
     }
 }

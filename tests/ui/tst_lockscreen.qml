@@ -11,6 +11,8 @@ TestCase {
     name: "LockScreen"
     when: windowShown
 
+    readonly property Item lockScreen: lockScreenLoader.item
+
     Window {
         id: win
 
@@ -18,11 +20,14 @@ TestCase {
         height: 720
         visible: true
 
-        MarathonLockScreen {
-            id: lockScreen
+        Loader {
+            id: lockScreenLoader
 
-            onIdleExpired: reason => Display.turnScreenOff(reason)
-            onUnlockRequested: pad.enabled = true
+            anchors.fill: parent
+            sourceComponent: MarathonLockScreen {
+                onIdleExpired: reason => Display.turnScreenOff(reason)
+                onUnlockRequested: pad.enabled = true
+            }
         }
 
         // What the swipe brings up under the finger: the PIN pad or home.
@@ -45,6 +50,15 @@ TestCase {
     }
 
     function init() {
+        // Also recover the fixture if a previous test failed while detached.
+        lockScreenLoader.active = true;
+        tryVerify(() => lockScreen !== null);
+        const list = findChild(lockScreen, "lockNotifications");
+        list.cancelFlick();
+        list.forceLayout();
+        SettingsManagerCpp.showNotificationsOnLockScreen = false;
+        tryCompare(list, "count", 0);
+        list.forceLayout();
         acceptedSpy.clear();
         HapticManager.played = [];
         Security.fingerprintTouching = false;
@@ -63,8 +77,12 @@ TestCase {
         NotificationService.clear();
         NotificationService.dismissed = [];
         lockScreen.openStack("");
-        // The cards a test left go before the next one touches the screen.
-        findChild(lockScreen, "lockNotifications").forceLayout();
+        // Clear shared rows with the view detached, then restore the real
+        // notification model for the next case. No pending delegate should
+        // retain an index into the old test's rows.
+        SettingsManagerCpp.showNotificationsOnLockScreen = true;
+        tryCompare(list, "count", 0);
+        list.forceLayout();
     }
 
     function post(id, appId, minutesAgo) {
@@ -182,27 +200,112 @@ TestCase {
         compare(cards(), [2]);
     }
 
-    // An app's own "..." where the preview is cut takes no "…" after it.
-    function test_anAppsOwnEllipsisIsNotDoubled() {
-        const preview = body => {
-            NotificationService.clear();
-            NotificationService.append({
-                id: 1,
-                appId: "mail",
-                title: "Linear",
-                body: body,
-                icon: "",
-                timestamp: Date.now(),
-                isRead: false
-            });
-            const label = findChild(card(1), "lockNoteBody");
-            verify(label.truncated, body);
-            return label.elide;
-        };
-        compare(preview("Issue moved...\nSam replied...\nand more"), Text.ElideNone);
-        compare(preview("Issue moved...\nSam replied\nand more"), Text.ElideRight);
-        compare(preview("Sam:\n" + "wait... ".repeat(40)), Text.ElideNone);
-        compare(preview("Sam:\n" + "wait ".repeat(40)), Text.ElideRight);
+    // Each row must start with a complete notification, not a mutation
+    // of a previously empty body on a pooled ListView delegate.
+    function test_anAppsOwnEllipsisIsNotDoubled_data() {
+        return [
+            {
+                tag: "multiline-with-ellipsis",
+                id: 101,
+                body: "Issue moved...\nSam replied...\nand more",
+                elide: Text.ElideNone
+            },
+            {
+                tag: "multiline-without-ellipsis",
+                id: 102,
+                body: "Issue moved...\nSam replied\nand more",
+                elide: Text.ElideRight
+            },
+            {
+                tag: "wrapped-with-ellipsis",
+                id: 103,
+                body: "Sam:\n" + "wait... ".repeat(40),
+                elide: Text.ElideNone
+            },
+            {
+                tag: "wrapped-without-ellipsis",
+                id: 104,
+                body: "Sam:\n" + "wait ".repeat(40),
+                elide: Text.ElideRight
+            }
+        ];
+    }
+
+    function test_anAppsOwnEllipsisIsNotDoubled(data) {
+        // Dispose of the actual previous LockScreen, including its ListView
+        // reuse pool, animations and connections. Detaching just the model
+        // did not reliably isolate the first case from earlier tests.
+        lockScreenLoader.active = false;
+        tryCompare(lockScreenLoader, "item", null);
+        NotificationStacks.active = true;
+        NotificationStacks.openApp = "";
+        NotificationService.append({
+            id: data.id,
+            appId: "mail",
+            title: "Linear",
+            body: data.body,
+            icon: "",
+            timestamp: Date.now(),
+            isRead: false
+        });
+        tryCompare(NotificationService, "count", 1);
+        compare(NotificationService.get(0).body, data.body);
+        tryCompare(NotificationStacks, "count", 1);
+        compare(NotificationStacks.get(0).notifId, data.id);
+        compare(NotificationStacks.get(0).body, data.body);
+        SettingsManagerCpp.showNotificationsOnLockScreen = true;
+        lockScreenLoader.active = true;
+        tryCompare(lockScreenLoader, "status", Loader.Ready);
+        verify(lockScreen);
+        const list = findChild(lockScreen, "lockNotifications");
+        verify(list);
+        verify(list.reuseItems, "production delegate reuse must remain enabled");
+        tryCompare(list, "count", 1);
+        list.forceLayout();
+        list.positionViewAtIndex(0, ListView.Contain);
+        const start = Date.now();
+        let lastDiagnostic = "";
+        tryVerify(() => {
+            list.forceLayout();
+            const item = list.itemAtIndex(0);
+            const label = item ? findChild(item, "lockNoteBody") : null;
+            const ready = item && item.notifId === data.id && item.body === data.body && label && label.text === data.body && label.width > 0 && label.visible;
+            // Only report changed state on a slow/failing fixture. All
+            // strings are synthetic test data, not device notifications.
+            if (!ready && Date.now() - start >= 250) {
+                const snapshot = JSON.stringify({
+                    tag: data.tag,
+                    sourceBody: NotificationService.count ? NotificationService.get(0).body : null,
+                    stackBody: NotificationStacks.count ? NotificationStacks.get(0).body : null,
+                    viewCount: list.count,
+                    viewWidth: list.width,
+                    viewHeight: list.height,
+                    contentY: list.contentY,
+                    originY: list.originY,
+                    delegateId: item ? item.notifId : null,
+                    delegateBody: item ? item.body : null,
+                    delegateWidth: item ? item.width : null,
+                    delegateVisible: item ? item.visible : null,
+                    labelText: label ? label.text : null,
+                    labelWidth: label ? label.width : null,
+                    labelVisible: label ? label.visible : null,
+                    labelTruncated: label ? label.truncated : null
+                });
+                if (snapshot !== lastDiagnostic) {
+                    console.log("LOCKSCREEN_FIXTURE", snapshot);
+                    lastDiagnostic = snapshot;
+                }
+            }
+            return !!ready;
+        }, 5000, "complete notification did not reach its visible delegate");
+        const label = findChild(list.itemAtIndex(0), "lockNoteBody");
+        compare(label.maximumLineCount, 2);
+        tryVerify(() => {
+            label.forceLayout();
+            return label.text === data.body && label.truncated;
+        }, 5000, "notification preview did not truncate: " + data.body);
+        tryCompare(label, "elide", data.elide, 5000);
+        verify(label.truncated, data.body);
     }
 
     function test_theSensorIsOfferedWhileAFingerCanUnlock() {
@@ -518,7 +621,15 @@ TestCase {
     }
 
     function test_scrollingTheNotificationsHoldsTheScreen() {
-        heldBy(() => findChild(lockScreen, "lockNotifications").movementStarted());
+        // Exercise the movement handler with an actual populated, scrollable
+        // notification list, not a signal on an empty model.
+        for (let i = 1; i <= 12; i++)
+            post(i, "scroll-app" + i, 12 - i);
+        const list = findChild(lockScreen, "lockNotifications");
+        tryCompare(list, "count", 12);
+        list.forceLayout();
+        tryVerify(() => list.itemAtIndex(0) !== null && list.contentHeight > list.height);
+        heldBy(() => list.movementStarted());
     }
 
     function test_thePlayerHoldsTheScreen() {

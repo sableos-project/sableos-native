@@ -59,6 +59,9 @@ pub mod qobject {
         /// `word` was typed after `before` (empty at a sentence's start).
         #[qinvokable]
         fn learn(self: &Dictionary, before: &QString, word: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearHistory"]
+        fn clear_history(self: Pin<&mut Dictionary>);
         /// The letter keys: "q x y;w x y;..." their centres in the keyboard's
         /// pixels, and a letter key's width.
         #[qinvokable]
@@ -312,6 +315,44 @@ impl Dictionary {
                 .await;
             });
         }
+    }
+
+    fn clear_history(mut self: Pin<&mut Self>) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut state = self.state();
+            state.engine.history = History::default();
+            state.save();
+            // Delete only the old keyboard's own history files.
+            for file in [
+                "keyboard_word_frequencies.txt",
+                "keyboard_user_dictionary.txt",
+            ] {
+                match std::fs::remove_file(state.config.join(file)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        log::warn(
+                            "words",
+                            format_args!("cannot remove legacy keyboard history: {e}"),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.as_mut().rust_mut().suggested_with = (String::new(), String::new());
+        set!(
+            self,
+            suggested_for,
+            suggested_for_changed,
+            QString::default()
+        );
+        set!(
+            self,
+            suggestions,
+            suggestions_changed,
+            QStringList::default()
+        );
+        set!(self, correction, correction_changed, QString::default());
     }
 
     fn set_keys(&self, keys: &QString, pitch: f64) {

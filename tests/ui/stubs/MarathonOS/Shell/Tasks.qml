@@ -9,6 +9,7 @@ ListModel {
     property var secureApps: []
     property string foregroundAppId: ""
     property int coverStrip: 0
+    signal appRegistered(string appId)
     signal appUnregistered(string appId)
     signal appCommand(string appId, string command)
     signal coverActionStripChanged(string appId)
@@ -27,8 +28,10 @@ ListModel {
     function wakeApp(appId) {
     }
     function registerApp(appId, info) {
+        appRegistered(appId);
     }
     function unregisterApp(appId) {
+        appUnregistered(appId);
     }
     function addCapability(appId, capability) {
     }

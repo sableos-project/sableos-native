@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "ViewKeys.js" as ViewKeys
 import "TrackpadLists.js" as TrackpadLists
@@ -60,9 +61,31 @@ S.Page {
         return null;
     }
 
+    function _scrollView(item) {
+        if (!item || !item.visible || !item.enabled || !item.children)
+            return null;
+        if (typeof item.contentY === "number" && typeof item.contentHeight === "number" && item.contentHeight > item.height)
+            return item;
+        for (const child of item.children) {
+            const view = _scrollView(child);
+            if (view)
+                return view;
+        }
+        return null;
+    }
+    // qmllint disable unqualified
+    readonly property bool _scrollOnly: typeof SableScrollOnly !== "undefined" && SableScrollOnly
+    // qmllint enable unqualified
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
+        if (root._scrollOnly && ViewKeys.isScrollKey(event)) {
+            const scroll = root._scrollView(root);
+            if (scroll && ViewKeys.scrollKey(scroll, event, S.Theme.itemSizeSmall))
+                return;
+        }
         const view = root._pulleyView(root);
-        if (view && ViewKeys.openPulley(view, event))
+        if (view && ViewKeys.openPulley(view, event, root.Window.activeFocusItem))
             return;
         // With nothing selected, the trackpad's first step shows the
         // selection in this page's list, where it is, without moving it.
@@ -76,6 +99,10 @@ S.Page {
     // The compositor passes Escape to Keel apps; one that no menu or dialog
     // used is the system back.
     Keys.onEscapePressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem)) {
+            event.accepted = false;
+            return;
+        }
         const stack = root._stack();
         if (stack && stack.depth > 1) {
             if (root.backNavigation)

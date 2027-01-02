@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "Fling.js" as Fling
 import "ViewKeys.js" as ViewKeys
@@ -6,6 +7,13 @@ import "TrackpadLists.js" as TrackpadLists
 
 S.SilicaListView {
     id: root
+
+    // The runner declares its input capability. Selection is an explicit
+    // compatibility choice on optical-trackpad devices, never an editor action.
+    // qmllint disable unqualified
+    property bool keyboardSelection: typeof SableScrollOnly === "undefined" || !SableScrollOnly
+    // qmllint enable unqualified
+    readonly property bool _editing: InputPolicy.editing(root.Window.activeFocusItem)
 
     flickDeceleration: Fling.deceleration * S.Theme.pixelRatio
     maximumFlickVelocity: Fling.maxVelocity * S.Theme.pixelRatio
@@ -38,7 +46,7 @@ S.SilicaListView {
     Binding {
         target: root
         property: "keyNavigationEnabled"
-        value: true
+        value: root.keyboardSelection && !root._editing
     }
 
     // On its page while the page is in front, with rows a selection can sit
@@ -65,7 +73,7 @@ S.SilicaListView {
     // Controls in the header (Music's categories, a page's switches) are
     // stops above the rows; with no rows they are the list.
     property bool _headerStops
-    readonly property bool _trackpadList: trackpadSelects && visible && (_rowsSelect || (count === 0 && _headerStops)) && orientation === ListView.Vertical && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
+    readonly property bool _trackpadList: keyboardSelection && !_editing && trackpadSelects && visible && (_rowsSelect || (count === 0 && _headerStops)) && orientation === ListView.Vertical && _trackpadPage !== null && _trackpadPage.status === S.PageStatus.Active
 
     function _findHeaderStops() {
         _headerStops = headerItem !== null && verticalLayoutDirection === ListView.TopToBottom && TrackpadLists.hasStop(headerItem);
@@ -135,6 +143,8 @@ S.SilicaListView {
 
     // The first swipe shows the selection on the top row in view.
     function _trackpadReveal() {
+        if (!root.keyboardSelection || root._editing)
+            return;
         const header = _headerStops ? TrackpadLists.stops(headerItem) : [];
         const shown = header.find(item => {
             const y = item.mapToItem(contentItem, 0, 0).y;
@@ -157,7 +167,7 @@ S.SilicaListView {
     }
 
     // A touch scroll puts the selection away, as a touch did on a BlackBerry.
-    onMovementStarted: if (activeFocus && _trackpadPage)
+    onMovementStarted: if (keyboardSelection && !_editing && activeFocus && _trackpadPage)
         _trackpadPage.forceActiveFocus()
 
     Accessible.role: Accessible.List
@@ -186,19 +196,25 @@ S.SilicaListView {
         }
     }
 
-    onActiveFocusChanged: if (activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
+    onActiveFocusChanged: if (keyboardSelection && !_editing && activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
         currentItem.forceActiveFocus()
     onCurrentItemChanged: {
         Qt.callLater(_checkRows);
         if (_headerFocus && _headerFocus.visible && Window.activeFocusItem === currentItem)
             _headerFocus.forceActiveFocus();
-        else if (activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
+        else if (keyboardSelection && !_editing && activeFocus && currentItem && !_inHeaderOrFooter(Window.activeFocusItem))
             currentItem.forceActiveFocus();
     }
     Keys.onPressed: function (event) {
+        if (root._editing)
+            return;
+        if (!root.keyboardSelection) {
+            ViewKeys.scrollKey(root, event, S.Theme.itemSizeSmall);
+            return;
+        }
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
             root._headerFocus = null;
-        if (ViewKeys.openPulley(root, event))
+        if (ViewKeys.openPulley(root, event, root.Window.activeFocusItem))
             return;
         if (root._trackpadList && (event.key === Qt.Key_Down || event.key === Qt.Key_Up) && root._headerStep(event.key === Qt.Key_Down)) {
             event.accepted = true;

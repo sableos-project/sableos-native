@@ -17,6 +17,7 @@ Rectangle {
     readonly property var note: call ? null : content.note || null
     readonly property var media: call || note ? null : content.media || null
     readonly property bool bare: !note && !media
+    readonly property bool touchEnabled: content.touchEnabled === true
     // Its glass is 410 x 502 with round corners of about a fifth of that.
     readonly property real u: width / 410
     // The picture moves a little with each minute, so none of it burns in.
@@ -24,6 +25,24 @@ Rectangle {
     readonly property int drift: minute % 4
 
     signal touched(string what)
+
+    // This is invoked only by the rear renderer's dedicated raw reader.
+    // Coordinates are panel-normalized; dispatch actions locally, never
+    // synthesize global mouse, touchscreen, keyboard or Wayland events.
+    function tapAt(nx, ny) {
+        if (!touchEnabled || !Number.isFinite(nx) || !Number.isFinite(ny) || nx < 0 || nx > 1 || ny < 0 || ny > 1)
+            return;
+        const point = Qt.point(nx * Math.max(0, width - 1), ny * Math.max(0, height - 1));
+        if (media) {
+            for (const button of [previousButton, playButton, nextButton]) {
+                if (button.visible && button.contains(button.mapFromItem(face, point.x, point.y))) {
+                    touched(button.what);
+                    return;
+                }
+            }
+        }
+        touched("tap");
+    }
 
     component Glyph: Text {
         property string name
@@ -56,6 +75,7 @@ Rectangle {
 
         MouseArea {
             anchors.fill: parent
+            enabled: face.touchEnabled
             onClicked: face.touched(press.what)
         }
     }
@@ -87,6 +107,7 @@ Rectangle {
 
     MouseArea {
         anchors.fill: parent
+        enabled: face.touchEnabled
         onClicked: face.touched("tap")
     }
 
@@ -214,17 +235,24 @@ Rectangle {
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 6 * face.u
+                    visible: face.touchEnabled
 
                     Press {
+                        id: previousButton
+
                         what: "previous"
                         name: "skip-back"
                     }
                     Press {
+                        id: playButton
+
                         what: "playpause"
                         name: face.media && face.media.playing ? "pause" : "play"
                         font.pixelSize: 58 * face.u
                     }
                     Press {
+                        id: nextButton
+
                         what: "next"
                         name: "skip-forward"
                     }

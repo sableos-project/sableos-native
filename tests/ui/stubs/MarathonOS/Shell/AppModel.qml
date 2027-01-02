@@ -6,6 +6,8 @@ QtObject {
     property var icons: ({})
     signal modelReset
     signal dataChanged
+    signal rowsInserted(var parentIndex, int first, int last)
+    signal rowsRemoved(var parentIndex, int first, int last)
     readonly property int count: Object.keys(names).length
     // Manifests by app id, as getApp gives them.
     property var manifests: ({})

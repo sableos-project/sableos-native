@@ -5,8 +5,13 @@
 #   podman run --rm -v "$PWD:/src:ro" docker.io/library/alpine:edge /src/scripts/ci/build-and-test.sh
 set -eu
 
+# Use the UTF-8 C locale before any Qt tools run, including the Qt build.
+# Leave LC_ALL unset so the en_US test below can select its own locale.
+unset LC_ALL LC_CTYPE
+export LANG=C.UTF-8
+
 apk add --no-cache \
-	bash build-base cmake samurai pkgconf git python3 py3-jsonschema cargo rust-clippy rustfmt \
+	bash build-base cmake samurai pkgconf git python3 py3-jsonschema cargo rust-clippy rustfmt lld \
 	qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtwayland-dev \
 	qt6-qtmultimedia-dev qt6-qtsensors-dev qt6-qtsvg-dev qt6-qttools-dev \
 	qt6-qtlocation-dev qt6-qtpositioning-dev qt6-qtspeech-dev qt6-qtwebsockets-dev \
@@ -15,6 +20,10 @@ apk add --no-cache \
 	rpm findutils coreutils cryptsetup pipewire wireplumber pipewire-tools zstd e2fsprogs \
 	e2fsprogs-extra erofs-utils tar gnupg dosfstools mtools sfdisk blkid android-tools sccache \
 	qt6-qtbase-private-dev qt6-qtdeclarative-private-dev mlite-dev dconf-dev font-noto
+
+# CXX-Qt detects this preferred linker. Do not hide the warning or change
+# the device toolchain; require it in this native test container.
+command -v ld.lld >/dev/null
 
 # ci.yml mounts a cache kept between runs at /cache, and Keel's qml dir for
 # this keel-silica/ and Qt at /keel/qml; without them the build starts cold.
@@ -57,7 +66,8 @@ export RUST_CHECKS="${RUST_CHECKS:-true}"
 
 exec su ci -c 'set -eu
 cd /home/ci/src
-export LANG=C
+unset LC_ALL LC_CTYPE
+export LANG=C.UTF-8
 # The QML suites find qmltestrunner through qtpaths6, which Alpine keeps here.
 export PATH="$PATH:/usr/lib/qt6/bin"
 export QT_QPA_PLATFORM=offscreen
@@ -86,8 +96,10 @@ skip=
 ctest --test-dir build --output-on-failure --timeout 900 -j"$(nproc)" $skip
 # ctest shows no output for a suite that passes, so print the totals of each.
 awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} /^Totals:/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
-# ctest ran tests/ui under C; dates and times read differently under en_US.
-LANG=en_US.UTF-8 sh tests/ui/run.sh
+# Keep the diagnostics from the affected suites visible even when CTest passes.
+awk "/^[0-9]+\/[0-9]+ Test: /{t=\$3} (t==\"Qml_tests_ui\" || t==\"Keyboard_QML\") && /QWARN|theme icon not found|dconf-WARNING/{print t \": \" \$0}" build/Testing/Temporary/LastTest.log
+# ctest ran tests/ui under C.UTF-8; dates and times read differently under en_US.
+LANG=en_US.UTF-8 KEEL_THEME_ICON_DIRS="$PWD/build/marathon-icon-theme/themes/z1.0/icons-monochrome" sh tests/ui/run.sh
 sh scripts/ci/count-skips.sh build/Testing/Temporary/LastTest.log tests/expected-skips.txt
 [ "$RUST_CHECKS" = false ] ||
 	cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets --locked -- -D warnings

@@ -56,7 +56,10 @@ TestCase {
         compare(v.count, 2);
         verify(v.field.activeFocus);
         keyClick(Qt.Key_Down);
-        verify(v.currentItem.activeFocus);
+        verify(v.field.activeFocus);
+        keyClick(Qt.Key_End);
+        keyClick(Qt.Key_P);
+        compare(v.field.text, "app");
     }
 
     Component {
@@ -95,7 +98,10 @@ TestCase {
         compare(g.count, 3);
         verify(g.field.activeFocus);
         keyClick(Qt.Key_Down);
-        verify(g.currentItem.activeFocus);
+        verify(g.field.activeFocus);
+        keyClick(Qt.Key_End);
+        keyClick(Qt.Key_P);
+        compare(g.field.text, "ap");
     }
 
     Component {
@@ -117,6 +123,27 @@ TestCase {
         verify(v.currentItem.activeFocus);
         keyClick(Qt.Key_Up);
         compare(v.currentIndex, 1);
+    }
+
+    function test_scrollOnlyDoesNotSelect() {
+        const v = createTemporaryObject(list, testCase, {
+            keyboardSelection: false
+        });
+        verify(v);
+        tryVerify(() => v.contentHeight > v.height);
+        v.forceActiveFocus();
+        const index = v.currentIndex;
+        const before = v.contentY;
+        keyClick(Qt.Key_Down);
+        tryVerify(() => v.contentY > before);
+        compare(v.currentIndex, index);
+        verify(v.activeFocus);
+        keyClick(Qt.Key_End);
+        tryVerify(() => v.atYEnd);
+        compare(v.currentIndex, index);
+        keyClick(Qt.Key_Home);
+        tryVerify(() => v.atYBeginning);
+        compare(v.currentIndex, index);
     }
 
     function test_listHomeEnd() {
@@ -169,10 +196,10 @@ TestCase {
         f.before.forceActiveFocus();
         keyClick(Qt.Key_Tab);
         verify(f.field.activeFocus);
+        const before = f.flick.contentY;
         keyClick(Qt.Key_PageDown);
-        tryVerify(function () {
-            return f.flick.contentY > 0;
-        });
+        compare(f.flick.contentY, before);
+        verify(f.field.activeFocus);
     }
 
     function test_flickableArrowsScroll() {

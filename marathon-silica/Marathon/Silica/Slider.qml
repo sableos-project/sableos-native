@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import "TrackpadLists.js" as TrackpadLists
 
@@ -31,6 +32,8 @@ S.Slider {
         }
     }
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
         if (!root.enabled)
             return;
         if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && TrackpadLists.stepping(root))

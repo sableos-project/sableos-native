@@ -166,8 +166,12 @@ TestCase {
         shot(app, "inbox");
         keyClick(Qt.Key_Down);
         compare(list.currentItem.messageId, "1");
-        keyClick(Qt.Key_U);
+        keyClick(Qt.Key_Z);
         compare(MailService.called("markAsRead")[0].args, ["1", true]);
+        keyClick(Qt.Key_J);
+        compare(list.currentItem.messageId, "2");
+        keyClick(Qt.Key_K);
+        compare(list.currentItem.messageId, "1");
         keyClick(Qt.Key_B);
         compare(list.currentItem.messageId, "5");
         keyClick(Qt.Key_T);
@@ -192,7 +196,7 @@ TestCase {
         compare(MailService.called("moveToTrash").length, 0);
         findChild(page, "remorse").cancel();
         compare(app.pendingMoveId, "");
-        keyClick(Qt.Key_E);
+        keyClick(Qt.Key_V);
         compare(app.pendingMoveKind, "archive");
         app.commitPendingMove();
         compare(MailService.called("moveToArchive").length, 1);
@@ -220,9 +224,9 @@ TestCase {
         compare(findChild(page, "sender").text, "Sam Okafor");
         compare(findChild(page, "addressees").text, "to you and 2 others");
         shot(app, "message");
-        keyClick(Qt.Key_O);
+        keyClick(Qt.Key_A);
         compare(MailService.called("saveAttachment")[0].args, ["2", "2"]);
-        keyClick(Qt.Key_P);
+        keyClick(Qt.Key_K);
         compare(page.messageId, "1");
         keyClick(Qt.Key_L);
         page = shown(app, "composePage");
@@ -232,7 +236,9 @@ TestCase {
         type("Yes");
         verify(page.fields.body.startsWith("Yes\n\n"));
         shot(app, "compose");
-        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        keyClick(Qt.Key_Return, Qt.AltModifier);
+        compare(MailService.called("send").length, 0);
+        mouseClick(findChild(page, "action-send"));
         const sent = MailService.called("send")[0].args;
         compare(sent[0], "Maya Chen <maya@example.com>, Dana Ruiz <dana@example.com>");
         compare(app.drafts.length, 0);
@@ -250,21 +256,38 @@ TestCase {
         shown(app, "inboxPage");
         keyClick(Qt.Key_C);
         const page = shown(app, "composePage");
+        const to = findChild(page, "toField");
+        const subject = findChild(page, "subjectField");
+        const body = findChild(page, "body");
         type("nobody");
+        verify(to.activeFocus);
         keyClick(Qt.Key_Down);
-        verify(findChild(page, "subjectField").activeFocus);
-        verify(findChild(page, "toField").bad);
+        keyClick(Qt.Key_Up);
+        verify(to.activeFocus);
+        compare(to.text, "nobody");
+        // Only an intentional tap (or Tab) changes the active editor.
+        mouseClick(subject, subject.width / 2, subject.height / 2);
+        tryVerify(() => subject.activeFocus);
+        verify(to.bad);
         type("Hi");
         keyClick(Qt.Key_Return);
-        verify(findChild(page, "body").activeFocus);
+        verify(subject.activeFocus);
+        compare(subject.text, "Hi");
+        mouseClick(body, 20, 20);
+        tryVerify(() => body.activeFocus);
+        type("Draft");
         keyClick(Qt.Key_Up);
-        verify(findChild(page, "subjectField").activeFocus);
+        verify(body.activeFocus);
+        compare(page.fields.body, "Draft");
+        mouseClick(subject, subject.width / 2, subject.height / 2);
+        tryVerify(() => subject.activeFocus);
         page.send();
         compare(MailService.called("send").length, 0);
         app.pageStack.pop();
         shown(app, "inboxPage");
         tryCompare(app.drafts, "length", 1);
         compare(app.drafts[0].subject, "Hi");
+        compare(app.drafts[0].body, "Draft");
         app.compose({
             draftKey: "new-1",
             defaultSubject: "Second"
@@ -299,7 +322,7 @@ TestCase {
         mail();
         const app = start();
         shown(app, "inboxPage");
-        keyClick(Qt.Key_V);
+        keyClick(Qt.Key_Q);
         shown(app, "foldersPage");
         shot(app, "folders");
         keyClick(Qt.Key_Down);
@@ -314,11 +337,9 @@ TestCase {
         shown(app, "inboxPage");
         shot(app, "none");
         keyClick(Qt.Key_Return);
-        shown(app, "addAccountPage");
+        const add = shown(app, "addAccountPage");
         shot(app, "add");
-        for (let i = 0; i < 6; ++i)
-            keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
+        add.choose("other");
         const page = shown(app, "signInPage");
         verify(!page.showServers);
         type("me@post.example");
@@ -344,14 +365,11 @@ TestCase {
     function test_gmailKnowsItsServers() {
         const app = start();
         app.addAccount();
-        shown(app, "addAccountPage");
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Up);
-        keyClick(Qt.Key_Down);
-        keyClick(Qt.Key_Return);
+        const add = shown(app, "addAccountPage");
+        add.choose("gmail");
         const page = shown(app, "signInPage");
         type("me@gmail.com");
-        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Return);
         verify(findChild(page, "passwordField").activeFocus);
         type("abcd efgh");
         shot(app, "gmail");
@@ -363,6 +381,71 @@ TestCase {
         compare(args.slice(2, 5), ["imap.gmail.com", 993, 1]);
         compare(args[9], "abcdefghijklmnop");
         compare(MailService.called("findServers").length, 0);
+    }
+
+    function test_setupTypingDoesNotNavigate() {
+        const app = start();
+        app.addAccount();
+        const add = shown(app, "addAccountPage");
+        const address = findChild(add, "address");
+        address.forceActiveFocus();
+        type("me");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Up);
+        verify(address.activeFocus);
+        keyClick(Qt.Key_End);
+        type("@gmail.com");
+        compare(address.text, "me@gmail.com");
+        compare(app.pageStack.currentPage, add);
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        const password = findChild(page, "passwordField");
+        tryVerify(() => password.activeFocus);
+        type("abcd");
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Up);
+        keyClick(Qt.Key_Return, Qt.AltModifier);
+        verify(password.activeFocus);
+        keyClick(Qt.Key_End);
+        type("efgh");
+        compare(password.text, "abcdefgh");
+        compare(app.pageStack.currentPage, page);
+        compare(MailService.called("addImapAccount").length, 0);
+        verify(!findChild(page, "help").keyboardActivation);
+    }
+
+    function test_passwordVisibilityRetainsFocusAndPrivacy() {
+        const app = start();
+        app.addAccount();
+        shown(app, "addAccountPage");
+        type("me@gmail.com");
+        keyClick(Qt.Key_Return);
+        const page = shown(app, "signInPage");
+        const field = findChild(page, "passwordField");
+        const toggle = findChild(field, "passwordVisibilityToggle");
+        tryVerify(() => field.activeFocus);
+        verify(toggle.visible);
+        compare(field.input.echoMode, TextInput.Password);
+        type("abcd efgh");
+        field.input.cursorPosition = 3;
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Normal);
+        compare(field.input.displayText, "abcd efgh");
+        compare(field.input.cursorPosition, 3);
+        verify(field.activeFocus);
+        verify(field.input.inputMethodHints & Qt.ImhSensitiveData);
+        verify(field.input.inputMethodHints & Qt.ImhNoPredictiveText);
+        verify(field.input.inputMethodHints & Qt.ImhNoAutoUppercase);
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Password);
+        compare(field.text, "abcd efgh");
+        verify(field.activeFocus);
+        mouseClick(toggle);
+        compare(field.input.echoMode, TextInput.Normal);
+        findChild(page, "nameField").forceActiveFocus();
+        tryCompare(field.input, "echoMode", TextInput.Password);
+        compare(field.text, "abcd efgh");
+        compare(MailService.called("addImapAccount").length, 0);
     }
 
     function test_theAddressIsEnough() {

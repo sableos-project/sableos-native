@@ -82,6 +82,7 @@ TestCase {
         const xdg = createTemporaryObject(xdgSurface, testCase);
         layer.add("shoal-pilot", xdg, surfaceId);
         tryVerify(() => layer.front() !== null);
+        tryVerify(() => SurfaceRegistry.getSurfaceItem(surfaceId) !== null);
         return xdg;
     }
 

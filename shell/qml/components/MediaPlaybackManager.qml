@@ -81,6 +81,7 @@ Item {
                 color: Silica.Theme.rgba(Silica.Theme.primaryColor, 0.1)
 
                 Image {
+                    objectName: "albumArtImage"
                     anchors.fill: parent
                     source: mediaManager.albumArt
                     sourceSize: Qt.size(width, height)

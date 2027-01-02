@@ -172,6 +172,7 @@ pub mod qobject {
         #[qproperty(QString, os_version, cxx_name = "osVersion", READ, NOTIFY = system_info_changed)]
         #[qproperty(QString, kernel_version, cxx_name = "kernelVersion", READ, NOTIFY = system_info_changed)]
         #[qproperty(QString, device_model, cxx_name = "deviceModel", READ, NOTIFY = system_info_changed)]
+        #[qproperty(QString, device_image_id, cxx_name = "deviceImageId", READ, CONSTANT)]
         #[qproperty(QString, display_resolution, cxx_name = "displayResolution", READ, NOTIFY = system_info_changed)]
         #[qproperty(QString, display_refresh_rate, cxx_name = "displayRefreshRate", READ, NOTIFY = system_info_changed)]
         #[qproperty(QString, display_dpi, cxx_name = "displayDpi", READ, NOTIFY = system_info_changed)]
@@ -1083,6 +1084,7 @@ pub struct SettingsControllerRust {
     os_version: QString,
     kernel_version: QString,
     device_model: QString,
+    device_image_id: QString,
     display_resolution: QString,
     display_refresh_rate: QString,
     display_dpi: QString,
@@ -1117,6 +1119,17 @@ fn read_trimmed(path: &str) -> Option<String> {
                 .to_owned()
         })
         .filter(|s| !s.is_empty())
+}
+
+fn device_image_id() -> String {
+    fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("IMAGE_ID="))
+                .map(|value| value.trim().trim_matches('"').to_owned())
+        })
+        .unwrap_or_default()
 }
 
 fn os_pretty_name() -> String {
@@ -1208,6 +1221,7 @@ impl Default for SettingsControllerRust {
             os_version: q(&os_pretty_name()),
             kernel_version: q(format!("{ostype} {osrel}").trim()),
             device_model: q(&model),
+            device_image_id: q(&device_image_id()),
             display_resolution: QString::default(),
             display_refresh_rate: QString::default(),
             display_dpi: QString::default(),

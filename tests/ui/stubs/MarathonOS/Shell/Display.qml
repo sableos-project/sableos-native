@@ -28,6 +28,7 @@ QtObject {
     property bool refreshControls: false
     property bool sleepScreen: false
     property bool sleepScreenUpdate: false
+    property bool proximityBlanked: false
     property int sleepScreenRedraws: 0
     function redrawSleepScreen() {
         sleepScreenRedraws++;

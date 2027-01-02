@@ -50,7 +50,7 @@ Page {
         id: keys
 
         Keys.onPressed: event => {
-            if (!sideMenu.open && !askSheet.open && page.keyed && page.keyed(event))
+            if (M.InputPolicy.actionsAllowed(page.Window.activeFocusItem) && !sideMenu.open && !askSheet.open && page.keyed && page.keyed(event))
                 event.accepted = true;
         }
     }

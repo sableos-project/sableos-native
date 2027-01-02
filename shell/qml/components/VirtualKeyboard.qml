@@ -4,7 +4,7 @@ import "../keyboard/Core"
 import MarathonOS.Shell 1.0
 import QtQuick
 
-// Loads MarathonKeyboard asynchronously at startup; loading it on first focus
+// Loads SableKeyboard asynchronously at startup; loading it on first focus
 // lost the first tap on slow devices.
 Item {
     id: keyboardContainer
@@ -12,7 +12,7 @@ Item {
     property bool active: false
     // The app in front lays itself out above the keyboard (Silica).
     property bool appMakesRoom: false
-    readonly property real keyboardHeight: marathonKeyboardLoader.item ? (marathonKeyboardLoader.item as MarathonKeyboard).implicitHeight : 0
+    readonly property real keyboardHeight: marathonKeyboardLoader.item ? (marathonKeyboardLoader.item as SableKeyboard).implicitHeight : 0
     // 0 down, 1 up; the keys slide, the panel keeps its size.
     property real shown: active ? 1 : 0
     // The app area given up to the keyboard: taken once it is fully up and
@@ -31,12 +31,12 @@ Item {
     // The keys stay up until they have slid out.
     onShownChanged: {
         if (shown === 0 && !active && marathonKeyboardLoader.item)
-            (marathonKeyboardLoader.item as MarathonKeyboard).hide();
+            (marathonKeyboardLoader.item as SableKeyboard).hide();
     }
     onActiveChanged: {
         Logger.info("VirtualKeyboard", "Container active set to: " + active);
         if (active && marathonKeyboardLoader.item)
-            (marathonKeyboardLoader.item as MarathonKeyboard).show();
+            (marathonKeyboardLoader.item as SableKeyboard).show();
         // Apps read the panel's visibility from the input context.
         // qmllint disable missing-property
         if (active && !Qt.inputMethod.visible)
@@ -48,14 +48,14 @@ Item {
 
     // Open on the emoji page (the Sym key alone); again, put it away.
     function toggleEmoji() {
-        const kb = marathonKeyboardLoader.item as MarathonKeyboard;
+        const kb = marathonKeyboardLoader.item as SableKeyboard;
         if (active && kb && kb.currentLayout === "emoji") {
             active = false;
             return;
         }
         active = true;
         Qt.callLater(() => {
-            const shown = marathonKeyboardLoader.item as MarathonKeyboard;
+            const shown = marathonKeyboardLoader.item as SableKeyboard;
             if (shown)
                 shown.currentLayout = "emoji";
         });
@@ -63,7 +63,7 @@ Item {
 
     function refreshFieldHints() {
         if (marathonKeyboardLoader.item)
-            (marathonKeyboardLoader.item as MarathonKeyboard).refreshFieldHints();
+            (marathonKeyboardLoader.item as SableKeyboard).refreshFieldHints();
     }
 
     Loader {
@@ -75,7 +75,7 @@ Item {
         active: true
         asynchronous: true
 
-        sourceComponent: MarathonKeyboard {
+        sourceComponent: SableKeyboard {
             // Silica's fields take a press here as inside them (InverseMouseArea).
             inputContext.keyboardRectangle: keyboardContainer.active ? keyboardContainer.parent.mapToItem(null, keyboardContainer.x, keyboardContainer.y, keyboardContainer.width, keyboardContainer.height) : Qt.rect(0, 0, 0, 0)
             inputContext.appsGetKeyboardRectangle: keyboardContainer.appMakesRoom
@@ -86,7 +86,7 @@ Item {
                 Logger.info("VirtualKeyboard", "Keyboard dismissed via dismiss button");
             }
             Component.onCompleted: {
-                Logger.info("VirtualKeyboard", "MarathonKeyboard created");
+                Logger.info("VirtualKeyboard", "SableKeyboard created");
                 if (keyboardContainer.active)
                     show();
             }

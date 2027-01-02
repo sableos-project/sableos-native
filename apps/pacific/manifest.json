@@ -1,11 +1,11 @@
 {
   "manifestVersion": 1,
   "id": "shipwright-pacific",
-  "name": "Pacific",
+  "name": "Sable Browser",
   "version": "0.1.0",
   "entryPoint": "ui/qml/shipwright-pacific.qml",
   "icon": "icons/shipwright-pacific.svg",
-  "author": "Marathon OS",
+  "author": "SableOS Project (based on Marathon OS)",
   "description": "Browse the web",
   "rotates": true,
   "dbus": { "talk": ["org.shipwright.shoal-keys.Autofill", "org.freedesktop.Tracker3.Miner.Files"], "own": ["org.shipwright.pacific.ui", "org.mpris.MediaPlayer2.pacific"] },

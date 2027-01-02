@@ -3,3 +3,9 @@ SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="mediatek-drm", SYMLINK+="dri/t
 SUBSYSTEM=="drm", KERNEL=="renderD*", DRIVERS=="panthor", SYMLINK+="dri/titan2-gpu"
 # libcamera's software ISP allocates its output from the system heap.
 SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
+# The separate capacitive keypad is handled by TrackpadInput (raw evdev).
+# Never let libinput additionally promote its contacts/taps to mouse events.
+# Match the verified internal keypad, not the screen, TitanKey or USB mice.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Synaptics s1403", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+# Diagnostic alias only: raw input verifies the name and capabilities before grabbing.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Synaptics s1403", SYMLINK+="input/sable-titan2-capacitive"

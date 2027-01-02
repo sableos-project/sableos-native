@@ -94,6 +94,7 @@ TestCase {
         const front = page(app);
         const browser = front.browser;
         load(app, "https://news.example/a");
+        front.siteKeys = false;
         keyClick(Qt.Key_I);
         fuzzyCompare(front.tab.webView.zoomFactor, 1.1, 0.001);
         keyClick(Qt.Key_O);
@@ -122,14 +123,64 @@ TestCase {
         tryVerify(() => !findChild(front, "addressSheet").shown);
     }
 
+    function test_sableAddressReloadAndPageNavigation() {
+        const app = makeApp();
+        const front = page(app);
+        load(app, "https://news.example/a");
+        front.siteKeys = false;
+        const web = front.tab.webView;
+        const before = web.calls.filter(c => c.name === "reload").length;
+        keyClick(Qt.Key_R);
+        tryCompare(web, "loading", false);
+        compare(web.calls.filter(c => c.name === "reload").length, before + 1);
+        keyClick(Qt.Key_Space);
+        verify(web.calls.some(c => c.name === "runJavaScriptInWorld" && c.args[0].indexOf("scrollBy") >= 0 && c.args[0].indexOf("0.85") >= 0 && c.args[1] === "pacific"));
+        keyClick(Qt.Key_Space, Qt.ShiftModifier);
+        verify(web.calls.some(c => c.name === "runJavaScriptInWorld" && c.args[0].indexOf("-0.85") >= 0 && c.args[1] === "pacific"));
+        load(app, "https://en.wikipedia.org/wiki/Sailfish_OS");
+        keyClick(Qt.Key_Backspace);
+        tryVerify(() => String(web.url) === "https://news.example/a");
+        keyClick(Qt.Key_Backspace, Qt.ShiftModifier);
+        tryVerify(() => String(web.url) === "https://en.wikipedia.org/wiki/Sailfish_OS");
+        keyClick(Qt.Key_L);
+        tryVerify(() => findChild(front, "addressSheet").shown);
+        keyClick(Qt.Key_R);
+        compare(web.calls.filter(c => c.name === "reload").length, before + 1);
+    }
+
     function test_keysForThePage() {
         const app = makeApp();
         const front = page(app);
         load(app, "https://news.example/a");
-        front.act("keyboard");
+        verify(front.siteKeys);
         keyClick(Qt.Key_N);
         compare(front.browser.tabs.count, 1);
         front.act("keyboard");
+        keyClick(Qt.Key_N);
+        compare(front.browser.tabs.count, 2);
+    }
+
+    function test_loadedSiteDoesNotTakeLetters() {
+        const app = makeApp();
+        const front = page(app);
+        load(app, "https://news.example/a");
+        verify(front.siteKeys);
+        const web = front.tab.webView;
+        const before = web.calls.filter(c => c.name === "reload").length;
+        keyClick(Qt.Key_N);
+        keyClick(Qt.Key_R);
+        keyClick(Qt.Key_F);
+        keyClick(Qt.Key_W);
+        compare(front.browser.tabs.count, 1);
+        compare(web.calls.filter(c => c.name === "reload").length, before);
+        verify(!front.finding);
+        compare(app.pageStack.currentPage, front);
+        // A site's editor also wins when the user opted in to browser keys.
+        front.siteKeys = false;
+        web.editableFocused = true;
+        keyClick(Qt.Key_N);
+        compare(front.browser.tabs.count, 1);
+        web.editableFocused = false;
         keyClick(Qt.Key_N);
         compare(front.browser.tabs.count, 2);
     }
@@ -139,6 +190,7 @@ TestCase {
         const front = page(app);
         const browser = front.browser;
         load(app, "https://news.example/a");
+        front.siteKeys = false;
         browser.open("https://en.wikipedia.org/wiki/Sailfish_OS", {
             newTab: true
         });

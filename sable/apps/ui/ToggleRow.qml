@@ -1,4 +1,5 @@
 import QtQuick
+import Marathon.Silica 1.0 as M
 import "Look.js" as Look
 
 // A row that is on or off; Enter or a tap turns it. With `opens` they open
@@ -14,7 +15,11 @@ ListRow {
 
     tail: 68
     onClicked: opens ? opened() : toggled(!on)
-    Keys.onSpacePressed: toggled(!on)
+    Keys.onSpacePressed: event => {
+        event.accepted = M.InputPolicy.activationAllowed(event, row, row.Window.activeFocusItem) && M.InputPolicy.plain(event);
+        if (event.accepted)
+            toggled(!on);
+    }
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: on

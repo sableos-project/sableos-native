@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 import Sailfish.Silica.private as P
 
@@ -72,6 +73,8 @@ S.ContextMenu {
         close()
 
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
         switch (event.key) {
         case Qt.Key_Down:
             root._step(1);

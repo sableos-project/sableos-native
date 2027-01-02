@@ -505,6 +505,7 @@ static int runHomeUnlock(const QStringList &command) {
     new SableSilica(&engine);
     QQmlContext *ctx = engine.rootContext();
     ctx->setContextProperty(QStringLiteral("DeviceProfile"), deviceProfileMap(device));
+    ctx->setContextProperty(QStringLiteral("SableScrollOnly"), !device.touch_keys.isEmpty());
     ctx->setContextProperty(QStringLiteral("MARATHON_LAYER_SAMPLES"), device.hw_msaa_samples);
     ctx->setContextProperty(QStringLiteral("MARATHON_USER_SCALE"), device.ui_scale);
     ctx->setContextProperty(QStringLiteral("PlymouthScale"), plymouthDeviceScale());
@@ -946,6 +947,7 @@ int main(int argc, char *argv[]) {
 
     const marathon::device::Profile device = marathon::device::profile();
     ctx->setContextProperty(QStringLiteral("DeviceProfile"), deviceProfileMap(device));
+    ctx->setContextProperty(QStringLiteral("SableScrollOnly"), !device.touch_keys.isEmpty());
     ctx->setContextProperty(QStringLiteral("Platform"),
                             QVariantMap{{QStringLiteral("hasHardwareKeyboard"),
                                          marathon::device::has_hardware_keyboard()}});
@@ -1505,7 +1507,22 @@ int main(int argc, char *argv[]) {
         ctx->setContextProperty(QStringLiteral("PlymouthScale"), plymouthDeviceScale());
     }
 #if MARATHON_HAVE_QT_GUI_PRIVATE
-    auto *trackpad                = new TrackpadInput(marathon::device::profile().touch_keys, &app);
+    // The installed image is an independent identity source, so a missed
+    // device profile cannot fall back to generic capacitive navigation.
+    QFile inputRelease(QStringLiteral("/etc/os-release"));
+    bool  titan2Input = marathon::device::profile().device_id == QStringLiteral("unihertz-titan2");
+    if (inputRelease.open(QIODevice::ReadOnly)) {
+        while (!inputRelease.atEnd()) {
+            const QByteArray line = inputRelease.readLine().trimmed();
+            if (line == QByteArrayLiteral("IMAGE_ID=unihertz-titan2") ||
+                line == QByteArrayLiteral("IMAGE_ID=\"unihertz-titan2\""))
+                titan2Input = true;
+        }
+    }
+    const QString touchSize = marathon::device::profile().touch_keys;
+    auto         *trackpad  = new TrackpadInput(
+        titan2Input && touchSize.isEmpty() ? QStringLiteral("55.4x27.7") : touchSize, &app,
+        titan2Input);
     shellSingleton<TrackpadInput> = trackpad;
     // The app in front decides what a trackpad step moves (its runner).
     QObject::connect(trackpad, &TrackpadInput::appStep, tasks,
@@ -1533,7 +1550,9 @@ int main(int argc, char *argv[]) {
     auto *dictionary = new marathon::Dictionary();
     dictionary->setParent(&app);
     shellSingleton<marathon::Dictionary> = dictionary;
-    auto *domainSuggestions              = new marathon::DomainSuggestions();
+    QObject::connect(settingsManager, &marathon::Settings::keyboardForgetTokenChanged, dictionary,
+                     &marathon::Dictionary::clearHistory);
+    auto *domainSuggestions = new marathon::DomainSuggestions();
     domainSuggestions->setParent(&app);
     shellSingleton<marathon::DomainSuggestions> = domainSuggestions;
     auto *layouts                               = new KeyboardLayouts();

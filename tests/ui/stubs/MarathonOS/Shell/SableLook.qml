@@ -26,6 +26,12 @@ QtObject {
     readonly property color call: "#00B800"
     readonly property color danger: "#D60000"
     readonly property var prioritySenders: []
+    readonly property var soundProfile: ({
+            id: "normal",
+            glyph: "speaker-low",
+            name: qsTr("Normal")
+        })
+    property int profilesAsked: 0
 
     function senderKey(appId, title) {
         return "";

@@ -734,6 +734,10 @@ TestCase {
         verify(!setup.busy);
         tryVerify(() => app.pageStack.currentPage === setup && !app.pageStack.busy && findChild(setup, "error").visible, 5000);
         compare(app.pageStack.depth, 2);
+        compare(findChild(setup, "emailField").text, "me@example.org");
+        compare(findChild(setup, "passwordField").text, "pw");
+        compare(findChild(setup, "nameField").text, "Me");
+        compare(MailService.called("addImapAccount").length, 1);
         compare(MailService.called("addImapAccount")[0].args[0], "Me");
     }
 

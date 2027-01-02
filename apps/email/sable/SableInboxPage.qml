@@ -10,7 +10,7 @@ import "ui/Look.js" as Look
 
 // A folder's messages, newest first. Each action has its letter, as on a
 // BlackBerry: C composes, S searches, R, L and F answer, D deletes, U is
-// read or unread, T and B go to the top and the bottom.
+// read or unread (also Z), T and B go to the top and the bottom.
 SablePage {
     id: page
 
@@ -88,7 +88,7 @@ SablePage {
             waits ? null : {
                 icon: item.unread ? "read" : "unread",
                 name: item.unread ? qsTr("Mark as read") : qsTr("Mark as unread"),
-                key: "U",
+                key: "Z",
                 act: () => page.toggleRead(item)
             },
             {
@@ -112,7 +112,7 @@ SablePage {
             waits ? null : {
                 icon: "archive",
                 name: qsTr("Archive"),
-                key: "E",
+                key: "V",
                 act: () => page.app.requestMove(id, "archive")
             }, waits ? null : {
                 icon: "delete",
@@ -136,7 +136,7 @@ SablePage {
             } : null, app.hasAccount ? {
                 icon: "folder",
                 name: qsTr("Folders and accounts"),
-                key: "V",
+                key: "Q",
                 act: () => page.folders()
             } : null, app.drafts.length > 0 ? {
                 icon: "edit",
@@ -165,7 +165,7 @@ SablePage {
 
     keyed: event => {
         const item = focused;
-        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier))
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.GroupSwitchModifier))
             return false;
         switch (event.key) {
         case Qt.Key_Down:
@@ -186,14 +186,26 @@ SablePage {
         case Qt.Key_C:
             app.compose();
             return true;
+        case Qt.Key_Slash:
         case Qt.Key_S:
             search.start("");
             return true;
         case Qt.Key_H:
             sync();
             return true;
-        case Qt.Key_V:
+        case Qt.Key_Q:
             folders();
+            return true;
+        case Qt.Key_J:
+        case Qt.Key_N:
+            go(list.currentIndex + 1);
+            return true;
+        case Qt.Key_K:
+        case Qt.Key_P:
+            go(list.currentIndex - 1);
+            return true;
+        case Qt.Key_Space:
+            go(list.currentIndex + (event.modifiers & Qt.ShiftModifier ? -1 : 1) * Math.max(1, Math.floor(list.height / Math.max(1, list.currentItem ? list.currentItem.height : list.height))));
             return true;
         case Qt.Key_T:
             go(0);
@@ -205,20 +217,23 @@ SablePage {
         if (!item)
             return false;
         switch (event.key) {
+        case Qt.Key_A:
+            app.openMessage(item.messageId);
+            return true;
         case Qt.Key_R:
             app.answer(item.messageId, "reply");
             return true;
         case Qt.Key_L:
-        case Qt.Key_A:
             app.answer(item.messageId, "replyAll");
             return true;
         case Qt.Key_F:
             app.answer(item.messageId, "forward");
             return true;
         case Qt.Key_U:
+        case Qt.Key_Z:
             toggleRead(item);
             return true;
-        case Qt.Key_E:
+        case Qt.Key_V:
             app.requestMove(item.messageId, "archive");
             return true;
         case Qt.Key_D:

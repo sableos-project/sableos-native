@@ -14,6 +14,8 @@ QtObject {
     property rect displayCutout: Qt.rect(0, 0, 0, 0)
     readonly property real statusBarHeight: 32
     readonly property real navBarHeight: 40
+    readonly property real gestureSwipeShort: Math.round(80 * scaleFactor)
+    readonly property real gestureSwipeLong: Math.round(150 * scaleFactor)
     readonly property real quickSettingsDismissThreshold: 0.3
     readonly property bool liveBlur: true
     readonly property bool gpuHdr: false

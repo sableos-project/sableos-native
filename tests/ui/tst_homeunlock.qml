@@ -22,6 +22,7 @@ TestCase {
 
             anchors.fill: parent
             hardwareKeyboard: true
+            bootTheme: Qt.resolvedUrl("../../packaging/packages/marathon-plymouth-theme/").toString()
             unlock: HomeUnlockProcess {}
         }
     }
@@ -36,6 +37,21 @@ TestCase {
         // compare() is fuzzy, but the pad takes keys only once lift is exactly 1.
         tryVerify(() => pad.lift === 1);
         pad.forceActiveFocus();
+    }
+
+    function test_packagedBootArtworkLoads() {
+        for (const scale of [1, 2]) {
+            pad.deviceScale = scale;
+            for (const name of ["bootLogo", "bootWordmark", "bootProgressTrack", "bootProgressFill"]) {
+                const image = findChild(pad, name);
+                verify(image !== null, name);
+                tryCompare(image, "status", Image.Ready);
+                verify(image.sourceSize.width > 0 && image.sourceSize.height > 0, name);
+                if (name === "bootLogo" || name === "bootWordmark")
+                    verify(image.source.toString().endsWith(scale === 2 ? "@2x.png" : name === "bootLogo" ? "marathon-logo.png" : "marathon-wordmark.png"));
+            }
+        }
+        pad.deviceScale = 1;
     }
 
     // A BlackBerry keyboard's digits sit on letters: the PIN takes them without Alt.

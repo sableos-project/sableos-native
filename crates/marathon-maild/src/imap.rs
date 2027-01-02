@@ -371,6 +371,73 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
+    fn idle_reissues_after_timeout_on_mail_runtime() -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        let server = std::thread::spawn(move || -> io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            socket.write_all(b"* OK test server\r\n")?;
+            let mut reader = BufReader::new(socket.try_clone()?);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            let mut fields = line.split_whitespace();
+            let tag = fields
+                .next()
+                .ok_or_else(|| io::Error::other("missing login tag"))?;
+            assert_eq!(fields.next(), Some("LOGIN"));
+            write!(socket, "{tag} OK complete\r\n")?;
+            for _ in 0..2 {
+                line.clear();
+                reader.read_line(&mut line)?;
+                let mut fields = line.split_whitespace();
+                let tag = fields
+                    .next()
+                    .ok_or_else(|| io::Error::other("missing IDLE tag"))?
+                    .to_owned();
+                assert_eq!(fields.next(), Some("IDLE"));
+                socket.write_all(b"+ idling\r\n")?;
+                line.clear();
+                reader.read_line(&mut line)?;
+                assert_eq!(line.trim(), "DONE");
+                write!(socket, "{tag} OK IDLE completed\r\n")?;
+            }
+            Ok(())
+        });
+        let runtime = crate::mail_runtime()?;
+        let result = runtime.block_on(async {
+            // Spawn through the same Handle used by D-Bus account creation.
+            let task = tokio::runtime::Handle::current().spawn(async move {
+                let client = connect(&Server {
+                    host: "127.0.0.1".into(),
+                    port,
+                    security: 0,
+                })
+                .await
+                .map_err(|e| io::Error::other(e.message().to_owned()))?;
+                let mut session = client.login("test", "test").await.map_err(|(e, _)| e)?;
+                for _ in 0..2 {
+                    let mut idle = session.idle();
+                    idle.init().await?;
+                    let (wait, _stop) = idle.wait_with_timeout(Duration::from_millis(15));
+                    wait.await?;
+                    session = idle.done().await?;
+                }
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+            });
+            tokio::time::timeout(Duration::from_secs(5), task)
+                .await??
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        });
+        server
+            .join()
+            .map_err(|_panic| io::Error::other("IMAP test server panicked"))??;
+        result?;
+        Ok(())
+    }
+
+    #[test]
     fn tokio_io_adapter_signs_in_on_the_existing_executor() -> Result<(), Box<dyn std::error::Error>>
     {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;

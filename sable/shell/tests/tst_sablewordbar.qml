@@ -63,13 +63,10 @@ TestCase {
         tryCompare(bar, "open", false);
     }
 
-    function test_aSwipeUpTakesTheWordAboveTheFinger() {
+    function test_aSwipeDoesNotAcceptAWord() {
         type("see you Tom", ["Tomorrow", "Tomato", "Tom"]);
         TrackpadInput.suggestionSwiped(0);
-        compare(bar.context.text, "see you Tomorrow ");
-        type("th", ["the", "that", "this"]);
-        TrackpadInput.suggestionSwiped(2);
-        compare(bar.context.text, "see you Tomorrow this ");
+        compare(bar.context.text, "see you Tom");
     }
 
     function test_aTapTakesAWordToo() {
@@ -98,15 +95,10 @@ TestCase {
         tryCompare(bar, "words", ["The"]);
     }
 
-    function test_aSwipeLeftDeletesTheWordBefore() {
+    function test_aSwipeDoesNotDeleteAWord() {
         bar.context.text = "see you soon ";
         TrackpadInput.wordSwiped();
-        compare(bar.context.text, "see you ");
-        TrackpadInput.wordSwiped();
-        compare(bar.context.text, "see ");
-        bar.blocked = true;
-        TrackpadInput.wordSwiped();
-        compare(bar.context.text, "see ");
+        compare(bar.context.text, "see you soon ");
     }
 
     function test_passwordsAndNumbersHaveNoWords() {
