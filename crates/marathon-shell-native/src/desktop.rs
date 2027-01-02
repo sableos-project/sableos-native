@@ -571,6 +571,23 @@ fn read_phone_apps(path: &Path) -> HashSet<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sable_health_is_listed_by_phone_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        entry(
+            dir.path(),
+            "sablehealth.desktop",
+            include_str!("../../../apps/sablehealth/sablehealth.desktop"),
+        );
+        let paths = [dir.path().to_owned()];
+        let mut icons = Icons::new();
+        let listed: Vec<String> = scan_apps(&paths, &mut icons)
+            .filter(|a| a.listed(true, &HashSet::new()))
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(listed, ["sablehealth"]);
+    }
+
     fn entry(dir: &Path, file: &str, text: &str) -> PathBuf {
         let path = dir.join(file);
         fs::write(&path, text).unwrap();

@@ -20,6 +20,10 @@ TestCase {
         }
     }
 
+    function init() {
+        failOnWarning(/Cannot read property 'verticalCenter' of null/);
+    }
+
     function cleanup() {
         Constants.displayCutout = Qt.rect(0, 0, 0, 0);
         SystemStatusStore.isAirplaneMode = false;

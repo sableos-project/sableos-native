@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica as S
 
 // Dots for the pages of a horizontally paged view.
@@ -25,6 +26,8 @@ Item {
     Accessible.name: qsTr("Page %1 of %2").arg(currentIndex + 1).arg(count)
     Keys.enabled: interactive
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
         switch (event.key) {
         case Qt.Key_Right:
             root._select(root.currentIndex + 1);

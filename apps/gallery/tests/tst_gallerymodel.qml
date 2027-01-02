@@ -65,6 +65,19 @@ TestCase {
         compare(Model.memoryPhotos(m, 7), []);
     }
 
+    function test_memoriesOnNewYear() {
+        const jan1 = new Date(2027, 0, 1, 12);
+        const current = photo(1, "A", new Date(2027, 0, 1));
+        const old = photo(2, "A", new Date(2026, 0, 1));
+        const currentVideo = video(3, new Date(2027, 0, 1));
+        compare(Model.memoryClusters([current], [currentVideo], jan1), []);
+        const memories = Model.memoryClusters([current, old], [currentVideo], jan1);
+        compare(memories.length, 1);
+        compare(memories[0].years, 1);
+        compare(memories[0].photos.map(p => p.id), [2]);
+        compare(memories[0].videoCount, 0);
+    }
+
     function test_collectionsOrderAndCovers() {
         const ps = [photo(1, "B", new Date(2025, 9, 12)), photo(2, "A", now)];
         const albums = [

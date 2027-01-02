@@ -132,6 +132,7 @@ TestCase {
     }
 
     function test_aTouchWakesItWhileTheMainScreenIsOff() {
+        SettingsManagerCpp.set("backScreen/touch", "true");
         const keeper = createTemporaryObject(keepers, testCase);
         verify(!BackScreen.awaited);
         SettingsManagerCpp.set("backScreen/seconds", "0.05");
@@ -160,10 +161,13 @@ TestCase {
     }
 
     function test_aCallUntilItIsTaken() {
+        SettingsManagerCpp.set("backScreen/touch", "true");
+        SettingsManagerCpp.set("backScreen/leaving", "false");
         const keeper = createTemporaryObject(keepers, testCase, {
             caller: "Maya Chen",
             line: "SIM 2"
         });
+        Display.screenOn = false;
         keeper.ringing = true;
         compare(BackScreen.shown.call.name, "Maya Chen");
         verify(BackScreen.shown.call.line.endsWith("SIM 2"));
@@ -179,7 +183,10 @@ TestCase {
     }
 
     function test_anAlarm() {
+        SettingsManagerCpp.set("backScreen/touch", "true");
+        SettingsManagerCpp.set("backScreen/leaving", "false");
         const keeper = createTemporaryObject(keepers, testCase);
+        Display.screenOn = false;
         AlarmManagerCpp.activeAlarms = [
             {
                 id: "one",
@@ -210,6 +217,7 @@ TestCase {
     }
 
     function test_aKeyAndMusic() {
+        SettingsManagerCpp.set("backScreen/touch", "true");
         MPRIS2Controller.hasActivePlayer = true;
         MPRIS2Controller.trackTitle = "Nightswimming";
         MPRIS2Controller.trackArtist = "R.E.M.";
@@ -217,6 +225,11 @@ TestCase {
         SessionStore.isLocked = false;
         keeper.toggle();
         compare(BackScreen.shown.media.title, "Nightswimming");
+        verify(!BackScreen.shown.touchEnabled);
+        BackScreen.touched("next");
+        compare(MPRIS2Controller.calls, []);
+        Display.screenOn = false;
+        verify(BackScreen.shown.touchEnabled);
         BackScreen.touched("next");
         BackScreen.touched("playpause");
         compare(MPRIS2Controller.calls, ["next", "playPause"]);
@@ -224,6 +237,42 @@ TestCase {
         keeper.toggle();
         compare(BackScreen.shown, null);
         MPRIS2Controller.isPlaying = false;
+    }
+
+    function test_rearFailureReleasesWakeLockAndStopsRefresh() {
+        const keeper = createTemporaryObject(keepers, testCase);
+        verify(keeper.light());
+        verify(keeper.lit);
+        compare(BackScreen.shown.touchEnabled, false);
+        compare(Power.wakelocks, ["back-screen"]);
+        BackScreen.failed();
+        verify(!keeper.lit);
+        verify(keeper.failureLatched);
+        compare(Power.wakelocks, []);
+        compare(BackScreen.shown, null);
+        compare(BackScreen.hidden, 1);
+        verify(!keeper.light());
+        verify(!keeper.lit);
+        compare(BackScreen.shown, null);
+        // Nor does it wait for a touch any more.
+        SettingsManagerCpp.set("backScreen/touch", "true");
+        Display.screenOn = false;
+        verify(!BackScreen.awaited);
+    }
+
+    function test_rearTouchDefaultAndFrontDisplayGate() {
+        const keeper = createTemporaryObject(keepers, testCase);
+        Display.screenOn = false;
+        verify(keeper.lit);
+        verify(!BackScreen.shown.touchEnabled);
+        SettingsManagerCpp.set("backScreen/touch", "true");
+        keeper.light();
+        verify(BackScreen.shown.touchEnabled);
+        Display.screenOn = true;
+        verify(!BackScreen.shown.touchEnabled);
+        SettingsManagerCpp.set("backScreen/touch", "false");
+        Display.screenOn = false;
+        verify(!BackScreen.shown.touchEnabled);
     }
 
     function test_theFace_data() {
@@ -331,6 +380,7 @@ TestCase {
     function test_aCallsButtonsAreHeld() {
         const face = createTemporaryObject(faces, testCase, {
             content: {
+                touchEnabled: true,
                 call: {
                     name: "Maya Chen",
                     line: "Incoming call",
@@ -350,6 +400,13 @@ TestCase {
         tryCompare(told, "length", 1);
         mouseRelease(button);
         compare(told, ["answer"]);
+        // As the touch of the back itself tells it.
+        const at = findChild(face, "decline").mapToItem(face, 20, 52);
+        const press = held => face.tapAt(at.x / (face.width - 1), at.y / (face.height - 1), held);
+        press(100);
+        compare(told, ["answer"]);
+        press(600);
+        compare(told, ["answer", "decline"]);
         // An alarm has none.
         face.content = {
             call: {
@@ -365,6 +422,7 @@ TestCase {
         const face = createTemporaryObject(faces, testCase, {
             content: {
                 time: "18:42",
+                touchEnabled: true,
                 media: {
                     title: "Nightswimming",
                     artist: "R.E.M.",
@@ -378,5 +436,15 @@ TestCase {
         mouseClick(findChild(face, "next"));
         mouseClick(face, 205, 60);
         compare(told, ["next", "tap"]);
+        const target = findChild(face, "next");
+        const center = target.mapToItem(face, target.width / 2, target.height / 2);
+        face.tapAt(center.x / (face.width - 1), center.y / (face.height - 1));
+        face.tapAt(-1, 0.5);
+        compare(told, ["next", "tap", "next"]);
+        face.content = Object.assign({}, face.content, {
+            touchEnabled: false
+        });
+        face.tapAt(0.5, 0.1);
+        compare(told, ["next", "tap", "next"]);
     }
 }

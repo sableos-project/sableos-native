@@ -52,7 +52,11 @@ TestCase {
 
     function test_artHidesInitials() {
         MPRIS2Controller.trackArtist = "CJME News/Talk 980 (Regina, SK)";
-        MPRIS2Controller.albumArtUrl = "file:///tmp/cover.png";
+        MPRIS2Controller.albumArtUrl = Qt.resolvedUrl("../../shell/resources/wallpapers/dither-bayer.png").toString();
+        const art = findChild(media, "albumArtImage");
+        verify(art);
+        tryCompare(art, "status", Image.Ready);
+        tryCompare(art, "visible", true);
         verify(!findChild(media, "initialsTile").visible);
     }
 

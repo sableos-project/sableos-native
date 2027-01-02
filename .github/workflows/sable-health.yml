@@ -1,0 +1,177 @@
+name: Sable Health quality
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  LC_ALL: C.UTF-8
+  LANG: C.UTF-8
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    name: Health native build and coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: apps/sablehealth
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y dbus-daemon cmake g++ gcovr python3-coverage libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libvulkan-dev
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt --component clippy --component llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.6.16 --locked
+      # Match the version qualified by the SableOS-native SDK and Titan 2.
+      # Do not resolve Qt from Ubuntu's older distro packages.
+      - name: Install pinned Qt desktop SDK
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: '6.12.1'
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          # QmlAssetDownloaderPrivate depends on the separate TaskTree addon.
+          modules: qttasktree
+          aqtversion: '==3.3.0'
+          py7zrversion: '==1.1.0'
+          install-deps: 'true'
+          cache: 'false'
+      - name: Verify pinned Qt SDK and configure discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(realpath "${QT_ROOT_DIR:?Qt SDK root missing}")"
+          test -x "$root/bin/qmake"
+          test "$("$root/bin/qmake" -query QT_VERSION)" = '6.12.1'
+          test -f "$root/lib/cmake/Qt6/Qt6Config.cmake"
+          test -f "$root/lib/cmake/Qt6TaskTree/Qt6TaskTreeConfig.cmake"
+          test -f /usr/include/vulkan/vulkan.h
+          test -f "$root/qml/QtQuick/Controls/qmldir"
+          test -f "$root/qml/QtQuick/Layouts/qmldir"
+          printf 'CMAKE_PREFIX_PATH=%s\nQt6_ROOT=%s\nQt6_DIR=%s/lib/cmake/Qt6\n' "$root" "$root" "$root" >> "$GITHUB_ENV"
+          echo "PASS_CI_QT_VERSION=6.12.1"
+          echo "PASS_CI_QT_TASKTREE_AND_VULKAN_HEADERS"
+      - name: Preflight (Rust and Qt)
+        run: bash tools/preflight.sh
+      - name: Real coverage (Rust, C++ and Python)
+        run: |
+          mkdir -p coverage
+          /usr/bin/python3 -B -m coverage run --branch --include='tools/check_contract.py,tools/authorize_google.py,tools/docker_build.py,tools/provision_google_client.py' -m unittest discover -s tests -p 'test_*.py'
+          /usr/bin/python3 -B -m coverage report --fail-under=80
+          /usr/bin/python3 -B -m coverage xml -o coverage/python.xml
+          test -s coverage/python.xml
+          cargo llvm-cov --manifest-path core/Cargo.toml --locked --offline --lcov --output-path "$PWD/coverage/rust.lcov" --fail-under-lines 80
+          python3 -B tools/quality_gate.py run cmake -S . -B build -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DSABLEHEALTH_COVERAGE=ON
+          python3 -B tools/quality_gate.py run cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          # Keep the unfiltered compiler branch report and line gate. Sonar receives
+          # source branches, excluding only compiler-generated exception arcs.
+          gcovr --root . --filter 'src/' --sonarqube coverage/cpp-raw.xml --print-summary --fail-under-line 80 build
+          gcovr --root . --filter 'src/' --exclude-throw-branches --sonarqube coverage/cpp.xml --print-summary --fail-under-line 80 build
+          test -s coverage/cpp-raw.xml
+          test -s coverage/rust.lcov
+          test -s coverage/cpp.xml
+      - name: Verify compiled Qt dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { printf 'HOLD_CI_LINKED_QT: %s\n' "$1" >&2; exit 1; }
+          cache=build/CMakeCache.txt
+          [[ -f "$cache" ]] || fail "CMake cache missing"
+          # Explicitly typed at configure time, but accept any documented cache
+          # entry type on readback. Compare canonical directories, not spelling.
+          entry="$(grep -E '^Qt6_DIR:[^=]+=' "$cache")" || fail "Qt6_DIR cache entry missing"
+          printf 'CMAKE_QT_CACHE=%s\nEXPECTED_QT_DIR=%s\n' "$entry" "${Qt6_DIR:?missing expected Qt6_DIR}"
+          [[ "$entry" != *$'\n'* ]] || fail "Multiple Qt6_DIR cache entries"
+          configured="${entry#*=}"
+          [[ -d "$configured" ]] || fail "Cached Qt directory missing"
+          expected="$(realpath -e -- "$Qt6_DIR")" || fail "Expected Qt directory missing"
+          actual="$(realpath -e -- "$configured")" || fail "Cached Qt directory invalid"
+          [[ "$actual" == "$expected" ]] || fail "CMake resolved an unexpected Qt SDK"
+          linked="$(ldd build/sablehealth)" || fail "ldd failed"
+          printf '%s\n' "$linked"
+          if grep -q 'not found' <<< "$linked"; then fail "Unresolved shared library"; fi
+          core="$(awk '$1 == "libQt6Core.so.6" && $2 == "=>" {print $3}' <<< "$linked")"
+          [[ -f "$core" ]] || fail "Qt Core dependency missing or ambiguous"
+          pinned="$(realpath -e -- "${QT_ROOT_DIR:?missing Qt root}/lib/libQt6Core.so.6.12.1")" || fail "Pinned Qt Core missing"
+          resolved="$(realpath -e -- "$core")" || fail "Linked Qt Core invalid"
+          [[ "$resolved" == "$pinned" ]] || fail "Linked Qt Core is not pinned Qt 6.12.1"
+          echo "PASS_CI_LINKED_QT=6.12.1"
+      - name: Stage independent Linux development bundle
+        env:
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 -B tools/quality_gate.py run cmake -S . -B build-release -DQt6_DIR:PATH="$Qt6_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          python3 -B tools/quality_gate.py run cmake --build build-release --parallel 2
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build-release/sablehealth --smoke-test
+          cmake --install build-release --prefix "$PWD/build/stage"
+          cp README.md LICENSE build/stage/
+          cp development-manifest.json build/stage/manifest.json
+          printf '%s\n' "$SOURCE_COMMIT" > build/stage/SOURCE_COMMIT
+          tar -czf build/sablehealth-linux-x86_64-dev.tar.gz -C build/stage .
+          (cd build && sha256sum sablehealth-linux-x86_64-dev.tar.gz > sablehealth-linux-x86_64-dev.tar.gz.sha256)
+      - name: Upload development bundle and coverage
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: sablehealth-linux-x86_64-dev
+          path: |
+            apps/sablehealth/build/sablehealth-linux-x86_64-dev.tar.gz
+            apps/sablehealth/build/sablehealth-linux-x86_64-dev.tar.gz.sha256
+            apps/sablehealth/coverage/
+            apps/sablehealth/build/ui-evidence/
+          if-no-files-found: error
+  security:
+    name: Dependency, license and secret review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned tools
+        working-directory: apps/sablehealth
+        run: |
+          rustup toolchain install 1.92.0 --profile minimal
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo install cargo-deny --version 0.18.9 --locked
+      - name: Checkout pinned Gitleaks source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          repository: gitleaks/gitleaks
+          ref: 107a41827bb6698dbbff756b2300537774a1d84c # v8.24.3
+          path: .ci-gitleaks-source
+          persist-credentials: false
+      - name: Build Gitleaks from verified locked source
+        working-directory: .ci-gitleaks-source
+        env:
+          GOWORK: "off"
+          GOSUMDB: sum.golang.org
+          GOPROXY: https://proxy.golang.org
+          GOPRIVATE: ""
+          GONOSUMDB: ""
+          GONOPROXY: ""
+        run: |
+          test "$(git rev-parse HEAD)" = 107a41827bb6698dbbff756b2300537774a1d84c
+          sha256sum go.mod go.sum > "$RUNNER_TEMP/gitleaks-lock.sha256"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/gitleaks" .
+          go mod verify
+          sha256sum -c "$RUNNER_TEMP/gitleaks-lock.sha256"
+      - name: Scan full history
+        run: |
+          python3 -B apps/sablehealth/tools/quality_gate.py secrets "$RUNNER_TEMP/gitleaks"
+      - name: Audit and policy
+        working-directory: apps/sablehealth/core
+        run: |
+          python3 -B ../tools/quality_gate.py run cargo audit --file Cargo.lock
+          python3 -B ../tools/quality_gate.py run cargo deny check

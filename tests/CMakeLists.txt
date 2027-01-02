@@ -71,17 +71,19 @@ endif()
 set(KEEL_QML "$ENV{KEEL_QML}" CACHE PATH "Keel build qml directory for the Silica QML tests")
 find_path(_SILICA_QMLDIR Sailfish/Silica/qmldir PATHS ${KEEL_QML} /usr/lib/qt6/qml /usr/lib64/qt6/qml NO_DEFAULT_PATH)
 if(_SILICA_QMLDIR)
+    # Use the generated theme, not the build host's installed theme or transparent fallbacks.
+    set(_test_icon_dir "${CMAKE_BINARY_DIR}/marathon-icon-theme/themes/z1.0/icons-monochrome")
     foreach(suite marathon-silica/tests tests/ui apps/notes/tests apps/files/tests apps/clock/tests apps/calculator/tests apps/gallery/tests apps/music/tests apps/phone/tests apps/messages/tests apps/calendar/tests apps/email/tests apps/camera/tests apps/settings/tests apps/template/tests apps/test/tests apps/maps/tests apps/pilot/tests apps/terminal/tests apps/pacific/ui/tests apps/pacific/tests)
         string(REPLACE "/" "_" name "Qml_${suite}")
         add_test(NAME ${name} COMMAND sh ${CMAKE_SOURCE_DIR}/${suite}/run.sh)
-        set_tests_properties(${name} PROPERTIES ENVIRONMENT "KEEL_QML=${_SILICA_QMLDIR}")
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT "KEEL_QML=${_SILICA_QMLDIR};KEEL_THEME_ICON_DIRS=${_test_icon_dir}")
     endforeach()
     if(TARGET test_keyboard_qml)
         add_test(NAME Keyboard_QML COMMAND test_keyboard_qml
             -import ${CMAKE_SOURCE_DIR}/tests/ui/stubs -import ${CMAKE_SOURCE_DIR}/marathon-silica
             -import ${_SILICA_QMLDIR} -input ${CMAKE_SOURCE_DIR}/tests/keyboard/qml)
         set_tests_properties(Keyboard_QML PROPERTIES ENVIRONMENT
-            "QT_QPA_PLATFORM=offscreen;QT_IM_MODULE=marathon;QT_FORCE_STDERR_LOGGING=1;MARATHON_KEYBOARD_WORDS=${CMAKE_SOURCE_DIR}/tests/keyboard/words")
+            "QT_QPA_PLATFORM=offscreen;QT_IM_MODULE=marathon;QT_FORCE_STDERR_LOGGING=1;MARATHON_KEYBOARD_WORDS=${CMAKE_SOURCE_DIR}/tests/keyboard/words;KEEL_THEME_ICON_DIRS=${_test_icon_dir}")
     endif()
     if(TARGET test_keyboard_textinput)
         add_test(NAME Keyboard_TextInput COMMAND test_keyboard_textinput)
@@ -156,3 +158,16 @@ set_target_properties(camera_backend_policy_test PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON)
 add_test(NAME Camera_BackendPolicy COMMAND camera_backend_policy_test)
+
+# Physical symbol policy does not need a compositor, device, or Qt.
+add_executable(sable_symbols_test keyboard/SableSymbolsTest.cpp)
+set_target_properties(sable_symbols_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME Keyboard_SableSymbols COMMAND sable_symbols_test)
+
+add_executable(sable_key_policy_test keyboard/SableKeyPolicyTest.cpp)
+set_target_properties(sable_key_policy_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME Keyboard_SableInputPolicy COMMAND sable_key_policy_test)
+
+add_executable(titan2_touch_policy_test keyboard/Titan2TouchPolicyTest.cpp)
+set_target_properties(titan2_touch_policy_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME Keyboard_Titan2TouchPolicy COMMAND titan2_touch_policy_test)

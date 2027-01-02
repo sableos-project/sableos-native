@@ -130,6 +130,11 @@ TestCase {
         verify(mail.text.endsWith(" 2"));
     }
 
+    function verifyMenuMargin(list) {
+        list.forceLayout();
+        tryVerify(() => Math.abs(list.bottomMargin - Math.max(list.height - list.contentHeight, 0)) < 1);
+    }
+
     function test_filterNarrowsToOneApp() {
         addNotification(1, "mail");
         addNotification(2, "messages");
@@ -138,8 +143,10 @@ TestCase {
         compare(list.count, 3);
         hub.filterApp = "mail";
         tryCompare(list, "count", 2);
+        verifyMenuMargin(list);
         hub.filterApp = "";
         tryCompare(list, "count", 3);
+        verifyMenuMargin(list);
     }
 
     function test_filterClearsWhenItsAppIsGone() {
@@ -169,8 +176,10 @@ TestCase {
         tryCompare(list, "count", 2);
         hub.filterApp = "mail";
         tryCompare(list, "count", 1);
+        verifyMenuMargin(list);
         hub.unreadOnly = false;
         tryCompare(list, "count", 2);
+        verifyMenuMargin(list);
     }
 
     function test_unreadIsOfferedForOneAppWithSomethingRead() {

@@ -1,0 +1,4 @@
+# The internal capacitive surface is read exclusively by Sable's raw evdev path.
+# Keep ID_INPUT and existing ACLs, but prevent generic Qt/udev classification.
+# Exact device name: never modify TitanKey, the touchscreen or USB devices.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Synaptics s1403", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT_TOUCHPAD}="", ENV{ID_INPUT_MOUSE}="", ENV{ID_INPUT_TOUCHSCREEN}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_KEYBOARD}="", ENV{ID_INPUT_TABLET}="", ENV{ID_INPUT_JOYSTICK}=""

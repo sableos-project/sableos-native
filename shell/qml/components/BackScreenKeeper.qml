@@ -21,12 +21,15 @@ Item {
     // For its time, by something that happened or a key. The timer's own
     // `running` drops for a moment as it starts over.
     property bool asked: false
+    property bool failureLatched: false
     readonly property bool called: BackScreen.available && choices.on && choices.calls && ringing
     readonly property var alarm: BackScreen.available && choices.on && choices.alarms && !ringing && AlarmManagerCpp.activeAlarms[0] || null
     readonly property bool resting: BackScreen.available && choices.on && choices.charging && Power.isPluggedIn && !Display.screenOn
-    readonly property bool lit: called || alarm !== null || resting || asked
-    // Not while the main screen is on: a hand on the back means nothing then.
-    readonly property bool awaiting: BackScreen.available && choices.on && choices.touch && !lit && !Display.screenOn
+    readonly property bool lit: BackScreen.available && choices.on && !failureLatched && (called || alarm !== null || resting || asked)
+    // Rear taps cannot act while the main display is on (including editing).
+    readonly property bool touchAdmitted: lit && choices.touch && !Display.screenOn
+    // Dark, a touch lights it, and only then is its touch open to the shell.
+    readonly property bool awaiting: BackScreen.available && choices.on && !failureLatched && choices.touch && !lit && !Display.screenOn
 
     readonly property var outside: choices.weather ? WeatherClient.forecast.current || null : null
     // Read again as the time turns.
@@ -35,30 +38,41 @@ Item {
         return [now.getHours(), now.getMinutes()];
     }
 
+    // Bound each string before sending an atomic, private pipe frame.
+    function clip(value, limit) {
+        return String(value || "").slice(0, limit);
+    }
+
     readonly property string content: JSON.stringify({
-        face: choices.face,
+        touchEnabled: touchAdmitted,
+        face: clip(choices.face, 16),
         at: at,
-        weather: outside ? qsTr("%1, %2").arg(Weather.temperature(outside.temperature, SettingsManagerCpp.fahrenheit)).arg(Weather.condition(outside.symbol)) : "",
-        time: SystemStatusStore.timeString,
-        date: SystemStatusStore.dateString,
+        weather: outside ? clip(qsTr("%1, %2").arg(Weather.temperature(outside.temperature, SettingsManagerCpp.fahrenheit)).arg(Weather.condition(outside.symbol)), 80) : "",
+        time: clip(SystemStatusStore.timeString, 32),
+        date: clip(SystemStatusStore.dateString, 64),
         battery: SystemStatusStore.batteryLevel,
         percent: SystemStatusStore.batteryLevel < 0 ? "" : qsTr("%1%").arg(SystemStatusStore.batteryLevel),
         charging: SystemStatusStore.isPluggedIn,
         call: called ? {
-            name: caller,
-            line: line !== "" ? qsTr("Incoming call · %1").arg(line) : qsTr("Incoming call"),
-            hint: choices.answers ? qsTr("Hold a button, or tap to silence") : qsTr("Tap to silence"),
-            answers: choices.answers
+            name: clip(caller, 120),
+            line: line !== "" ? qsTr("Incoming call · %1").arg(clip(line, 32)) : qsTr("Incoming call"),
+            hint: !touchAdmitted ? "" : choices.answers ? qsTr("Hold a button, or tap to silence") : qsTr("Tap to silence"),
+            answers: touchAdmitted && choices.answers
         } : alarm ? {
             icon: "alarm",
-            name: alarm.label || alarm.time || "",
+            name: clip(alarm.label || alarm.time, 120),
             line: qsTr("Alarm"),
-            hint: alarm.snoozeEnabled === false ? qsTr("Tap to stop") : qsTr("Tap to snooze")
+            hint: !touchAdmitted ? "" : alarm.snoozeEnabled === false ? qsTr("Tap to stop") : qsTr("Tap to snooze")
         } : null,
-        note: note,
-        media: choices.music && MPRIS2Controller.hasActivePlayer && MPRIS2Controller.trackTitle !== "" ? {
-            title: MPRIS2Controller.trackTitle,
-            artist: MPRIS2Controller.trackArtist,
+        note: called || alarm || !note ? null : {
+            app: clip(note.app, 60),
+            title: clip(note.title, 120),
+            body: clip(note.body, 240),
+            more: note.more
+        },
+        media: !called && !alarm && !note && choices.music && MPRIS2Controller.hasActivePlayer && MPRIS2Controller.trackTitle !== "" ? {
+            title: clip(MPRIS2Controller.trackTitle, 120),
+            artist: clip(MPRIS2Controller.trackArtist, 120),
             playing: MPRIS2Controller.isPlaying
         } : null
     })
@@ -71,12 +85,12 @@ Item {
         const get = (key, otherwise) => String(SettingsManagerCpp.get("backScreen/" + key, otherwise));
         return {
             on: get("on", "true") === "true",
+            touch: get("touch", "false") === "true",
             // With the main screen going off.
             leaving: get("leaving", "true") === "true",
             // "plain", "hands" or "stacked"
             face: get("face", "plain"),
             weather: get("weather", "true") === "true",
-            touch: get("touch", "true") === "true",
             charging: get("charging", "false") === "true",
             seconds: Number(get("seconds", "10")) || 10,
             // As the main screen is lit.
@@ -95,7 +109,7 @@ Item {
 
     function light() {
         choices = read();
-        if (!BackScreen.available || !choices.on)
+        if (!BackScreen.available || !choices.on || failureLatched)
             return false;
         timer.interval = choices.seconds * 1000;
         timer.restart();
@@ -193,7 +207,18 @@ Item {
         target: SessionStore
     }
     Connections {
+        function onFailed() {
+            keeper.failureLatched = true;
+            keeper.dark();
+        }
+
         function onTouched(what) {
+            if (what === "wake" && keeper.awaiting) {
+                keeper.light();
+                return;
+            }
+            if (!keeper.touchAdmitted)
+                return;
             if (keeper.called) {
                 if (what === "answer")
                     keeper.answerAsked();

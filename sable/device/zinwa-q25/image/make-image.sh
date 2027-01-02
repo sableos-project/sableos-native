@@ -61,7 +61,17 @@ llvm-strip -o "$tmp/shell" "$shell"
 put "$tmp/shell" /usr/bin/marathon-shell-bin 755
 
 # The apps, their services and the added packages, file by file.
+[ -x "$system/usr/bin/sablehealth" ] &&
+    [ -s "$system/usr/share/applications/sablehealth.desktop" ] &&
+    [ -s "$system/usr/share/icons/hicolor/scalable/apps/sablehealth.svg" ] &&
+    [ -s "$system/usr/share/licenses/sablehealth/LICENSE" ] ||
+    die "Sable Health executable, desktop entry, icon or license was not staged"
 [ -f "$system/usr/bin/marathon-radiod" ] || die "Media was not built"
+[ -x "$system/usr/bin/sable-maild" ] && [ "$(readlink "$system/usr/bin/marathon-maild")" = sable-maild ] &&
+    grep -qx 'ExecStart=/usr/bin/sable-maild' "$system/usr/lib/systemd/user/marathon-maild.service" &&
+    grep -qx 'Exec=/usr/bin/sable-maild' "$system/usr/share/dbus-1/services/org.marathonos.Mail.service" &&
+    grep -q '"/usr/bin/sable-maild"' "$system/usr/share/marathon-shell/services/marathon-maild.service.json" ||
+    die "Sable Mail executable and activation metadata must be updated together"
 [ -s "$system/usr/bin/marathon-medialibd" ] && [ -f "$system/usr/share/marathon-apps/gallery/manifest.json" ] ||
     die "updated Gallery and media service were not built"
 (cd "$system" && find . -mindepth 1 -type d | sort) | while read -r dir; do

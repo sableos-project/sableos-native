@@ -1,4 +1,5 @@
 #include "src/wayland/waylandcompositor.h"
+#include "../../../sable/input/inputtrace.h"
 #include "src/wayland/keyboardmodifiers.h"
 #include "src/wayland/keyrouting.h"
 #include "src/wayland/keelcover.h"
@@ -50,6 +51,9 @@
 #include <QTouchEvent>
 #include <QScreen>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QInputMethodQueryEvent>
+#include <QInputDevice>
 #include <qpa/qplatformnativeinterface.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -156,16 +160,9 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     const QByteArray socketNameBytes =
         socketNameEnv.isEmpty() ? QByteArrayLiteral("marathon-wayland-0") : socketNameEnv;
     setSocketName(socketNameBytes);
-    m_altShortcuts.requested      = [this](const QString &name) { emit systemShortcut(name); };
-    m_symControl.historyRequested = [this] { emit systemShortcut(QStringLiteral("clipboard")); };
-    m_symControl.tapped           = [this] { emit systemShortcut(QStringLiteral("emoji")); };
-    m_menuHoldTimer.setSingleShot(true);
-    m_menuHoldTimer.setInterval(450);
-    connect(&m_menuHoldTimer, &QTimer::timeout, this, [this] {
-        if (!m_menuDown)
-            return;
-        m_menuHeld = true;
-        emit systemHomeTriggered();
+    connect(qGuiApp, &QGuiApplication::focusObjectChanged, this, [this]() {
+        closeSableSymbols();
+        m_sableRouter.contextChanged();
     });
 
     QList<QWaylandCompositor::ShmFormat> shmFormats;
@@ -379,6 +376,9 @@ WaylandCompositor::WaylandCompositor(QQuickWindow *window)
     connect(defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
             [this](QWaylandSurface *newFocus, QWaylandSurface *oldFocus) {
                 Q_UNUSED(oldFocus);
+                SableInputTrace::state("seat-focus", "client=", newFocus != nullptr);
+                closeSableSymbols();
+                m_sableRouter.contextChanged();
                 if (wlVerbose() && newFocus)
                     qDebug() << "[WaylandCompositor] Keyboard focus changed to surface:"
                              << newFocus;
@@ -1600,6 +1600,8 @@ void WaylandCompositor::handleTextInputBound(wl_client *client) {
 }
 
 void WaylandCompositor::handleTextInputSurfaceEnabled(QWaylandSurface *surface) {
+    if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
+        closeSableSymbols();
     m_textInputSurfaces.insert(surface);
     InputItemGeometry::refresh(m_window);
     if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
@@ -1639,15 +1641,144 @@ bool WaylandCompositor::focusedTextInputEnabled() const {
     return focus && m_textInputSurfaces.contains(focus);
 }
 
+// Text-input enablement is independent of whether the OSK is visible.
+bool WaylandCompositor::sableEditing() const {
+    if (focusedTextInputEnabled())
+        return true;
+    QObject *focus = QGuiApplication::focusObject();
+    if (!focus)
+        return false;
+    QInputMethodQueryEvent query(Qt::ImEnabled);
+    QCoreApplication::sendEvent(focus, &query);
+    return query.value(Qt::ImEnabled).toBool();
+}
+
+bool WaylandCompositor::sableSymbolEnabled() const {
+    if (marathon::device::profile().device_id != QStringLiteral("unihertz-titan2") ||
+        !m_sableInputUnlocked || !QGuiApplication::focusObject())
+        return false;
+    return sableEditing();
+}
+
+QVariantList WaylandCompositor::sableSymbolRows() const {
+    QVariantList rows;
+    for (unsigned row = 0; row < SableSymbols::Starts.size(); ++row) {
+        QVariantList keys;
+        for (unsigned i = 0; i < SableSymbols::Letters[row].size(); ++i) {
+            keys.append(QVariantMap{
+                {QStringLiteral("label"),
+                 QString(QChar::fromLatin1(SableSymbols::Letters[row][i]))},
+                {QStringLiteral("text"), QString(QChar::fromLatin1(SableSymbols::Symbols[row][i]))},
+                {QStringLiteral("code"), SableSymbols::Starts[row] + i},
+            });
+        }
+        rows.append(QVariant::fromValue(keys));
+    }
+    return rows;
+}
+
+void WaylandCompositor::closeSableSymbols() {
+    const bool visible = m_sableSymbols.visible();
+    m_sableSymbols.cancel();
+    m_sableSymbolFocus.clear();
+    if (visible)
+        emit sableSymbolsChanged();
+}
+
+void WaylandCompositor::dispatchSableSymbol(SableSymbols::Result result) {
+    if (result.action == SableSymbols::Action::Pass ||
+        result.action == SableSymbols::Action::Consume)
+        return;
+    QObject *focus = QGuiApplication::focusObject();
+    if (!focus || focus != m_sableSymbolFocus || !sableSymbolEnabled())
+        return;
+    switch (result.action) {
+        case SableSymbols::Action::Commit: {
+            QInputMethodEvent commit;
+            commit.setCommitString(QString(QChar::fromLatin1(result.text)));
+            QCoreApplication::sendEvent(focus, &commit);
+            break;
+        }
+        case SableSymbols::Action::Emoji: emit systemShortcut(QStringLiteral("sable-emoji")); break;
+        case SableSymbols::Action::Tab:
+        case SableSymbols::Action::Escape: {
+            const bool                tab = result.action == SableSymbols::Action::Tab;
+            static const QInputDevice keyboard(QStringLiteral("marathon-osk"), 0,
+                                               QInputDevice::DeviceType::Keyboard);
+            QPointer<QObject>         target(focus);
+            QKeyEvent press(QEvent::KeyPress, tab ? Qt::Key_Tab : Qt::Key_Escape, Qt::NoModifier,
+                            tab ? 23u : 9u, tab ? 0xff09u : 0xff1bu, 0, {}, false, 1, &keyboard);
+            QKeyEvent release(QEvent::KeyRelease, press.key(), Qt::NoModifier,
+                              press.nativeScanCode(), press.nativeVirtualKey(), 0, {}, false, 1,
+                              &keyboard);
+            QCoreApplication::sendEvent(focus, &press);
+            if (target)
+                QCoreApplication::sendEvent(target, &release);
+            break;
+        }
+        default: break;
+    }
+}
+
+void WaylandCompositor::selectSableSymbol(int scanCode) {
+    if (scanCode < 0 || !sableSymbolEnabled() ||
+        QGuiApplication::focusObject() != m_sableSymbolFocus) {
+        closeSableSymbols();
+        return;
+    }
+    const bool visible = m_sableSymbols.visible();
+    dispatchSableSymbol(m_sableSymbols.select(unsigned(scanCode)));
+    if (visible != m_sableSymbols.visible())
+        emit sableSymbolsChanged();
+}
+
+bool WaylandCompositor::filterSableSymbol(QKeyEvent *event) {
+    if (marathon::device::profile().device_id != QStringLiteral("unihertz-titan2"))
+        return false;
+    const bool sym = event->nativeScanCode() == SableKeys::RightAlt;
+    if (!sym && !m_sableSymbols.active() && !m_sableSymbols.chordPending() &&
+        !m_sableSymbols.owns(event->nativeScanCode()))
+        return false;
+    const bool enabled = sableSymbolEnabled();
+    QObject   *focus   = QGuiApplication::focusObject();
+    if (m_sableSymbols.active() && (!enabled || focus != m_sableSymbolFocus))
+        closeSableSymbols();
+    const bool visible = m_sableSymbols.visible();
+    const bool press   = event->type() == QEvent::KeyPress;
+    if (enabled && press && sym && !event->isAutoRepeat() && !m_sableSymbols.active()) {
+        m_sableSymbolFocus = focus;
+        QInputMethodQueryEvent query(Qt::ImHints);
+        QCoreApplication::sendEvent(focus, &query);
+        m_sableSymbolHints = query.value(Qt::ImHints).toInt();
+    }
+    const auto result =
+        m_sableSymbols.key(event->nativeScanCode(), sym, press, event->isAutoRepeat(), enabled);
+    dispatchSableSymbol(result);
+    if (visible != m_sableSymbols.visible())
+        emit sableSymbolsChanged();
+    return result.action != SableSymbols::Action::Pass;
+}
+
 void WaylandCompositor::handleTextInputUpdate(Qt::InputMethodQueries queries) {
-    if (queries & Qt::ImHints)
+    if (queries & Qt::ImHints) {
+        // Qt clients can report hints on every commit. Only a real change
+        // invalidates a held symbol chord.
+        if (m_sableSymbols.active() && QGuiApplication::focusObject()) {
+            QInputMethodQueryEvent query(Qt::ImHints);
+            QCoreApplication::sendEvent(QGuiApplication::focusObject(), &query);
+            if (query.value(Qt::ImHints).toInt() != m_sableSymbolHints)
+                closeSableSymbols();
+        }
         emit textInputHintsChanged();
+    }
 }
 
 void WaylandCompositor::handleTextInputSurfaceDisabled(QWaylandSurface *surface) {
     m_textInputSurfaces.remove(surface);
-    if (defaultSeat() && surface == defaultSeat()->keyboardFocus())
+    if (defaultSeat() && surface == defaultSeat()->keyboardFocus()) {
+        closeSableSymbols();
         emit nativeTextInputPanelRequested(false);
+    }
 }
 
 void WaylandCompositor::handleXdgToplevelCreated(QWaylandXdgToplevel *toplevel,
@@ -3361,172 +3492,84 @@ bool WaylandCompositor::eventFilter(QObject *watched, QEvent *event) {
         }
         if (type == QEvent::KeyPress)
             emit keyPressed();
-        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) && !m_remapping &&
-            remapKey(watched, static_cast<QKeyEvent *>(event)))
-            return true;
-
-        if (type == QEvent::KeyPress &&
-            static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::VoiceCommandScanCode &&
-            !static_cast<QKeyEvent *>(event)->isAutoRepeat()) {
-            const bool typed = !static_cast<QKeyEvent *>(event)->text().isEmpty();
-            if (typed != m_voiceKeyTyped) {
-                m_voiceKeyTyped = typed;
-                emit voiceKeyTypedChanged();
-            }
-        }
-        if (m_altShortcuts.filter(event, defaultSeat()))
-            return true;
-        if (m_keyboardModifiers && m_keyboardModifiers->filter(watched, event, defaultSeat()))
-            return true;
-        if (m_symControl.filter(watched, event, defaultSeat()))
-            return true;
-        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
-            static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::SelectScanCode) {
-            const auto *select = static_cast<QKeyEvent *>(event);
-            QKeyEvent   enter(type, Qt::Key_Return, select->modifiers(), KeyRouting::EnterScanCode,
-                              KeyRouting::ReturnKeysym, select->nativeModifiers(),
-                              QStringLiteral("\r"), select->isAutoRepeat(), select->count(),
-                              select->device());
-            QCoreApplication::sendEvent(watched, &enter);
-            return true;
-        }
-        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
-            const auto *keyEvent = static_cast<QKeyEvent *>(event);
-            const int   key      = keyEvent->key();
-            const bool  super =
-                key == Qt::Key_Super_L || key == Qt::Key_Super_R || key == Qt::Key_Meta;
-            if (!super && (keyEvent->modifiers() & Qt::MetaModifier)) {
-                const QString shortcut = KeyRouting::superShortcut(key);
-                if (!shortcut.isEmpty()) {
-                    m_superShortcut = true;
-                    if (type == QEvent::KeyPress && !keyEvent->isAutoRepeat())
-                        emit systemShortcut(shortcut);
-                    return true;
-                }
-            }
-            // Super alone is home; Super that held a shortcut is not.
-            if (super && type == QEvent::KeyPress && !keyEvent->isAutoRepeat())
-                m_superShortcut = false;
-            if (super && type == QEvent::KeyRelease && m_superShortcut)
-                return true;
-        }
-        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
-            const auto *keyEvent = static_cast<QKeyEvent *>(event);
-            const char  letter   = KeyRouting::speedKeyLetter(keyEvent->key());
-            if (letter && type == QEvent::KeyRelease && letter == m_speedLetterDown) {
-                if (!keyEvent->isAutoRepeat())
-                    m_speedLetterDown = 0;
-                return true;
-            }
-            const bool viaSuper = m_speedKeyModifier == QLatin1String("super") &&
-                (keyEvent->modifiers() & Qt::MetaModifier);
-            // With the convenience key held every letter is a speed key's,
-            // assigned or not; with Super only an assigned one.
-            if (letter && type == QEvent::KeyPress &&
-                (m_speedModifierHeld ||
-                 (viaSuper && m_speedKeyLetters.contains(QLatin1Char(letter))))) {
-                if (!keyEvent->isAutoRepeat()) {
-                    m_speedLetterDown = letter;
-                    m_superShortcut   = m_superShortcut || viaSuper;
-                    emit speedKeyRequested(QString(QLatin1Char(letter)));
-                }
-                return true;
-            }
-        }
-        // The BlackBerry key, as on a BlackBerry: pressed, the menu of the
-        // app in front (systemMenuTriggered; Tasks sends it on); held, home.
-        if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
-            static_cast<QKeyEvent *>(event)->nativeScanCode() == KeyRouting::MenuScanCode) {
-            const auto *keyEvent = static_cast<QKeyEvent *>(event);
-            if (keyEvent->isAutoRepeat())
-                return true;
-            if (type == QEvent::KeyPress && !m_menuDown) {
-                m_menuDown = true;
-                m_menuHeld = false;
-                m_menuHoldTimer.start();
-            } else if (type == QEvent::KeyRelease && m_menuDown) {
-                m_menuDown = false;
-                m_menuHoldTimer.stop();
-                if (!m_menuHeld)
-                    emit systemMenuTriggered();
-            }
-            return true;
-        }
-        if (type == QEvent::KeyPress || type == QEvent::KeyRelease) {
-            const auto              *keyEvent = static_cast<QKeyEvent *>(event);
-            const KeyRouting::Action action   = KeyRouting::systemAction(
-                keyEvent->key(), focusedToolkit(), keyEvent->nativeScanCode());
-            if (action != KeyRouting::None) {
-                if (type == QEvent::KeyRelease) {
-                    switch (action) {
-                        case KeyRouting::Back: emit systemBackTriggered(); break;
-                        case KeyRouting::Home: emit systemHomeTriggered(); break;
-                        case KeyRouting::Call: emit systemCallTriggered(); break;
-                        case KeyRouting::End: emit systemEndTriggered(); break;
-                        case KeyRouting::Switcher: emit systemSwitcherTriggered(); break;
-                        case KeyRouting::Hangup: emit systemHangupTriggered(); break;
-                        case KeyRouting::Screenshot: emit systemScreenshotTriggered(); break;
-                        case KeyRouting::None: break;
-                    }
-                }
-                return true;
-            }
-        }
+        if (type == QEvent::KeyPress || type == QEvent::KeyRelease)
+            return filterSableKeyboard(watched, static_cast<QKeyEvent *>(event));
     }
 
     return QObject::eventFilter(watched, event);
 }
 
-bool WaylandCompositor::remapKey(QObject *watched, QKeyEvent *event) {
-    const quint32 code  = event->nativeScanCode() > 8 ? event->nativeScanCode() - 8 : 0;
-    const bool    press = event->type() == QEvent::KeyPress;
-    const bool    held  = event->isAutoRepeat();
-    if (!code)
+bool WaylandCompositor::filterSableKeyboard(QObject *watched, QKeyEvent *event) {
+    const auto code   = event->nativeScanCode();
+    const bool press  = event->type() == QEvent::KeyPress;
+    const bool repeat = event->isAutoRepeat();
+
+    // The Qt 6.12 LevelThree transport can send a corrected event through
+    // this filter again. Bypass the policy for that event and OSK events.
+    if (!event->spontaneous())
         return false;
-    if (code == m_capturedDown) {
-        if (!press && !held)
-            m_capturedDown = 0;
+
+    if (press && code == KeyRouting::VoiceCommandScanCode && !repeat) {
+        const bool typed = !event->text().isEmpty();
+        if (typed != m_voiceKeyTyped) {
+            m_voiceKeyTyped = typed;
+            emit voiceKeyTypedChanged();
+        }
+    }
+    // Also cancel the standalone Fn action for a chord which passes to
+    // the focused app (including editing and symbol entry).
+    if (press && !repeat && m_sableFnHeld && SableKeys::fnChordKey(code))
+        emit sableFnUsed();
+    if (filterSableSymbol(event)) {
+        SableInputTrace::key("shell", *event, sableEditing(), "symbol");
         return true;
     }
-    if (m_keyCapture && press && !held && KeyRemap::remappable(code)) {
-        m_keyCapture   = false;
-        m_capturedDown = code;
-        emit keyCaptured(int(code));
+    const bool editing = sableEditing();
+    // A surface, including one with no text-input protocol, is never Home.
+    const bool home = m_sableLauncherActive && !focusedClientSurface() &&
+        !(defaultSeat() && defaultSeat()->keyboardFocus());
+    const auto action = m_sableRouter.event(code, press, repeat, {home, editing, m_sableFnHeld});
+    using Action      = SableKeys::Action;
+    if (action == Action::Pass) {
+        SableInputTrace::key("shell", *event, editing, "pass");
+        // This object is only XKB LevelThree transport/status, not a
+        // shortcut handler. It is necessary on Qt 6.12 for Alt symbols.
+        return defaultSeat() && m_keyboardModifiers &&
+            m_keyboardModifiers->filter(watched, event, defaultSeat());
+    }
+    if (action == Action::Consume) {
+        SableInputTrace::key("shell", *event, editing, "consume");
         return true;
     }
-    KeyRemap::Target target;
-    if (const auto down = m_remapDown.constFind(code); down != m_remapDown.constEnd()) {
-        target = *down;
-        if (!press && !held)
-            m_remapDown.remove(code);
-    } else if (press && !held && m_keyRemapsActive && m_keyRemaps.contains(code)) {
-        target = m_keyRemaps.value(code);
-        m_remapDown.insert(code, target);
-    } else {
-        return false;
+    SableInputTrace::key("shell", *event, editing,
+                         action == Action::Back     ? "system-back" :
+                             action == Action::Home ? "system-home" :
+                                                      "system-action");
+
+    // For a consumed Alt chord, let the seat's keymap observe that Alt
+    // was used (rather than treating its release as a one-shot latch).
+    if (press && m_sableRouter.altHeld() && defaultSeat() && defaultSeat()->keyboard()) {
+        auto *keyboard = QWaylandKeyboardPrivate::get(defaultSeat()->keyboard());
+        keyboard->updateModifierState(code, WL_KEYBOARD_KEY_STATE_PRESSED);
+        keyboard->updateModifierState(code, WL_KEYBOARD_KEY_STATE_RELEASED);
     }
-    if (!target.key) {
-        if (press && (!held || KeyRemap::repeats(target.action)))
-            emit keyRemapTriggered(target.action);
-        return true;
+    switch (action) {
+        case Action::Back: emit systemBackTriggered(); break;
+        case Action::Home: emit systemHomeTriggered(); break;
+        case Action::Menu: emit systemMenuTriggered(); break;
+        case Action::Call: emit systemCallTriggered(); break;
+        case Action::Hangup: emit systemHangupTriggered(); break;
+        case Action::Switcher: emit systemSwitcherTriggered(); break;
+        case Action::Screenshot: emit systemScreenshotTriggered(); break;
+        case Action::Command: emit systemShortcut(QStringLiteral("command")); break;
+        case Action::PageLeft: emit systemShortcut(QStringLiteral("sable-page-left")); break;
+        case Action::PageRight: emit systemShortcut(QStringLiteral("sable-page-right")); break;
+        case Action::Quick1: emit systemShortcut(QStringLiteral("sable-quick-1")); break;
+        case Action::Quick2: emit systemShortcut(QStringLiteral("sable-quick-2")); break;
+        case Action::Quick3: emit systemShortcut(QStringLiteral("sable-quick-3")); break;
+        case Action::Pass:
+        case Action::Consume: break;
     }
-    // The target key as the seat's keymap types it now: Shift and Alt apply.
-    const quint32     keycode = target.key + 8;
-    xkb_keysym_t      sym     = XKB_KEY_NoSymbol;
-    int               key     = 0;
-    QString           text;
-    QWaylandKeyboard *keyboard = defaultSeat() ? defaultSeat()->keyboard() : nullptr;
-    if (xkb_state *state =
-            keyboard ? QWaylandKeyboardPrivate::get(keyboard)->xkbState() : nullptr) {
-        sym  = xkb_state_key_get_one_sym(state, keycode);
-        key  = QXkbCommon::keysymToQtKey(sym, event->modifiers(), state, keycode);
-        text = QXkbCommon::lookupString(state, keycode);
-    }
-    QKeyEvent mapped(event->type(), key, event->modifiers(), keycode, sym, event->nativeModifiers(),
-                     text, held, event->count(), event->device());
-    m_remapping = true;
-    QCoreApplication::sendEvent(watched, &mapped);
-    m_remapping = false;
     return true;
 }
 

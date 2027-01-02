@@ -8,6 +8,10 @@ syncs in a row, propose it upstream (`SYNC.md`).
 
 | File | Change | Why | Upstreamable? | Added |
 |---|---|---|---|---|
+| `apps/sablehealth/` | Import standalone PR #5, version and desktop packaging; retain its tests | Sable Health | No (SableOS only) | 2026-12-30 |
+| `apps/CMakeLists.txt` | Add Sable Health subdirectory and isolated qualification option | Native desktop app | No (SableOS only) | 2026-12-30 |
+| `packaging/packages/marathon-shell/APKBUILD` | Bump package revision and require installed executable, desktop entry, icon | Include Health in native APK | No (SableOS only) | 2026-12-30 |
+| `docs/IMAGE_BUILD_ARCHITECTURE.md, docs/NATIVE_APP_LIFECYCLE.md, docs/TESTING_ON_DEVICE.md` | Explain desktop lifecycle, packaging and acceptance gates | Document native integration | No (SableOS only) | 2026-12-30 |
 | `CMakeLists.txt` | `add_subdirectory(sable)` after `add_subdirectory(crates)` | Registers SableOS tests (`sable/CMakeLists.txt`) with CTest, so Marathon's CI runs them and `Lint_TestReachability` passes | No (SableOS only) | 2026-11-15 |
 | `shell/main.cpp` | The PIN pad after a restart in SableOS's blue | The approved look | No | 2026-12-23 |
 | `shell/CMakeLists.txt` | `include(sable/shell/SableShell.cmake)` after `QML_FILES`; `${SABLE_UI_RESOURCES}` in the module's `RESOURCES` | Adds SableOS's QML and the Phosphor Light font to the `MarathonOS.Shell` module | No (SableOS only) | 2026-12-23 |

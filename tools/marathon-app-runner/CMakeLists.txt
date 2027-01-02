@@ -17,6 +17,7 @@ find_package(Qt6 REQUIRED COMPONENTS
 
 set(SOURCES
     main.cpp
+    sableinputdiagnostics.h
     ../../shell/src/services/touchresampler.cpp
     ../../shell/src/services/translations.cpp
     platformtypes.cpp

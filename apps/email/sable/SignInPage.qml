@@ -51,22 +51,26 @@ SablePage {
                 url: "https://myaccount.google.com/apppasswords"
             },
             "yahoo": {
-                text: qsTr("Yahoo wants an app password here, not your own. Press Enter to make one under Account Security."),
+                text: qsTr("Yahoo wants an app password here, not your own. Tap here to make one under Account Security."),
                 url: "https://login.yahoo.com/account/security"
             },
             "icloud": {
-                text: qsTr("Apple wants an app-specific password here, not your own. Press Enter to make one."),
+                text: qsTr("Apple wants an app-specific password here, not your own. Tap here to make one."),
                 url: "https://account.apple.com/account/manage"
             },
             "fastmail": {
-                text: qsTr("Fastmail wants an app password here, not your own. Press Enter to make one."),
+                text: qsTr("Fastmail wants an app password here, not your own. Tap here to make one."),
                 url: "https://app.fastmail.com/settings/security/devicekeys"
             }
         })
 
     objectName: "signInPage"
-    onStatusChanged: if (status === PageStatus.Active && !passwordField.activeFocus)
-        (address === "" ? emailField : passwordField).forceActiveFocus()
+    onStatusChanged: {
+        if (status !== PageStatus.Active)
+            passwordField.hidePassword();
+        else if (!passwordField.activeFocus)
+            (address === "" ? emailField : passwordField).forceActiveFocus();
+    }
     Component.onCompleted: {
         usePreset(provider);
         emailField.text = address;
@@ -203,26 +207,13 @@ SablePage {
             trouble = qsTr("Couldn't start signing in. Close Mail and open it again.");
     }
 
-    // Up and Down go over what is shown.
-    function move(by) {
-        const rows = Array.from(form.children).filter(c => c.visible && c.takes === true);
-        const at = rows.findIndex(c => c.activeFocus);
-        const next = rows[at + by];
-        if (!next)
-            return false;
-        next.forceActiveFocus();
-        sheet.contentY = Math.max(0, Math.min(sheet.contentHeight - sheet.height, Math.max(next.y + next.height - sheet.height, Math.min(sheet.contentY, next.y))));
-        return true;
-    }
-
     component Entry: Field {
         readonly property bool takes: true
 
         width: form.width
         height: 54 * u
         u: page.u
-        onEntered: if (!page.move(1))
-            page.submit()
+        // Submit only through the explicit Sign in action.
     }
     component Choice: ListRow {
         readonly property bool takes: true
@@ -285,6 +276,8 @@ SablePage {
     SilicaFlickable {
         id: sheet
 
+        keyboardSelection: false
+
         anchors {
             top: title.bottom
             bottom: problem.top
@@ -298,9 +291,6 @@ SablePage {
 
             width: parent.width
             enabled: !page.busy && !page.waiting
-            // Before the page scrolls by them.
-            Keys.onDownPressed: event => event.accepted = page.move(1)
-            Keys.onUpPressed: event => event.accepted = page.move(-1)
 
             ListRow {
                 readonly property bool takes: true
@@ -311,7 +301,15 @@ SablePage {
                 visible: page.known
                 u: page.u
                 Accessible.name: words.text
-                onClicked: Qt.openUrlExternally(page.help[page.provider].url)
+                keyboardActivation: false
+                onClicked: {
+                    // A deliberate help request, not a field-navigation action.
+                    // qmllint disable unqualified
+                    if (typeof SableInputDiagnostics !== "undefined")
+                        SableInputDiagnostics.action(1);
+                    // qmllint enable unqualified
+                    Qt.openUrlExternally(page.help[page.provider].url);
+                }
 
                 Text {
                     id: words
@@ -335,6 +333,10 @@ SablePage {
                 input.inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 input.onActiveFocusChanged: if (!input.activeFocus)
                     page.find()
+                onEntered: {
+                    page.find();
+                    passwordField.forceActiveFocus();
+                }
             }
             Entry {
                 id: passwordField
@@ -342,6 +344,7 @@ SablePage {
                 objectName: "passwordField"
                 label: page.known ? qsTr("App password") : qsTr("Password")
                 secret: true
+                allowPasswordReveal: true
             }
             Entry {
                 id: nameField

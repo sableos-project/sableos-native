@@ -10,6 +10,7 @@ QtObject {
     property int hidden: 0
     property bool awaited: false
     signal touched(string what)
+    signal failed
 
     function show(state) {
         shown = JSON.parse(state);

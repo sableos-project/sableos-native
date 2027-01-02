@@ -8,9 +8,11 @@ Item {
     id: layout
 
     property bool shifted: false
-    readonly property var row1Keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
-    readonly property var row2Keys: ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
-    readonly property var row3Keys: ["*", "\"", "'", ":", ";", "!", "?", "~", "`"]
+    // Both pages have identical key counts. Keep the same delegates and
+    // hit boxes: changing a page must only change labels, not rebuild rows.
+    readonly property var row1Keys: shifted ? ["`", "~", "!", "@", "#", "$", "%", "^", "&", "*"] : ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+    readonly property var row2Keys: shifted ? ["\\", "|", "/", "-", "_", "=", "+", "[", "]", ","] : ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"]
+    readonly property var row3Keys: shifted ? ["<", ">", "(", ")", "{", "}", ";", "\"", "'"] : ["*", "\"", "'", ":", ";", "!", "?", "~", "`"]
 
     signal keyClicked(string text)
     signal backspaceClicked
@@ -19,6 +21,8 @@ Item {
     signal layoutSwitchClicked(string layout)
 
     implicitHeight: layoutColumn.implicitHeight
+    onVisibleChanged: if (!visible)
+        shifted = false
 
     Column {
         id: layoutColumn
@@ -34,14 +38,14 @@ Item {
             spacing: Math.round(1 * Constants.scaleFactor)
 
             Repeater {
-                model: layout.row1Keys
+                model: 10
 
                 Key {
-                    required property string modelData
+                    required property int index
 
                     width: row1.keyWidth
-                    text: modelData
-                    displayText: modelData
+                    text: layout.row1Keys[index]
+                    displayText: text
                     onClicked: layout.keyClicked(displayText)
                 }
             }
@@ -61,14 +65,14 @@ Item {
             spacing: Math.round(1 * Constants.scaleFactor)
 
             Repeater {
-                model: layout.row2Keys
+                model: 10
 
                 Key {
-                    required property string modelData
+                    required property int index
 
                     width: row2.keyWidth
-                    text: modelData
-                    displayText: modelData
+                    text: layout.row2Keys[index]
+                    displayText: text
                     onClicked: layout.keyClicked(displayText)
                 }
             }
@@ -90,21 +94,21 @@ Item {
 
             Key {
                 width: row3.availableWidth * 0.15
-                text: "=\\<"
-                displayText: "=\\<"
+                text: layout.shifted ? "123" : "=\\<"
+                displayText: text
                 isSpecial: true
-                onClicked: Logger.info("SymbolLayout", "Shift symbols - not yet implemented")
+                onClicked: layout.shifted = !layout.shifted
             }
 
             Repeater {
-                model: layout.row3Keys
+                model: 9
 
                 Key {
-                    required property string modelData
+                    required property int index
 
                     width: row3.availableWidth * 0.075
-                    text: modelData
-                    displayText: modelData
+                    text: layout.row3Keys[index]
+                    displayText: text
                     onClicked: layout.keyClicked(displayText)
                 }
             }

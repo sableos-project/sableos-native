@@ -164,3 +164,9 @@ and KDBusService export the interface whether or not the desktop file says
 so. Any error (no owner, no interface) falls back to starting the app as
 before. `org.gtk.Actions` exports only `app.*` and `win.*` actions; a widget
 action such as `navigation.pop` is not on the bus, so it is no route for back.
+
+## Sable Health
+
+Sable Health is a native Qt Wayland executable with desktop ID `sablehealth`;
+it is not an AppRunner QML module and does not implement the AppRunner
+lifecycle D-Bus API. See [integration and verification](../sable/docs/SABLE_HEALTH.md).

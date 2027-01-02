@@ -24,7 +24,7 @@ repository. What a phone needs of its own is in its folder and nowhere else:
 |---|---|---|
 | `sable/device/common/` | All of them | Packages, fonts, sound, startup screen, Android settings |
 | `sable/device/zinwa-q25/` | Zinwa Q25 | Image recipe over Marathon's release, device tree, backlight module, keys |
-| `sable/device/unihertz-titan2/` | Unihertz Titan 2 | The Q25's image on Serlk's mainline Linux; not tried on a phone yet |
+| `sable/device/unihertz-titan2/` | Unihertz Titan 2 | The Q25's image on Serlk's mainline Linux; owner development device, release qualification pending |
 | `sable/device/pixel7/` | Pixel 7 | Its profile only; needs an on-screen keyboard layout and a tall screen |
 
 - Stock firmware, vendor blobs and backups of a phone never go into Git.
@@ -64,8 +64,10 @@ shell is Marathon's.
 | Marathon's engine, SableOS's pages | `apps/<app>/sable/`, on unless `sable` is false | Phone, Messages, Mail, Calendar, Camera, Notes, Files, Clock, Calculator, Media, Terminal, Photos, Maps |
 | Marathon's app with SableOS parts | in its `ui/` folder | Browser (Pacific), Store (Reef) |
 
-All use the controls in `sable/apps/ui/`, linked into each app. An app runs in
-Marathon's sandbox; what it may reach is in its `manifest.json`.
+Marathon QML apps use the shared controls in `sable/apps/ui/` and AppRunner's sandbox.
+Sable Health is an independent Rust/Qt/QML Wayland executable in
+`apps/sablehealth/`, discovered through a desktop entry. Its standalone manifest
+is not a shell permission grant. See [Sable Health](SABLE_HEALTH.md).
 
 **Games** is a Rust library, `apps/games/core/`: each game has its rules, takes
 keys, touches, tilt and time, and gives back a list of shapes to draw. The Qt

@@ -208,10 +208,20 @@ TestCase {
         mouseClick(box);
         note.commit();
         compare(app.notes[0].content, "shopping\n- [x] milk\n- [x] bread\nend");
+        verify(note.editor.activeFocus);
         keyClick(Qt.Key_Menu);
         verify(note.menu.open);
         shot("note-menu");
         note.menu.close();
+        tryVerify(() => note.editor.activeFocus);
+        // Ordinary letters remain in the document after an explicit menu.
+        keyClick(Qt.Key_End, Qt.ControlModifier);
+        const before = note.editor.text;
+        type("m");
+        compare(note.editor.text, before + "m");
+        verify(!note.menu.open);
+        keyClick(Qt.Key_Backspace);
+        compare(note.editor.text, before);
         app.pageStack.pop();
         pushed(1);
         compare(app.notes.length, 4);

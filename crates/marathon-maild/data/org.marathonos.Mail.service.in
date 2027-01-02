@@ -1,4 +1,4 @@
 [D-BUS Service]
 Name=org.marathonos.Mail
-Exec=@CMAKE_INSTALL_FULL_BINDIR@/marathon-maild
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/sable-maild
 SystemdService=marathon-maild.service

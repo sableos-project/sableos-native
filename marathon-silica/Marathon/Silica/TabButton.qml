@@ -1,6 +1,7 @@
 import QtQuick
 import Sailfish.Silica.private as P
 import "Activation.js" as Activation
+import "InputPolicy.js" as InputPolicy
 
 P.TabButton {
     id: root
@@ -17,7 +18,9 @@ P.TabButton {
     Accessible.selected: isCurrentTab
     Accessible.onPressAction: root.clicked(null)
     Keys.onPressed: function (event) {
-        if (Activation.isActivationKey(event))
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem) || !root.activeFocus)
+            return;
+        if (Activation.isActivationKey(event, root, root.Window.activeFocusItem))
             root.clicked(null);
         else if (event.key === Qt.Key_Right)
             root._select(root.tabIndex + 1);

@@ -95,6 +95,84 @@ TestCase {
         compare(field.text, "a");
     }
 
+    function test_touchSymbolSecondPage() {
+        keyboard.currentLayout = "symbols";
+        tryVerify(() => findKey(keyboard, "1") !== null);
+        const firstDigit = findKey(keyboard, "1");
+        const firstRow2 = findKey(keyboard, "@");
+        const firstRow3 = findKey(keyboard, "*");
+        verify(firstDigit && firstRow2 && firstRow3);
+        let key = findKey(keyboard, "=\\<");
+        verify(key, "second symbol page key");
+        mouseClick(key);
+        // A page switch keeps the existing key objects, including their
+        // hit areas. Replacing a Repeater model would recreate them.
+        compare(findKey(keyboard, "`"), firstDigit);
+        compare(findKey(keyboard, "\\"), firstRow2);
+        compare(findKey(keyboard, "<"), firstRow3);
+        verify(!findKey(keyboard, "1"));
+        let expected = "";
+        for (const symbol of ["[", "]", "{", "}", "<", ">", "\\", "|", "%", "^", "="]) {
+            key = findKey(keyboard, symbol);
+            verify(key, "symbol " + symbol);
+            mouseClick(key);
+            expected += symbol;
+            compare(field.text, expected, "tap " + symbol);
+            compare(keyboard.currentLayout, "symbols");
+            verify(findKey(keyboard, "123"), "second page must stay selected");
+        }
+        compare(field.text, "[]{}<>\\|%^=");
+        key = findKey(keyboard, "123");
+        verify(key);
+        mouseClick(key);
+        compare(findKey(keyboard, "1"), firstDigit);
+        compare(findKey(keyboard, "@"), firstRow2);
+        compare(findKey(keyboard, "*"), firstRow3);
+        verify(!findKey(keyboard, "}"));
+        mouseClick(firstDigit);
+        compare(field.text, expected + "1");
+
+        // Exiting the symbol layout resets it to the first page.
+        key = findKey(keyboard, "=\\<");
+        verify(key);
+        mouseClick(key);
+        key = findKey(keyboard, "ABC");
+        verify(key);
+        mouseClick(key);
+        compare(keyboard.currentLayout, "qwerty");
+        keyboard.currentLayout = "symbols";
+        compare(findKey(keyboard, "1"), firstDigit);
+        verify(!findKey(keyboard, "}"));
+    }
+
+    function test_tenSevenVerbatimFields() {
+        for (const hints of [Qt.ImhEmailCharactersOnly, Qt.ImhUrlCharactersOnly, Qt.ImhHiddenText | Qt.ImhSensitiveData, Qt.ImhNoPredictiveText]) {
+            keyboard.fieldHints = hints;
+            field.text = "";
+            type("test.name+123@example.org  omw  ");
+            compare(field.text, "test.name+123@example.org  omw  ");
+            compare(keyboard.currentPredictions, []);
+        }
+    }
+
+    function test_tenSevenProseShortcut() {
+        type("omw ");
+        compare(field.text, "On my way! ");
+    }
+
+    function test_plainFieldDoesNotKeepPredictionState() {
+        type("teh");
+        keyboard.fieldHints = Qt.ImhSensitiveData | Qt.ImhHiddenText;
+        field.text = "";
+        type("abc  ");
+        keyboard.acceptPrediction("unexpected");
+        compare(field.text, "abc  ");
+        compare(keyboard.currentWord, "");
+        compare(keyboard.currentPredictions, []);
+        compare(keyboard.recentContext, "");
+        verify(!keyboard.canUndoAutoCorrect);
+    }
+
     function test_shiftTogglesAndDoubleTapLocks() {
         keyboard.shifted = false;
         keyboard.handleShift();
@@ -363,7 +441,7 @@ TestCase {
             height: 20
         }
 
-        MarathonKeyboard {
+        SableKeyboard {
             id: keyboard
 
             y: 60

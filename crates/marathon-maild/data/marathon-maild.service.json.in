@@ -1,4 +1,4 @@
 {
-  "exec": "@CMAKE_INSTALL_FULL_BINDIR@/marathon-maild",
+  "exec": "@CMAKE_INSTALL_FULL_BINDIR@/sable-maild",
   "permissions": ["admit-callers"]
 }

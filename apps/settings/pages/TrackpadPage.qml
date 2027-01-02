@@ -3,14 +3,16 @@ import QtQuick
 import Sailfish.Silica 1.0
 import Marathon.Silica 1.0
 import Marathon.Platform 1.0
+import MarathonOS.Settings 1.0
 import "../SettingsLogic.js" as Logic
 
 Page {
     id: page
 
     // Keys that feel touch have no press of their own to click a pointer
-    // with, so they only scroll and navigate.
-    readonly property bool gesture: Power.hasTouchKeys || Settings.trackpadMode === "gesture"
+    // with. Titan 2 capacitive scrolling is opt-in.
+    readonly property bool titan2: SettingsController.deviceImageId === "unihertz-titan2"
+    readonly property bool gesture: Power.hasTouchKeys ? Settings.trackpadMode === "titan2-scroll" : Settings.trackpadMode === "gesture"
 
     SilicaFlickable {
         anchors.fill: parent
@@ -23,21 +25,37 @@ Page {
             width: parent.width
 
             PageHeader {
-                title: Power.hasTouchKeys ? qsTr("Swipes on the keys") : qsTr("Trackpad")
+                title: page.titan2 || Power.hasTouchKeys ? qsTr("Swipes on the keys") : qsTr("Trackpad")
+            }
+            ValueButton {
+                objectName: "titan2KeyboardEntry"
+                visible: page.titan2
+                width: parent.width
+                label: qsTr("Keyboard settings")
+                onClicked: pageStack.push(Qt.resolvedUrl("KeyboardPage.qml"))
             }
             Label {
                 objectName: "touchKeysHelp"
-                visible: Power.hasTouchKeys
+                visible: !page.titan2 && Power.hasTouchKeys
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
                 bottomPadding: Theme.paddingLarge
                 wrapMode: Text.Wrap
                 color: Theme.secondaryHighlightColor
                 font.pixelSize: Theme.fontSizeSmall
-                text: qsTr("Slide a finger over the keys to scroll or to move the selection.\n\nWhile you type, swipe up quickly to take the word above your finger, swipe left quickly to delete the last word, or slide slowly to move the cursor.")
+                text: qsTr("Typing is isolated from the touch sensor by default. Enable scrolling only after testing physical typing. Swipes never move the pointer or select items.")
+            }
+            TextSwitch {
+                objectName: "touchKeysScroll"
+                visible: !page.titan2 && Power.hasTouchKeys
+                automaticCheck: false
+                checked: Settings.trackpadMode === "titan2-scroll"
+                text: qsTr("Scroll on the keyboard")
+                description: qsTr("Completed vertical swipes only. No scrolling while typing or on the lock screen.")
+                onClicked: Settings.trackpadMode = checked ? "titan2-off" : "titan2-scroll"
             }
             Repeater {
-                model: Power.hasTouchKeys ? [] : Logic.trackpadModes
+                model: page.titan2 || Power.hasTouchKeys ? [] : Logic.trackpadModes
 
                 TextSwitch {
                     required property var modelData
@@ -52,6 +70,7 @@ Page {
             }
             Slider {
                 objectName: "trackpadSpeed"
+                visible: !page.titan2 && (!Power.hasTouchKeys || page.gesture)
                 width: parent.width
                 label: qsTr("Speed")
                 minimumValue: 1
@@ -71,7 +90,7 @@ Page {
                 id: naturalScroll
 
                 objectName: "trackpadNaturalScroll"
-                visible: page.gesture
+                visible: !page.titan2 && page.gesture
                 automaticCheck: false
                 checked: Settings.trackpadNaturalScroll
                 text: qsTr("Natural scrolling")
@@ -80,7 +99,7 @@ Page {
             }
             TextSwitch {
                 objectName: "trackpadAndroidArrows"
-                visible: page.gesture
+                visible: !page.titan2 && page.gesture && !Power.hasTouchKeys
                 automaticCheck: false
                 checked: Settings.trackpadAndroidArrows
                 text: qsTr("Arrow keys in Android apps")

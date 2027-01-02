@@ -102,25 +102,40 @@ Dialog {
             id: waitPage
 
             // A failure or a cancel returns to the form with its fields kept.
+            // Never mutate PageStack while it is evaluating page status.
             function leaveIfDone() {
-                if (!page.busy && !page.signedIn && status === PageStatus.Active && page.status === PageStatus.Inactive)
-                    pageStack.pop();
+                const stack = page.app.pageStack;
+                if (stack && !stack.busy && stack.currentPage === waitPage && !page.busy && !page.signedIn && status === PageStatus.Active && page.status === PageStatus.Inactive)
+                    stack.pop();
             }
 
             objectName: "signingInPage"
             onStatusChanged: {
                 if (status === PageStatus.Deactivating && page.busy)
                     page.mail.cancelAccountSetup();
-                leaveIfDone();
+                settleReturn.restart();
+            }
+
+            Timer {
+                id: settleReturn
+                interval: 0
+                onTriggered: waitPage.leaveIfDone()
             }
 
             Connections {
                 target: page
                 function onBusyChanged() {
-                    waitPage.leaveIfDone();
+                    settleReturn.restart();
                 }
                 function onStatusChanged() {
-                    waitPage.leaveIfDone();
+                    settleReturn.restart();
+                }
+            }
+
+            Connections {
+                target: page.app.pageStack
+                function onBusyChanged() {
+                    settleReturn.restart();
                 }
             }
 

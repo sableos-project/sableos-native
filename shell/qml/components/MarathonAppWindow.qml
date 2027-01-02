@@ -391,13 +391,8 @@ Rectangle {
             y: appWindow.zoomYFrom * (1 - appWindow.zoom)
         }
     ]
-    Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
-            console.log("[AppWindow] Back/Escape key pressed");
-            hide();
-            event.accepted = true;
-        }
-    }
+    // Dedicated system Back is dispatched by WaylandCompositor. Escape
+    // and other translated keys belong to the focused client.
 
     // Watchdog (the time Deckard's launcher spends starting Android not
     // counted): if the splash sits for 20 s without a surface arriving

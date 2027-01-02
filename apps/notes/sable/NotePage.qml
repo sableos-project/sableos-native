@@ -64,16 +64,29 @@ SablePage {
         commit();
     }
 
+    // TextEdit updates its length and rendered layout during a replacement.
+    // Do not hand QTextCursor a position from the previous document.
+    function boundedPosition(position) {
+        return Math.max(0, Math.min(position, body.length, body.text.length));
+    }
+
     // The text from `from` to `to` replaced, as one step to undo.
     function put(from, to, text) {
+        const first = boundedPosition(from);
+        const last = Math.max(first, boundedPosition(to));
         const at = body.cursorPosition;
-        body.remove(from, to);
-        body.insert(from, text);
-        body.cursorPosition = at < from ? at : Math.max(from, at + text.length - (to - from));
+        body.remove(first, last);
+        body.insert(first, text);
+        body.cursorPosition = boundedPosition(at < first ? at : Math.max(first, at + text.length - (last - first)));
     }
 
     function tick(at) {
-        put(at, at + 1, body.text[at] === Lines.EMPTY ? Lines.TICKED : Lines.EMPTY);
+        if (at < 0 || at >= Math.min(body.length, body.text.length))
+            return;
+        const mark = body.text[at];
+        if (mark !== Lines.EMPTY && mark !== Lines.TICKED)
+            return;
+        put(at, at + 1, mark === Lines.EMPTY ? Lines.TICKED : Lines.EMPTY);
     }
 
     // The line's mark: a task becomes ticked and back, anything else a task.
@@ -179,8 +192,9 @@ SablePage {
     }
 
     keyed: event => {
-        if (event.key === Qt.Key_Menu) {
-            mainMenu();
+        if (event.key === Qt.Key_Menu && event.modifiers === Qt.NoModifier) {
+            if (!event.isAutoRepeat && !page.menu.open)
+                mainMenu();
             return true;
         }
         return false;
@@ -263,6 +277,15 @@ SablePage {
             onTextChanged: autosave.restart()
             onCursorRectangleChanged: sheet.follow(cursorRectangle.y, cursorRectangle.height)
             Keys.onPressed: event => {
+                // This is a deliberate editor-local Menu action, not a
+                // page shortcut or a printable key. Keep the shared editor
+                // guard intact for ordinary keys and modified Menu presses.
+                if (event.key === Qt.Key_Menu && event.modifiers === Qt.NoModifier) {
+                    event.accepted = true;
+                    if (!event.isAutoRepeat && !page.menu.open)
+                        page.mainMenu();
+                    return;
+                }
                 const ctrl = event.modifiers & Qt.ControlModifier;
                 if (ctrl && event.key === Qt.Key_T)
                     page.markTask();
@@ -291,16 +314,25 @@ SablePage {
                     id: box
 
                     required property var modelData
+                    // Delegates from the old text may briefly coexist with
+                    // the new document while a task mark is replaced.
+                    readonly property bool validMark: modelData.at >= 0 && modelData.at < Math.min(body.length, body.text.length) && (body.text[modelData.at] === Lines.EMPTY || body.text[modelData.at] === Lines.TICKED)
                     readonly property rect from: {
                         body.contentHeight;
                         body.width;
-                        return body.positionToRectangle(modelData.at);
+                        return box.validMark ? body.positionToRectangle(page.boundedPosition(box.modelData.at)) : Qt.rect(0, 0, 0, 0);
+                    }
+                    readonly property rect to: {
+                        body.contentHeight;
+                        body.width;
+                        return box.validMark ? body.positionToRectangle(page.boundedPosition(box.modelData.at + 1)) : Qt.rect(0, 0, 0, 0);
                     }
 
                     objectName: "box"
+                    visible: validMark
                     x: from.x
                     y: from.y
-                    width: Math.max(1, body.positionToRectangle(modelData.at + 1).x - from.x)
+                    width: Math.max(1, to.x - from.x)
                     height: from.height
                     color: Look.black
 

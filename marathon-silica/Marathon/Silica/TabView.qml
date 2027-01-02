@@ -1,4 +1,5 @@
 import QtQuick
+import "InputPolicy.js" as InputPolicy
 import Sailfish.Silica.private as P
 
 // Silica's tab view, which Keel keeps private, made public.
@@ -13,6 +14,8 @@ P.TabView {
 
     Accessible.role: Accessible.Pane
     Keys.onPressed: function (event) {
+        if (!InputPolicy.actionsAllowed(root.Window.activeFocusItem))
+            return;
         if (!(event.modifiers & Qt.ControlModifier))
             return;
         if (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown)

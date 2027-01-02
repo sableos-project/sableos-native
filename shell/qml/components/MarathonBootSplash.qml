@@ -16,13 +16,15 @@ Item {
     property real lift: 0
     property rect liftTarget
 
-    readonly property string theme: "file:///usr/share/plymouth/themes/marathon/"
+    // The build's tests use the real packaged artwork before it is installed.
+    property string theme: "file:///usr/share/plymouth/themes/marathon/"
     readonly property string suffix: deviceScale === 2 ? "@2x" : ""
     readonly property int ui: deviceScale
 
     Image {
         id: logo
 
+        objectName: "bootLogo"
         readonly property real splashX: Math.floor(root.width / 2 - sourceSize.width / 2)
         readonly property real splashY: Math.floor(root.height / 2 - sourceSize.height / 2 - 24 * root.ui)
 
@@ -34,6 +36,7 @@ Item {
         height: sourceSize.height + (root.liftTarget.height - sourceSize.height) * root.lift
     }
     Image {
+        objectName: "bootWordmark"
         // Half a disc below it: the disc is 96 across, centred in the 200 image.
         source: root.theme + "marathon-wordmark" + root.suffix + ".png"
         opacity: root.chromeOpacity
@@ -46,6 +49,7 @@ Item {
     Image {
         id: track
 
+        objectName: "bootProgressTrack"
         source: root.theme + "progress-track.png"
         opacity: root.chromeOpacity
         width: 140 * root.ui
@@ -54,6 +58,7 @@ Item {
         y: root.height - 110 * root.ui
     }
     Image {
+        objectName: "bootProgressFill"
         source: root.theme + "progress-fill.png"
         opacity: root.chromeOpacity
         visible: root.progress > 0

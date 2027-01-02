@@ -1,0 +1,29 @@
+# SH-N4 0.8.0 — Transparent source-aware analytics
+
+Candidate on merged PR #4: main commit `2722b2485957492c3a5b6b4328b2f104196350ef`. SH-N3 physical acceptance was owner-observed on Titan 2 (Sources 13/13 daily + 8/8 origins, shared Today/Yesterday, navigation and pull-to-refresh); CI for PR #4 passed. No broad stability or other-device claim, and the earlier reboot cause remains unresolved. SH-N4 requires new exact-head gates.
+
+## Product scope
+
+- Trends → Explore history: Graph/Text and 7/30/90-day selection remain. The observed-day card displays mean, minimum, maximum, coverage and provenance; no new fetches, storage, scopes or permissions.
+- Steps, daily sleep duration (wake date), active minutes, distance (US miles), and exercise sessions: descriptive statistics of the provider's combined, daily normalized values. These do not measure a specific device or a personal baseline.
+- All other supported history metrics retain per-day Graph/Text. Cross-day summaries are withheld because compatible device/measurement/estimate context cannot be established. This includes daily/resting heart rate, HRV, energy, respiratory rate, SpO₂, skin temperature variation and cardio fitness. No readiness, recovery, sleep score or inferred cardiovascular risk.
+- Sleep: actual stage chronology and selectable individual records remain intact. Stage coverage is reported milliseconds / elapsed session milliseconds. Only fully covered, explicitly classified records supply an asleep/session percentage. This is not time in bed or a clinical efficiency score. Unknown, restless and gaps are not inferred asleep or awake. No summing separate sleep sessions or sources.
+
+## Methods, algorithm v1
+
+Each window must contain exactly one ordered explicit row per requested date, end at the selected date, and agree with the requested metric/window. Whole-window error, stale or malformed windows withhold analytics. A partially successful structurally complete window may summarize successful observations, visibly counting held days. Classification precedence: incomplete current/future date (local day; additionally exclude current/future UTC dates for UTC-keyed SpO₂); stale/estimated; missing; held/denied; multiple; valid normalized observation. All six counts sum to requested days. A true reported zero is observed, not a gap. No imputations or interpolation. At least two observed completed days required for mean/min/max. Mean = sum of normalized per-day values / observed count, rounded to nearest display unit (half up), not a sample-weighted average. Min and max are observed values; distance uses hundredths of a mile and sleep minutes. No raw provider values or derived data are persisted/logged. Source identity is not guessed from cross-day history rows. Existing Google-reported daily origins remain separate.
+
+Sleep percentage = 100 × reported duration / actual elapsed session duration, rounded to one decimal. Reported coverage includes explicitly unknown/restless periods; asleep includes only ASLEEP, LIGHT, DEEP, REM. Ratio requires non-overlapping contiguous positive durations covering the complete session, only classified awake/asleep types, ≤2048 entries and ≤48h elapsed, fresh primary record or independently reported individual record. DST/local-time labels do not change physical elapsed geometry. Stale primary chronology retains SH-N3 presentation but no analytic ratio. Totals-only records have no chronology/ratio.
+
+Rust implements bounded stat arithmetic and percent calculation via two new by-value C ABI functions. C++ validates the dated snapshot and stage interval structure and formats fixed captions. QML retains graph, text, themes, navigation, Sources-only connection controls and pull-to-refresh. Android prior accuracy references (read-only): [M2 analytics acceptance](https://github.com/aimindseye/sablehealth/blob/6b8dac2d972c27ec8d9df4955b7ccd430f359f3b/docs/M2_ANALYTICS_ACCEPTANCE.md), [metrics accuracy contract](https://github.com/aimindseye/sablehealth/blob/6b8dac2d972c27ec8d9df4955b7ccd430f359f3b/docs/sable-health/METRICS_ACCURACY_CONTRACT.md). Original bounded computation, no upstream algorithm copied.
+
+## Acceptance
+
+- Static Python contracts; Rust formatting, Clippy, tests and actual coverage; native Qt compile, lint and tests; full security/license scan; Sonar independent gate. Existing CI unchanged.
+- Existing ARM64 Docker SDK resolved by local tag then pinned immutable image; no pulls or host package installs. Titan 2 synthetic model/UI tests, 3 smoke viewports, light/dark exposed Wayland and offscreen frames, same boot. Evidence includes new History and Sleep analytics frames and model tests. No real-account capture.
+- Owner live-only preview: Sources single sync, switch Today/Yesterday and navigate without a per-screen refresh; open Trends → Explore history and verify observed-day summary, select HRV and confirm method withholding; inspect Sleep chronology and coverage; optional one pull-to-refresh. Stop on any instability. No credential reapproval unless existing grant is genuinely expired/revoked. No need to share actual health values.
+- Author environment: no Rust/Qt SDK or Docker; native tests, coverage, physical acceptance and CI not claimed. Owner must run the exact candidate. SH-N5 broader device/performance/accessibility qualification and SH-N6 integration remain deferred.
+
+## Disposition
+
+N4 exact ARM64 build and R2 foreground synthetic QA passed on Titan 2 (124 PNG frames, 67 required route frames, 28 Wayland capture receipts). Owner live UX found Graph/Text inaccessible and daily date controls on Trends. N4 is not accepted for a standalone PR. The owner elected to carry the original analytics into consolidated SH-N5, with the UI corrections and new stronger qualification gates. See [SH-N5](SH_N5.md).

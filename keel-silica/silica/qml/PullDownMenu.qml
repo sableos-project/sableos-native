@@ -42,6 +42,7 @@
 
 pragma ComponentBehavior: Bound // Modified by Shipwright for Qt 6: ids of outer objects used in inner components
 import QtQuick 2.0
+import QtQml as Qml
 import Sailfish.Silica // Modified by Shipwright for Qt 6: versionless
 import Sailfish.Silica.private 1.0 as SilicaPrivate
 import Sailfish.Silica.private 1.0 // Modified by Shipwright for Qt 6: was import "private"
@@ -200,11 +201,15 @@ PulleyMenuBase {
     // with content size < view height.  This allows the view to
     // be positioned above the bottomMargin even when
     // its content is smaller than the available space.
-    Binding {
-        when: !pullDownMenu.flickable.pushUpMenu  // If there is a PushUpMenu then it will take care of it. // Modified by Shipwright for Qt 6: qualified
+    Qml.Binding {
+        when: pullDownMenu.flickable !== null && !pullDownMenu.flickable.pushUpMenu  // PushUpMenu owns the margin if present.
         target: pullDownMenu.flickable // Modified by Shipwright for Qt 6: qualified
         property: "bottomMargin"
-        value: Math.max(pullDownMenu.flickable.height - pullDownMenu.flickable.contentHeight - (pullDownMenu._inactiveHeight + pullDownMenu.spacing), 0) // Modified by Shipwright for Qt 6: qualified
+        // ListView updates its estimated content height while changing margins
+        // or rebuilding delegates. Apply the latest geometry after that update,
+        // not recursively inside the model change.
+        delayed: true
+        value: pullDownMenu.flickable ? Math.max(pullDownMenu.flickable.height - pullDownMenu.flickable.contentHeight - (pullDownMenu._inactiveHeight + pullDownMenu.spacing), 0) : 0
     }
 
     // If the content size is less than view height and there is no

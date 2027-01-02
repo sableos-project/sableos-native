@@ -792,7 +792,7 @@ TestCase {
         press(page, "backWeather");
         compare(Settings.values["backScreen/weather"], "false");
         press(page, "backTouch");
-        compare(Settings.values["backScreen/touch"], "false");
+        compare(Settings.values["backScreen/touch"], "true");
         press(page, "backCharging");
         compare(Settings.values["backScreen/charging"], "true");
         verify(row(page, "backCharging").on);

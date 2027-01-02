@@ -51,6 +51,7 @@ RowsPage {
 
     function backRows() {
         const on = back("on", "true") === "true";
+        const touch = back("touch", "false") === "true";
         const level = Number(back("brightness", "50"));
         const all = [
             {
@@ -91,9 +92,9 @@ RowsPage {
             {
                 id: "backTouch",
                 icon: "gestures",
-                title: qsTr("When it is touched"),
-                detail: qsTr("While the main screen is off"),
-                on: back("touch", "true") === "true",
+                title: qsTr("Touch"),
+                detail: qsTr("Experimental. Lights it, and its buttons work, while the main screen is off"),
+                on: touch,
                 act: on => page.setBack("touch", on)
             },
             {
@@ -121,7 +122,7 @@ RowsPage {
                 on: back("calls", "true") === "true",
                 act: on => page.setBack("calls", on)
             },
-            back("calls", "true") === "true" ? {
+            touch && back("calls", "true") === "true" ? {
                 id: "backAnswers",
                 icon: "call",
                 title: qsTr("Answer and decline there"),

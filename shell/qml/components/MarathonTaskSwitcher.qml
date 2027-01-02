@@ -9,7 +9,8 @@ import "../core/OverviewGrid.js" as OverviewGrid
 Item {
     id: taskSwitcher
 
-    readonly property bool haveWayland: HAVE_WAYLAND
+    // The shell supplies this context property; standalone QML tests do not.
+    readonly property bool haveWayland: typeof HAVE_WAYLAND !== "undefined" && HAVE_WAYLAND
     // TaskCard's cover corners.
     readonly property real coverRadius: SableLook.on ? 0 : Silica.Theme.paddingMedium
     // Whether this page is the one on screen. `visible` cannot answer that:

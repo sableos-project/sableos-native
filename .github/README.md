@@ -22,7 +22,7 @@ SableOS live in their own repositories and are not built from here.
 | Phone | Built on | Status |
 |---|---|---|
 | Zinwa Q25 | Marathon's MT6789 Linux | Runs 1.0.0 |
-| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | In work; not tried on a phone yet |
+| Unihertz Titan 2 | Serlk's MT6878 mainline Linux | Owner development device; release qualification pending |
 | Google Pixel 7 | To be decided | Planned, the first phone without a keyboard |
 
 ## What is in it
@@ -37,6 +37,8 @@ SableOS live in their own repositories and are not built from here.
   Browser, Camera, Media (music, FM, online radio, podcasts, audiobooks), Reader,
   Notes, Tasks, Files, Clock, Calculator, Weather, Compass, Print To Go, Vault,
   Spaces, Store and Terminal.
+- **Sable Health:** read-only Google Health wellness viewer, available in the
+  native integration candidate. [Guide and qualification](../sable/docs/SABLE_HEALTH.md).
 - **Sable Games:** 27 games, from Sudoku and Ludo to Indian card games and games
   played by tilting the phone.
 - **Sound:** profiles one press from home; music at its own sample rate;

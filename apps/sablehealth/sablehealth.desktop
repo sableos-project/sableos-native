@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sable Health
+Comment=Read-only Google Health wellness viewer
+Exec=/usr/bin/sablehealth
+TryExec=/usr/bin/sablehealth
+Icon=sablehealth
+Terminal=false
+Categories=Utility;
+X-Purism-FormFactor=Mobile;
+X-KDE-FormFactors=handset;

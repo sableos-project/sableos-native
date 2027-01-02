@@ -15,6 +15,7 @@ Item {
     required property HomeUnlockProcess unlock
     // Plymouth's device scale (PlymouthScale).
     property int deviceScale: 1
+    property alias bootTheme: splash.theme
     // A keyboard with letter keys: its keys type the digits printed on them.
     property bool hardwareKeyboard: false
     // The digit a hardware key is holding down on the pad.
@@ -113,6 +114,8 @@ Item {
 
     // The splash's logo becomes a key's disc above the pad.
     MarathonBootSplash {
+        id: splash
+
         readonly property real disc: Math.round(root.keyButtonSize * Constants.scaleFactor)
         readonly property real logo: Math.round(disc * 200 / 96)
 

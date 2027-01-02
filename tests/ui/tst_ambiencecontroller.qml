@@ -23,6 +23,7 @@ TestCase {
     QtObject {
         id: fakeSettings
         property real userScaleFactor: 1.25
+        property string timeFormat: "12h"
     }
 
     AmbienceController {
@@ -103,5 +104,9 @@ TestCase {
     function test_timeFormatForKeel() {
         compare(controller.keelTimeFormat("24h"), "24");
         compare(controller.keelTimeFormat("12h"), "12");
+        fakeSettings.timeFormat = "24h";
+        tryCompare(controller._timeFormat24, "value", "24");
+        fakeSettings.timeFormat = "12h";
+        tryCompare(controller._timeFormat24, "value", "12");
     }
 }

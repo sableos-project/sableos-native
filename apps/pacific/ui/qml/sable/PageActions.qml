@@ -19,6 +19,7 @@ Item {
 
     readonly property var always: ({
             "A": () => front.openAddress(),
+            "L": () => front.openAddress(),
             "N": () => browser.newTab(false),
             "P": () => browser.newTab(true),
             "W": () => front.showTabs(),
@@ -31,12 +32,15 @@ Item {
             "Menu": () => front.pageMenu.open = true,
             "settings": () => open("SettingsPage.qml"),
             "Backspace": () => web && web.canGoBack ? web.goBack() : undefined,
-            "Y": () => web && web.canGoForward ? web.goForward() : undefined
+            "Y": () => web && web.canGoForward ? web.goForward() : undefined,
+            "Shift+Backspace": () => web && web.canGoForward ? web.goForward() : undefined
         })
     readonly property var forPage: ({
-            "L": () => web.reload(),
+            "R": () => web.reload(),
             "F": () => front.find(),
-            "R": read,
+            "E": read,
+            "Space": () => scrollPage(false),
+            "Shift+Space": () => scrollPage(true),
             "I": () => zoom(1),
             "O": () => zoom(-1),
             "T": () => tab.scrollToTop(),
@@ -77,6 +81,12 @@ Item {
             tab.toggleReader();
         else
             Notices.show(qsTr("This page has no article to read"));
+    }
+
+    function scrollPage(up) {
+        // Constant script and isolated world; no user/site text is interpolated.
+        const direction = up ? "-0.85" : "0.85";
+        web.runJavaScriptInWorld("(document.scrollingElement || document.body).scrollBy({ top: " + direction + " * window.innerHeight, behavior: 'smooth' })", "pacific");
     }
 
     function zoom(way) {

@@ -12,7 +12,7 @@ import time
 
 TARGETS = {
     "marathon-shell-bin", "deckard-bridge", "deckard-containerd", "deckard-runtime",
-    "marathon-audiod", "marathon-weatherd", "marathon-maild", "marathon-medialibd",
+    "marathon-audiod", "marathon-weatherd", "sable-maild", "marathon-medialibd",
     "marathon-telephonyd", "pilotd", "marathon-keel-host",
 }
 

@@ -1,0 +1,3 @@
+# Rear Hynitron is owned only by the rear renderer's explicitly enabled raw path.
+# Keep the existing alias and permission rules; never match the front touchscreen.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Hynitron cst92xx Touchscreen", ENV{LIBINPUT_IGNORE_DEVICE}="1", ENV{ID_INPUT}="", ENV{ID_INPUT_TOUCHSCREEN}="", ENV{ID_INPUT_TOUCHPAD}="", ENV{ID_INPUT_MOUSE}="", ENV{ID_INPUT_KEY}="", ENV{ID_INPUT_KEYBOARD}="", ENV{ID_INPUT_TABLET}="", ENV{ID_INPUT_JOYSTICK}=""

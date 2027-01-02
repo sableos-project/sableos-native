@@ -58,5 +58,5 @@ if(TARGET Qt6::WaylandCompositor)
         ${CMAKE_SOURCE_DIR}/shell/src
     )
     target_compile_definitions(test_keyboard_textinput PRIVATE
-        MARATHON_KEYBOARD_QML="${CMAKE_SOURCE_DIR}/shell/qml/keyboard/Core/MarathonKeyboard.qml")
+        MARATHON_KEYBOARD_QML="${CMAKE_SOURCE_DIR}/shell/qml/keyboard/Core/SableKeyboard.qml")
 endif()

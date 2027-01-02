@@ -13,7 +13,10 @@ QtObject {
     function _trackpadReveal() {
     }
     function _want(on) {
-        TrackpadLists.want(root, on, typeof MarathonTrackpad !== "undefined" ? MarathonTrackpad : null);
+        // qmllint disable unqualified
+        const selection = typeof SableScrollOnly === "undefined" || !SableScrollOnly;
+        TrackpadLists.want(root, on && selection, typeof MarathonTrackpad !== "undefined" ? MarathonTrackpad : null);
+        // qmllint enable unqualified
     }
 
     onActiveChanged: _want(active)

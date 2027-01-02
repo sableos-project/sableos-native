@@ -128,6 +128,10 @@ pub mod qobject {
         #[qproperty(QStringList, quick_settings_tile_order, cxx_name = "quickSettingsTileOrder", READ, WRITE = set_quick_settings_tile_order, NOTIFY)]
         #[qproperty(bool, keyboard_auto_correction, cxx_name = "keyboardAutoCorrection", READ, WRITE = set_keyboard_auto_correction, NOTIFY)]
         #[qproperty(bool, keyboard_auto_capitalize, cxx_name = "keyboardAutoCapitalize", READ, WRITE = set_keyboard_auto_capitalize, NOTIFY)]
+        #[qproperty(bool, keyboard_double_space_period, cxx_name = "keyboardDoubleSpacePeriod", READ, WRITE = set_keyboard_double_space_period, NOTIFY)]
+        #[qproperty(bool, keyboard_learn_words, cxx_name = "keyboardLearnWords", READ, WRITE = set_keyboard_learn_words, NOTIFY)]
+        #[qproperty(QString, keyboard_substitutions, cxx_name = "keyboardSubstitutions", READ, WRITE = set_keyboard_substitutions, NOTIFY)]
+        #[qproperty(QString, keyboard_forget_token, cxx_name = "keyboardForgetToken", READ, WRITE = set_keyboard_forget_token, NOTIFY)]
         #[qproperty(bool, keyboard_predictive_text, cxx_name = "keyboardPredictiveText", READ, WRITE = set_keyboard_predictive_text, NOTIFY)]
         #[qproperty(bool, keyboard_swipe_typing, cxx_name = "keyboardSwipeTyping", READ, WRITE = set_keyboard_swipe_typing, NOTIFY)]
         #[qproperty(QString, keyboard_haptic_strength, cxx_name = "keyboardHapticStrength", READ, WRITE = set_keyboard_haptic_strength, NOTIFY)]
@@ -282,6 +286,14 @@ pub mod qobject {
         fn set_keyboard_auto_correction(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setKeyboardAutoCapitalize"]
         fn set_keyboard_auto_capitalize(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardDoubleSpacePeriod"]
+        fn set_keyboard_double_space_period(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardLearnWords"]
+        fn set_keyboard_learn_words(self: Pin<&mut Settings>, value: bool);
+        #[cxx_name = "setKeyboardSubstitutions"]
+        fn set_keyboard_substitutions(self: Pin<&mut Settings>, value: &QString);
+        #[cxx_name = "setKeyboardForgetToken"]
+        fn set_keyboard_forget_token(self: Pin<&mut Settings>, value: &QString);
         #[cxx_name = "setKeyboardPredictiveText"]
         fn set_keyboard_predictive_text(self: Pin<&mut Settings>, value: bool);
         #[cxx_name = "setKeyboardSwipeTyping"]
@@ -632,6 +644,10 @@ properties! {
     quick_settings_tile_order: QStringList = string_list(&tiles()), "quicksettings/tileOrder", "quickSettingsTileOrder", quick_settings_tile_order_changed, on_quick_settings_tile_order_changed, set_quick_settings_tile_order(&QStringList);
     keyboard_auto_correction: bool = true, "keyboard/autoCorrection", "keyboardAutoCorrection", keyboard_auto_correction_changed, on_keyboard_auto_correction_changed, set_keyboard_auto_correction(bool);
     keyboard_auto_capitalize: bool = true, "keyboard/autoCapitalize", "keyboardAutoCapitalize", keyboard_auto_capitalize_changed, on_keyboard_auto_capitalize_changed, set_keyboard_auto_capitalize(bool);
+    keyboard_double_space_period: bool = true, "keyboard/doubleSpacePeriod", "keyboardDoubleSpacePeriod", keyboard_double_space_period_changed, on_keyboard_double_space_period_changed, set_keyboard_double_space_period(bool);
+    keyboard_learn_words: bool = true, "keyboard/learnWords", "keyboardLearnWords", keyboard_learn_words_changed, on_keyboard_learn_words_changed, set_keyboard_learn_words(bool);
+    keyboard_substitutions: QString = QString::from(r#"{"br":"{}","sq":"[]","ar":"->","far":"=>","td":"TODO: ","omw":"On my way!"}"#), "keyboard/substitutions", "keyboardSubstitutions", keyboard_substitutions_changed, on_keyboard_substitutions_changed, set_keyboard_substitutions(&QString);
+    keyboard_forget_token: QString = QString::default(), "keyboard/forgetToken", "keyboardForgetToken", keyboard_forget_token_changed, on_keyboard_forget_token_changed, set_keyboard_forget_token(&QString);
     keyboard_predictive_text: bool = true, "keyboard/predictiveText", "keyboardPredictiveText", keyboard_predictive_text_changed, on_keyboard_predictive_text_changed, set_keyboard_predictive_text(bool);
     keyboard_swipe_typing: bool = true, "keyboard/swipeTyping", "keyboardSwipeTyping", keyboard_swipe_typing_changed, on_keyboard_swipe_typing_changed, set_keyboard_swipe_typing(bool);
     keyboard_haptic_strength: QString = QString::from("medium"), "keyboard/hapticStrength", "keyboardHapticStrength", keyboard_haptic_strength_changed, on_keyboard_haptic_strength_changed, set_keyboard_haptic_strength(&QString);

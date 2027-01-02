@@ -8,13 +8,13 @@
 //! `MARATHON_BACK_SCREEN` names the KMS configuration of that screen for Qt's
 //! linuxfb, `MARATHON_BACK_TOUCH` its touch; without the first there is none.
 
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::fd::AsFd as _;
+use std::io::{BufRead as _, BufReader, Error, ErrorKind};
+use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use cxx_qt::{CxxQtThread, Threading};
@@ -54,6 +54,10 @@ pub mod qobject {
         /// A touch: "tap", a button's name, or "wake".
         #[qsignal]
         fn touched(self: Pin<&mut BackScreen>, what: &QString);
+
+        /// A failed drawer is not restarted within the current shell session.
+        #[qsignal]
+        fn failed(self: Pin<&mut BackScreen>);
     }
 
     impl cxx_qt::Threading for BackScreen {}
@@ -82,18 +86,13 @@ struct Screen {
     config: PathBuf,
     /// Its display device.
     card: PathBuf,
-    touch: Option<PathBuf>,
 }
 
 impl Screen {
     fn find() -> Option<Self> {
         let config = PathBuf::from(std::env::var_os("MARATHON_BACK_SCREEN")?);
         let card = device(&std::fs::read_to_string(&config).ok()?)?;
-        card.exists().then(|| Self {
-            config,
-            card,
-            touch: std::env::var_os("MARATHON_BACK_TOUCH").map(PathBuf::from),
-        })
+        card.exists().then_some(Self { config, card })
     }
 
     fn command(&self) -> Option<Command> {
@@ -112,13 +111,12 @@ impl Screen {
         for name in ["QT_SCALE_FACTOR", "QT_SCREEN_SCALE_FACTORS", "QT_FONT_DPI"] {
             command.env_remove(name);
         }
-        match self.touch.as_ref().filter(|t| t.exists()) {
-            Some(touch) => command.env(
-                "QT_QPA_GENERIC_PLUGINS",
-                format!("evdevtouch:{}", touch.display()),
-            ),
-            None => command.env_remove("QT_QPA_GENERIC_PLUGINS"),
-        };
+        // R2.7: do not instantiate QEvdevTouchScreenHandlerThread on the
+        // rear. The child admits only the dedicated raw reader, on demand.
+        command
+            .env_remove("QT_QPA_GENERIC_PLUGINS")
+            .env_remove("QT_QPA_EVDEV_TOUCHSCREEN_PARAMETERS")
+            .env("QT_IM_MODULE", "none");
         // The terminal's signals are the shell's.
         command.process_group(0);
         Some(command)
@@ -128,6 +126,17 @@ impl Screen {
         let card = std::fs::canonicalize(&self.card)?;
         let name = card.file_name().unwrap_or_default();
         let device = Path::new("/sys/class/drm").join(name).join("device");
+        // Never write brightness on the front panel, even if an alias changed.
+        if std::fs::canonicalize(device.join("driver"))?
+            .file_name()
+            .and_then(|name| name.to_str())
+            != Some("titan2-rear")
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "not the Titan 2 rear driver",
+            ));
+        }
         std::fs::write(device.join("brightness"), level.to_string())
     }
 }
@@ -136,6 +145,80 @@ impl Screen {
 fn device(config: &str) -> Option<PathBuf> {
     let config: serde_json::Value = serde_json::from_str(config).ok()?;
     Some(PathBuf::from(config.get("device")?.as_str()?))
+}
+
+// A child may die between try_wait and write. Keep SIGPIPE local to this
+// worker and bound each write to PIPE_BUF, as the shell's runner pool does.
+fn write_line(stdin: &ChildStdin, line: &[u8]) -> std::io::Result<()> {
+    // Up to PIPE_BUF a pipe write is atomic: all of it, or EAGAIN.
+    if line.len() > libc::PIPE_BUF {
+        return Err(Error::new(ErrorKind::InvalidInput, "rear frame too long"));
+    }
+    let fd = stdin.as_raw_fd();
+    // SAFETY: fd is the live pipe `stdin` owns; fcntl keeps nothing.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: as above, adding O_NONBLOCK to its own flags.
+    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: sigset_t is plain data, initialised by sigemptyset.
+    let (mut pipe, mut old) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    // SAFETY: both sets are valid, writable sigset_t.
+    unsafe {
+        libc::sigemptyset(&raw mut pipe);
+        libc::sigaddset(&raw mut pipe, libc::SIGPIPE);
+    }
+    // SAFETY: sets initialized above; mask belongs to the current worker only.
+    let mask_status =
+        unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const pipe, &raw mut old) };
+    if mask_status != 0 {
+        return Err(Error::from_raw_os_error(mask_status));
+    }
+    let result = loop {
+        // SAFETY: line is readable for its length; fd is live.
+        let n = unsafe { libc::write(fd, line.as_ptr().cast(), line.len()) };
+        if usize::try_from(n).ok() == Some(line.len()) {
+            break Ok(());
+        }
+        let error = if n < 0 {
+            Error::last_os_error()
+        } else {
+            Error::new(ErrorKind::WriteZero, "rear frame cut short")
+        };
+        if error.kind() != ErrorKind::Interrupted {
+            break Err(error);
+        }
+    };
+    if result
+        .as_ref()
+        .is_err_and(|e| e.kind() == ErrorKind::BrokenPipe)
+    {
+        let now = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: takes the SIGPIPE this write raised, if one is pending.
+        unsafe { libc::sigtimedwait(&raw const pipe, std::ptr::null_mut(), &raw const now) };
+    }
+    // SAFETY: old is the mask pthread_sigmask filled above.
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &raw const old, std::ptr::null_mut()) };
+    result
+}
+
+fn frame(state: &str) -> std::io::Result<Vec<u8>> {
+    if state.len() >= libc::PIPE_BUF || state.contains('\n') {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid rear frame"));
+    }
+    let mut bytes = state.as_bytes().to_vec();
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn touch_action(action: &str) -> bool {
+    matches!(
+        action,
+        "tap" | "previous" | "next" | "playpause" | "answer" | "decline"
+    )
 }
 
 struct Drawer {
@@ -151,40 +234,52 @@ impl Drawer {
             .ok_or_else(|| std::io::Error::other("the shell has no path"))?
             .spawn()?;
         let pipes = child.stdin.take().zip(child.stdout.take());
-        let (state, touches) = pipes.ok_or_else(|| std::io::Error::other("no pipes"))?;
+        let Some((state, touches)) = pipes else {
+            child.kill().ok();
+            child.wait().ok();
+            return Err(Error::other("no rear pipes"));
+        };
         let qt = qt.clone();
-        std::thread::Builder::new()
+        let reader = std::thread::Builder::new()
             .name("back-touches".into())
             .spawn(move || {
                 for what in BufReader::new(touches).lines().map_while(Result::ok) {
-                    let told = qt.queue(move |obj| obj.touched(&QString::from(&what)));
-                    if told.is_err() {
-                        return;
+                    if touch_action(&what) {
+                        let told = qt.queue(move |obj| obj.touched(&QString::from(&what)));
+                        if told.is_err() {
+                            return;
+                        }
                     }
                 }
-            })?;
+            });
+        if let Err(error) = reader {
+            drop(state);
+            child.kill().ok();
+            child.wait().ok();
+            return Err(error);
+        }
         Ok(Self { child, state })
     }
 
-    fn show(&mut self, state: &str) -> std::io::Result<()> {
-        self.state.write_all(state.as_bytes())?;
-        self.state.write_all(b"\n")?;
-        self.state.flush()
+    fn show(&self, state: &str) -> std::io::Result<()> {
+        write_line(&self.state, &frame(state)?)
     }
 
     /// It turns the screen off as it ends, which takes it a moment.
-    fn stop(mut self) {
+    fn stop(mut self) -> bool {
         drop(self.state);
         let end = Instant::now() + Duration::from_secs(3);
         while Instant::now() < end {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                return;
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
         log::warn("back_screen", "its drawer did not end");
         self.child.kill().ok();
         self.child.wait().ok();
+        false
     }
 }
 
@@ -192,65 +287,151 @@ impl Drawer {
 /// screen: it may be the hand that holds the phone.
 const HELD: Duration = Duration::from_millis(500);
 
-/// Tells of each finger that comes down on `path`, until dropped.
+/// Tells of each finger that came down on `path` and is gone again, until
+/// dropped: the screen's own process takes no touch with a finger on it.
 async fn wake_touches(path: PathBuf, qt: CxxQtThread<BackScreen>) -> std::io::Result<()> {
     // This gives it power, which takes a moment.
     let mut touch = blocking::unblock(move || evdev::Device::open(path)).await?;
     touch.set_nonblocking(true)?;
     let ready = async_io::Async::new(touch.as_fd().try_clone_to_owned()?)?;
     let began = Instant::now();
+    let mut down = false;
     loop {
         ready.readable().await?;
-        let down = match touch.fetch_events() {
-            Ok(mut events) => events.any(|e| is_down(&e.destructure())),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+        let mut lifted = false;
+        match touch.fetch_events() {
+            Ok(events) => {
+                for finger in events.filter_map(|e| finger(&e.destructure())) {
+                    lifted |= down && !finger;
+                    down = finger && began.elapsed() > HELD;
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
             Err(e) => return Err(e),
-        };
-        if down && began.elapsed() > HELD {
+        }
+        if lifted {
             qt.queue(|obj| obj.touched(&QString::from("wake"))).ok();
         }
     }
 }
 
-fn is_down(event: &EventSummary) -> bool {
-    matches!(
-        event,
-        EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_TRACKING_ID, 0..)
-    )
+/// Whether a finger came down or is gone, if the event is about that.
+fn finger(event: &EventSummary) -> Option<bool> {
+    match event {
+        EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_TRACKING_ID, id) => Some(*id >= 0),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct SessionGate {
+    failed: bool,
+}
+
+impl SessionGate {
+    fn may_show(&self) -> bool {
+        !self.failed
+    }
+
+    fn fail(&mut self) {
+        self.failed = true;
+    }
+}
+
+fn brightness(screen: &Screen, level: u8) {
+    if let Err(e) = screen.set_brightness(level) {
+        log::warn("back_screen", format_args!("brightness: {e}"));
+    }
+}
+
+fn report_failure(
+    screen: &Screen,
+    drawer: &mut Option<Drawer>,
+    cycle: &mut SessionGate,
+    qt: &CxxQtThread<BackScreen>,
+) {
+    cycle.fail();
+    log::warn(
+        "back_screen",
+        "R2.7 rear renderer failed; disabled until shell restart",
+    );
+    // Notify the front shell before stopping or touching sysfs: its wake lock
+    // must not depend on a child responding or a DRM ioctl finishing.
+    qt.queue(qobject::BackScreen::failed).ok();
+    if let Some(ended) = drawer.take() {
+        // Already in the failure path; there is no second retry.
+        ended.stop();
+    }
+    brightness(screen, 0);
 }
 
 fn run(screen: &Screen, orders: &Receiver<Order>, qt: &CxxQtThread<BackScreen>) {
     let mut drawer: Option<Drawer> = None;
-    while let Ok(order) = orders.recv() {
+    let mut cycle = SessionGate::default();
+    let mut level = 127;
+    loop {
+        // Monitor a live child even when its clock/content is not changing.
+        // When dark, block on the channel: no periodic idle wakeups.
+        let order = if drawer.is_some() {
+            match orders.recv_timeout(Duration::from_millis(500)) {
+                Ok(order) => Some(order),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(order) = orders.recv() else {
+                break;
+            };
+            Some(order)
+        };
+        // An explicit Hide remains a normal teardown, not a renderer failure.
+        if !matches!(&order, Some(Order::Hide))
+            && drawer
+                .as_mut()
+                .is_some_and(|d| !matches!(d.child.try_wait(), Ok(None)))
+        {
+            report_failure(screen, &mut drawer, &mut cycle, qt);
+        }
         match order {
-            Order::Show(state) => {
-                if let Some(ended) = drawer.take_if(|d| !matches!(d.child.try_wait(), Ok(None))) {
-                    log::warn("back_screen", "its drawer ended by itself");
-                    ended.stop();
-                }
-                let shown = match &mut drawer {
-                    Some(drawer) => drawer.show(&state),
-                    None => Drawer::start(screen, qt).and_then(|mut started| {
+            Some(Order::Show(state)) if cycle.may_show() => {
+                let shown = if let Some(d) = drawer.as_ref() {
+                    d.show(&state)
+                } else {
+                    Drawer::start(screen, qt).and_then(|started| {
                         let shown = started.show(&state);
                         drawer = Some(started);
+                        if shown.is_ok() {
+                            brightness(screen, level);
+                        }
                         shown
-                    }),
+                    })
                 };
-                if let Err(e) = shown {
-                    log::warn("back_screen", e);
+                if shown.is_err() {
+                    report_failure(screen, &mut drawer, &mut cycle, qt);
                 }
             }
-            Order::Hide => {
-                if let Some(drawer) = drawer.take() {
-                    drawer.stop();
+            Some(Order::Hide) => {
+                if let Some(d) = drawer.take() {
+                    // Detect a crash during Qt shutdown as well as while lit.
+                    if d.stop() {
+                        brightness(screen, 0);
+                    } else {
+                        report_failure(screen, &mut drawer, &mut cycle, qt);
+                    }
                 }
             }
-            Order::Brightness(level) => {
-                if let Err(e) = screen.set_brightness(level) {
-                    log::warn("back_screen", format_args!("brightness: {e}"));
+            Some(Order::Brightness(new_level)) => {
+                level = new_level;
+                if drawer.is_some() {
+                    brightness(screen, level);
                 }
             }
+            Some(Order::Show(_)) | None => {}
         }
+    }
+    if let Some(d) = drawer.take() {
+        d.stop();
+        brightness(screen, 0);
     }
 }
 
@@ -262,7 +443,7 @@ impl cxx_qt::Initialize for BackScreen {
             return;
         };
         let qt = self.qt_thread();
-        let touch = screen.touch.clone();
+        let touch = std::env::var_os("MARATHON_BACK_TOUCH").map(PathBuf::from);
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new().name("back-screen".into());
         match thread.spawn(move || run(&screen, &rx, &qt)) {
@@ -327,17 +508,58 @@ mod tests {
 
     use evdev::{AbsoluteAxisCode, EventType, InputEvent};
 
-    use super::{device, is_down};
+    use super::{device, finger, frame, touch_action, write_line, Error, ErrorKind, SessionGate};
+    use std::process::{Command, Stdio};
 
     #[test]
-    fn a_finger_that_comes_down_wakes_it() {
+    fn a_finger_comes_and_goes() {
         let event = |code: AbsoluteAxisCode, value| {
-            is_down(&InputEvent::new(EventType::ABSOLUTE.0, code.0, value).destructure())
+            finger(&InputEvent::new(EventType::ABSOLUTE.0, code.0, value).destructure())
         };
-        assert!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 0));
-        assert!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 7));
-        assert!(!event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, -1));
-        assert!(!event(AbsoluteAxisCode::ABS_MT_POSITION_X, 7));
+        assert_eq!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 0), Some(true));
+        assert_eq!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, 7), Some(true));
+        assert_eq!(event(AbsoluteAxisCode::ABS_MT_TRACKING_ID, -1), Some(false));
+        assert_eq!(event(AbsoluteAxisCode::ABS_MT_POSITION_X, 7), None);
+    }
+
+    #[test]
+    fn dead_rear_child_cannot_signal_kill_the_shell() -> std::io::Result<()> {
+        let mut child = Command::new("sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::other("no test pipe"))?;
+        assert!(child.wait()?.success());
+        assert_eq!(
+            write_line(&stdin, b"{}\n").err().map(|e| e.kind()),
+            Some(ErrorKind::BrokenPipe)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rear_frame_is_atomic_and_actions_are_allowlisted() {
+        assert_eq!(frame("{}").ok().as_deref(), Some(b"{}\n".as_slice()));
+        assert!(frame(&"x".repeat(libc::PIPE_BUF)).is_err());
+        assert!(frame("one\ntwo").is_err());
+        assert!(touch_action("tap"));
+        assert!(touch_action("next"));
+        assert!(!touch_action("home"));
+        assert!(!touch_action("key_E"));
+    }
+
+    #[test]
+    fn failed_renderer_cannot_restart_within_session() {
+        let mut cycle = SessionGate::default();
+        assert!(cycle.may_show());
+        cycle.fail();
+        assert!(!cycle.may_show());
+        cycle.fail();
+        assert!(!cycle.may_show());
+        assert!(SessionGate::default().may_show());
     }
 
     #[test]
