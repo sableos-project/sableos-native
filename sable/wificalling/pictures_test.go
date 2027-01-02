@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,8 +179,8 @@ func TestATunnelIsKeptForTheNextAndARefusalIsToo(t *testing.T) {
 }
 
 func TestACarriersTunnel(t *testing.T) {
-	found, err := settingsOf("310", "260")
-	if err != nil || len(found.DHGroups) == 0 || len(found.ChildIntegrity) == 0 {
+	found, pictures, err := settingsOf("310", "260")
+	if err != nil || pictures != "TMUS" || len(found.DHGroups) == 0 || len(found.ChildIntegrity) == 0 {
 		t.Errorf("T-Mobile US: %+v, %v", found, err)
 	}
 	for _, apn := range []string{"fast.t-mobile.com", ""} {
@@ -187,9 +188,15 @@ func TestACarriersTunnel(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	none, err := settingsOf("001", "01")
+	none, pictures, err := settingsOf("001", "01")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := points("TMUS", "fast.t-mobile.com"); !slices.Equal(got, []string{"TMUS", "fast.t-mobile.com", ""}) {
+		t.Error(got)
+	}
+	if got := points(pictures, "mms"); !slices.Equal(got, []string{"mms", ""}) {
+		t.Error(got)
 	}
 	if host, port := none.gateway("001", "01"); host != "epdg.epc.mnc001.mcc001.pub.3gppnetwork.org" || port != 500 {
 		t.Error(host, port)

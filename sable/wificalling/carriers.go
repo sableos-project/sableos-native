@@ -9,7 +9,8 @@ import (
 )
 
 // carriers.json: carriers whose servers want more than the standard's own
-// values. "networks" are the codes (country, network) their SIMs carry, and
+// values, or have an access point for picture messages that is for Wi-Fi alone
+// ("pictures"). "networks" are the codes (country, network) their SIMs carry, and
 // "settings" is a profile of ims-go.
 //
 //go:embed carriers.json
@@ -18,6 +19,7 @@ var carriersJSON []byte
 type carrier struct {
 	Name     string                     `json:"name"`
 	Networks []string                   `json:"networks"`
+	Pictures string                     `json:"pictures"`
 	Settings map[string]json.RawMessage `json:"settings"`
 }
 
@@ -36,6 +38,9 @@ func carriers() (*ims.CarrierProfiles, error) {
 	}
 	var all []map[string]json.RawMessage
 	for _, carrier := range known {
+		if len(carrier.Settings) == 0 {
+			continue // the standard's do
+		}
 		for _, network := range carrier.Networks {
 			if len(network) < 5 || len(network) > 6 {
 				return nil, fmt.Errorf("reading the carriers: %s has the network %q", carrier.Name, network)

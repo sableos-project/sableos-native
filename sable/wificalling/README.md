@@ -16,13 +16,15 @@ version 3 (`LICENSE`), unlike the rest of SableOS Native.
 - `link.go`, `speech.go` and `sound.go` take a call's sound between the network,
   the codecs and the phone's speaker and microphone.
 - `pictures.go` reaches the carrier's centre for picture messages. It opens a
-  second tunnel, to the access point that marathon-telephonyd names, with a
-  network stack of its own, and gives that program a pipe to the centre
-  (`Reach`). What is said there is marathon-telephonyd's.
+  second tunnel with a network stack of its own, and gives marathon-telephonyd
+  a pipe to the centre (`Reach`).
 - `phone.go` asks ModemManager and NetworkManager, and `sim.go` reads the SIM and
   has it sign in (`AT+CRSM`, `AT+CSIM`). It selects nothing on the SIM, which the
   modem shares.
-- `carriers.json` has the carriers that want more than the standard's values.
+- `carriers.json` has the carriers that want more than the standard's values,
+  and those with an access point for picture messages over Wi-Fi alone, such as
+  T-Mobile US's `TMUS` (from Android's carrier settings). Elsewhere it is the
+  one that marathon-telephonyd names, for the mobile network.
 - `private.go` keeps numbers, addresses and keys out of the log.
 - `build.sh` builds it and lays out what an image needs, from `data/`.
 

@@ -70,22 +70,24 @@ type tunnelSettings struct {
 	ChildSAMultipleProposals     bool     `json:"enableChildSAMultipleProposals"`
 }
 
-func settingsOf(mcc, mnc string) (found tunnelSettings, err error) {
+// settingsOf also gives the access point that the carrier has for picture
+// messages over Wi-Fi, where that is one of its own.
+func settingsOf(mcc, mnc string) (found tunnelSettings, pictures string, err error) {
 	all, err := known()
 	if err != nil {
-		return found, err
+		return found, "", err
 	}
 	for _, one := range all {
 		if slices.Contains(one.Networks, mcc+mnc) {
 			data, err := json.Marshal(one.Settings)
 			if err != nil {
-				return found, err
+				return found, "", err
 			}
 			err = json.Unmarshal(data, &found)
-			return found, err
+			return found, one.Pictures, err
 		}
 	}
-	return found, nil
+	return found, "", nil
 }
 
 // gateway is where a SIM's carrier takes tunnels (TS 23.003, 19.4.2.9).
@@ -311,14 +313,25 @@ func (in *inside) reach(ctx context.Context, host string, port uint16, fallback 
 	return nil, fmt.Errorf("cannot reach %s: %w", host, err)
 }
 
-// openInside signs the SIM in for the access point apn, or the carrier's usual
-// one where it refuses that.
+// points are the access points to ask for, in turn: the carrier's for Wi-Fi, the
+// one on its mobile network, and the one it picks itself.
+func points(own, apn string) (all []string) {
+	for _, one := range []string{own, apn} {
+		if one != "" && !slices.Contains(all, one) {
+			all = append(all, one)
+		}
+	}
+	return append(all, "")
+}
+
+// openInside signs the SIM in for the first of its points that the carrier lets
+// it have.
 func openInside(ctx context.Context, l line, out outside, first handshake.PDNType, apn string, reader *simReader, log *slog.Logger) (*inside, error) {
 	card, err := sim.New(ctx, reader, log)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := settingsOf(card.MCC(), card.MNC())
+	settings, own, err := settingsOf(card.MCC(), card.MNC())
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +347,7 @@ func openInside(ctx context.Context, l line, out outside, first handshake.PDNTyp
 		}
 	}
 	var all error
-	for _, point := range slices.Compact([]string{apn, ""}) {
+	for _, point := range points(own, apn) {
 		for _, kind := range kinds {
 			for _, gateway := range gateways {
 				config := settings.config(point, kind, log)
